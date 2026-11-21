@@ -1,0 +1,195 @@
+# Co-op research notes
+
+Verified facts gathered while planning the LAN co-op fork, so they do not have to be
+rediscovered. Each item says how it was established. The plan, phases and checklist
+live on the plan page (https://claude.ai/artifact/NcD24KQJktizgNW5Sd7YWo); decisions and
+their reasons are in [DECISIONS.md](DECISIONS.md).
+
+Last updated: 2026-11-21.
+
+## 1. Workspace
+
+| Path | What |
+|---|---|
+| `E:\SRHD_Coop\coop` | This repository: fork `VanGoo1/coop` of `pakompom/SpaceRangersHD_FPC` (remote `upstream`), branch `coop`. Forked at upstream `1d1835a`. |
+| `E:\SRHD_Coop\game` | Test copy of the game, version 2.1.2500 (GOG release of 2025-10-13, `Rangers.exe` SHA-256 `83300344af80…`). All test runs use it. |
+| `E:\SRHD_Coop\runs` | Output of `tools/coop/*.ps1`, one folder per run. Not in git. |
+| `E:\SRHD_Coop\reference\SpaceRangersHD_decomp` | Byte-exact Delphi decompilation (`pakompom/SpaceRangersHD_decomp`). Read-only reference for original behaviour. |
+| `E:\SRHD_Coop\reference\MatrixGame` | Archived MatrixGame source (`twoweeks/MatrixGame`, GPL-2.0). Reference for the battle DLL. |
+| `E:\GOG Games\Space Rangers HD A War Apart` | The user's own install. Never modify. |
+
+## 2. Building
+
+### FPC port (this repository)
+
+Native Windows, no WSL. Setup only configures the current PowerShell session, so run it in
+the same call as the build:
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass -Force; . ./tools/setup-windows.ps1; python tools/build.py
+```
+
+- First build ~8 min (FPC compiler fork 3 min, game 1.5 min); later builds are incremental.
+- Output: `.local\win64-x86_64\debug\bin\Rangers.exe` (add `--release` for the release build,
+  `--target=win32` for 32-bit). Keep the exe and its DLLs together.
+- The checkout path must not contain spaces (FPC bootstrap Makefiles).
+- **Known problem:** the embedded Python fails TLS verification for `downloads.xiph.org`
+  (`CERTIFICATE_VERIFY_FAILED`). Download `libogg-1.3.5.tar.xz` and `libvorbis-1.3.7.tar.xz`
+  into `.local\downloads` with `Invoke-WebRequest`; `build.py` checks their SHA-256 against
+  `DEPENDENCY_SOURCES` in `tools/build_support.py`.
+- `.local\` is git-ignored and holds absolute paths; after moving the checkout, rebuild.
+
+### robot_host
+
+`robot_host/build.ps1` compiles `robot_host.c` with the port's `i686-w64-mingw32-clang`
+(from `.local\windows-tools`, so the port must have been set up once). Output
+`.local\robot_host\robot_host.exe`. It must be 32-bit because `MatrixGame.dll` is.
+
+### Decompilation (reference only)
+
+Its Rust toolchain (`./decomp setup|check|verify|build`) uses Unix sockets and Wine, so it
+runs only on Linux/macOS. On this machine: WSL2 distro `Ubuntu-24.04`, user root, clone in
+`~/SpaceRangersHD_decomp`, run with `xvfb-run -a ./decomp ...`. `verify` on `main` reproduces
+the 2026-10-06 prerelease exe (SHA-256 `e43a4b15…`) in ~17 s; `build` accepts modified code.
+From PowerShell, pass multi-line commands as a script file under `/mnt/c/...` (inline
+quoting through `wsl.exe -- bash -lc` breaks). Branch `build-2025-10-13` matches the GOG exe.
+
+## 3. Running and logs
+
+- `tools/coop/run-game.ps1` starts the port with `--game-dir=E:\SRHD_Coop\game`, screenshots,
+  closes it and copies the log into `runs\`. `-Interactive` lets you play.
+- `tools/coop/run-battle.ps1` runs one battle in `robot_host.exe` (see section 5).
+- Both games write to `Documents\SpaceRangersHD\` (`GetGameUserDirectory`): saves, cache,
+  logs. The port's log is `rangers-fpc.log`; `SR_LOG_LEVEL=debug|info|warning|error`.
+  The original's log is `########.log`. `SR_USER_DIR` works only on Android;
+  `OverrideGameUserDirectory` in the decompilation is dead code. Test scripts delete that
+  folder afterwards if it did not exist before (it did not on this machine).
+- Data version matters: the 2.1.2500 exe on 2.1.2448 data logs
+  `Build version mismatch with Lang.dat/Main.dat/CacheData.dat` and exits. Use the data in
+  `E:\SRHD_Coop\game`.
+- Verified 2026-11-21: the port reaches the main menu on this data in 64-bit debug,
+  fullscreen 2560x1440, SDL renderer `direct3d`, log ends with
+  `warning records=0; error records=0`, exits with code 0 on WM_CLOSE. The port defaults to
+  `language=english`.
+
+## 4. The FPC port: what matters for co-op
+
+- Same game logic as the decompilation, ported to FPC with an SDL2 platform layer
+  (`platform/`). Saves are compatible with the original; serialized fields stay 32-bit.
+- `TGalaxy.XorProtectedState` (anti-cheat, `source/game/aGalaxy.pas:4024`, called at `:4390`)
+  is still present. Must be disabled for state snapshots (checklist `p0-xor`).
+- `GetPlayer` (`source/game/aPlayer.pas:301`) is a singleton. Measured in the decompilation:
+  about 6450 references; in game logic `aShip` 370, `aGalaxy` 300, `aScriptFun` 273,
+  `aRanger` 131, `aNormalShip` 122. The detailed simulation of the player's star
+  (`PlayerStar`) has 124 references in 15 files. These are the core co-op obstacles.
+- Do not try lockstep: one `System.Random` feeds both logic and visuals, and turns are
+  computed on a separate calculation thread. The plan uses host-authoritative snapshots.
+- Compiler gotchas from `DEVELOPING.md`: `LEGACYPC24` rounds float arithmetic to 24-bit
+  even into `Double` (keep timestamps in integer ticks); x87 precision is also set per
+  thread; `DELPHIORDER` may evaluate operands in a non left-to-right order (sequence RNG
+  calls explicitly); `DELPHIINTEGER32` keeps narrow-operand arithmetic 32-bit (widen first);
+  copied `WideString` may share its buffer. Fix FPC/OKGF issues in their own repositories.
+- Logging API: `LogGameMessage(level, subsystem, text)`.
+
+### Planetary battles in the port
+
+- `source/game/Robot.pas` keeps the full interface: types, all 16 callbacks
+  (`RobotPlaySound` … `RobotSetMusicVolume`, using the game's sound and font code) and
+  `FRun` (`:705`). Only the DLL loading is gone: `RobotInterface` stays `nil`, so `FRun`
+  returns 3 (victory) with zero statistics, and `CheckRobotRuntimeAvailable` is false.
+- `FRun` callers: `screens/fStarMap.pas:775` (planet battle from the star map),
+  `screens/fGov.pas:441` (government mission), `script/aScript.pas:876` (script quests).
+  Before calling, they finish the turn calculation and take a memory save snapshot.
+- `FRun` sets the working directory from the install config parameter `RobotPath`, fades
+  music, sets sound and music volumes for battles, and fills display settings:
+  `Brightness = RobotBrightness / 2 + 0.5`, same for contrast, colour depth 32,
+  screen size from the game window, refresh rate 0 when windowed.
+- Robot map definitions come from the `RobotsMap` block of `Lang.dat`
+  (decompilation `Globals.pas:2244`).
+
+## 5. MatrixGame.dll
+
+Sources: the port's `Robot.pas`, the decompilation's `Robot.pas`, the archived source
+(`reference\MatrixGame\Programm\MatrixGame\src\MatrixGameDll.hpp`) and the robot_host
+experiment. All struct layouts below are confirmed by a working host
+(`robot_host/robot_host.c`, with `_Static_assert` on every size).
+
+**Binary:** `game\MatrixGame.dll`, 32-bit x86, imports `d3d9` and `d3dx9`. One export,
+`GetRobotInterface` (cdecl, no arguments), returning a pointer to four stdcall functions:
+
+```
+Initialize(callbacks*)   Finalize()   Support(): int
+Run(HINSTANCE, HWND, map, settings*, lang, startText, winText, lossText, planet, stats*): int
+```
+
+All strings are UTF-16 (`PWideChar`).
+
+- `Support()`: 0 OK, 1 no suitable DirectX, 2 driver, 3 hardware.
+- `Run()` result: 0 exit, 1 back to menu, 2 loss, 3 win, 4 cancel; +100 if the DLL caught an
+  exception. Observed: 0 after WM_CLOSE; **2 after a lost battle on `Atoll.cmap`
+  (2026-11-21), with statistics filled**. 3 (win) not observed yet (checklist `r-robot-codes`).
+
+**Callbacks** (`$40` bytes, 16 stdcall pointers, in this order):
+PlaySound(name), CreateSound(name, group, looping): handle, FreeSound, StartSound,
+IsSoundPlaying: int, SetSoundVolume(float), SetSoundPan(float), GetSoundVolume: float,
+GetSoundPan: float, RenderText(text, font, color, width, height, alignX, alignY, wrap,
+offX, offY, clip*, image*), FreeText(image*), SetProgress(fraction), PlayMusic(),
+ReleaseTextures(), GetMusicVolume: float, SetMusicVolume(float).
+
+- Text image (`$14`): Buffer (host allocation, returned to FreeText), Pixels, Pitch, Width,
+  Height. Pixels are 32-bit ARGB. Text contains `<...>` markup tags.
+- `PlayMusic` is called every frame (the archive's `m_Takt`). The DLL has no audio of its
+  own: all sound goes through the callbacks.
+
+**Display settings** (`$38`, pack 4): Direct3D `$00`, Device `$04` (both borrowed from the
+host), byte flags ShowStencilShadows `$08`, ShowProjShadows `$09`, SelectEx `$0A`,
+LandTexturesGloss `$0B`, ObjTexturesGloss `$0C`, SoftwareCursor `$0D`, Sky `$0E`,
+RobotShadow `$0F`; ints ColorDepth `$10`, ScreenWidth `$14`, ScreenHeight `$18`,
+RefreshRate `$1C`; floats Brightness `$20`, Contrast `$24`; ints FSAASamples `$28`,
+Anisotropy `$2C`; float MaxDistance `$30`; byte VSync `$34`. Values the original uses come
+from `CFG.TXT` (the experiment used Brightness/Contrast 0.5, MaxDistance 1.0, Sky 2, VSync 1).
+
+**Statistics** (`$18`): TimeMs, RobotsBuilt, RobotsDestroyed, TurretsBuilt,
+TurretsDestroyed, BuildingsDestroyed.
+
+**Runtime behaviour:**
+- The DLL does not create a D3D device; it uses the host's `IDirect3D9` and device without
+  null checks. It subclasses the host window and runs its own `PeekMessage` loop inside
+  `Run`. Created the device windowed, `D24S8`, `X8R8G8B8`,
+  `MULTITHREADED | HARDWARE_VERTEXPROCESSING` (fallback software).
+- The current directory must contain `DATA\robots.pkg` and `cfg\<Lang>\robots.dat`;
+  `<Lang>` is the folder name (`Rus`, `Eng`).
+- Maps are `*.cmap` inside `robots.pkg` (for example `Atoll.cmap`, `Asylum.cmap`,
+  `Bunker.cmap`). A name without `\` gets the prefix `Matrix\Map\`. A NULL map means the
+  default `desert1_3e.cmap`.
+- The start text format is `"6" + difficulty tier (1..4) + "1" + text`. In the experiment
+  the briefing box stayed empty, so this format is not yet right (checklist `rh-brief`).
+- Map cache is written to `Documents\SpaceRangersHD\Cache`.
+- Licence: the archive is GPL-2.0. Running the unmodified DLL from the game in a separate
+  process is fine; modifying or redistributing the DLL falls under the GPL.
+
+### robot_host experiment (2026-11-21)
+
+`robot_host.exe <game dir> [map|-] [lang] [width] [height]`, writes `robot_host.log` and
+`robot_result.txt` (status, result, statistics) next to itself.
+
+- Works: `Support() = 0`, loads to 100 %, default map and `Atoll.cmap` render at ~100 FPS in
+  a 1280x720 window, WM_CLOSE makes `Run` return 0 and the process exits cleanly.
+- Stubs: no sound, text via GDI Tahoma instead of the game fonts, empty briefing box.
+- Lost battle played to the end on `Atoll.cmap` (run `runs61121-142431-battle-Atoll.cmap`):
+  `Run` returned 2 after 229 s wall time, `TimeMs = 222399` (battle time, excludes loading),
+  robots built 8 / destroyed 5, turrets built 0 / destroyed 1, buildings destroyed 0.
+  The DLL returns by itself when the battle ends; the process then exits cleanly.
+  Which side each "destroyed" counter refers to is not yet confirmed against the game.
+- Not yet seen: the win code 3.
+- Pitfalls hit: `FindWindow` by class failed, find the window by PID with `EnumWindows`;
+  log only the first `PlayMusic` call (it runs every frame).
+
+## 6. Open questions
+
+- Win code 3, and which side the "destroyed" statistics count (`r-robot-codes`).
+- Correct briefing text format (`rh-brief`).
+- Whether a 64-bit host's state snapshot loads in a 32-bit client (and the reverse).
+  Saves are documented as compatible, but not tested across bitness here.
+- Whether two copies of the port can run at once on one PC (`p0-window`).
+- Linux/macOS battles: Wine or automatic victory (`rh-nonwin`).

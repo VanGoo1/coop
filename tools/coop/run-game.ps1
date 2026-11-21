@@ -1,0 +1,36 @@
+#requires -Version 5.1
+<#
+.SYNOPSIS
+Smoke test: start the port with the test game copy, screenshot, close, keep the log.
+.EXAMPLE
+./tools/coop/run-game.ps1                 # debug build, 30 s, auto-close
+./tools/coop/run-game.ps1 -Interactive    # play yourself; log is collected after you quit
+#>
+param([int]$WaitSeconds = 30, [switch]$Release, [switch]$Interactive, [switch]$KeepUserDir)
+. "$PSScriptRoot\common.ps1"
+$flavor = if ($Release) { 'release' } else { 'debug' }
+$exe = Join-Path $Coop ".local\win64-x86_64\$flavor\bin\Rangers.exe"
+if (-not (Test-Path $exe)) { throw "Not built: $exe (python tools/build.py$(if ($Release) { ' --release' }))" }
+$run = New-RunDirectory 'game'
+$userBefore = Test-Path $UserDir
+
+$p = Start-Process -FilePath $exe -ArgumentList "--game-dir=$Game" -WorkingDirectory (Split-Path $exe) -PassThru
+if ($Interactive) {
+    $p.WaitForExit()
+} else {
+    Start-Sleep -Seconds $WaitSeconds
+    $p.Refresh()
+    "alive after ${WaitSeconds}s: $(-not $p.HasExited)"
+    if (-not (Close-ProcessWindow $p (Join-Path $run 'screen.png'))) { 'no visible window' }
+}
+"exit code: $(Wait-OrKill $p)"
+
+$log = Join-Path $UserDir 'rangers-fpc.log'
+if (Test-Path $log) {
+    Copy-Item $log (Join-Path $run 'rangers-fpc.log')
+    $lines = Get-Content $log
+    $lines | Select-String 'warn|error|exception|fail|mismatch' | Select-Object -First 15 | ForEach-Object { '  ' + $_.Line }
+    '--- last lines:'; $lines | Select-Object -Last 5 | ForEach-Object { '  ' + $_ }
+} else { 'no rangers-fpc.log' }
+if (-not $KeepUserDir) { Remove-TestUserDir $userBefore }
+"run folder: $run"
