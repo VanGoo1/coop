@@ -62,11 +62,11 @@ achievements, load and save screens, counters, text boxes) only read it.
 - **Script hooks on every screen.** Almost every screen calls `ScriptItemsAct` in
   `OnOpen`/`OnClose`, and item info panels call `RunActionCode`. Scripts may react to
   a screen being opened, so "player opened screen X" has to reach the host as an event.
-- **Integrity checks.** 458 calls (in `source/`, nearly all in screens) of `Prime/CheckIntegrityChecksum` (`aGalaxy.pas:4410`)
-  around screen actions take a checksum of the galaxy before an action and compare it
-  after. A state snapshot from the host arriving while a screen is open would trip it.
-  It is part of the anti-cheat and must go with `p0-xor`. Each call also waits for the
-  day calculation thread (`WaitForTurnCalculationUI`).
+- **Integrity checks.** 458 calls (in `source/`, nearly all in screens) of
+  `Prime/CheckIntegrityChecksum` (`aGalaxy.pas:4410`) surround screen actions. They are
+  harmless for co-op: `ComputeIntegrityChecksum` already returns a constant 0 in the
+  original, so a host snapshot cannot trip them. What they still do is wait for the day
+  calculation thread (`WaitForTurnCalculationUI`) before each screen action.
 - **The heaviest screens** are `fRuinsTalk` (69 routines: all station services, bank,
   medical centre, dominion), `fTalk` (52), `fShip2` (30), `fStarMap` (23) and `fGov`
   (24). Together that is roughly 200 routines to turn into commands or remote dialogs.

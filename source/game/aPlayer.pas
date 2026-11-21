@@ -237,8 +237,9 @@ var
 
   ArcadeKellerReward: TObject;
 
-  // This is an in-memory object address; the XOR key is the original DWORD.
-  EncodedPlayer: PtrUInt = $B1CD15D3;
+  // Co-op: the original kept this address XOR-masked with $B1CD15D3 against memory
+  // editors. Stored plainly so snapshots and a future player list can use it.
+  CurrentPlayer: TPlayer = nil;
 
   StorageHeaderColumns: TStorageHeaderColumnTable = ((Size: 300; Cost: 380), (Size: 400; Cost: 490));
 
@@ -300,14 +301,14 @@ end;
 
 function GetPlayer: TPlayer;
 begin
-  Result := TPlayer(EncodedPlayer xor $B1CD15D3);
+  Result := CurrentPlayer;
 end;
 
 procedure SetPlayer(Player: TPlayer; Galaxy: TGalaxy);
 begin
   if Galaxy <> nil then
   begin
-    EncodedPlayer := PtrUInt(Player) xor $B1CD15D3;
+    CurrentPlayer := Player;
     if Player = nil then
       Galaxy.PlayerRangerIndex := -1
     else if Galaxy.Rangers = nil then

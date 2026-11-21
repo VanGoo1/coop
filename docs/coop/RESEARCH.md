@@ -139,10 +139,26 @@ Measured run directories:
 - UI screens that change game state (2026-11-21): [UI_WRITES.md](UI_WRITES.md). 22 of 45
   screens write; the heaviest are `fRuinsTalk`, `fTalk`, `fShip2`, `fStarMap`, `fGov`
   (~200 routines). Dialogs run game scripts inside the screen (`ExecuteDialogAnswer`,
-  `CallDialogMessage`), so co-op needs a remote dialog run by the host. Screens are
-  wrapped in an anti-tamper galaxy checksum (`TGalaxy.PrimeIntegrityChecksum` /
-  `CheckIntegrityChecksum`, `aGalaxy.pas:4410`, 458 calls) that a host snapshot would
-  trip; remove it together with `XorProtectedState` (`p0-xor`).
+  `CallDialogMessage`), so co-op needs a remote dialog run by the host.
+- Anti-cheat, as found and changed on 2026-11-21 (`p0-xor`, `p0-encoded`). It guards the
+  score table against memory editors; detection never stops the game, it only marks the
+  result as disqualified (`fScore.pas:160`).
+  - `XorProtectedState` masks the live galaxy, pointers included, only while a planetary
+    battle runs: `SaveGameToMemorySnapshot` (`aSaveLoad.pas:617`) calls
+    `ObfuscateProtectedState`, `RestoreGameFromMemorySnapshot` undoes it. Now
+    `ObfuscateProtectedState` only draws the seed (to keep the RNG sequence) and masks
+    nothing. The snapshot buffer itself is still XOR-ciphered in memory
+    (`ApplyDatXorCipher`); it never leaves the process.
+  - `GetPlayer` kept the player address XOR-masked (`EncodedPlayer`); now a plain
+    `CurrentPlayer` in `aPlayer.pas`.
+  - Duplicate copies (`EncodedMoney`, ranger relations, ammo, free experience) set a
+    tamper flag on mismatch. `TCCInterface.SetTamperDetected` (`GR_Main.pas`) now always
+    stores False, so co-op writes cannot disqualify a game.
+  - The screen integrity checksum (`Prime/CheckIntegrityChecksum`, 458 calls) is already
+    inert in the original: `ComputeIntegrityChecksum` returns 0.
+  - `SaveGameToMemorySnapshot` needs the UI loop (`MessageLoopStack`); it cannot run in a
+    headless probe. The probe tests the masking step directly
+    (`CoopSaveProbe.CheckProtectedStateNotMasked`); with the original code it fails.
 - Do not try lockstep: one `System.Random` feeds both logic and visuals, and turns are
   computed on a separate calculation thread. The plan uses host-authoritative snapshots.
 - Compiler gotchas from `DEVELOPING.md`: `LEGACYPC24` rounds float arithmetic to 24-bit

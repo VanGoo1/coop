@@ -2352,9 +2352,12 @@ procedure TCCInterface.SetTamperDetected(Value: Boolean);
 var
   Snapshot: PCCSnapshot;
 begin
+  // Co-op: the anti-memory-editor checks (duplicate money, relations, ammo...) no
+  // longer disqualify a game. Host snapshots and network commands write the state
+  // directly, which these checks would mistake for tampering.
   Lock.Enter;
   Snapshot := CopySnapshot(GetSnapshot);
-  Snapshot.TamperDetected := Value;
+  Snapshot.TamperDetected := False;
   CommitSnapshot(Snapshot);
   Lock.Leave;
 end;

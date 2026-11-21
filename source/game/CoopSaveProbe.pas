@@ -81,6 +81,36 @@ begin
        GetPlayer.CurrentStar.Id, Galaxy.Stars.Count, Galaxy.Planets.Count, Galaxy.Rangers.Count, PlanetMoney]);
 end;
 
+// Before a planetary battle the game hides the live galaxy and used to XOR-mask it
+// (TGalaxy.ObfuscateProtectedState, called from SaveGameToMemorySnapshot). That routine
+// needs the UI loop, so call the masking step directly and check that the state stays
+// readable (checklist p0-xor).
+procedure CheckProtectedStateNotMasked;
+var
+  Before: string;
+  Turn: Integer;
+begin
+  Before := StateFields;
+  Turn := Galaxy.CurrentTurn;
+  Galaxy.ObfuscateProtectedState;
+  try
+    // Masking also scrambles object pointers, so test a plain number before
+    // StateFields follows any pointer.
+    if Galaxy.CurrentTurn <> Turn then
+      raise Exception.Create('ObfuscateProtectedState still masks the galaxy');
+    if StateFields <> Before then
+      raise Exception.Create('ObfuscateProtectedState still masks the galaxy: ' + Before + ' -> ' + StateFields);
+  finally
+    Galaxy.RestoreProtectedState;
+  end;
+  if StateFields <> Before then
+    raise Exception.Create('RestoreProtectedState changed the state');
+  GR_Main.CCInterface.SetTamperDetected(True);
+  if GR_Main.CCInterface.GetTamperDetected then
+    raise Exception.Create('The tamper flag can still disqualify a game');
+  LogGameMessage(gllInfo, 'probe', 'Protected state is not masked; tamper flag stays off');
+end;
+
 procedure RunCoopSaveProbe;
 var
   Directory, Role, Path, State, Ack: string;
@@ -98,7 +128,10 @@ begin
   Observer := TStringList.Create;
   try
     if Role = 'host' then
+    begin
       GenerateCampaign;
+      CheckProtectedStateNotMasked;
+    end;
     PreviousTurn := -1;
     for Sequence := 1 to 5 do
     begin

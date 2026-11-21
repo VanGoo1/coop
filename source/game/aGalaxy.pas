@@ -4382,13 +4382,13 @@ end;
 
 procedure TGalaxy.ObfuscateProtectedState;
 begin
+  // Co-op: the original XOR-masked the live galaxy here (XorProtectedState) while a
+  // planetary battle ran, against memory editors. The state now stays readable. The
+  // seed is still drawn so the RNG sequence matches the original, but it is not
+  // stored, so RestoreProtectedState has nothing to undo.
   if GR_Main.CCInterface.GetProtectedStateXorSeed = 0 then
-  begin
-    repeat
-      GR_Main.CCInterface.SetProtectedStateXorSeed(RandomIntRange(0, 2000000000));
-    until GR_Main.CCInterface.GetProtectedStateXorSeed <> 0;
-    XorProtectedState(GR_Main.CCInterface.GetProtectedStateXorSeed);
-  end;
+    while RandomIntRange(0, 2000000000) = 0 do
+      ;
 end;
 
 procedure TGalaxy.RestoreProtectedState;

@@ -46,6 +46,8 @@ def main():
             log = (run / role / "rangers-fpc.log").read_text(encoding="utf-8-sig", errors="replace")
             if p.returncode or "Completed five consecutive days" not in log:
                 raise RuntimeError(f"Incomplete {role} run. See {run / role}")
+            if role == "host" and "Protected state is not masked" not in log:
+                raise RuntimeError(f"Protected state check missing. See {run / role}")
             rows = re.findall(rf"{role},(\d+),(\d+),([0-9,-]+)", log)
             if [int(seq) for seq, _, _ in rows] != list(range(1, 6)):
                 raise ValueError(f"Incomplete {role} measurements")
