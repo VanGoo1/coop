@@ -169,8 +169,9 @@ All strings are UTF-16 (`PWideChar`).
 
 - `Support()`: 0 OK, 1 no suitable DirectX, 2 driver, 3 hardware.
 - `Run()` result: 0 exit, 1 back to menu, 2 loss, 3 win, 4 cancel; +100 if the DLL caught an
-  exception. Observed: 0 after WM_CLOSE; **2 after a lost battle on `Atoll.cmap`
-  (2026-11-21), with statistics filled**. 3 (win) not observed yet (checklist `r-robot-codes`).
+  exception. All confirmed on 2026-11-21: 0 after WM_CLOSE, **2 after a lost and 3 after a
+  won battle on `Atoll.cmap`**, both with statistics filled. The DLL returns by itself when
+  the battle ends.
 
 **Callbacks** (`$40` bytes, 16 stdcall pointers, in this order):
 PlaySound(name), CreateSound(name, group, looping): handle, FreeSound, StartSound,
@@ -193,7 +194,17 @@ Anisotropy `$2C`; float MaxDistance `$30`; byte VSync `$34`. Values the original
 from `CFG.TXT` (the experiment used Brightness/Contrast 0.5, MaxDistance 1.0, Sky 2, VSync 1).
 
 **Statistics** (`$18`): TimeMs, RobotsBuilt, RobotsDestroyed, TurretsBuilt,
-TurretsDestroyed, BuildingsDestroyed.
+TurretsDestroyed, BuildingsDestroyed. All six are the **player side's** counters
+(`MatrixGameDll.cpp:201`, `protectedBlock2`):
+- `TimeMs` is battle time since map start (`MatrixSide.cpp:429`, `timeGetTime`). **On a win
+  the DLL negates it** (`MatrixLogic.cpp:2885`); the in-battle statistics dialog reads a
+  negative time as "winner". So take `abs(TimeMs)` for the duration and do not treat a
+  negative value as an error.
+- Robots/turrets destroyed are kills credited to the attacker's side
+  (`MatrixRobot.cpp:1943`, `MatrixObjectCannon.cpp:1469`; friendly fire excluded), so these
+  are enemy units the player destroyed.
+- BuildingsDestroyed counts only special objective buildings (`MatrixObject.cpp:185`,
+  `OBJECT_STATE_SPECIAL`); it is 0 on maps without them.
 
 **Runtime behaviour:**
 - The DLL does not create a D3D device; it uses the host's `IDirect3D9` and device without
@@ -219,18 +230,24 @@ TurretsDestroyed, BuildingsDestroyed.
 - Works: `Support() = 0`, loads to 100 %, default map and `Atoll.cmap` render at ~100 FPS in
   a 1280x720 window, WM_CLOSE makes `Run` return 0 and the process exits cleanly.
 - Stubs: no sound, text via GDI Tahoma instead of the game fonts, empty briefing box.
-- Lost battle played to the end on `Atoll.cmap` (run `runs61121-142431-battle-Atoll.cmap`):
-  `Run` returned 2 after 229 s wall time, `TimeMs = 222399` (battle time, excludes loading),
-  robots built 8 / destroyed 5, turrets built 0 / destroyed 1, buildings destroyed 0.
-  The DLL returns by itself when the battle ends; the process then exits cleanly.
-  Which side each "destroyed" counter refers to is not yet confirmed against the game.
-- Not yet seen: the win code 3.
+- Battles played to the end on `Atoll.cmap`; the DLL returns by itself, the process exits
+  cleanly:
+
+  | Run folder in `runs\` | Result | Wall time | TimeMs | Robots built / killed | Turrets built / killed | Buildings |
+  |---|---|---|---|---|---|---|
+  | `20261121-142431-battle-Atoll.cmap` | 2 loss | 229 s | 222399 | 8 / 5 | 0 / 1 | 0 |
+  | `20261121-151557-battle-Atoll.cmap` | 3 win | 1333 s | -886904 | 27 / 66 | 28 / 24 | 0 |
+
+  In the won run the player pressed "restart mission" several times. The restarts happen
+  inside one `Run` call (the DLL reloads the map itself and does not return), and the
+  statistics cover only the last attempt: `TimeMs` counts from the last map start
+  (`MatrixSide.cpp:429`), which is why 887 s of battle time sits inside 1333 s of wall time.
+  For co-op this means a player can retry a battle freely before the host sees any result.
 - Pitfalls hit: `FindWindow` by class failed, find the window by PID with `EnumWindows`;
   log only the first `PlayMusic` call (it runs every frame).
 
 ## 6. Open questions
 
-- Win code 3, and which side the "destroyed" statistics count (`r-robot-codes`).
 - Correct briefing text format (`rh-brief`).
 - Whether a 64-bit host's state snapshot loads in a 32-bit client (and the reverse).
   Saves are documented as compatible, but not tested across bitness here.
