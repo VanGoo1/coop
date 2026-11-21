@@ -90,3 +90,13 @@ to the GPL DLL.
 - Each player picks race and career; the start follows the original rules for their race.
   Players of the same race start in the same system. Each player runs their own
   tutorial, so the tutorial script needs one instance per player (phase 6, `p6-owner`).
+
+## 2026-11-21: Distribution as a separate program with a launcher
+
+The co-op build ships as its own folder: the fork's `Rangers.exe`, `robot_host.exe` with
+`MatrixGame.dll`, and the runtime libraries. It contains no game data: graphics, music,
+texts and quests belong to the developers and publisher, so every player needs their own
+copy of the game. A launcher finds the installed game (GOG or Steam) or asks for its
+folder, checks that the data version matches the build, and starts the game with
+`--game-dir`. The player's install is never modified. Chosen over unpacking into the game
+folder because it keeps the original and the co-op build apart.

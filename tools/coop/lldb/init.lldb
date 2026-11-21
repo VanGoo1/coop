@@ -1,0 +1,6 @@
+# LLDB settings for the port's debug build. debug-game.ps1 loads this file.
+# A failed command in a batch should not stop the rest.
+settings set interpreter.stop-command-source-on-error false
+# Game objects have many fields; show them all.
+settings set target.max-children-count 1024
+settings set target.max-string-summary-length 1024

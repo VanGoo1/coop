@@ -92,6 +92,25 @@ quoting through `wsl.exe -- bash -lc` breaks). Branch `build-2025-10-13` matches
   windowed mode: `HandleApplicationDeactivated` (`Rangers.dpr`) leaves `RuntimeActive`
   set when `WindowedModeRequested`. `OverrideWindowPosition` places the client area, so
   `GetWindowRect` reports the frame about 8 px left and 31 px higher.
+- Debugger (2026-11-21, checklist `p0-debugger`): the debug build is `-O2 -gl` with
+  DWARF sections in `Rangers.exe`; the LLDB in llvm-mingw reads them.
+  `tools/coop/debug-game.ps1` starts the game under LLDB with its own profile in the run
+  folder (`-Load`, `-Break`, `-Attach`, `-Commands` for batch mode). Verified: line and
+  function breakpoints, backtraces across threads, locals, `target variable
+  *CURRENTPLAYER` with all fields, the game reaching the main menu under LLDB without
+  exception stops, attach and detach to a running game (it keeps running, exits with 0).
+  - Names in the debug info are upper case (`LOADGAMEFROMFILE`, `GETPLAYER`); calls
+    inlined at `-O2` are still found. LLDB has no Pascal plugin, so expressions use C
+    syntax and `this` is not reachable by name; use `frame variable` / `target variable`.
+  - DWARF types WideString/UnicodeString as `WIDECHAR *` and AnsiString as
+    `ANSICHAR *`; `tools/coop/lldb/pascal.py` adds summaries that show the text.
+  - At `-O2` many locals are `<variable not available>`, best at a line after the
+    variable is set. An unoptimized build was not needed so far.
+  - LLDB setting pitfalls: `settings set -- target.run-args ...` needs the `--`, or
+    LLDB parses `--game-dir` as its own option; there is no working-directory setting,
+    so the script starts LLDB in `bin`. PowerShell 5.1 does not escape quotes inside
+    native arguments, so the script passes commands through a file (`-s`).
+  - Not tried: the 32-bit `robot_host.exe` under this 64-bit LLDB.
 - Do not pipe a test script into `Select-Object -First N`: it stops the script after N
   lines, so its cleanup never runs (this once left `Documents\SpaceRangersHD` behind).
 - `SaveGameToFile` serializes the galaxy on the caller, then queues compression and
