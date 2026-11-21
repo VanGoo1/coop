@@ -39,3 +39,54 @@ Cost: battles work only on Windows (Wine elsewhere). A rewrite stays possible la
 One folder `E:\SRHD_Coop` with `coop\` (this repo), `game\`, `runs\`, `reference\`.
 All co-op code, including `robot_host` and test scripts, lives in this repository on
 branch `coop`; game data and test output stay out of git.
+
+## 2026-11-21: Up to 4 players
+
+The lobby, the per-star simulation (phase 2) and its benchmarks target 4 players. More
+players mean more detailed stars and films per day, so the day would get slower.
+
+## 2026-11-21: Shared war, personal everything else
+
+The Klissan war, system liberation and the final battle are shared: one state per galaxy.
+Government missions, quest chains, ranks and awards are personal. A chain that can run
+only once per galaxy goes to the first player who takes it; it then appears in every
+player's quest panel as taken by that player, so nobody chases it blindly.
+
+## 2026-11-21: Shared victory, personal score
+
+Defeating the Klissans wins the game for everyone. Every player sees the final screens,
+with their own score and rating.
+
+## 2026-11-21: Minigame conflict rules accepted as proposed
+
+A minigame result always applies, even if the planet was captured meanwhile. Government
+mission deadlines do not run while the player is in a minigame. A parked ship cannot be
+attacked. One quest or battle can be played by one player at a time, first come first
+served. Revisit after playtests.
+
+## 2026-11-21: Planetary battle retries stay as in the original
+
+The DLL restarts a mission internally and reports only the last attempt (RESEARCH.md
+section 5). Players may retry freely, as in single player; limiting it would need changes
+to the GPL DLL.
+
+## 2026-11-21: Death, rescue, PvP, transfers and start
+
+- Death no longer ends the game. A destroyed player stays in a rescue capsule where the
+  ship died: parked, invulnerable, always ready. Cargo drops into space as in the
+  original. A teammate can pick the capsule up and bring it to any planet or station
+  (small penalty: paying for a new ship). If nobody comes within N days (host setting),
+  a rescue service takes the player to the nearest planet of their race (bigger penalty:
+  part of the money and a basic hull). Experience, skills, rank and missions are kept.
+  Permanent death is only an optional "hardcore" setting.
+- PvP is off by default; the host can turn it on. Each player has a team. Teammates
+  cannot target or damage each other. Attacking a player of another team works like
+  attacking a ranger in the original (reputation, police), and the loser goes to the
+  capsule, not permanent death.
+- Money and items are transferred through a trade window with confirmation from both
+  sides; price 0 is a gift. Allowed only when both players are on the same planet or
+  station, or in the same star system through the ship interaction menu. No remote
+  transfers.
+- Each player picks race and career; the start follows the original rules for their race.
+  Players of the same race start in the same system. Each player runs their own
+  tutorial, so the tutorial script needs one instance per player (phase 6, `p6-owner`).

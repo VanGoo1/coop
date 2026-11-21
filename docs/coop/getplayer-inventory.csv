@@ -1,0 +1,1033 @@
+file,line,routine,group,pattern,code,role,final_group
+aShip,932,TShip.Destroy,world,nil check,if (GetPlayer <> nil) and (GetPlayer.StorageEntries <> nil) and (TypeId <> stTranclucator) then,each,2
+aShip,932,TShip.Destroy,world,member StorageEntries,if (GetPlayer <> nil) and (GetPlayer.StorageEntries <> nil) and (TypeId <> stTranclucator) then,each,2
+aShip,933,TShip.Destroy,world,member StorageEntries,for I := GetPlayer.StorageEntries.Count - 1 downto 0 do,each,2
+aShip,935,TShip.Destroy,world,member StorageEntries,Storage := GetPlayer.StorageEntries[I];,each,2
+aShip,942,TShip.Destroy,world,member StorageEntries,GetPlayer.StorageEntries.Delete(I);,each,2
+aShip,1041,TShip.Destroy,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,2071,TShip.ResolveLoadedReferences,identity,other is player,if (PilotRace = oiHuman) and (PortraitFaceId in [25..32]) and (GetPlayer <> Self) and (GetPlayer <> nil) and (Self is TNormalShip) then,identity,1
+aShip,2071,TShip.ResolveLoadedReferences,identity,nil check,if (PilotRace = oiHuman) and (PortraitFaceId in [25..32]) and (GetPlayer <> Self) and (GetPlayer <> nil) and (Self is TNormalShip) then,identity,1
+aShip,2134,TShip.SetMoney,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,2136,TShip.SetMoney,ui,member AchievementStats,GetPlayer.AchievementStats.CheckMoneyAchievement;,ui,3
+aShip,2165,TShip.ProcessBrokenFuelTankLeak,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,2169,TShip.ProcessBrokenFuelTankLeak,identity,other is player,if (GetPlayer = Self) and InNormalSpace and (Order = soJump) then,identity,1
+aShip,2197,TShip.RefreshTechKnowledgeAtLocation,identity,self is player,if GetPlayer <> Self then,identity,1
+aShip,2247,TShip.RefreshTechKnowledgeAtLocation,world,member RefreshStorageBubbles,GetPlayer.RefreshStorageBubbles;,ui,3
+aShip,2267,TShip.NextDay,identity,other is player,if (GetPlayer <> Self) and not HasScriptControl then,identity,1
+aShip,2280,TShip.NextDay,identity,other is player,if (aGalaxy.Galaxy.CurrentTurn > LastProcessedTurn) or ((aGalaxy.Galaxy.StasisModEnabled = 1) and (GetPlayer = Self)) then,identity,1
+aShip,2282,TShip.NextDay,identity,other is player,if ((CurrentPlanet <> nil) or (DockedTo <> nil)) and not ((GetPlayer = Self) and (GlobalsV.CurrentScreenId = screenPlanetQuest)) then,identity,1
+aShip,2290,TShip.NextDay,identity,other is player,if (GetPlayer <> Self) and (TypeId <> stTranclucator) then,identity,1
+aShip,2344,TShip.NextDay,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,2597,TShip.GetSpaceInfoText,identity,self is player,if GetPlayer <> Self then,identity,1
+aShip,2606,TShip.GetSpaceInfoText,world,passed as argument,LowerCaseWideString(GetRelationLevelTextToShip(GetPlayer)));,param,2
+aShip,2607,TShip.GetSpaceInfoText,world,member CountActiveArtefacts,if GetPlayer.CountActiveArtefacts(t_ArtefactAnalyzer) > 0 then,param,2
+aShip,2615,TShip.GetSpaceInfoText,world,member GetWinChancePercent,IntToStr(GetPlayer.GetWinChancePercent(Self)));,param,2
+aShip,2725,TShip.LookupVisibleTalkText,world,nil check,if (GetPlayer <> nil) and (GetPlayer.CurrentStar = CurrentStar) then,param,2
+aShip,2725,TShip.LookupVisibleTalkText,world,member CurrentStar,if (GetPlayer <> nil) and (GetPlayer.CurrentStar = CurrentStar) then,param,2
+aShip,2772,TShip.CalculateWealth,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,2774,TShip.CalculateWealth,world,member StorageEntries,for I := 0 to GetPlayer.StorageEntries.Count - 1 do,follow,1
+aShip,2776,TShip.CalculateWealth,world,member StorageEntries,Entry := PStorageEntry(GetPlayer.StorageEntries[I]);,follow,1
+aShip,2779,TShip.CalculateWealth,world,member ComputeDepositAccruedValue,"Inc(Capital, GetPlayer.ComputeDepositAccruedValue);",follow,1
+aShip,2832,TShip.CalculateStrength,identity,other is player,if (GetPlayer = Self) and (Galaxy <> nil) then,identity,1
+aShip,2885,TShip.GetCaptainPortraitResourceBase,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,2965,TShip.GetCaptainPortraitResourceBase,world,nil check,if (GetPlayer = nil) or (GetPlayer.PortraitFaceId <> Faces[CandidateCount]) or (GetPlayer.PilotRace <> PilotRace) then,each,2
+aShip,2965,TShip.GetCaptainPortraitResourceBase,world,member PortraitFaceId,if (GetPlayer = nil) or (GetPlayer.PortraitFaceId <> Faces[CandidateCount]) or (GetPlayer.PilotRace <> PilotRace) then,each,2
+aShip,2965,TShip.GetCaptainPortraitResourceBase,world,member PilotRace,if (GetPlayer = nil) or (GetPlayer.PortraitFaceId <> Faces[CandidateCount]) or (GetPlayer.PilotRace <> PilotRace) then,each,2
+aShip,3018,TShip.HasPlayerChameleonCharges,world,member ChameleonCharges,if GetPlayer.ChameleonCharges[I] > 0 then,follow,1
+aShip,3050,TShip.IsPlayerChameleonEffectiveAgainstSelf,world,member ChameleonActive,if not GetPlayer.ChameleonActive or (GetPlayer = Self) then,param,2
+aShip,3050,TShip.IsPlayerChameleonEffectiveAgainstSelf,identity,other is player,if not GetPlayer.ChameleonActive or (GetPlayer = Self) then,identity,1
+aShip,3057,TShip.IsPlayerChameleonEffectiveAgainstSelf,identity,other is player,and (GetPlayer <> PartnerShip),identity,1
+aShip,3061,TShip.IsPlayerChameleonEffectiveAgainstSelf,world,member ScriptItemsAct,"Result := GetPlayer.ScriptItemsAct(satOnChameleonConfusion, Self, nil, Ord(Result)) <> 0;",param,2
+aShip,3088,TShip.CreateNormalGraphic,identity,other is player,if (GetPlayer = Self) and (Galaxy <> nil) and (Galaxy.SpecialSimulationMode <> 0) then,identity,1
+aShip,3239,TShip.TransferToStar,identity,other is player,if GetPlayer = Ship then,identity,1
+aShip,3318,TShip.TryRelocateUnseenShip,world,nil check,if GetPlayer = nil then,each,2
+aShip,3320,TShip.TryRelocateUnseenShip,world,member ShouldKeepShipForQuests,if GetPlayer.ShouldKeepShipForQuests(Self) then,each,2
+aShip,3322,TShip.TryRelocateUnseenShip,identity,other is player,if GetPlayer = PartnerShip then,identity,1
+aShip,3338,TShip.TryRelocateUnseenShip,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,3349,TShip.TryRelocateUnseenShip,world,member CurrentStar,and (GetPlayer.CurrentStar <> Candidate),each,2
+aShip,3412,TShip.InNormalSpace,identity,other is player,if (GetPlayer <> Self) or (GetPlayer.RuinsMode = 0) then,identity,1
+aShip,3412,TShip.InNormalSpace,world,member RuinsMode,if (GetPlayer <> Self) or (GetPlayer.RuinsMode = 0) then,follow,1
+aShip,3415,TShip.InNormalSpace,world,member RuinsSavedPlanet,Result := (CurrentStar <> nil) and (GetPlayer.RuinsSavedPlanet = nil) and (GetPlayer.RuinsSavedDockedTo = nil);,follow,1
+aShip,3415,TShip.InNormalSpace,world,member RuinsSavedDockedTo,Result := (CurrentStar <> nil) and (GetPlayer.RuinsSavedPlanet = nil) and (GetPlayer.RuinsSavedDockedTo = nil);,follow,1
+aShip,3425,TShip.IsOutsideStarSpace,identity,other is player,or ((GetPlayer = Self) and ((GetPlayer.RuinsSavedPlanet <> nil) or (GetPlayer.RuinsSavedDockedTo <> nil)));,identity,1
+aShip,3425,TShip.IsOutsideStarSpace,world,member RuinsSavedPlanet,or ((GetPlayer = Self) and ((GetPlayer.RuinsSavedPlanet <> nil) or (GetPlayer.RuinsSavedDockedTo <> nil)));,follow,1
+aShip,3425,TShip.IsOutsideStarSpace,world,member RuinsSavedDockedTo,or ((GetPlayer = Self) and ((GetPlayer.RuinsSavedPlanet <> nil) or (GetPlayer.RuinsSavedDockedTo <> nil)));,follow,1
+aShip,3452,TShip.CancelInvalidTravelOrder/Cancel,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,3945,TShip.NotifyCompanionDeath,world,member RefreshStorageBubbles,GetPlayer.RefreshStorageBubbles;,ui,3
+aShip,4010,TShip.ApplyDamage,identity,other is player,if (HitRange <> -1) and (TypeId = stKling) and (GetPlayer = Attacker) and (Self as TKling).IsPlayerCamouflageEffective(Attacker) then,identity,1
+aShip,4018,TShip.ApplyDamage,identity,other is player,and (GetPlayer = Self),identity,1
+aShip,4028,TShip.ApplyDamage,identity,other is player,if (GetPlayer = Self) and (Attacker.ScriptShip <> nil) then,identity,1
+aShip,4031,TShip.ApplyDamage,identity,other is player,if (GetPlayer = Attacker),identity,1
+aShip,4032,TShip.ApplyDamage,identity,other is player,or (GetPlayer = Attacker.PartnerShip),identity,1
+aShip,4033,TShip.ApplyDamage,identity,other is player,or ((Attacker is TTranclucator) and ((Attacker as TTranclucator).OwnerShip = GetPlayer)) then,identity,1
+aShip,4068,TShip.ApplyDamage,identity,other is player,if (Attacker <> nil) and (GetPlayer = Attacker) then,identity,1
+aShip,4109,TShip.ApplyDamage,world,member CurrentStar,if (GetPlayer.CurrentStar <> CurrentStar) or not GetPlayer.InNormalSpace then,each,2
+aShip,4109,TShip.ApplyDamage,world,member InNormalSpace,if (GetPlayer.CurrentStar <> CurrentStar) or not GetPlayer.InNormalSpace then,each,2
+aShip,4123,TShip.ApplyDamage,identity,other is player,if (GetPlayer = Self) and ((Galaxy.GodModEnabled = 1) or (Galaxy.SpecialSimulationMode <> 0)) then,identity,1
+aShip,4161,TShip.ApplyDamage,identity,other is player,if (Attacker as TTranclucator).OwnerShip = GetPlayer then,identity,1
+aShip,4198,TShip.ApplyDamage,identity,other is player,if (GetPlayer = PartnerShip) or ((Self is TTranclucator) and ((Self as TTranclucator).OwnerShip = GetPlayer)) then,identity,1
+aShip,4198,TShip.ApplyDamage,identity,other is player,if (GetPlayer = PartnerShip) or ((Self is TTranclucator) and ((Self as TTranclucator).OwnerShip = GetPlayer)) then,identity,1
+aShip,4201,TShip.ApplyDamage,world,member ProcessShipDestructionQuests,GetPlayer.ProcessShipDestructionQuests(Self);,each,2
+aShip,4249,TShip.ApplyDamage,world,member PlaceInRating,"Inc(MinimumPriority, Round(RemapClamped(GetPlayer.PlaceInRating, 1, Galaxy.Rangers.Count, 0, 10)));",each,2
+aShip,4250,TShip.ApplyDamage,world,member PirateRank,"Inc(MinimumPriority, Round(RemapClamped(Ord(GetPlayer.PirateRank), 0, 7, 10, 0)));",each,2
+aShip,4283,TShip.ApplyDamage,world,member PlaceInRating,"Inc(MinimumPriority, Round(RemapClamped(GetPlayer.PlaceInRating, 1, Galaxy.Rangers.Count, 0, 10)));",each,2
+aShip,4284,TShip.ApplyDamage,world,member Rank,"Inc(MinimumPriority, Round(RemapClamped(Ord(GetPlayer.Rank), 0, 7, 10, 0)));",each,2
+aShip,4301,TShip.ApplyDamage,identity,other is player,if GetPlayer = Attacker then,identity,1
+aShip,4321,TShip.ApplyDamage,identity,other is player,if (AdjustedDamage = 1) and (GetPlayer = Attacker) and (Attacker <> nil) then,identity,1
+aShip,4324,TShip.ApplyDamage,ui,member AchievementStats,GetPlayer.AchievementStats.CheckScratchDamageAchievement(PlayerScratchHitsReceived);,ui,3
+aShip,4345,TShip.ApplyDamage,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,4370,TShip.ApplyDamage,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,4427,TShip.ApplyDamage,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,4439,TShip.ApplyDamage,identity,other is player,if (GetPlayer = Attacker) and (AdjustedDamage > 0) and (Attacker.GetHull.Weight > Attacker.GetHull.HullPoints) then,identity,1
+aShip,4441,TShip.ApplyDamage,ui,member AchievementStats,"Inc(GetPlayer.AchievementStats.DrainedHullPoints, Min(Attacker.GetHull.Weight - Attacker.GetHull.HullPoints, AdjustedDamage));",ui,3
+aShip,4442,TShip.ApplyDamage,ui,member AchievementStats,"TrySetAchievementProgress('DRAIN', GetPlayer.AchievementStats.DrainedHullPoints);",ui,3
+aShip,4446,TShip.ApplyDamage,identity,other is player,"if (GetPlayer = Self) and (RandomIntRange(0, 100) = 0) then",identity,1
+aShip,4556,TShip.ApplyWeaponHit,identity,other is player,if (GetHull.HullPoints < 1) and (GetPlayer = Source) then,identity,1
+aShip,4563,TShip.ApplyWeaponHit,identity,other is player,if (GetPlayer = Self) and (GetHull.HullPoints < 1) then,identity,1
+aShip,4619,TShip.ApplyMissileHit,identity,other is player,if (GetHull.HullPoints < 1) and (Shot.OwnerShip <> nil) and (GetPlayer = Shot.OwnerShip) then,identity,1
+aShip,4621,TShip.ApplyMissileHit,identity,other is player,if (GetPlayer = Self) and (GetHull.HullPoints < 1) then,identity,1
+aShip,4861,TShip.FireWeaponAtShip,identity,other is player,if (GetPlayer = Target) or (GetPlayer = Self) then,identity,1
+aShip,4861,TShip.FireWeaponAtShip,identity,other is player,if (GetPlayer = Target) or (GetPlayer = Self) then,identity,1
+aShip,4863,TShip.FireWeaponAtShip,identity,other is player,if (GetPlayer = Target) and RecordFilm then,identity,1
+aShip,4864,TShip.FireWeaponAtShip,ui,member Position,"PrimaryFilm.AddCameraEvent(StepIndex, GetPlayer.Position, Position, 1);",ui,3
+aShip,4876,TShip.FireWeaponAtShip,identity,other is player,if (GetPlayer = Self) and RecordFilm then,identity,1
+aShip,4877,TShip.FireWeaponAtShip,ui,member Position,"PrimaryFilm.AddCameraEvent(StepIndex, GetPlayer.Position, Target.Position, 1);",ui,3
+aShip,4887,TShip.FireWeaponAtShip,identity,other is player,if ((GetPlayer = Self) and RecordFilm) and (Star.PlayerFilmPath <> nil) then,identity,1
+aShip,4992,TShip.FireWeaponAtShip,identity,other is player,if ((GetPlayer = Self) and RecordFilm) and (Star.PlayerFilmPath <> nil) then,identity,1
+aShip,5034,TShip.FireWeaponAtShip,identity,other is player,if (GetPlayer = Self) and RecordFilm then,identity,1
+aShip,5035,TShip.FireWeaponAtShip,ui,member Position,"PrimaryFilm.AddCameraEvent(StepIndex, GetPlayer.Position, Target.Position, 1);",ui,3
+aShip,5132,TShip.FireWeaponAtShip,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,5229,TShip.FireWeaponAtItem,identity,other is player,and ((GetPlayer <> Ship) or ((Galaxy.GodModEnabled <> 1) and (Galaxy.SpecialSimulationMode = 0))) then,identity,1
+aShip,5235,TShip.FireWeaponAtItem,identity,nil check,if Ship.IsHullDestroyed and (GetPlayer <> nil) and (Target.ItemType = t_ArtefactBomb) and (GetPlayer = Self) then,identity,1
+aShip,5235,TShip.FireWeaponAtItem,identity,other is player,if Ship.IsHullDestroyed and (GetPlayer <> nil) and (Target.ItemType = t_ArtefactBomb) and (GetPlayer = Self) then,identity,1
+aShip,5236,TShip.FireWeaponAtItem,world,member BombKillsThisTurn,Inc(GetPlayer.BombKillsThisTurn);,follow,1
+aShip,5267,TShip.FireWeaponAtItem,identity,other is player,else if (GetPlayer = Self) and (Target is TGoods) and (Target as TGoods).NaturalFlag then,identity,1
+aShip,5327,TShip.FireWeaponAtAsteroid,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,5351,TShip.ApplyInterceptorDamage,identity,other is player,if (GetPlayer = Self) and (GetHull.HullPoints < 1) then,identity,1
+aShip,5376,TShip.ApplyAsteroidImpactDamage,identity,other is player,if (GetPlayer = Self) and ((Galaxy.GodModEnabled = 1) or (Galaxy.SpecialSimulationMode <> 0)) then,identity,1
+aShip,5408,TShip.ApplyAsteroidImpactDamage,identity,other is player,if (GetPlayer = PartnerShip) or ((Self is TTranclucator) and ((Self as TTranclucator).OwnerShip = GetPlayer)) then,identity,1
+aShip,5408,TShip.ApplyAsteroidImpactDamage,identity,other is player,if (GetPlayer = PartnerShip) or ((Self is TTranclucator) and ((Self as TTranclucator).OwnerShip = GetPlayer)) then,identity,1
+aShip,5410,TShip.ApplyAsteroidImpactDamage,world,member ProcessShipDestructionQuests,GetPlayer.ProcessShipDestructionQuests(Self);,each,2
+aShip,5420,TShip.ApplyAsteroidImpactDamage,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,5429,TShip.ApplyAsteroidImpactDamage,identity,other is player,if (GetPlayer = Self) and (GetHull.HullPoints < 1) then,identity,1
+aShip,5487,TShip.ApplyExplosionDamage,identity,other is player,if (GetPlayer = Self) and (SourceShip.ScriptShip <> nil) then,identity,1
+aShip,5489,TShip.ApplyExplosionDamage,identity,other is player,if (GetPlayer = SourceShip) and (ScriptShip <> nil) then,identity,1
+aShip,5500,TShip.ApplyExplosionDamage,world,nil check,and ((KellerShip = Self) or ((GetPlayer <> nil) and (GetPlayer.CurrentStar <> CurrentStar))) then,each,2
+aShip,5500,TShip.ApplyExplosionDamage,world,member CurrentStar,and ((KellerShip = Self) or ((GetPlayer <> nil) and (GetPlayer.CurrentStar <> CurrentStar))) then,each,2
+aShip,5502,TShip.ApplyExplosionDamage,world,nil check,if (GetHull.HullPoints <= Damage) and (GetPlayer <> nil) then,each,2
+aShip,5505,TShip.ApplyExplosionDamage,world,member ProcessShipDestructionQuests,GetPlayer.ProcessShipDestructionQuests(Self);,each,2
+aShip,5513,TShip.ApplyExplosionDamage,identity,other is player,if (GetPlayer = PartnerShip) or ((Self is TTranclucator) and ((Self as TTranclucator).OwnerShip = GetPlayer)) then,identity,1
+aShip,5513,TShip.ApplyExplosionDamage,identity,other is player,if (GetPlayer = PartnerShip) or ((Self is TTranclucator) and ((Self as TTranclucator).OwnerShip = GetPlayer)) then,identity,1
+aShip,5515,TShip.ApplyExplosionDamage,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,5556,TShip.ApplyStarHeatDamage,world,nil check,if (GetHull.HullPoints <= 0) and (GetPlayer <> nil) then,each,2
+aShip,5559,TShip.ApplyStarHeatDamage,world,member ProcessShipDestructionQuests,GetPlayer.ProcessShipDestructionQuests(Self);,each,2
+aShip,5560,TShip.ApplyStarHeatDamage,world,passed as argument,if GetRelationLevelToShip(GetPlayer) <= rlHostile then,each,2
+aShip,5561,TShip.ApplyStarHeatDamage,identity,other is player,if (GetPlayer = OrderTarget),identity,1
+aShip,5562,TShip.ApplyStarHeatDamage,identity,other is player,"or ((GetPlayer = EnemyShip) and (Order in [soNone, soLand, soJump]))",identity,1
+aShip,5563,TShip.ApplyStarHeatDamage,world,member IsAttackingShip,or GetPlayer.IsAttackingShip(Self) then,each,2
+aShip,5565,TShip.ApplyStarHeatDamage,ui,member AchievementStats,Inc(GetPlayer.AchievementStats.EnemiesDestroyedByStarHeat);,ui,3
+aShip,5566,TShip.ApplyStarHeatDamage,ui,member AchievementStats,"TrySetAchievementProgress('FRY', GetPlayer.AchievementStats.EnemiesDestroyedByStarHeat);",ui,3
+aShip,5568,TShip.ApplyStarHeatDamage,identity,other is player,if (GetPlayer = PartnerShip) or ((Self is TTranclucator) and ((Self as TTranclucator).OwnerShip = GetPlayer)) then,identity,1
+aShip,5568,TShip.ApplyStarHeatDamage,identity,other is player,if (GetPlayer = PartnerShip) or ((Self is TTranclucator) and ((Self as TTranclucator).OwnerShip = GetPlayer)) then,identity,1
+aShip,5570,TShip.ApplyStarHeatDamage,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,5581,TShip.ApplyStarHeatDamage,identity,other is player,if (FuelAdded > 0) and (GetPlayer = Self) then,identity,1
+aShip,5583,TShip.ApplyStarHeatDamage,identity,other is player,if GetFuelTanks.Id <> GetPlayer.AchievementStats.StarFuelTankId then,identity,1
+aShip,5584,TShip.ApplyStarHeatDamage,ui,member AchievementStats,GetPlayer.AchievementStats.StarFuelCollected := 0;,ui,3
+aShip,5585,TShip.ApplyStarHeatDamage,ui,member AchievementStats,GetPlayer.AchievementStats.StarFuelTankId := GetFuelTanks.Id;,ui,3
+aShip,5586,TShip.ApplyStarHeatDamage,ui,member AchievementStats,"Inc(GetPlayer.AchievementStats.StarFuelCollected, FuelAdded);",ui,3
+aShip,5587,TShip.ApplyStarHeatDamage,ui,member AchievementStats,GetPlayer.AchievementStats.CheckStarFuelAchievement;,ui,3
+aShip,5895,TShip.SetJointAttackTarget,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,5913,TShip.SetJointAttackTarget,identity,other is player,if GetPlayer = Ally then,identity,1
+aShip,5915,TShip.SetJointAttackTarget,world,member OrderNone,GetPlayer.OrderNone(False);,follow,1
+aShip,6010,TShip.TryExtortShip,identity,other is player,if (GetPlayer = Target) and not PlayerAutomaticControl then,identity,1
+aShip,6023,TShip.TryExtortShip,world,member CurrentStar,if (GetPlayer.CurrentStar = CurrentStar),each,2
+aShip,6025,TShip.TryExtortShip,identity,other is player,and ((GetPlayer <> Target) or PlayerAutomaticControl) then,identity,1
+aShip,6033,TShip.TryExtortShip,world,member CurrentStar,if (GetPlayer.CurrentStar = CurrentStar),each,2
+aShip,6035,TShip.TryExtortShip,identity,other is player,and ((GetPlayer <> Target) or PlayerAutomaticControl) then,identity,1
+aShip,6048,TShip.TruceWithShip,identity,other is player,if ((GetPlayer = Ship) and (PendingPlayerFollowTarget = Self)) or ((GetPlayer = Self) and (PendingPlayerFollowTarget = Ship)) then,identity,1
+aShip,6048,TShip.TruceWithShip,identity,other is player,if ((GetPlayer = Ship) and (PendingPlayerFollowTarget = Self)) or ((GetPlayer = Self) and (PendingPlayerFollowTarget = Ship)) then,identity,1
+aShip,6055,TShip.TruceWithShip,identity,other is player,if GetPlayer = Ship then,identity,1
+aShip,6056,TShip.TruceWithShip,world,member TruceShip,GetPlayer.TruceShip := Self;,follow,1
+aShip,6084,TShip.TruceWithShip,identity,self is player,if GetPlayer <> Self then,identity,1
+aShip,6091,TShip.TruceWithShip,identity,other is player,if GetPlayer <> Ship then,identity,1
+aShip,6148,TShip.RequestAlliesAttackShip,identity,other is player,and ((GetPlayer <> Other) or (GetRelationLevelToShip(Other) >= rlGood)),identity,1
+aShip,6157,TShip.RequestAlliesAttackShip,identity,other is player,and ((GetPlayer <> Other),identity,1
+aShip,6161,TShip.RequestAlliesAttackShip,world,member OwnerId,or (GetPlayer.OwnerId <> oiPirate),follow,1
+aShip,6165,TShip.RequestAlliesAttackShip,identity,other is player,and ((GetPlayer <> Other),identity,1
+aShip,6170,TShip.RequestAlliesAttackShip,world,member OwnerId,or (GetPlayer.OwnerId = oiPirate),follow,1
+aShip,6174,TShip.RequestAlliesAttackShip,identity,other is player,if (GetPlayer = Other) and not PlayerAutomaticControl then,identity,1
+aShip,6184,TShip.RequestAlliesAttackShip,world,member CurrentStar,and (GetPlayer.CurrentStar = CurrentStar),follow,1
+aShip,6185,TShip.RequestAlliesAttackShip,identity,other is player,and ((GetPlayer <> Other) or PlayerAutomaticControl) then,identity,1
+aShip,6200,TShip.IsInPrison,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,6202,TShip.IsInPrison,world,member InPrison,Result := GetPlayer.InPrison;,follow,1
+aShip,6388,TShip.SellGoodsToLocation,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,6411,TShip.SellGoodsToLocation,identity,other is player,if (GetPlayer = Self) and (Count >= 50) then,identity,1
+aShip,6414,TShip.SellGoodsToLocation,identity,self is player,if GetPlayer <> Self then,identity,1
+aShip,6416,TShip.SellGoodsToLocation,identity,other is player,if (GetPlayer = Self) and (Count > 0) and (CargoGoods[Good].PurchasedCount > 0) then,identity,1
+aShip,6508,TShip.BuyGoodsFromLocation,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,7120,TShip.GetRadarRange,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,7145,TShip.CanResolveObjectWithScanner,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,7146,TShip.CanResolveObjectWithScanner,identity,other is player,if ((Target as TShip).PartnerShip = GetPlayer) or ((Target as TShip).TypeId = stTranclucator) or ((Target as TShip) = Self) then,identity,1
+aShip,7285,TShip.AddAward,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,7286,TShip.AddAward,ui,member AchievementStats,GetPlayer.AchievementStats.CheckAllAwardsAchievement;,ui,3
+aShip,7294,TShip.RefreshDerivedStats,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,7296,TShip.RefreshDerivedStats,ui,member AchievementStats,GetPlayer.AchievementStats.CheckSpeedAchievement;,ui,3
+aShip,7297,TShip.RefreshDerivedStats,ui,member AchievementStats,GetPlayer.AchievementStats.CheckBestEquipmentAchievement;,ui,3
+aShip,7551,TShip.GetEffectiveFollowMode,identity,other is player,"if (GetPlayer <> Self) and (SeededRandomIntRange(0, 6, Seed + Galaxy.CurrentTurn) = 0) then",identity,1
+aShip,7701,TShip.AddItemToPlayerStorage,world,member StorageEntries,GetPlayer.StorageEntries.Add(Entry);,follow,1
+aShip,7706,TShip.AddItemToPlayerStorage,world,member FindStorageIndexByLocationAndSlot,"if GetPlayer.FindStorageIndexByLocationAndSlot(Location, Slot) >= 0 then",follow,1
+aShip,7707,TShip.AddItemToPlayerStorage,world,member ShiftStorageSlotsAtOrAfter,"GetPlayer.ShiftStorageSlotsAtOrAfter(Location, Slot);",follow,1
+aShip,7713,TShip.AddItemToPlayerStorage,world,member FindNextStorageSlot,Entry.SlotIndex := GetPlayer.FindNextStorageSlot(Entry.LocationOwner);,follow,1
+aShip,7729,TShip.MergeItemIntoPlayerStorage,world,member FindMergeableStorageItemByLocation,"Index := GetPlayer.FindMergeableStorageItemByLocation(Location, TCountableItem(Item));",follow,1
+aShip,7732,TShip.MergeItemIntoPlayerStorage,world,member StorageEntries,Entry := GetPlayer.StorageEntries[Index];,follow,1
+aShip,7736,TShip.MergeItemIntoPlayerStorage,world,member FindStorageIndexByLocationAndSlot,"Occupant := GetPlayer.FindStorageIndexByLocationAndSlot(Location, Slot);",follow,1
+aShip,7738,TShip.MergeItemIntoPlayerStorage,world,member ShiftStorageSlotsAtOrAfter,"GetPlayer.ShiftStorageSlotsAtOrAfter(Location, Slot);",follow,1
+aShip,7747,TShip.MergeItemIntoPlayerStorage,world,member FindStorageGoodsByLocationAndType,"Index := GetPlayer.FindStorageGoodsByLocationAndType(Location, Byte(Item.ItemType));",follow,1
+aShip,7750,TShip.MergeItemIntoPlayerStorage,world,member StorageEntries,Entry := GetPlayer.StorageEntries[Index];,follow,1
+aShip,7756,TShip.MergeItemIntoPlayerStorage,world,member FindStorageIndexByLocationAndSlot,"Occupant := GetPlayer.FindStorageIndexByLocationAndSlot(Location, Slot);",follow,1
+aShip,7758,TShip.MergeItemIntoPlayerStorage,world,member ShiftStorageSlotsAtOrAfter,"GetPlayer.ShiftStorageSlotsAtOrAfter(Location, Slot);",follow,1
+aShip,7775,TShip.AddGoodsToPlayerStorage,world,member FindStorageGoodsByLocationAndType,"Index := GetPlayer.FindStorageGoodsByLocationAndType(Location, Good);",follow,1
+aShip,7778,TShip.AddGoodsToPlayerStorage,world,member StorageEntries,Entry := GetPlayer.StorageEntries[Index];,follow,1
+aShip,7784,TShip.AddGoodsToPlayerStorage,world,member FindStorageIndexByLocationAndSlot,"Occupant := GetPlayer.FindStorageIndexByLocationAndSlot(Location, Slot);",follow,1
+aShip,7786,TShip.AddGoodsToPlayerStorage,world,member ShiftStorageSlotsAtOrAfter,"GetPlayer.ShiftStorageSlotsAtOrAfter(Location, Slot);",follow,1
+aShip,7793,TShip.AddGoodsToPlayerStorage,world,member StorageEntries,GetPlayer.StorageEntries.Add(Entry);,follow,1
+aShip,7800,TShip.AddGoodsToPlayerStorage,world,member FindStorageIndexByLocationAndSlot,"Occupant := GetPlayer.FindStorageIndexByLocationAndSlot(Location, Slot);",follow,1
+aShip,7802,TShip.AddGoodsToPlayerStorage,world,member ShiftStorageSlotsAtOrAfter,"GetPlayer.ShiftStorageSlotsAtOrAfter(Location, Slot);",follow,1
+aShip,7807,TShip.AddGoodsToPlayerStorage,world,member FindNextStorageSlot,Entry.SlotIndex := GetPlayer.FindNextStorageSlot(Entry.LocationOwner);,follow,1
+aShip,7808,TShip.AddGoodsToPlayerStorage,world,member FindNextStorageSlot,Entry.SlotIndex := GetPlayer.FindNextStorageSlot(Entry.LocationOwner);,follow,1
+aShip,7830,TShip.StoreLooseInventoryAt,world,member CanAccessStoredItem,if (Item.NoDropFlag <= 0) and (Item.EquippedFlag = 0) and (Item.ItemType <> t_Hull) and GetPlayer.CanAccessStoredItem(Item) then,follow,1
+aShip,7839,TShip.StoreLooseInventoryAt,world,member CanAccessStoredItem,if (Artefact.NoDropFlag <= 0) and (Artefact.EquippedFlag = 0) and GetPlayer.CanAccessStoredItem(Artefact) then,follow,1
+aShip,7846,TShip.StoreLooseInventoryAt,world,member CanAccessHoldGoods,if (CargoGoods[Ord(Good)].Count > 0) and GetPlayer.CanAccessHoldGoods(Byte(Good)) then,follow,1
+aShip,7870,TShip.RetrieveStoredItems,world,member StorageEntries,for I := GetPlayer.StorageEntries.Count - 1 downto 0 do,follow,1
+aShip,7872,TShip.RetrieveStoredItems,world,member StorageEntries,Entry := GetPlayer.StorageEntries[I];,follow,1
+aShip,7875,TShip.RetrieveStoredItems,world,member CanAccessStoredItem,if not GetPlayer.CanAccessStoredItem(Entry.Item) then,follow,1
+aShip,7909,TShip.RetrieveStoredItems,world,member StorageEntries,GetPlayer.StorageEntries.Delete(I);,follow,1
+aShip,8246,TShip.GetWeaponRange,identity,other is player,else if Galaxy.AreMaxRangeMissilesEnabled or (GetPlayer = Self) then,identity,1
+aShip,9336,TShip.DropRandomValuableItemsOnDestruction/SelectValuableItem,world,nil check,if GetPlayer = nil then,each,2
+aShip,9470,TShip.CanDropTreasureMap,identity,other is player,if (Self is TPirate) and ((Self as TPirate).PirateType = 0) and (GetPlayer <> PartnerShip) and (ScriptShip = nil) then,identity,1
+aShip,9500,TShip.SelectTreasureMapPlanet,world,member Inventory,for K := 0 to GetPlayer.Inventory.Count - 1 do,param,2
+aShip,9502,TShip.SelectTreasureMapPlanet,world,member Inventory,Item := GetPlayer.Inventory[K];,param,2
+aShip,9511,TShip.SelectTreasureMapPlanet,world,member StorageEntries,for K := 0 to GetPlayer.StorageEntries.Count - 1 do,param,2
+aShip,9513,TShip.SelectTreasureMapPlanet,world,member StorageEntries,Storage := GetPlayer.StorageEntries[K];,param,2
+aShip,9527,TShip.SelectTreasureMapPlanet,world,member CanAccessSurfaceLootItem,and GetPlayer.CanAccessSurfaceLootItem(Loot.Item),param,2
+aShip,9568,TShip.DropItemIntoStar,identity,self is player,if GetPlayer <> Self then,identity,1
+aShip,9589,TShip.DropItemIntoStar,world,member Position,Item.Position.X := GetPlayer.Position.X + Sin(Angle) * 100;,follow,1
+aShip,9590,TShip.DropItemIntoStar,world,member Position,Item.Position.Y := GetPlayer.Position.Y - Cos(Angle) * 100;,follow,1
+aShip,9748,TShip.QueueMovingItemDrop,identity,other is player,if not ((Self is TKling) and (Item is TProtoplasm)) and (GetPlayer <> Self) then,identity,1
+aShip,9984,TShip.LiquidateInventoryItem,identity,other is player,and (GetPlayer <> Self),identity,1
+aShip,10131,TShip.ApplyItemDegradation,identity,other is player,if (GetPlayer = Self) and ((Galaxy.TechnicModEnabled = 1) or (Galaxy.SpecialSimulationMode <> 0)) then,identity,1
+aShip,10147,TShip.ApplyItemDegradation,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,10186,TShip.ApplyItemDegradation,identity,other is player,if (GetPlayer = Self) and (Item.EquippedFlag <> 0) then,identity,1
+aShip,10196,TShip.ApplyItemDegradation,identity,other is player,if (GetPlayer = Self) and (Item is TSatellite) and ((Item as TSatellite).TargetPlanet <> nil) then,identity,1
+aShip,10199,TShip.ApplyItemDegradation,world,member RefreshStorageBubbles,GetPlayer.RefreshStorageBubbles;,ui,3
+aShip,10203,TShip.ApplyItemDegradation,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,10218,TShip.CanGenerateMicroModuleForLoadout,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,10245,TShip.CanGenerateSpecialHullModule,identity,other is player,Result := (GetPlayer = Self) or (GetHull.SpecialModuleIndex <> 0);,identity,1
+aShip,10274,TShip.ImproveRandomEquipment,world,nil check,and (GetPlayer <> nil),each,2
+aShip,10275,TShip.ImproveRandomEquipment,world,member StrengthInBestRanger,and (GetPlayer.StrengthInBestRanger > 0.6),each,2
+aShip,10400,TShip.GenerateExtraWeapon,world,nil check,and (GetPlayer <> nil),each,2
+aShip,10401,TShip.GenerateExtraWeapon,world,member StrengthInBestRanger,and (GetPlayer.StrengthInBestRanger > 0.6),each,2
+aShip,11613,TShip.PrepareTurnMovement,identity,other is player,if (GetPlayer = Self) and (Order = soJump) and InNormalSpace then,identity,1
+aShip,11647,TShip.PrepareTurnMovement,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,11658,TShip.PrepareTurnMovement,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,11695,TShip.PrepareTurnMovement,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,11707,TShip.PrepareTurnMovement,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,11717,TShip.PrepareTurnMovement,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,11783,TShip.PrepareTurnMovement,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,11817,TShip.PrepareTurnMovement,identity,other is player,if (Star.Dominion <> nil) and ((GetPlayer <> Self) or Star.IsConstellationVisible) then,identity,1
+aShip,11822,TShip.PrepareTurnMovement,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,11883,TShip.PrepareTurnMovement,identity,other is player,else if RecordFilm and (GetPlayer = Self) then,identity,1
+aShip,11942,TShip.PrepareTurnMovement,identity,other is player,if (AbductedByPirateClan or ((GetPlayer = Self) and (GetPlayer.QueuedTravelTarget <> nil))) and (GetEngine <> nil) then,identity,1
+aShip,11942,TShip.PrepareTurnMovement,world,member QueuedTravelTarget,if (AbductedByPirateClan or ((GetPlayer = Self) and (GetPlayer.QueuedTravelTarget <> nil))) and (GetEngine <> nil) then,follow,1
+aShip,11954,TShip.PrepareTurnMovement,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,11959,TShip.PrepareTurnMovement,identity,other is player,Gate := Galaxy.CreateJumpGate(AbductedByPirateClan or ((GetPlayer = Self) and (GetPlayer.QueuedTravelTarget <> nil)));,identity,1
+aShip,11959,TShip.PrepareTurnMovement,world,member QueuedTravelTarget,Gate := Galaxy.CreateJumpGate(AbductedByPirateClan or ((GetPlayer = Self) and (GetPlayer.QueuedTravelTarget <> nil)));,follow,1
+aShip,12006,TShip.PrepareTurnMovement,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,12011,TShip.PrepareTurnMovement,world,member ChameleonDetected,GetPlayer.ChameleonDetected[K] := False;,follow,1
+aShip,12012,TShip.PrepareTurnMovement,world,member ReportIdleSatellites,GetPlayer.ReportIdleSatellites(GetPlayer.CurrentStar);,follow,1
+aShip,12012,TShip.PrepareTurnMovement,world,member CurrentStar,GetPlayer.ReportIdleSatellites(GetPlayer.CurrentStar);,follow,1
+aShip,12016,TShip.PrepareTurnMovement,identity,other is player,if (GetPlayer = Self) and (GetPlayer.QueuedTravelTarget <> nil) then,identity,1
+aShip,12016,TShip.PrepareTurnMovement,world,member QueuedTravelTarget,if (GetPlayer = Self) and (GetPlayer.QueuedTravelTarget <> nil) then,follow,1
+aShip,12017,TShip.PrepareTurnMovement,world,member QueuedTravelTarget,GetPlayer.QueuedTravelTarget := nil;,follow,1
+aShip,12038,TShip.PrepareTurnMovement,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,12048,TShip.PrepareTurnMovement,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,12086,TShip.PrepareTurnMovement,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,12091,TShip.PrepareTurnMovement,world,member ChameleonDetected,GetPlayer.ChameleonDetected[K] := False;,follow,1
+aShip,12092,TShip.PrepareTurnMovement,world,member ReportIdleSatellites,GetPlayer.ReportIdleSatellites(GetPlayer.CurrentStar);,follow,1
+aShip,12092,TShip.PrepareTurnMovement,world,member CurrentStar,GetPlayer.ReportIdleSatellites(GetPlayer.CurrentStar);,follow,1
+aShip,12107,TShip.PrepareTurnMovement,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,12113,TShip.PrepareTurnMovement,identity,other is player,if (GetPlayer = Self) and (GetPlayer.QueuedTravelTarget <> nil) then,identity,1
+aShip,12113,TShip.PrepareTurnMovement,world,member QueuedTravelTarget,if (GetPlayer = Self) and (GetPlayer.QueuedTravelTarget <> nil) then,follow,1
+aShip,12117,TShip.PrepareTurnMovement,world,member QueuedTravelTarget,"MovementDirection := PointBearingDegrees(CurrentStar.Position, GetPlayer.QueuedTravelTarget.Position);",follow,1
+aShip,12182,TShip.PrepareTurnMovement,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,12220,TShip.PrepareTurnMovement,identity,other is player,if RecordFilm and (GetPlayer = Self) then,identity,1
+aShip,12255,TShip.ProcessMovementStep/AdvancePath,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,12317,TShip.ProcessMovementStep,identity,other is player,if RecordFilm and (GetPlayer = Self) and (OrderStateData = 0) then,identity,1
+aShip,12326,TShip.ProcessMovementStep,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,12327,TShip.ProcessMovementStep,world,member ProcessCareerActivityAndEminentProgress,GetPlayer.ProcessCareerActivityAndEminentProgress;,follow,1
+aShip,12335,TShip.ProcessMovementStep,identity,other is player,if (GetPlayer = Self) and not CurrentPlanet.HasPlayerLanded then,identity,1
+aShip,12340,TShip.ProcessMovementStep,ui,member AchievementStats,"TrySetAchievementProgress('EXPLORER', GetPlayer.AchievementStats.UninhabitedPlanetsVisited);",ui,3
+aShip,12342,TShip.ProcessMovementStep,ui,member AchievementStats,Inc(GetPlayer.AchievementStats.UninhabitedPlanetsVisited);,ui,3
+aShip,12401,TShip.ProcessMovementStep,identity,other is player,if (GetPlayer = Self) and (GetPlayer.QueuedTravelTarget <> nil) and (StepIndex >= 50) then,identity,1
+aShip,12401,TShip.ProcessMovementStep,world,member QueuedTravelTarget,if (GetPlayer = Self) and (GetPlayer.QueuedTravelTarget <> nil) and (StepIndex >= 50) then,follow,1
+aShip,12416,TShip.ProcessMovementStep,identity,other is player,if ((GetPlayer = Self),identity,1
+aShip,12420,TShip.ProcessMovementStep,identity,other is player,and ((GetPlayer <> Self) or ((Galaxy.AmmoModEnabled <> 1) and (GetPlayer.QueuedTravelTarget = nil))) then,identity,1
+aShip,12420,TShip.ProcessMovementStep,world,member QueuedTravelTarget,and ((GetPlayer <> Self) or ((Galaxy.AmmoModEnabled <> 1) and (GetPlayer.QueuedTravelTarget = nil))) then,follow,1
+aShip,12424,TShip.ProcessMovementStep,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,12446,TShip.ProcessMovementStep,identity,other is player,if RecordFilm and (FilmAlphaStep = 0) and (GetPlayer = Self) then,identity,1
+aShip,12453,TShip.ProcessMovementStep,identity,other is player,and (GetPlayer = Self),identity,1
+aShip,12481,TShip.ProcessMovementStep,identity,other is player,if RecordFilm and (GetPlayer = Self) then,identity,1
+aShip,12686,TShip.BuildOrderMovementPath,identity,other is player,if (PlayerStar = CurrentStar) and (GetPlayer = Self) then,identity,1
+aShip,12725,TShip.BuildOrderMovementPath,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,12903,TShip.AppendPathToWithTurnPadding,world,member CurrentPlanet,and ((GetPlayer.CurrentPlanet = nil) or ((GetPlayer.CurrentPlanet <> nil) and (GetPlayer.Order = soTakeoff))) then,follow,1
+aShip,12903,TShip.AppendPathToWithTurnPadding,world,member CurrentPlanet,and ((GetPlayer.CurrentPlanet = nil) or ((GetPlayer.CurrentPlanet <> nil) and (GetPlayer.Order = soTakeoff))) then,follow,1
+aShip,12903,TShip.AppendPathToWithTurnPadding,world,member Order,and ((GetPlayer.CurrentPlanet = nil) or ((GetPlayer.CurrentPlanet <> nil) and (GetPlayer.Order = soTakeoff))) then,follow,1
+aShip,12934,TShip.AppendStarAvoidingPathWithTurnPadding,world,member CurrentPlanet,and ((GetPlayer.CurrentPlanet = nil) or ((GetPlayer.CurrentPlanet <> nil) and (GetPlayer.Order = soTakeoff))) then,follow,1
+aShip,12934,TShip.AppendStarAvoidingPathWithTurnPadding,world,member CurrentPlanet,and ((GetPlayer.CurrentPlanet = nil) or ((GetPlayer.CurrentPlanet <> nil) and (GetPlayer.Order = soTakeoff))) then,follow,1
+aShip,12934,TShip.AppendStarAvoidingPathWithTurnPadding,world,member Order,and ((GetPlayer.CurrentPlanet = nil) or ((GetPlayer.CurrentPlanet <> nil) and (GetPlayer.Order = soTakeoff))) then,follow,1
+aShip,14230,TShip.ApplyNanoArtefactRepair,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,14269,TShip.LookupTalkText,identity,self is player,if GetPlayer <> Self then,identity,1
+aShip,14308,TShip.LookupTalkText,identity,other is player,if (GetPlayer = Self) and (TalkShip <> nil) then,identity,1
+aShip,14318,TShip.OpenPlayerConversation,world,member InNormalSpace,or not GetPlayer.InNormalSpace,param,2
+aShip,14319,TShip.OpenPlayerConversation,world,member CurrentStar,or (GetPlayer.CurrentStar <> CurrentStar),param,2
+aShip,14327,TShip.OpenPlayerConversation,world,member ChameleonActive,if (RespectChameleon and GetPlayer.ChameleonActive),param,2
+aShip,14379,TShip.NotifyMoneyDemand,world,member CurrentStar,if (GetPlayer.CurrentStar <> CurrentStar) or not GetPlayer.InNormalSpace then,each,2
+aShip,14379,TShip.NotifyMoneyDemand,world,member InNormalSpace,if (GetPlayer.CurrentStar <> CurrentStar) or not GetPlayer.InNormalSpace then,each,2
+aShip,14381,TShip.NotifyMoneyDemand,world,member GetRadarRange,RadarSquared := Sqr(GetPlayer.GetRadarRange);,each,2
+aShip,14382,TShip.NotifyMoneyDemand,world,member Position,"if not ((RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))",each,2
+aShip,14383,TShip.NotifyMoneyDemand,world,member Position,"or (RadarSquared >= PointDistanceSquared(OtherShip.Position, GetPlayer.Position))) then",each,2
+aShip,14407,TShip.NotifyCargoDemand,world,member CurrentStar,if (GetPlayer.CurrentStar <> CurrentStar) or not GetPlayer.InNormalSpace then,each,2
+aShip,14407,TShip.NotifyCargoDemand,world,member InNormalSpace,if (GetPlayer.CurrentStar <> CurrentStar) or not GetPlayer.InNormalSpace then,each,2
+aShip,14409,TShip.NotifyCargoDemand,world,member GetRadarRange,RadarSquared := Sqr(GetPlayer.GetRadarRange);,each,2
+aShip,14410,TShip.NotifyCargoDemand,world,member Position,"if not ((RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))",each,2
+aShip,14411,TShip.NotifyCargoDemand,world,member Position,"or (RadarSquared >= PointDistanceSquared(OtherShip.Position, GetPlayer.Position))) then",each,2
+aShip,14436,TShip.NotifyFearCargoDrop,world,member CurrentStar,if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then,each,2
+aShip,14436,TShip.NotifyFearCargoDrop,world,member InNormalSpace,if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then,each,2
+aShip,14438,TShip.NotifyFearCargoDrop,world,member GetRadarRange,RadarSquared := Sqr(GetPlayer.GetRadarRange);,each,2
+aShip,14439,TShip.NotifyFearCargoDrop,world,member Position,"if (RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))",each,2
+aShip,14440,TShip.NotifyFearCargoDrop,world,member Position,"or (RadarSquared >= PointDistanceSquared(OtherShip.Position, GetPlayer.Position)) then",each,2
+aShip,14442,TShip.NotifyFearCargoDrop,identity,other is player,if ((GetPlayer <> OtherShip) or not GetPlayer.ChameleonActive or not IsPlayerChameleonEffectiveAgainstSelf),identity,1
+aShip,14442,TShip.NotifyFearCargoDrop,world,member ChameleonActive,if ((GetPlayer <> OtherShip) or not GetPlayer.ChameleonActive or not IsPlayerChameleonEffectiveAgainstSelf),each,2
+aShip,14467,TShip.NotifyTruceOffer,world,member CurrentStar,if (GetPlayer.CurrentStar <> CurrentStar) or not GetPlayer.InNormalSpace then,each,2
+aShip,14467,TShip.NotifyTruceOffer,world,member InNormalSpace,if (GetPlayer.CurrentStar <> CurrentStar) or not GetPlayer.InNormalSpace then,each,2
+aShip,14469,TShip.NotifyTruceOffer,world,member GetRadarRange,RadarSquared := Sqr(GetPlayer.GetRadarRange);,each,2
+aShip,14470,TShip.NotifyTruceOffer,world,member Position,"if not ((RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))",each,2
+aShip,14471,TShip.NotifyTruceOffer,world,member Position,"or (RadarSquared >= PointDistanceSquared(OtherShip.Position, GetPlayer.Position))) then",each,2
+aShip,14503,TShip.NotifyAttackRequest,world,member CurrentStar,if (GetPlayer.CurrentStar <> CurrentStar) or not GetPlayer.InNormalSpace then,each,2
+aShip,14503,TShip.NotifyAttackRequest,world,member InNormalSpace,if (GetPlayer.CurrentStar <> CurrentStar) or not GetPlayer.InNormalSpace then,each,2
+aShip,14505,TShip.NotifyAttackRequest,world,member GetRadarRange,RadarSquared := Sqr(GetPlayer.GetRadarRange);,each,2
+aShip,14506,TShip.NotifyAttackRequest,world,member Position,"if not ((RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))",each,2
+aShip,14507,TShip.NotifyAttackRequest,world,member Position,"or (RadarSquared >= PointDistanceSquared(OtherShip.Position, GetPlayer.Position))) then",each,2
+aShip,14540,TShip.NotifyPartnershipOffer,world,member CurrentStar,if (GetPlayer.CurrentStar <> CurrentStar) or not GetPlayer.InNormalSpace then,each,2
+aShip,14540,TShip.NotifyPartnershipOffer,world,member InNormalSpace,if (GetPlayer.CurrentStar <> CurrentStar) or not GetPlayer.InNormalSpace then,each,2
+aShip,14542,TShip.NotifyPartnershipOffer,world,member GetRadarRange,RadarSquared := Sqr(GetPlayer.GetRadarRange);,each,2
+aShip,14543,TShip.NotifyPartnershipOffer,world,member Position,"if not ((RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))",each,2
+aShip,14544,TShip.NotifyPartnershipOffer,world,member Position,"or (RadarSquared >= PointDistanceSquared(OtherShip.Position, GetPlayer.Position))) then",each,2
+aShip,14570,TShip.NotifyPartnerBreak,world,member CurrentStar,if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then,each,2
+aShip,14570,TShip.NotifyPartnerBreak,world,member InNormalSpace,if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then,each,2
+aShip,14572,TShip.NotifyPartnerBreak,identity,other is player,if (GetPlayer = Leader) and not PlayerAutomaticControl and not Leader.NoTalk then,identity,1
+aShip,14575,TShip.NotifyPartnerBreak,world,member ScriptItemsAct,"GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);",each,2
+aShip,14579,TShip.NotifyPartnerBreak,world,member GetRadarRange,RadarSquared := Sqr(GetPlayer.GetRadarRange);,each,2
+aShip,14580,TShip.NotifyPartnerBreak,world,member Position,"if (RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))",each,2
+aShip,14581,TShip.NotifyPartnerBreak,world,member Position,"or (RadarSquared >= PointDistanceSquared(Leader.Position, GetPlayer.Position)) then",each,2
+aShip,14582,TShip.NotifyPartnerBreak,identity,other is player,if not NoTalk and (not Leader.NoTalk or (GetPlayer = Leader)) then,identity,1
+aShip,14611,TShip.NotifyPartnershipExpired,world,member CurrentStar,if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then,each,2
+aShip,14611,TShip.NotifyPartnershipExpired,world,member InNormalSpace,if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then,each,2
+aShip,14613,TShip.NotifyPartnershipExpired,identity,other is player,if (GetPlayer = Leader) and not PlayerAutomaticControl and not Leader.NoTalk then,identity,1
+aShip,14615,TShip.NotifyPartnershipExpired,ui,member GetEffectiveSkillLevel,if GetPlayer.GetEffectiveSkillLevel(psLeadership) > GetPlayer.CountWingmen then,ui,3
+aShip,14615,TShip.NotifyPartnershipExpired,ui,member CountWingmen,if GetPlayer.GetEffectiveSkillLevel(psLeadership) > GetPlayer.CountWingmen then,ui,3
+aShip,14619,TShip.NotifyPartnershipExpired,world,member ScriptItemsAct,"GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);",each,2
+aShip,14623,TShip.NotifyPartnershipExpired,world,member GetRadarRange,RadarSquared := Sqr(GetPlayer.GetRadarRange);,each,2
+aShip,14624,TShip.NotifyPartnershipExpired,world,member Position,"if (RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))",each,2
+aShip,14625,TShip.NotifyPartnershipExpired,world,member Position,"or (RadarSquared >= PointDistanceSquared(Leader.Position, GetPlayer.Position)) then",each,2
+aShip,14626,TShip.NotifyPartnershipExpired,identity,other is player,if not NoTalk and (not Leader.NoTalk or (GetPlayer = Leader)) then,identity,1
+aShip,14636,TShip.NotifyPartnershipExpired,identity,other is player,if (GetPlayer <> Leader) or (GetPlayer.GetEffectiveSkillLevel(psLeadership) > GetPlayer.CountWingmen) then,identity,1
+aShip,14636,TShip.NotifyPartnershipExpired,ui,member GetEffectiveSkillLevel,if (GetPlayer <> Leader) or (GetPlayer.GetEffectiveSkillLevel(psLeadership) > GetPlayer.CountWingmen) then,ui,3
+aShip,14636,TShip.NotifyPartnershipExpired,ui,member CountWingmen,if (GetPlayer <> Leader) or (GetPlayer.GetEffectiveSkillLevel(psLeadership) > GetPlayer.CountWingmen) then,ui,3
+aShip,14658,TShip.NotifyPartnerRebellion,world,member CurrentStar,if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then,each,2
+aShip,14658,TShip.NotifyPartnerRebellion,world,member InNormalSpace,if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then,each,2
+aShip,14660,TShip.NotifyPartnerRebellion,identity,other is player,if (GetPlayer = Leader) and not PlayerAutomaticControl and not Leader.NoTalk then,identity,1
+aShip,14663,TShip.NotifyPartnerRebellion,world,member ScriptItemsAct,"GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);",each,2
+aShip,14667,TShip.NotifyPartnerRebellion,world,member GetRadarRange,RadarSquared := Sqr(GetPlayer.GetRadarRange);,each,2
+aShip,14668,TShip.NotifyPartnerRebellion,world,member Position,"if (RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))",each,2
+aShip,14669,TShip.NotifyPartnerRebellion,world,member Position,"or (RadarSquared >= PointDistanceSquared(Leader.Position, GetPlayer.Position)) then",each,2
+aShip,14670,TShip.NotifyPartnerRebellion,identity,other is player,if not NoTalk and (not Leader.NoTalk or (GetPlayer = Leader)) then,identity,1
+aShip,14696,TShip.ShowMessageToPlayer,ui,member NoTalk,if not NoTalk and not GetPlayer.NoTalk then,ui,3
+aShip,14706,TShip.ShowMessageToPlayer,world,member Id,Targets[1].ShipId := GetPlayer.Id;,param,2
+aShip,14716,TShip.NotifyPiratePartnerRelationBreak,world,member CurrentStar,if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then,each,2
+aShip,14716,TShip.NotifyPiratePartnerRelationBreak,world,member InNormalSpace,if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then,each,2
+aShip,14718,TShip.NotifyPiratePartnerRelationBreak,identity,other is player,if (GetPlayer = Leader) and not PlayerAutomaticControl and not Leader.NoTalk then,identity,1
+aShip,14721,TShip.NotifyPiratePartnerRelationBreak,world,member ScriptItemsAct,"GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);",each,2
+aShip,14725,TShip.NotifyPiratePartnerRelationBreak,world,member GetRadarRange,RadarSquared := Sqr(GetPlayer.GetRadarRange);,each,2
+aShip,14726,TShip.NotifyPiratePartnerRelationBreak,world,member Position,"if (RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))",each,2
+aShip,14727,TShip.NotifyPiratePartnerRelationBreak,world,member Position,"or (RadarSquared >= PointDistanceSquared(Leader.Position, GetPlayer.Position)) then",each,2
+aShip,14728,TShip.NotifyPiratePartnerRelationBreak,identity,other is player,if not NoTalk and (not Leader.NoTalk or (GetPlayer = Leader)) then,identity,1
+aShip,14757,TShip.NotifyPiratePartnerRatingBreak,world,member CurrentStar,if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then,each,2
+aShip,14757,TShip.NotifyPiratePartnerRatingBreak,world,member InNormalSpace,if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then,each,2
+aShip,14759,TShip.NotifyPiratePartnerRatingBreak,identity,other is player,if (GetPlayer = Leader) and not PlayerAutomaticControl and not Leader.NoTalk then,identity,1
+aShip,14762,TShip.NotifyPiratePartnerRatingBreak,world,member ScriptItemsAct,"GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);",each,2
+aShip,14766,TShip.NotifyPiratePartnerRatingBreak,world,member GetRadarRange,RadarSquared := Sqr(GetPlayer.GetRadarRange);,each,2
+aShip,14767,TShip.NotifyPiratePartnerRatingBreak,world,member Position,"if (RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))",each,2
+aShip,14768,TShip.NotifyPiratePartnerRatingBreak,world,member Position,"or (RadarSquared >= PointDistanceSquared(Leader.Position, GetPlayer.Position)) then",each,2
+aShip,14769,TShip.NotifyPiratePartnerRatingBreak,identity,other is player,if not NoTalk and (not Leader.NoTalk or (GetPlayer = Leader)) then,identity,1
+aShip,14798,TShip.NotifyPiratePartnershipExpired,world,member CurrentStar,if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then,each,2
+aShip,14798,TShip.NotifyPiratePartnershipExpired,world,member InNormalSpace,if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then,each,2
+aShip,14800,TShip.NotifyPiratePartnershipExpired,identity,other is player,if (GetPlayer = Leader) and not PlayerAutomaticControl and not Leader.NoTalk then,identity,1
+aShip,14802,TShip.NotifyPiratePartnershipExpired,ui,member GetEffectiveSkillLevel,if GetPlayer.GetEffectiveSkillLevel(psLeadership) > GetPlayer.CountWingmen then,ui,3
+aShip,14802,TShip.NotifyPiratePartnershipExpired,ui,member CountWingmen,if GetPlayer.GetEffectiveSkillLevel(psLeadership) > GetPlayer.CountWingmen then,ui,3
+aShip,14806,TShip.NotifyPiratePartnershipExpired,world,member ScriptItemsAct,"GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);",each,2
+aShip,14810,TShip.NotifyPiratePartnershipExpired,world,member GetRadarRange,RadarSquared := Sqr(GetPlayer.GetRadarRange);,each,2
+aShip,14811,TShip.NotifyPiratePartnershipExpired,world,member Position,"if (RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))",each,2
+aShip,14812,TShip.NotifyPiratePartnershipExpired,world,member Position,"or (RadarSquared >= PointDistanceSquared(Leader.Position, GetPlayer.Position)) then",each,2
+aShip,14813,TShip.NotifyPiratePartnershipExpired,identity,other is player,if not NoTalk and (not Leader.NoTalk or (GetPlayer = Leader)) then,identity,1
+aShip,14823,TShip.NotifyPiratePartnershipExpired,identity,other is player,if (GetPlayer <> Leader) or (GetPlayer.GetEffectiveSkillLevel(psLeadership) > GetPlayer.CountWingmen) then,identity,1
+aShip,14823,TShip.NotifyPiratePartnershipExpired,ui,member GetEffectiveSkillLevel,if (GetPlayer <> Leader) or (GetPlayer.GetEffectiveSkillLevel(psLeadership) > GetPlayer.CountWingmen) then,ui,3
+aShip,14823,TShip.NotifyPiratePartnershipExpired,ui,member CountWingmen,if (GetPlayer <> Leader) or (GetPlayer.GetEffectiveSkillLevel(psLeadership) > GetPlayer.CountWingmen) then,ui,3
+aShip,14845,TShip.NotifyPiratePartnerRebellion,world,member CurrentStar,if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then,each,2
+aShip,14845,TShip.NotifyPiratePartnerRebellion,world,member InNormalSpace,if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then,each,2
+aShip,14847,TShip.NotifyPiratePartnerRebellion,identity,other is player,if (GetPlayer = Leader) and not PlayerAutomaticControl and not Leader.NoTalk then,identity,1
+aShip,14850,TShip.NotifyPiratePartnerRebellion,world,member ScriptItemsAct,"GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);",each,2
+aShip,14854,TShip.NotifyPiratePartnerRebellion,world,member GetRadarRange,RadarSquared := Sqr(GetPlayer.GetRadarRange);,each,2
+aShip,14855,TShip.NotifyPiratePartnerRebellion,world,member Position,"if (RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))",each,2
+aShip,14856,TShip.NotifyPiratePartnerRebellion,world,member Position,"or (RadarSquared >= PointDistanceSquared(Leader.Position, GetPlayer.Position)) then",each,2
+aShip,14857,TShip.NotifyPiratePartnerRebellion,identity,other is player,if not NoTalk and (not Leader.NoTalk or (GetPlayer = Leader)) then,identity,1
+aShip,14894,TShip.CalculatePartnershipMonths,identity,other is player,if (GetPlayer = OtherShip) and OtherShip.IsHealthEffectActive(heShakhmandooLeader) then,identity,1
+aShip,14904,TShip.GetGreetingText,world,member ChameleonActive,Chameleon := GetPlayer.ChameleonActive;,param,2
+aShip,14909,TShip.GetGreetingText,identity,other is player,if GetPlayer = PartnerShip then,identity,1
+aShip,14918,TShip.GetGreetingText,world,passed as argument,if GetRelationLevelToShip(GetPlayer) < rlNormal then,param,2
+aShip,14928,TShip.GetGreetingText,world,passed as argument,case GetRelationLevelToShip(GetPlayer) of,param,2
+aShip,14937,TShip.GetGreetingText,identity,other is player,else if GetPlayer = PartnerShip then,identity,1
+aShip,14946,TShip.GetGreetingText,world,passed as argument,if Chameleon and (TypeId = stPirate) and (GetRelationLevelToShip(GetPlayer) < rlNormal) then,param,2
+aShip,14952,TShip.GetGreetingText,world,passed as argument,if (LiberationGroup <> nil) and (GetRelationLevelToShip(GetPlayer) > rlHostile) then,param,2
+aShip,14961,TShip.GetGreetingText,world,passed as argument,case GetRelationLevelToShip(GetPlayer) of,param,2
+aShip,14972,TShip.GetGreetingText,world,member HasProgram,if not GetPlayer.HasProgram(prgIntercom) or not GetPlayer.CanResolveObjectWithScanner(Self) then,param,2
+aShip,14972,TShip.GetGreetingText,world,member CanResolveObjectWithScanner,if not GetPlayer.HasProgram(prgIntercom) or not GetPlayer.CanResolveObjectWithScanner(Self) then,param,2
+aShip,14986,TShip.GetGreetingText,world,member ChameleonSeries,if Chameleon and (GetPlayer.ChameleonSeries = Series) and not GetPlayer.ChameleonDetected[Series] then,param,2
+aShip,14986,TShip.GetGreetingText,world,member ChameleonDetected,if Chameleon and (GetPlayer.ChameleonSeries = Series) and not GetPlayer.ChameleonDetected[Series] then,param,2
+aShip,14998,TShip.GetGreetingText,world,member GetProgramName,"ReplaceTextToken(Result, '<Name>', GetPlayer.GetProgramName((Self as TKling).ActiveProgramId), TextHighlightColorTag);",param,2
+aShip,15269,TShip.GainExperience,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,15273,TShip.GainExperience,world,member ExperienceByDominators,Awarded := Round(Awarded / (GetPlayer.ExperienceByDominators * 0.000001 + 1));,follow,1
+aShip,15274,TShip.GainExperience,world,member ExperienceByDominators,"Inc(GetPlayer.ExperienceByDominators, Awarded);",follow,1
+aShip,15278,TShip.GainExperience,world,member ExperienceByPirates,Awarded := Round(Awarded / ((GetPlayer.ExperienceByPirates + GetPlayer.ExperienceByNormals) * 0.000001 + 1));,follow,1
+aShip,15278,TShip.GainExperience,world,member ExperienceByNormals,Awarded := Round(Awarded / ((GetPlayer.ExperienceByPirates + GetPlayer.ExperienceByNormals) * 0.000001 + 1));,follow,1
+aShip,15279,TShip.GainExperience,world,member ExperienceByPirates,"Inc(GetPlayer.ExperienceByPirates, Awarded);",follow,1
+aShip,15283,TShip.GainExperience,world,member ExperienceByPirates,Awarded := Round(Awarded / ((GetPlayer.ExperienceByPirates + GetPlayer.ExperienceByNormals) * 0.000001 + 1));,follow,1
+aShip,15283,TShip.GainExperience,world,member ExperienceByNormals,Awarded := Round(Awarded / ((GetPlayer.ExperienceByPirates + GetPlayer.ExperienceByNormals) * 0.000001 + 1));,follow,1
+aShip,15284,TShip.GainExperience,world,member ExperienceByNormals,"Inc(GetPlayer.ExperienceByNormals, Awarded);",follow,1
+aShip,15288,TShip.GainExperience,world,member ExperienceByTraderCareer,Awarded := Round(Awarded / (GetPlayer.ExperienceByTraderCareer * 0.000001 + 1));,follow,1
+aShip,15289,TShip.GainExperience,world,member ExperienceByTraderCareer,"Inc(GetPlayer.ExperienceByTraderCareer, Awarded);",follow,1
+aShip,15297,TShip.GainExperience,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,15685,TShip.HasDiseaseFromCurrentPlanet,identity,other is player,and (GetPlayer = Self),identity,1
+aShip,15686,TShip.HasDiseaseFromCurrentPlanet,identity,other is player,and (CurrentPlanet.GetFullName(' ') = GetPlayer.StatusEffectSourceNames[I]) then,identity,1
+aShip,15701,TShip.HasDiseaseFromCurrentDockedShip,identity,other is player,and (GetPlayer = Self),identity,1
+aShip,15702,TShip.HasDiseaseFromCurrentDockedShip,identity,other is player,and (DockedTo.GetName = GetPlayer.StatusEffectSourceNames[I]) then,identity,1
+aShip,15719,TShip.SimulateNpcHealthEffects,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,15795,TShip.CalculateSpeed,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,15882,TShip.IsFemaleHumanPilot,identity,other is player,and (GetPlayer <> Self),identity,1
+aShip,15883,TShip.IsFemaleHumanPilot,world,nil check,and (GetPlayer <> nil),follow,1
+aShip,15895,TShip.UsesVeteranHumanRangerAppearance,identity,other is player,and (GetPlayer <> Self),identity,1
+aShip,15896,TShip.UsesVeteranHumanRangerAppearance,world,nil check,and (GetPlayer <> nil),follow,1
+aShip,15935,TShip.SelectInterceptorTarget,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,15949,TShip.SelectInterceptorTarget,identity,other is player,and ((GetPlayer = Self) or (GetRelationLevelToShip(Ship) <= rlHostile)),identity,1
+aShip,15950,TShip.SelectInterceptorTarget,identity,other is player,and ((GetPlayer <> Self),identity,1
+aShip,16454,TShip.ScriptItemsAct,identity,self is player,if GetPlayer = Self then,identity,1
+aShip,16457,TShip.ScriptItemsAct,world,member ScriptShipBindings,I := GetPlayer.ScriptShipBindings.Count - 1;,follow,1
+aShip,16460,TShip.ScriptItemsAct,world,member ScriptShipBindings,Binding := GetPlayer.ScriptShipBindings[I];,follow,1
+aShip,16468,TShip.ScriptItemsAct,world,member ScriptShipBindings,if (GetPlayer.ScriptShipBindings.Count <= I) or (GetPlayer.ScriptShipBindings[I] <> Binding) then,follow,1
+aShip,16468,TShip.ScriptItemsAct,world,member ScriptShipBindings,if (GetPlayer.ScriptShipBindings.Count <= I) or (GetPlayer.ScriptShipBindings[I] <> Binding) then,follow,1
+aShip,16470,TShip.ScriptItemsAct,world,member ScriptShipBindings,NewIndex := GetPlayer.ScriptShipBindings.IndexOf(Binding);,follow,1
+aShip,16473,TShip.ScriptItemsAct,world,member ScriptShipBindings,"I := Min(I - 1, GetPlayer.ScriptShipBindings.Count - 1);",follow,1
+aShip,16699,TShip.RelationToShip,identity,other is player,if (GetPlayer = Ship) or (GetPlayer = Self) then,identity,1
+aShip,16699,TShip.RelationToShip,identity,other is player,if (GetPlayer = Ship) or (GetPlayer = Self) then,identity,1
+aGalaxy,1233,TGalaxy.SaveToBuffer,world,member CurrentPlanet,if (TemporaryShopSlots <> nil) and (GetPlayer.CurrentPlanet <> TemporaryShopPlanet) and (GetPlayer.DockedTo <> TemporaryShopStation) then,global,2
+aGalaxy,1233,TGalaxy.SaveToBuffer,world,member DockedTo,if (TemporaryShopSlots <> nil) and (GetPlayer.CurrentPlanet <> TemporaryShopPlanet) and (GetPlayer.DockedTo <> TemporaryShopStation) then,global,2
+aGalaxy,1403,TGalaxy.SaveToBuffer,world,member Id,Buffer.AddDWord(GetPlayer.Id);,global,2
+aGalaxy,1927,TGalaxy.LoadFromBuffer,world,member CurrentPlanet,if GetPlayer.CurrentPlanet <> nil then,global,2
+aGalaxy,1928,TGalaxy.LoadFromBuffer,world,member CurrentPlanet,TemporaryShopPlanet := GetPlayer.CurrentPlanet,global,2
+aGalaxy,1929,TGalaxy.LoadFromBuffer,world,member DockedTo,else if (GetPlayer.DockedTo <> nil) and (GetPlayer.DockedTo is TRuins) then,global,2
+aGalaxy,1929,TGalaxy.LoadFromBuffer,world,member DockedTo,else if (GetPlayer.DockedTo <> nil) and (GetPlayer.DockedTo is TRuins) then,global,2
+aGalaxy,1930,TGalaxy.LoadFromBuffer,world,member DockedTo,TemporaryShopStation := TRuins(GetPlayer.DockedTo),global,2
+aGalaxy,2259,TGalaxy.LoadFromBuffer,world,member CurrentStar,GetPlayer.CurrentStar.RefreshMovementStepParameters;,global,2
+aGalaxy,2490,TGalaxy.LoadFromBuffer,world,member RefreshStorageBubbles,GetPlayer.RefreshStorageBubbles;,ui,3
+aGalaxy,2542,TGalaxy.SaveEditableState,ui,member DeclinePlanetBattleOffers,"GR_Main.EditableSaveBlock.AddParam(DecodeTextW('RlehjieScataPSB'), BoolToWideString(GetPlayer.DeclinePlanetBattleOffers)); // 'RejectPB'",ui,3
+aGalaxy,2543,TGalaxy.SaveEditableState,world,member SaveToBlock,GetPlayer.SaveToBlock(GR_Main.EditableSaveBlock.AddBlockByPath(DecodeTextW('Polearymeir'))); // 'Player',global,2
+aGalaxy,2594,TGalaxy.ApplyEditableState,world,member DeclinePlanetBattleOffers,GetPlayer.DeclinePlanetBattleOffers :=,global,2
+aGalaxy,2596,TGalaxy.ApplyEditableState,world,member LoadFromBlock,GetPlayer.LoadFromBlock(EditableSaveBlock.GetBlockByPath(DecodeTextW('Polearymeir'))); // 'Player',global,2
+aGalaxy,2609,TGalaxy.ApplyEditableState,world,member CurrentStar,Hole.Star1 := GetPlayer.CurrentStar;,global,2
+aGalaxy,2610,TGalaxy.ApplyEditableState,world,member CurrentStar,Hole.Star2 := GetPlayer.CurrentStar;,global,2
+aGalaxy,2726,TGalaxy.NextDay,world,nil check,if GetPlayer <> nil then,each,2
+aGalaxy,2769,TGalaxy.NextDay,world,nil check,if (GetPlayer = nil) or (GetPlayer.CurrentStar <> Star) then,each,2
+aGalaxy,2769,TGalaxy.NextDay,world,member CurrentStar,if (GetPlayer = nil) or (GetPlayer.CurrentStar <> Star) then,each,2
+aGalaxy,2772,TGalaxy.NextDay,world,nil check,if (GetPlayer = nil) or (GetPlayer.GetHull.HullPoints <= 0) then,each,2
+aGalaxy,2772,TGalaxy.NextDay,world,member GetHull,if (GetPlayer = nil) or (GetPlayer.GetHull.HullPoints <= 0) then,each,2
+aGalaxy,2823,TGalaxy.NextDay,world,nil check,if GetPlayer <> nil then,each,2
+aGalaxy,2824,TGalaxy.NextDay,world,member RebuildEquipmentCache,GetPlayer.RebuildEquipmentCache;,each,2
+aGalaxy,2829,TGalaxy.NextDay,world,nil check,if GetPlayer <> nil then,each,2
+aGalaxy,2830,TGalaxy.NextDay,world,member CurrentStar,if GetPlayer.CurrentStar <> nil then,each,2
+aGalaxy,2831,TGalaxy.NextDay,world,member CurrentStar,for I := GetPlayer.CurrentStar.Ships.Count - 1 downto 0 do,each,2
+aGalaxy,2833,TGalaxy.NextDay,world,member CurrentStar,Ship := TShip(GetPlayer.CurrentStar.Ships[I]);,each,2
+aGalaxy,2846,TGalaxy.NextDay,world,nil check,if GetPlayer <> nil then,each,2
+aGalaxy,2847,TGalaxy.NextDay,world,member CountActiveArtefacts,if GetPlayer.CountActiveArtefacts(t_ArtefactAnalyzer) > 0 then,each,2
+aGalaxy,2894,TGalaxy.CompleteDay,world,nil check,if (GetPlayer <> nil),each,2
+aGalaxy,2895,TGalaxy.CompleteDay,world,member AfterburnerActive,and GetPlayer.AfterburnerActive,each,2
+aGalaxy,2896,TGalaxy.CompleteDay,world,member GetEngine,and (GetPlayer.GetEngine <> nil),each,2
+aGalaxy,2897,TGalaxy.CompleteDay,world,member GetEngine,and (GetPlayer.GetEngine.ConditionPercent <= GlobalsV.AfterburnerStopCondition),each,2
+aGalaxy,2900,TGalaxy.CompleteDay,world,member AfterburnerActive,GetPlayer.AfterburnerActive := False;,each,2
+aGalaxy,2901,TGalaxy.CompleteDay,world,member RefreshDerivedStats,GetPlayer.RefreshDerivedStats(True);,each,2
+aGalaxy,2904,TGalaxy.CompleteDay,world,nil check,if GetPlayer <> nil then,each,2
+aGalaxy,2950,TGalaxy.CompleteDay,world,nil check,if (GetPlayer <> nil),each,2
+aGalaxy,2967,TGalaxy.CompleteDay,world,member CurrentStar,and (GetPlayer.CurrentStar <> Hole.Star1),each,2
+aGalaxy,2987,TGalaxy.CompleteDay,world,member CurrentStar,and (GetPlayer.CurrentStar <> Hole.Star2),each,2
+aGalaxy,3039,TGalaxy.CompleteDay,world,nil check,if (GetPlayer <> nil) and (Self.TerronLandingLockTurn <> 0) then,each,2
+aGalaxy,3045,TGalaxy.CompleteDay,world,nil check,if GetPlayer <> nil then,each,2
+aGalaxy,3070,TGalaxy.CompleteDay,world,nil check,if GetPlayer <> nil then,each,2
+aGalaxy,3076,TGalaxy.CompleteDay,world,nil check,if GetPlayer <> nil then,each,2
+aGalaxy,3103,TGalaxy.CompleteDay,world,nil check,if GetPlayer <> nil then,each,2
+aGalaxy,3114,TGalaxy.CompleteDay,world,nil check,if GetPlayer <> nil then,each,2
+aGalaxy,3170,TGalaxy.TransferShipsInTransit,identity,other is player,if Ship = GetPlayer then,identity,1
+aGalaxy,3414,TGalaxy.IdToShip,world,member StorageEntries,for I := 0 to GetPlayer.StorageEntries.Count - 1 do,each,2
+aGalaxy,3416,TGalaxy.IdToShip,world,member StorageEntries,Storage := GetPlayer.StorageEntries[I];,each,2
+aGalaxy,5318,TStar.SaveToBlock,identity,other is player,if GetPlayer <> Ship then,identity,1
+aGalaxy,5403,TStar.LoadFromBlock,identity,other is player,if GetPlayer <> Ship then,identity,1
+aGalaxy,5619,TStar.ProcessPlayerAsteroidKill,ui,member AchievementStats,Inc(GetPlayer.AchievementStats.AsteroidsDestroyed);,ui,3
+aGalaxy,5620,TStar.ProcessPlayerAsteroidKill,ui,member AchievementStats,"TrySetAchievementProgress('ASTEROID', GetPlayer.AchievementStats.AsteroidsDestroyed);",ui,3
+aGalaxy,5650,TStar.ProcessPlayerAsteroidKill,world,member SetMoney,GetPlayer.SetMoney(GetPlayer.Money + MineralValue);,param,2
+aGalaxy,5650,TStar.ProcessPlayerAsteroidKill,world,member Money,GetPlayer.SetMoney(GetPlayer.Money + MineralValue);,param,2
+aGalaxy,5653,TStar.ProcessPlayerAsteroidKill,world,passed as argument,"NearestPlanet.ChangeRelationToRanger(GetPlayer, 5);",param,2
+aGalaxy,5658,TStar.ProcessPlayerAsteroidKill,world,passed as argument,"NearestPlanet.ChangeRelationToRanger(GetPlayer, -10);",param,2
+aGalaxy,5808,TStar.PrepareNextDay,world,nil check,if (GetPlayer <> nil) and (GetPlayer.CurrentStar = Self) then,global,2
+aGalaxy,5808,TStar.PrepareNextDay,world,member CurrentStar,if (GetPlayer <> nil) and (GetPlayer.CurrentStar = Self) then,global,2
+aGalaxy,5882,TStar.HandleObjectLeavingStar,world,nil check,and (GetPlayer <> nil),each,2
+aGalaxy,5887,TStar.HandleObjectLeavingStar,world,member CurrentStar,and ((Galaxy.CurrentTurn > GalaxyWarmupTurns) or (GetPlayer.CurrentStar <> Target.OrderTarget)),each,2
+aGalaxy,5896,TStar.HandleObjectLeavingStar,world,nil check,and (GetPlayer <> nil),each,2
+aGalaxy,5902,TStar.HandleObjectLeavingStar,world,member CurrentStar,and ((Galaxy.CurrentTurn > GalaxyWarmupTurns) or (GetPlayer.CurrentStar <> Target.OrderTarget)),each,2
+aGalaxy,6065,TStar.OpenSpaceScene,world,nil check,if GetPlayer <> nil then,ui,3
+aGalaxy,6067,TStar.OpenSpaceScene,world,member Position,SpaceProcess.RadarCenter := GetPlayer.Position;,ui,3
+aGalaxy,6068,TStar.OpenSpaceScene,world,member GetRadarRange,SpaceProcess.RadarRange := GetPlayer.GetRadarRange;,ui,3
+aGalaxy,6069,TStar.OpenSpaceScene,world,member GetRadarRange,SpaceProcess.ActionRange := GetPlayer.GetRadarRange;,ui,3
+aGalaxy,6084,TStar.OpenSpaceScene,ui,nil check,if GetPlayer <> nil then,ui,3
+aGalaxy,6085,TStar.OpenSpaceScene,ui,member IsHealthEffectActive,if GetPlayer.IsHealthEffectActive(heBlindness) then,ui,3
+aGalaxy,6124,TStar.OpenSpaceScene,identity,other is player,if (ShipTail = 2) or ((ShipTail = 1) and (GetPlayer = Ship)) then,identity,1
+aGalaxy,6314,TStar.ProcessItemScripts,identity,other is player,if not Ship.IsHullDestroyed and ((GetPlayer = Ship) or (Galaxy.StasisModEnabled <> 1)) then,identity,1
+aGalaxy,6371,ShouldContinuePlayerTravel,world,nil check,if GetPlayer = nil then,global,2
+aGalaxy,6381,ShouldContinuePlayerTravel,world,member Order,if not HasShownPlayerTip(18) and (GetPlayer.Order = soJumpHole) then,global,2
+aGalaxy,6392,ShouldContinuePlayerTravel,world,member GetHullIntegrityPercent,if (PendingPlayerFollowTarget <> nil) and (GetPlayer.GetHullIntegrityPercent < 25) then,global,2
+aGalaxy,6401,ShouldContinuePlayerTravel,world,member BuildOrderMovementPath,GetPlayer.BuildOrderMovementPath(BaseMovementStepsPerTurn);,global,2
+aGalaxy,6404,ShouldContinuePlayerTravel,world,member GetMovementPathTurnCount,and (GetPlayer.GetMovementPathTurnCount > 0),global,2
+aGalaxy,6405,ShouldContinuePlayerTravel,world,member Order,"and ((GetPlayer.Order <> soMove) or (PointDistanceSquared(GetPlayer.Position, GetPlayer.OrderDestination) > 19600)) then",global,2
+aGalaxy,6405,ShouldContinuePlayerTravel,world,member Position,"and ((GetPlayer.Order <> soMove) or (PointDistanceSquared(GetPlayer.Position, GetPlayer.OrderDestination) > 19600)) then",global,2
+aGalaxy,6405,ShouldContinuePlayerTravel,world,member OrderDestination,"and ((GetPlayer.Order <> soMove) or (PointDistanceSquared(GetPlayer.Position, GetPlayer.OrderDestination) > 19600)) then",global,2
+aGalaxy,6407,ShouldContinuePlayerTravel,world,member Order,if (GetPlayer.Order = soFollowShip),global,2
+aGalaxy,6408,ShouldContinuePlayerTravel,world,member Position,"and (PointDistanceSquared(GetPlayer.Position, (GetPlayer.OrderTarget as TShip).Position) < Sqr(GetPlayer.Speed)) then",global,2
+aGalaxy,6408,ShouldContinuePlayerTravel,world,member OrderTarget,"and (PointDistanceSquared(GetPlayer.Position, (GetPlayer.OrderTarget as TShip).Position) < Sqr(GetPlayer.Speed)) then",global,2
+aGalaxy,6408,ShouldContinuePlayerTravel,world,member Speed,"and (PointDistanceSquared(GetPlayer.Position, (GetPlayer.OrderTarget as TShip).Position) < Sqr(GetPlayer.Speed)) then",global,2
+aGalaxy,6425,EstimatePlayerTravelTurns,world,nil check,if GetPlayer = nil then,global,2
+aGalaxy,6429,EstimatePlayerTravelTurns,world,member PickupTargets,if GetPlayer.PickupTargets <> nil then,global,2
+aGalaxy,6433,EstimatePlayerTravelTurns,world,member Order,else if GetPlayer.Order = soMove then,global,2
+aGalaxy,6434,EstimatePlayerTravelTurns,world,member OrderDestination,Destination := GetPlayer.OrderDestination,global,2
+aGalaxy,6435,EstimatePlayerTravelTurns,world,member Order,else if GetPlayer.Order = soJump then,global,2
+aGalaxy,6436,EstimatePlayerTravelTurns,world,member OrderDestination,Destination := GetPlayer.OrderDestination,global,2
+aGalaxy,6437,EstimatePlayerTravelTurns,world,member Order,else if (GetPlayer.Order = soJumpHole) and (GetPlayer.OrderStateData <> HoleExitOrderState) then,global,2
+aGalaxy,6437,EstimatePlayerTravelTurns,world,member OrderStateData,else if (GetPlayer.Order = soJumpHole) and (GetPlayer.OrderStateData <> HoleExitOrderState) then,global,2
+aGalaxy,6438,EstimatePlayerTravelTurns,world,member OrderDestination,Destination := GetPlayer.OrderDestination,global,2
+aGalaxy,6439,EstimatePlayerTravelTurns,world,member Order,else if GetPlayer.Order = soLand then,global,2
+aGalaxy,6441,EstimatePlayerTravelTurns,world,member OrderTarget,if GetPlayer.OrderTarget is TShip then,global,2
+aGalaxy,6442,EstimatePlayerTravelTurns,world,member OrderTarget,Destination := TShip(GetPlayer.OrderTarget).Position,global,2
+aGalaxy,6444,EstimatePlayerTravelTurns,world,member OrderTarget,Destination := TPlanet(GetPlayer.OrderTarget).GetPosition;,global,2
+aGalaxy,6446,EstimatePlayerTravelTurns,world,member Order,else if GetPlayer.Order = soTakeoff then,global,2
+aGalaxy,6448,EstimatePlayerTravelTurns,world,member Order,else if GetPlayer.Order = soFollowShip then,global,2
+aGalaxy,6449,EstimatePlayerTravelTurns,world,member OrderTarget,Destination := TShip(GetPlayer.OrderTarget).Position,global,2
+aGalaxy,6452,EstimatePlayerTravelTurns,world,member Position,"Result := PointDistance(Destination, GetPlayer.Position) / (GetPlayer.Speed + 1);",global,2
+aGalaxy,6452,EstimatePlayerTravelTurns,world,member Speed,"Result := PointDistance(Destination, GetPlayer.Position) / (GetPlayer.Speed + 1);",global,2
+aGalaxy,6466,GetLocalObjectLink,identity,other is player,if (Obj as TShip).CurrentStar = GetPlayer.CurrentStar then,identity,1
+aGalaxy,6469,GetLocalObjectLink,identity,other is player,if (Obj as TPlanet).CurrentStar = GetPlayer.CurrentStar then,identity,1
+aGalaxy,6472,GetLocalObjectLink,world,member CurrentStar,if GetPlayer.CurrentStar.Items.IndexOf(Obj) >= 0 then,ui,3
+aGalaxy,6506,TGalaxy.InitializeConstellationDistanceTiers,world,member HomePlanet,if Constellation.SharesOutlineSegment(GetPlayer.HomePlanet.CurrentStar.Constellation) then,global,2
+aGalaxy,8982,TGalaxy.RefreshRangerRatingPlaces,ui,nil check,if (GetPlayer <> nil) and (not Destroying) then,ui,3
+aGalaxy,8983,TGalaxy.RefreshRangerRatingPlaces,ui,member AchievementStats,GetPlayer.AchievementStats.CheckFirstPlaceRatingAchievement;,ui,3
+aGalaxy,9122,TGalaxy.AssignTextQuestsToPlanets,world,member CurrentStar,"and ((Planet.OwnerId <> oiDominator) or (PointDistance(Planet.CurrentStar.Position, GetPlayer.CurrentStar.Position) <= 80))",each,2
+aGalaxy,9774,TGalaxy.ProcessPlayerSatelliteExploration,world,nil check,if GetPlayer <> nil then,each,2
+aGalaxy,9777,TGalaxy.ProcessPlayerSatelliteExploration,world,member Satellites,for I := 0 to GetPlayer.Satellites.Count - 1 do,each,2
+aGalaxy,9779,TGalaxy.ProcessPlayerSatelliteExploration,world,member Satellites,Satellite := GetPlayer.Satellites[I];,each,2
+aGalaxy,9791,TGalaxy.ProcessPlayerSatelliteExploration,world,member SatelliteTilesExplored,"Inc(GetPlayer.SatelliteTilesExplored, Amount);",each,2
+aGalaxy,9796,TGalaxy.ProcessPlayerSatelliteExploration,world,member Satellites,if GetPlayer.Satellites.Count > GetPlayer.GetSatelliteLimit then,each,2
+aGalaxy,9796,TGalaxy.ProcessPlayerSatelliteExploration,world,member GetSatelliteLimit,if GetPlayer.Satellites.Count > GetPlayer.GetSatelliteLimit then,each,2
+aGalaxy,9797,TGalaxy.ProcessPlayerSatelliteExploration,world,member Satellites,Wear := Wear + (GetPlayer.Satellites.Count - GetPlayer.GetSatelliteLimit) * 1.0;,each,2
+aGalaxy,9797,TGalaxy.ProcessPlayerSatelliteExploration,world,member GetSatelliteLimit,Wear := Wear + (GetPlayer.Satellites.Count - GetPlayer.GetSatelliteLimit) * 1.0;,each,2
+aGalaxy,9802,TGalaxy.ProcessPlayerSatelliteExploration,world,member ApplyItemDegradation,"GetPlayer.ApplyItemDegradation(Satellite, idkUse, NextRandomUnitFloat(RandomState) * Satellite.WearPerTurn * Wear);",each,2
+aGalaxy,9807,TGalaxy.ProcessPlayerSatelliteExploration,world,member RefreshStorageBubbles,GetPlayer.RefreshStorageBubbles;,ui,3
+aGalaxy,9819,TGalaxy.CountExistingSatellites,world,member CountStoredItemUnits,"Result := GetPlayer.CountStoredItemUnits(nil, t_Satellite) + GetPlayer.Satellites.Count;",each,2
+aGalaxy,9819,TGalaxy.CountExistingSatellites,world,member Satellites,"Result := GetPlayer.CountStoredItemUnits(nil, t_Satellite) + GetPlayer.Satellites.Count;",each,2
+aGalaxy,10107,TGalaxy.ReplenishStationType,world,member CurrentStar,and (GetPlayer.CurrentStar <> Star),each,2
+aGalaxy,10193,TGalaxy.ProcessDominatorResearchProgress,ui,member AchievementStats,Inc(GetPlayer.AchievementStats.CompletedResearchPrograms);,ui,3
+aGalaxy,10194,TGalaxy.ProcessDominatorResearchProgress,ui,member AchievementStats,GetPlayer.AchievementStats.CheckScienceAchievement;,ui,3
+aGalaxy,10263,TGalaxy.TryAwardDepositPrize,world,member DepositAmount,if (GetPlayer.DepositAmount <> 0) and (GetPlayer.DepositDayCount <> 0) and (GetPlayer.DepositDayCount mod TurnsPerYear = 0) then,each,2
+aGalaxy,10263,TGalaxy.TryAwardDepositPrize,world,member DepositDayCount,if (GetPlayer.DepositAmount <> 0) and (GetPlayer.DepositDayCount <> 0) and (GetPlayer.DepositDayCount mod TurnsPerYear = 0) then,each,2
+aGalaxy,10263,TGalaxy.TryAwardDepositPrize,world,member DepositDayCount,if (GetPlayer.DepositAmount <> 0) and (GetPlayer.DepositDayCount <> 0) and (GetPlayer.DepositDayCount mod TurnsPerYear = 0) then,each,2
+aGalaxy,10275,TGalaxy.TryAwardDepositPrize,world,member DepositDayCount,Chance := 30 + (GetPlayer.DepositDayCount div TurnsPerYear) * 10;,each,2
+aGalaxy,10279,TGalaxy.TryAwardDepositPrize,world,member ComputeDepositAccruedValue,Deposit := GetPlayer.ComputeDepositAccruedValue;,each,2
+aGalaxy,10284,TGalaxy.TryAwardDepositPrize,world,member AddItemToPlayerStorage,"GetPlayer.AddItemToPlayerStorage(Item, Station, -1);",each,2
+aGalaxy,10285,TGalaxy.TryAwardDepositPrize,world,member RefreshStorageBubbles,GetPlayer.RefreshStorageBubbles;,ui,3
+aGalaxy,10306,TGalaxy.ProcessBankDebtAndDeposits,world,nil check,if GetPlayer = nil then,each,2
+aGalaxy,10310,TGalaxy.ProcessBankDebtAndDeposits,world,member DepositAmount,if (GetPlayer.DepositAmount > 0) and (GetPlayer.DebtAmount = 0) then,each,2
+aGalaxy,10310,TGalaxy.ProcessBankDebtAndDeposits,world,member DebtAmount,if (GetPlayer.DepositAmount > 0) and (GetPlayer.DebtAmount = 0) then,each,2
+aGalaxy,10312,TGalaxy.ProcessBankDebtAndDeposits,world,member DepositDayCount,Inc(GetPlayer.DepositDayCount);,each,2
+aGalaxy,10315,TGalaxy.ProcessBankDebtAndDeposits,world,member DebtAmount,if (GetPlayer.DebtAmount > 0) and (GetPlayer.DebtDueTurn <= Galaxy.CurrentTurn) then,each,2
+aGalaxy,10315,TGalaxy.ProcessBankDebtAndDeposits,world,member DebtDueTurn,if (GetPlayer.DebtAmount > 0) and (GetPlayer.DebtDueTurn <= Galaxy.CurrentTurn) then,each,2
+aGalaxy,10317,TGalaxy.ProcessBankDebtAndDeposits,world,member DebtDefaultCount,Inc(GetPlayer.DebtDefaultCount);,each,2
+aGalaxy,10318,TGalaxy.ProcessBankDebtAndDeposits,world,member DebtDefaultCount,if GetPlayer.DebtDefaultCount = 1 then,each,2
+aGalaxy,10320,TGalaxy.ProcessBankDebtAndDeposits,world,member DebtAmount,OldDebt := GetPlayer.DebtAmount;,each,2
+aGalaxy,10321,TGalaxy.ProcessBankDebtAndDeposits,world,member DebtAmount,"Penalty := RoundAndTruncateToTens(Min(GetPlayer.DebtAmount * 0.5 * GetPlayer.DebtDefaultCount, GetPlayer.Wealth div 8));",each,2
+aGalaxy,10321,TGalaxy.ProcessBankDebtAndDeposits,world,member DebtDefaultCount,"Penalty := RoundAndTruncateToTens(Min(GetPlayer.DebtAmount * 0.5 * GetPlayer.DebtDefaultCount, GetPlayer.Wealth div 8));",each,2
+aGalaxy,10321,TGalaxy.ProcessBankDebtAndDeposits,world,member Wealth,"Penalty := RoundAndTruncateToTens(Min(GetPlayer.DebtAmount * 0.5 * GetPlayer.DebtDefaultCount, GetPlayer.Wealth div 8));",each,2
+aGalaxy,10322,TGalaxy.ProcessBankDebtAndDeposits,world,member DebtAmount,"GetPlayer.DebtAmount := Min(MaxMonetaryValue, GetPlayer.DebtAmount + Penalty);",each,2
+aGalaxy,10322,TGalaxy.ProcessBankDebtAndDeposits,world,member DebtAmount,"GetPlayer.DebtAmount := Min(MaxMonetaryValue, GetPlayer.DebtAmount + Penalty);",each,2
+aGalaxy,10323,TGalaxy.ProcessBankDebtAndDeposits,world,member DebtDueTurn,GetPlayer.DebtDueTurn :=,each,2
+aGalaxy,10325,TGalaxy.ProcessBankDebtAndDeposits,world,member DebtDefaultCount,if GetPlayer.DebtDefaultCount < 3 then,each,2
+aGalaxy,10330,TGalaxy.ProcessBankDebtAndDeposits,world,member ChangeGlobalRelations,"GetPlayer.ChangeGlobalRelations(nil, rcmDecrease, 50, AffectedShipTypes, AffectedOwners);",each,2
+aGalaxy,10334,TGalaxy.ProcessBankDebtAndDeposits,ui,member DebtAmount,"ReplaceTextToken(News, '<NewMoney>', WideString(SysUtils.IntToStr(GetPlayer.DebtAmount)), TextHighlightColorTag);",ui,3
+aGalaxy,10335,TGalaxy.ProcessBankDebtAndDeposits,ui,member DebtDueTurn,"ReplaceTextToken(News, '<NewDate>', Galaxy.FormatTurnDate(GetPlayer.DebtDueTurn), TextHighlightColorTag);",ui,3
+aGalaxy,10339,TGalaxy.ProcessBankDebtAndDeposits,world,member DebtAmount,else if (GetPlayer.DebtAmount > 0) or (GetPlayer.DepositAmount > 0) then,each,2
+aGalaxy,10339,TGalaxy.ProcessBankDebtAndDeposits,world,member DepositAmount,else if (GetPlayer.DebtAmount > 0) or (GetPlayer.DepositAmount > 0) then,each,2
+aGalaxy,10342,TGalaxy.ProcessBankDebtAndDeposits,world,member DebtAmount,if GetPlayer.DebtAmount > 0 then,each,2
+aGalaxy,10351,TGalaxy.ProcessBankDebtAndDeposits,world,member DebtAmount,WideString(SysUtils.IntToStr(GetPlayer.DebtAmount)));,each,2
+aGalaxy,10353,TGalaxy.ProcessBankDebtAndDeposits,world,member DebtAmount,Event.AddData(GetPlayer.DebtAmount);,each,2
+aGalaxy,10355,TGalaxy.ProcessBankDebtAndDeposits,world,member DebtAmount,GetPlayer.DebtAmount := 0;,each,2
+aGalaxy,10356,TGalaxy.ProcessBankDebtAndDeposits,world,member DebtDueTurn,GetPlayer.DebtDueTurn := 0;,each,2
+aGalaxy,10357,TGalaxy.ProcessBankDebtAndDeposits,world,member DebtDefaultCount,GetPlayer.DebtDefaultCount := 0;,each,2
+aGalaxy,10358,TGalaxy.ProcessBankDebtAndDeposits,world,member DepositAmount,if GetPlayer.DepositAmount > 0 then,each,2
+aGalaxy,10366,TGalaxy.ProcessBankDebtAndDeposits,world,member DepositAmount,WideString(SysUtils.IntToStr(GetPlayer.DepositAmount)));,each,2
+aGalaxy,10367,TGalaxy.ProcessBankDebtAndDeposits,world,member DepositAmount,GetPlayer.DepositAmount := 0;,each,2
+aGalaxy,10368,TGalaxy.ProcessBankDebtAndDeposits,world,member DepositStartTurn,GetPlayer.DepositStartTurn := 0;,each,2
+aGalaxy,10369,TGalaxy.ProcessBankDebtAndDeposits,world,member DepositDayCount,GetPlayer.DepositDayCount := 0;,each,2
+aGalaxy,10370,TGalaxy.ProcessBankDebtAndDeposits,world,member DepositInterestRate,GetPlayer.DepositInterestRate := 0;,each,2
+aGalaxy,10384,TGalaxy.ProcessRangerCenterNewYearEvent,world,nil check,if GetPlayer <> nil then,each,2
+aGalaxy,10404,TGalaxy.ProcessRangerCenterNewYearEvent,world,member PlaceInRating,"Dec(Minimum, Round(RemapClamped(GetPlayer.PlaceInRating, 1, Galaxy.Rangers.Count, 10, 0)));",each,2
+aGalaxy,10405,TGalaxy.ProcessRangerCenterNewYearEvent,world,member Rank,"Dec(Minimum, Round(RemapClamped(ShortInt(Ord(GetPlayer.Rank)), 0, 7, 0, 10)));",each,2
+aGalaxy,10411,TGalaxy.ProcessRangerCenterNewYearEvent,world,member PilotRace,Item.OwnerId := RaceToOwner(GetPlayer.PilotRace);,each,2
+aGalaxy,10415,TGalaxy.ProcessRangerCenterNewYearEvent,world,member AddItemToPlayerStorage,"GetPlayer.AddItemToPlayerStorage(Item, Station, -1);",each,2
+aGalaxy,10416,TGalaxy.ProcessRangerCenterNewYearEvent,world,member RefreshStorageBubbles,GetPlayer.RefreshStorageBubbles;,ui,3
+aGalaxy,10427,TGalaxy.ProcessRangerCenterNewYearEvent,world,member BaseNodes,else if GetPlayer.BaseNodes > 0 then,each,2
+aGalaxy,10434,TGalaxy.ProcessRangerCenterNewYearEvent,world,member BaseNodes,IntToStr(GetPlayer.BaseNodes),each,2
+aGalaxy,10437,TGalaxy.ProcessRangerCenterNewYearEvent,world,member BaseNodes,Event.AddData(GetPlayer.BaseNodes);,each,2
+aGalaxy,10438,TGalaxy.ProcessRangerCenterNewYearEvent,world,member BaseNodes,GetPlayer.BaseNodes := 0;,each,2
+aGalaxy,10586,TGalaxy.TryCreateLiberationGroup,world,nil check,if GetPlayer <> nil then,each,2
+aGalaxy,10587,TGalaxy.TryCreateLiberationGroup,world,member Strength,GroupStrength := GetPlayer.Strength * 2 + GroupStrength;,each,2
+aGalaxy,10786,TGalaxy.AssignSpecialStationService,world,member Id,"Self.NextSpecialStationServiceTurn := SeededRandomIntRange(0, TurnsPerYear, GetPlayer.Id xor Self.GenerationSeed) + 2125;",global,2
+aGalaxy,10789,TGalaxy.AssignSpecialStationService,world,member Id,Seed := GetPlayer.Id xor Self.GenerationSeed xor Galaxy.CurrentTurn;,global,2
+aGalaxy,10922,TGalaxy.ProcessCoalitionDefeat,world,nil check,if (GetPlayer <> nil),each,2
+aGalaxy,10924,TGalaxy.ProcessCoalitionDefeat,world,member OwnerId,and (GetPlayer.OwnerId = oiPirate),each,2
+aGalaxy,10927,TGalaxy.ProcessCoalitionDefeat,world,member CurrentStar,and ((MainPiratePlanet = nil) or (GetPlayer.CurrentStar <> MainPiratePlanet.CurrentStar)) then,each,2
+aGalaxy,11461,TStar.GetControlPresence,identity,other is player,and ((Ship.DockedTo = nil) or (GetPlayer = Ship)),identity,1
+aGalaxy,11462,TStar.GetControlPresence,identity,other is player,and ((GetPlayer <> Ship),identity,1
+aGalaxy,11468,TStar.GetControlPresence,identity,other is player,if (GetPlayer = Ship) or (GetPlayer = Ship.PartnerShip) then,identity,1
+aGalaxy,11468,TStar.GetControlPresence,identity,other is player,if (GetPlayer = Ship) or (GetPlayer = Ship.PartnerShip) then,identity,1
+aGalaxy,11543,TStar.GetControlPresence,identity,other is player,and ((GetPlayer <> Ship) or ((Ship.CurrentPlanet = nil) and (Ship.DockedTo = nil)) or (Ship.ConsecutiveDockedDays <= 2)) then,identity,1
+aGalaxy,11587,TStar.GetControlPresence,world,member OwnerId,if GetPlayer.OwnerId = oiPirate then,each,2
+aGalaxy,11630,TStar.UpdateControlFaction,world,nil check,if GetPlayer = nil then,each,2
+aGalaxy,11745,TStar.UpdateControlFaction,world,member OwnerId,if PlayerPartyPresent and (GetPlayer.OwnerId <> oiPirate) then,each,2
+aGalaxy,11747,TStar.UpdateControlFaction,ui,member AchievementStats,Inc(GetPlayer.AchievementStats.SystemsDefended);,ui,3
+aGalaxy,11748,TStar.UpdateControlFaction,ui,member AchievementStats,"TrySetAchievementProgress('DEFENDER', GetPlayer.AchievementStats.SystemsDefended);",ui,3
+aGalaxy,11760,TStar.UpdateControlFaction,world,member OwnerId,if PlayerPartyPresent and (GetPlayer.OwnerId = oiPirate) then,each,2
+aGalaxy,11762,TStar.UpdateControlFaction,ui,member AchievementStats,Inc(GetPlayer.AchievementStats.SystemsDefended);,ui,3
+aGalaxy,11763,TStar.UpdateControlFaction,ui,member AchievementStats,"TrySetAchievementProgress('DEFENDER', GetPlayer.AchievementStats.SystemsDefended);",ui,3
+aGalaxy,11882,TStar.UpdateControlFaction,ui,nil check,if GetPlayer <> nil then,ui,3
+aGalaxy,11883,TStar.UpdateControlFaction,ui,member AchievementStats,GetPlayer.AchievementStats.CheckAllPirateSystemsAchievement;,ui,3
+aGalaxy,11884,TStar.UpdateControlFaction,identity,nil check,if (PieceCreatorTargetStarId = Id) and (GetPlayer <> nil) then,identity,1
+aGalaxy,11913,TStar.UpdateControlFaction,identity,other is player,if (TObject(Ships[Index]) is TRanger) and not TShip(Ships[Index]).HasScriptControl and (TShip(Ships[Index]) <> GetPlayer) then,identity,1
+aGalaxy,11915,TStar.UpdateControlFaction,world,nil check,if (PieceCreatorTargetStarId = Id) and (GetPlayer <> nil) then,each,2
+aGalaxy,11960,TStar.ResetControlFaction/SetCoalition,identity,other is player,if (Ship is TRanger) and not Ship.HasScriptControl and (GetPlayer <> Ship) then,identity,1
+aGalaxy,11990,TStar.ResetControlFaction,identity,nil check,if GetPlayer = nil then,identity,1
+aGalaxy,12006,TStar.ResetControlFaction,identity,other is player,and ((Ship.DockedTo = nil) or (GetPlayer = Ship)),identity,1
+aGalaxy,12007,TStar.ResetControlFaction,identity,other is player,and ((GetPlayer <> Ship),identity,1
+aGalaxy,12087,TStar.RefreshMovementStepParameters,world,nil check,if (GetPlayer <> nil) and (GetPlayer.CurrentStar = Self) then,global,2
+aGalaxy,12087,TStar.RefreshMovementStepParameters,world,member CurrentStar,if (GetPlayer <> nil) and (GetPlayer.CurrentStar = Self) then,global,2
+aGalaxy,12332,TStar.CountPirateForces,identity,other is player,if (GetPlayer = Ship) and (GetPlayer.OwnerId = oiPirate) and IncludeIndependent then,identity,1
+aGalaxy,12332,TStar.CountPirateForces,world,member OwnerId,if (GetPlayer = Ship) and (GetPlayer.OwnerId = oiPirate) and IncludeIndependent then,follow,1
+aGalaxy,12418,TStar.CountPirateShips,identity,other is player,if (Ship = GetPlayer) and (GetPlayer.OwnerId = oiPirate) then,identity,1
+aGalaxy,12418,TStar.CountPirateShips,world,member OwnerId,if (Ship = GetPlayer) and (GetPlayer.OwnerId = oiPirate) then,follow,1
+aGalaxy,12456,TStar.CountForcesByOwnerGroups/AccumulateFactionForces,identity,other is player,if (GetPlayer = Ship) and GetPlayer.IsOutsideStarSpace then,identity,1
+aGalaxy,12456,TStar.CountForcesByOwnerGroups/AccumulateFactionForces,world,member IsOutsideStarSpace,if (GetPlayer = Ship) and GetPlayer.IsOutsideStarSpace then,follow,1
+aGalaxy,13112,TStar.NextDay/CompleteItemPickup,identity,other is player,if (Ship.CargoFreeSpace < 0) and (GetPlayer <> Ship) then,identity,1
+aGalaxy,13124,TStar.NextDay/CompleteItemPickup,identity,other is player,and (PlayerAutomaticControl or ((GetPlayer <> Ship) and (Ship.TypeId <> stTranclucator))) then,identity,1
+aGalaxy,13130,TStar.NextDay/CompleteItemPickup,identity,other is player,if GetPlayer = Ship then,identity,1
+aGalaxy,13162,TStar.NextDay,world,nil check,if (GetPlayer <> nil) and (GetPlayer.CurrentStar = Self) then,each,2
+aGalaxy,13162,TStar.NextDay,world,member CurrentStar,if (GetPlayer <> nil) and (GetPlayer.CurrentStar = Self) then,each,2
+aGalaxy,13165,TStar.NextDay,world,member BombKillsThisTurn,GetPlayer.BombKillsThisTurn := 0;,each,2
+aGalaxy,13209,TStar.NextDay,identity,other is player,if (Galaxy.StasisModEnabled <> 1) or (GetPlayer = Ship) then,identity,1
+aGalaxy,13248,TStar.NextDay,world,member IsEquipmentUsable,if GetPlayer.IsEquipmentUsable(GetPlayer.GetRadar) then,each,2
+aGalaxy,13248,TStar.NextDay,world,member GetRadar,if GetPlayer.IsEquipmentUsable(GetPlayer.GetRadar) then,each,2
+aGalaxy,13249,TStar.NextDay,ui,member GetRadarRange,PrimaryFilm.RadarRange := GetPlayer.GetRadarRange;,ui,3
+aGalaxy,13285,TStar.NextDay,identity,other is player,and ((Galaxy.StasisModEnabled <> 1) or (GetPlayer = Ship)),identity,1
+aGalaxy,13311,TStar.NextDay,identity,other is player,if (GetPlayer = Ship) or (GetPlayer = CombatEvent^.Target) then,identity,1
+aGalaxy,13311,TStar.NextDay,identity,other is player,if (GetPlayer = Ship) or (GetPlayer = CombatEvent^.Target) then,identity,1
+aGalaxy,13358,TStar.NextDay,identity,other is player,if (GetPlayer = Ship) and Ship.IsHealthEffectActive(heBitterPelenosia) then,identity,1
+aGalaxy,13450,TStar.NextDay,identity,other is player,if (GetPlayer = OwnerShip) and ((OwnerShip.PickupTargets <> nil) and OwnerShip.InNormalSpace) then,identity,1
+aGalaxy,13481,TStar.NextDay,identity,other is player,if (Galaxy.StasisModEnabled = 1) and (GetPlayer = Ship) then,identity,1
+aGalaxy,13567,TStar.NextDay,identity,other is player,if (Galaxy.StasisModEnabled = 1) and (GetPlayer <> Ship) then,identity,1
+aGalaxy,13773,TStar.NextDay,identity,other is player,if (Galaxy.StasisModEnabled <> 1) or (GetPlayer = Ship) then,identity,1
+aGalaxy,13820,TStar.NextDay,world,member MovementPath,or (GetPlayer.MovementPath.ActiveTail <> nil),each,2
+aGalaxy,13821,TStar.NextDay,world,member Speed,and not (GetPlayer.Speed * GetPlayer.Speed + 100,each,2
+aGalaxy,13821,TStar.NextDay,world,member Speed,and not (GetPlayer.Speed * GetPlayer.Speed + 100,each,2
+aGalaxy,13822,TStar.NextDay,world,member Position,">= PointDistanceSquared(GetPlayer.Position, GetPlayer.MovementPath.ActiveTail^.Position))",each,2
+aGalaxy,13822,TStar.NextDay,world,member MovementPath,">= PointDistanceSquared(GetPlayer.Position, GetPlayer.MovementPath.ActiveTail^.Position))",each,2
+aGalaxy,13823,TStar.NextDay,world,member Order,or (GetPlayer.Order = soLand) and (GetPlayer.FilmAlphaStep <> 0.0) then,each,2
+aGalaxy,13823,TStar.NextDay,ui,member FilmAlphaStep,or (GetPlayer.Order = soLand) and (GetPlayer.FilmAlphaStep <> 0.0) then,ui,3
+aGalaxy,13828,TStar.NextDay,ui,member Position,"Self.PlayerFilmPath.AppendWaypoint(GetPlayer.Position, StepIndex);",ui,3
+aGalaxy,13906,TStar.NextDay,identity,other is player,if (GetPlayer = Missile.OwnerShip) and ((TObject(Target) is TGoods) and (Ord((TObject(Target) as TGoods).NaturalFlag) <> 0)) then,identity,1
+aGalaxy,13909,TStar.NextDay,world,member ScriptItemsAct,"if GetPlayer.ScriptItemsAct(satOnMissileHittingObject, Item, Missile, 1) = 0 then",each,2
+aGalaxy,14010,TStar.NextDay,identity,other is player,and ((GetPlayer <> Ship) or (Galaxy.GodModEnabled <> 1) and (Galaxy.SpecialSimulationMode = 0))) then,identity,1
+aGalaxy,14017,TStar.NextDay,identity,nil check,and ((GetPlayer <> nil) and ((Item.ItemType = t_ArtefactBomb) and (GetPlayer = Missile.OwnerShip))) then,identity,1
+aGalaxy,14017,TStar.NextDay,identity,other is player,and ((GetPlayer <> nil) and ((Item.ItemType = t_ArtefactBomb) and (GetPlayer = Missile.OwnerShip))) then,identity,1
+aGalaxy,14018,TStar.NextDay,world,member BombKillsThisTurn,Inc(GetPlayer.BombKillsThisTurn);,each,2
+aGalaxy,14108,TStar.NextDay,identity,other is player,if GetPlayer = Missile.OwnerShip then,identity,1
+aGalaxy,14122,TStar.NextDay,identity,other is player,if GetPlayer = HitShip then,identity,1
+aGalaxy,14178,TStar.NextDay,identity,other is player,if GetPlayer <> Missile.OwnerShip then,identity,1
+aGalaxy,14309,TStar.NextDay,identity,other is player,and ((GetPlayer = Ship) or ((Ship.ScriptShip = nil) or Ship.HasScriptStateText)))) then,identity,1
+aGalaxy,14462,TStar.NextDay,identity,other is player,and ((GetPlayer <> CombatEvent^.Attacker) or (Galaxy.AmmoModEnabled <> 1)) then,identity,1
+aGalaxy,14466,TStar.NextDay,identity,other is player,if GetPlayer = CombatEvent^.Attacker then,identity,1
+aGalaxy,14673,TStar.NextDay,identity,other is player,if Ship.InNormalSpace and ((GetPlayer <> Ship) or (Byte(GlobalsV.CurrentScreenId) = 16)) then,identity,1
+aGalaxy,14717,TStar.NextDay,identity,other is player,and ((GetPlayer <> Ship) or (Galaxy.GodModEnabled <> 1) and (Galaxy.SpecialSimulationMode = 0)) then,identity,1
+aGalaxy,14772,TStar.NextDay,identity,other is player,and (((Cardinal(Count) shr 2) = Cardinal(PathStep)) and ((GetPlayer <> Ship) or (Byte(GlobalsV.CurrentScreenId) = 16))) then,identity,1
+aGalaxy,14776,TStar.NextDay,world,nil check,if GetPlayer <> nil then,each,2
+aGalaxy,14777,TStar.NextDay,world,member ProcessShipDestructionQuests,GetPlayer.ProcessShipDestructionQuests(Ship);,each,2
+aGalaxy,14800,TStar.NextDay,identity,other is player,and (Ship.InNormalSpace and ((GetPlayer <> Ship) or (Galaxy.GodModEnabled <> 1) and (Galaxy.SpecialSimulationMode = 0))),identity,1
+aGalaxy,14801,TStar.NextDay,identity,other is player,and ((GetPlayer = Ship) or (Galaxy.StasisModEnabled <> 1))) then,identity,1
+aGalaxy,14806,TStar.NextDay,identity,other is player,if GetPlayer = Ship then,identity,1
+aGalaxy,14837,TStar.NextDay,identity,other is player,and (Ship.InNormalSpace and ((GetPlayer <> Ship) or (Galaxy.GodModEnabled <> 1) and (Galaxy.SpecialSimulationMode = 0))),identity,1
+aGalaxy,14838,TStar.NextDay,identity,other is player,and (((GetPlayer = Ship) or (Galaxy.StasisModEnabled <> 1)) and (Ship.InterceptorPassesRemaining > 0))) then,identity,1
+aGalaxy,14840,TStar.NextDay,identity,other is player,if (GetPlayer = Ship) or (GetPlayer = Ship.InterceptorSourceShip) then,identity,1
+aGalaxy,14840,TStar.NextDay,identity,other is player,if (GetPlayer = Ship) or (GetPlayer = Ship.InterceptorSourceShip) then,identity,1
+aGalaxy,14843,TStar.NextDay,identity,other is player,if GetPlayer = Ship.InterceptorSourceShip then,identity,1
+aGalaxy,14844,TStar.NextDay,ui,member Position,"PrimaryFilm.AddCameraEvent(StepIndex, GetPlayer.Position, Ship.Position, 1);",ui,3
+aGalaxy,14845,TStar.NextDay,identity,other is player,if (GetPlayer = Ship) and (Ship.InterceptorSourceShip <> nil) then,identity,1
+aGalaxy,14846,TStar.NextDay,ui,member Position,"PrimaryFilm.AddCameraEvent(StepIndex, GetPlayer.Position, Ship.InterceptorSourceShip.Position, 1);",ui,3
+aGalaxy,14886,TStar.NextDay,identity,other is player,and (Ship.InNormalSpace and ((GetPlayer <> Ship) or (Galaxy.GodModEnabled <> 1) and (Galaxy.SpecialSimulationMode = 0))),identity,1
+aGalaxy,14887,TStar.NextDay,identity,other is player,and ((GetPlayer = Ship) or (Galaxy.StasisModEnabled <> 1))) then,identity,1
+aGalaxy,14916,TStar.NextDay,world,nil check,if GetPlayer <> nil then,each,2
+aGalaxy,14917,TStar.NextDay,world,member ProcessShipDestructionQuests,GetPlayer.ProcessShipDestructionQuests(Ship);,each,2
+aGalaxy,14924,TStar.NextDay,identity,other is player,and ((GetPlayer <> OwnerShip),identity,1
+aGalaxy,15025,TStar.NextDay,identity,other is player,and ((GetPlayer = Ship) or (Galaxy.StasisModEnabled <> 1))))) then,identity,1
+aGalaxy,15101,TStar.NextDay,identity,other is player,if (GetPlayer = Ship) and (Ship.PickupTargets <> nil) and (Ship.GetCargoHook <> nil) and (Ship.MovementPath.NodeCount <> 0) then,identity,1
+aGalaxy,15142,TStar.NextDay,identity,other is player,if not ((Galaxy.StasisModEnabled = 1) and (GetPlayer <> Ship),identity,1
+aGalaxy,15207,TStar.NextDay,identity,other is player,if (Galaxy.StasisModEnabled <> 1) and (Ship.CargoFreeSpace < 0) and (GetPlayer <> Ship) then,identity,1
+aGalaxy,15216,TStar.NextDay,identity,other is player,if (Galaxy.StasisModEnabled <> 1) or (GetPlayer = Ship) then,identity,1
+aGalaxy,15322,TStar.NextDay,identity,other is player,if Ship.DestroyQueued and (not Ship.IsHullDestroyed and ((GetPlayer <> Ship) or (Byte(GlobalsV.CurrentScreenId) = 16))) then,identity,1
+aGalaxy,15326,TStar.NextDay,world,nil check,if Ship.IsHullDestroyed and (GetPlayer <> nil) then,each,2
+aGalaxy,15327,TStar.NextDay,world,member ProcessShipDestructionQuests,GetPlayer.ProcessShipDestructionQuests(Ship);,each,2
+aGalaxy,15344,TStar.NextDay,ui,member Position,"Self.PlayerFilmPath.AppendWaypoint(GetPlayer.Position, StepIndex);",ui,3
+aGalaxy,15403,TStar.NextDay,ui,nil check,if GetPlayer <> nil then,ui,3
+aGalaxy,15404,TStar.NextDay,ui,member AchievementStats,GetPlayer.AchievementStats.CheckTranclucatorFleetAchievement;,ui,3
+aGalaxy,15473,TStar.NextDay,ui,nil check,if not RecordFilm and ((GetPlayer <> nil) and (GetPlayer.CurrentStar <> Self)) then,ui,3
+aGalaxy,15473,TStar.NextDay,ui,member CurrentStar,if not RecordFilm and ((GetPlayer <> nil) and (GetPlayer.CurrentStar <> Self)) then,ui,3
+aGalaxy,15498,TStar.NextDay,world,nil check,if GetPlayer <> nil then,each,2
+aGalaxy,15500,TStar.NextDay,world,member ProcessShipDestructionQuests,GetPlayer.ProcessShipDestructionQuests(Ship);,each,2
+aGalaxy,15501,TStar.NextDay,identity,other is player,if GetPlayer = Ship then,identity,1
+aGalaxy,15568,TStar.NextDay,identity,other is player,if GetPlayer = Ship then,identity,1
+aGalaxy,15594,TStar.NextDay,world,nil check,if (StationDestroyed <> 0) and (GetPlayer <> nil) then,each,2
+aGalaxy,15595,TStar.NextDay,world,member RefreshStorageBubbles,GetPlayer.RefreshStorageBubbles;,ui,3
+aGalaxy,15698,TStar.NextDay,world,nil check,if (Self.LiberationRewardsPending) and (GetPlayer <> nil) then,each,2
+aGalaxy,15700,TStar.NextDay,world,passed as argument,"ProcessSystemLiberationRewards(GetPlayer, Self);",each,2
+aGalaxy,15753,TStar.NextDay,world,nil check,if GetPlayer <> nil then,each,2
+aGalaxy,15755,TStar.NextDay,world,member CurrentStar,if GetPlayer.CurrentStar <> Self then,each,2
+aGalaxy,15770,TStar.NextDay,world,nil check,if (GetPlayer <> nil),each,2
+aGalaxy,15771,TStar.NextDay,world,member CurrentStar,and ((GetPlayer.CurrentStar = Self),each,2
+aGalaxy,15776,TStar.NextDay,world,member OrderNone,GetPlayer.OrderNone(False);,each,2
+aGalaxy,15779,TStar.NextDay,world,nil check,if (GetPlayer <> nil) and (GetPlayer.CurrentStar = Self) then,each,2
+aGalaxy,15779,TStar.NextDay,world,member CurrentStar,if (GetPlayer <> nil) and (GetPlayer.CurrentStar = Self) then,each,2
+aGalaxy,15780,TStar.NextDay,ui,member AchievementStats,GetPlayer.AchievementStats.CheckBomberAchievement(GetPlayer.BombKillsThisTurn);,ui,3
+aGalaxy,15780,TStar.NextDay,ui,member BombKillsThisTurn,GetPlayer.AchievementStats.CheckBomberAchievement(GetPlayer.BombKillsThisTurn);,ui,3
+aRanger,256,TRanger.Destroy,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,699,TRanger.NextDay,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,758,TRanger.NextDayLogic,identity,self is player,if GetPlayer <> Self then,identity,1
+aRanger,789,TRanger.NextDayLogic,world,nil check,if (Rank < 6) or ((GetPlayer <> nil) and (GetPlayer.Rank >= 7)) then,each,2
+aRanger,789,TRanger.NextDayLogic,world,member Rank,if (Rank < 6) or ((GetPlayer <> nil) and (GetPlayer.Rank >= 7)) then,each,2
+aRanger,792,TRanger.NextDayLogic,identity,self is player,if GetPlayer <> Self then,identity,1
+aRanger,819,TRanger.NextDayLogic,identity,other is player,if (GetPlayer <> Self) and ((Integer(Seed) + Galaxy.CurrentTurn) mod 53 = 0) then,identity,1
+aRanger,1216,TRanger.SimulateUnseenProgression,world,nil check,if GetPlayer = nil then,each,2
+aRanger,1223,TRanger.SimulateUnseenProgression,world,member WealthInBestRanger,case Round(GetPlayer.WealthInBestRanger * 100) of,each,2
+aRanger,1242,TRanger.SimulateUnseenProgression,world,nil check,and (GetPlayer <> nil),each,2
+aRanger,1243,TRanger.SimulateUnseenProgression,world,member PlaceInRating,and (GetPlayer.PlaceInRating < Galaxy.Rangers.Count div 3),each,2
+aRanger,1287,TRanger.SimulateUnseenProgression,world,nil check,or ((GetPlayer <> nil),each,2
+aRanger,1288,TRanger.SimulateUnseenProgression,world,member PlaceInRating,and (GetPlayer.PlaceInRating < Galaxy.Rangers.Count div 3),each,2
+aRanger,1289,TRanger.SimulateUnseenProgression,world,member PlaceInRating,and ((GetPlayer.PlaceInRating < PlaceInRating) or (NextRandomUnitFloat(RandomState) < 0.4)),each,2
+aRanger,1293,TRanger.SimulateUnseenProgression,world,member PlaceInRating,"case Round(RemapClamped(GetPlayer.PlaceInRating, 1, Galaxy.Rangers.Count, 0, 100)) of",each,2
+aRanger,1303,TRanger.SimulateUnseenProgression,world,member Rank,if (Rank < 5) and (GetPlayer.Rank > Byte(Rank + 1)) and (NextRandomUnitFloat(RandomState) < 0.05) then,each,2
+aRanger,1313,TRanger.SimulateUnseenProgression,world,member AwardIds,if ((GetPlayer.AwardIds <> nil),each,2
+aRanger,1314,TRanger.SimulateUnseenProgression,world,member AwardIds,"and ((AwardIds = nil) or (AwardIds.Count < Min(5, GetPlayer.AwardIds.Count)))",each,2
+aRanger,1316,TRanger.SimulateUnseenProgression,world,member AwardIds,or ((GetPlayer.AwardIds <> nil),each,2
+aRanger,1317,TRanger.SimulateUnseenProgression,world,member AwardIds,and ((AwardIds = nil) or (GetPlayer.AwardIds.Count + 5 > AwardIds.Count)),each,2
+aRanger,1319,TRanger.SimulateUnseenProgression,world,member AwardIds,or ((GetPlayer.AwardIds = nil) and ((AwardIds = nil) or (AwardIds.Count < 4)) and (NextRandomUnitFloat(RandomState) < 0.006)),each,2
+aRanger,1353,TRanger.SimulateUnseenProgression,world,member StrengthInBestRanger,and (((GetPlayer.StrengthInBestRanger > 0.9) and (StrengthInBestRanger < 0.7)) or (StrengthInBestRanger < 0.3)) then,each,2
+aRanger,1446,TRanger.ProcessCareerActivityAndEminentProgress,identity,other is player,if (GetPlayer <> Self),identity,1
+aRanger,1457,TRanger.ProcessCareerActivityAndEminentProgress,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,1499,TRanger.ProcessCareerActivityAndEminentProgress,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,1547,TRanger.ProcessCareerActivityAndEminentProgress,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,1595,TRanger.ProcessCareerActivityAndEminentProgress,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,2149,TRanger.ApplyIllegalGoodsTradeRelationsPenalty,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,2269,TRanger.ChangeRelationToRanger,identity,other is player,if GetPlayer = Ranger then,identity,1
+aRanger,2320,TRanger.RecomputeFearState,identity,other is player,or ((EnemyShip <> nil) and ((EnemyShip.OrderTarget = Self) or (GetPlayer = EnemyShip)) and AcceptsRansomDemandFrom(EnemyShip));,identity,1
+aRanger,2353,TRanger.RecomputeFearState,identity,other is player,if (GetPlayer = PartnerShip),identity,1
+aRanger,2355,TRanger.RecomputeFearState,world,member CurrentStar,and (GetPlayer.CurrentStar = CurrentStar),follow,1
+aRanger,2356,TRanger.RecomputeFearState,world,member InNormalSpace,and GetPlayer.InNormalSpace,follow,1
+aRanger,2387,TRanger.TryOfferRansomToPursuer,identity,other is player,if (GetPlayer <> OtherShip) and (GetPlayer.CurrentStar = CurrentStar) then,identity,1
+aRanger,2387,TRanger.TryOfferRansomToPursuer,world,member CurrentStar,if (GetPlayer <> OtherShip) and (GetPlayer.CurrentStar = CurrentStar) then,each,2
+aRanger,2398,TRanger.AcceptsRansomDemandFrom,identity,other is player,if (GetPlayer = Ship) and (GetPlayer.PirateLicenseTicks > 0) then,identity,1
+aRanger,2398,TRanger.AcceptsRansomDemandFrom,world,member PirateLicenseTicks,if (GetPlayer = Ship) and (GetPlayer.PirateLicenseTicks > 0) then,follow,1
+aRanger,2415,TRanger.ApplyAttackReputationChanges,identity,other is player,if (GetPlayer = Self) and (Victim.CurrentStanding <> ssCustom) then,identity,1
+aRanger,2420,TRanger.ApplyAttackReputationChanges,ui,member DominatorKillsByType,"TrySetAchievementProgress('BERTORSLAYER', GetPlayer.DominatorKillsByType[ktBertor]);",ui,3
+aRanger,2440,TRanger.ApplyAttackReputationChanges,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,2452,TRanger.ApplyAttackReputationChanges,identity,self is player,else if GetPlayer <> Self then,identity,1
+aRanger,2480,TRanger.ApplyAttackReputationChanges,identity,self is player,if GetPlayer <> Self then,identity,1
+aRanger,2498,TRanger.ApplyExtortionReputationPenalty,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,2510,TRanger.ApplyExtortionReputationPenalty,identity,self is player,if GetPlayer <> Self then,identity,1
+aRanger,2559,TRanger.TryRecruitWingman,identity,other is player,and (GetPlayer <> Ranger),identity,1
+aRanger,2569,TRanger.TryRecruitWingman,world,member CurrentStar,and (GetPlayer.CurrentStar = CurrentStar) then,each,2
+aRanger,2592,TRanger.CheckForPartnershipBreakup/CanNotifyPartner,identity,other is player,else if not PartnerShip.NoTalk or (GetPlayer <> PartnerShip) then,identity,1
+aRanger,2694,TRanger.ProcessPrisonAndHostileCheck/Imprison,world,member CurrentStar,if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace and (Galaxy.CoalitionDefeatedTurn = 0) then,each,2
+aRanger,2694,TRanger.ProcessPrisonAndHostileCheck/Imprison,world,member InNormalSpace,if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace and (Galaxy.CoalitionDefeatedTurn = 0) then,each,2
+aRanger,2870,TRanger.ChangePlanetRelations,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,2872,TRanger.ChangePlanetRelations,ui,member AchievementStats,GetPlayer.AchievementStats.CheckHaterAchievement;,ui,3
+aRanger,3022,TRanger.AssignWeaponTargetsInStar,identity,other is player,and ((GetPlayer <> Ship) or (GetPlayer.TruceShip <> Self)) then,identity,1
+aRanger,3022,TRanger.AssignWeaponTargetsInStar,world,member TruceShip,and ((GetPlayer <> Ship) or (GetPlayer.TruceShip <> Self)) then,each,2
+aRanger,3087,TRanger.AssignWeaponTargetsInStar,world,nil check,if (GetPlayer <> nil),each,2
+aRanger,3088,TRanger.AssignWeaponTargetsInStar,world,member CurrentStar,and (GetPlayer.CurrentStar = CurrentStar),each,2
+aRanger,3089,TRanger.AssignWeaponTargetsInStar,world,member InNormalSpace,and GetPlayer.InNormalSpace,each,2
+aRanger,3090,TRanger.AssignWeaponTargetsInStar,world,member ChameleonActive,and GetPlayer.ChameleonActive,each,2
+aRanger,3099,TRanger.AssignWeaponTargetsInStar,world,member Position,"if PointDistanceSquared(Position, GetPlayer.Position) <= Sqr(GetWeaponRange(Weapon)) then",each,2
+aRanger,3101,TRanger.AssignWeaponTargetsInStar,world,stored reference,Weapon.Target := GetPlayer;,each,2
+aRanger,3130,TRanger.SelectEnemyShipInStar,world,member QuestTargetDefendShip,if (GetPlayer.QuestTargetDefendShip <> nil),each,2
+aRanger,3131,TRanger.SelectEnemyShipInStar,world,member QuestTargetDefendShip,and (GetPlayer.QuestTargetDefendShip.CurrentStar = CurrentStar),each,2
+aRanger,3132,TRanger.SelectEnemyShipInStar,world,member QuestTargetDefendShip,and (GetPlayer.QuestTargetDefendShip <> Self),each,2
+aRanger,3133,TRanger.SelectEnemyShipInStar,world,member QuestTargetDefendShip,and GetPlayer.QuestTargetDefendShip.InNormalSpace,each,2
+aRanger,3134,TRanger.SelectEnemyShipInStar,world,member QuestTargetDefendShip,and (GetPlayer.QuestTargetDefendShip <> TruceShip),each,2
+aRanger,3135,TRanger.SelectEnemyShipInStar,world,member QuestTargetDefendShip,and (GetPlayer.QuestTargetDefendShip.ScriptShip = nil) then,each,2
+aRanger,3137,TRanger.SelectEnemyShipInStar,world,member QuestTargetDefendShip,EnemyShip := GetPlayer.QuestTargetDefendShip;,each,2
+aRanger,3184,TRanger.SelectEnemyShipInStar,identity,other is player,if ((Chance < 1) and not IsTargetStillPursuable(Ship)) or ((Ship.TypeId = stRanger) and (Chance < 0.9) and (GetPlayer <> Ship)) then,identity,1
+aRanger,3256,TRanger.ReactToExtortionDemand,identity,other is player,if (GetPlayer = Ranger) or (NextRandomUnitFloat(RandomState) < 0.05) then,identity,1
+aRanger,3275,TRanger.BuildMoneyExtortionResponse/AcceptMoneyDemand,identity,other is player,if GetPlayer = OtherShip then,identity,1
+aRanger,3286,TRanger.BuildMoneyExtortionResponse/AcceptMoneyDemand,world,member PirateLicenseTicks,if GetPlayer.PirateLicenseTicks > 0 then,follow,1
+aRanger,3288,TRanger.BuildMoneyExtortionResponse/AcceptMoneyDemand,world,member SetMoney,GetPlayer.SetMoney(GetPlayer.Money + Round(DemandedAmount * 0.9));,follow,1
+aRanger,3288,TRanger.BuildMoneyExtortionResponse/AcceptMoneyDemand,world,member Money,GetPlayer.SetMoney(GetPlayer.Money + Round(DemandedAmount * 0.9));,follow,1
+aRanger,3289,TRanger.BuildMoneyExtortionResponse/AcceptMoneyDemand,world,member PendingPirateLicenseCash,"Inc(GetPlayer.PendingPirateLicenseCash, Round(DemandedAmount * 0.1));",follow,1
+aRanger,3290,TRanger.BuildMoneyExtortionResponse/AcceptMoneyDemand,world,member PendingPirateLicenseCash,if GetPlayer.PendingPirateLicenseCash > MaxMonetaryValue then,follow,1
+aRanger,3291,TRanger.BuildMoneyExtortionResponse/AcceptMoneyDemand,world,member PendingPirateLicenseCash,GetPlayer.PendingPirateLicenseCash := MaxMonetaryValue;,follow,1
+aRanger,3294,TRanger.BuildMoneyExtortionResponse/AcceptMoneyDemand,world,member SetMoney,GetPlayer.SetMoney(GetPlayer.Money + DemandedAmount);,follow,1
+aRanger,3294,TRanger.BuildMoneyExtortionResponse/AcceptMoneyDemand,world,member Money,GetPlayer.SetMoney(GetPlayer.Money + DemandedAmount);,follow,1
+aRanger,3307,TRanger.BuildMoneyExtortionResponse,identity,other is player,if (GetPlayer = OtherShip) and (GetPlayer.PirateLicenseTicks > 0) then,identity,1
+aRanger,3307,TRanger.BuildMoneyExtortionResponse,world,member PirateLicenseTicks,if (GetPlayer = OtherShip) and (GetPlayer.PirateLicenseTicks > 0) then,follow,1
+aRanger,3314,TRanger.BuildMoneyExtortionResponse,identity,other is player,if ((GetPlayer <> OtherShip) or (PlayerAutomaticControl <> False)) and ((EnemyShip = nil) or (CurrentStar <> EnemyShip.CurrentStar)) then,identity,1
+aRanger,3316,TRanger.BuildMoneyExtortionResponse,identity,other is player,if (GetPlayer = Self) and not PlayerAutomaticControl then,identity,1
+aRanger,3327,TRanger.BuildMoneyExtortionResponse,world,member ScriptItemsAct,"GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, OtherShip, nil, 0);",follow,1
+aRanger,3332,TRanger.BuildMoneyExtortionResponse,identity,other is player,else if (GetPlayer = OtherShip) and PlayerExtortionPactActive then,identity,1
+aRanger,3334,TRanger.BuildMoneyExtortionResponse,identity,other is player,else if (GetPlayer = OtherShip) and (Galaxy.CurrentTurn < NextDemandTurn) then,identity,1
+aRanger,3391,TRanger.BuildCargoExtortionResponse/AcceptCargoDemand,identity,other is player,if GetPlayer = OtherShip then,identity,1
+aRanger,3403,TRanger.BuildCargoExtortionResponse/AcceptCargoDemand,identity,other is player,if GetPlayer = OtherShip then,identity,1
+aRanger,3415,TRanger.BuildCargoExtortionResponse,identity,other is player,if ((GetPlayer <> OtherShip) or (PlayerAutomaticControl <> False)) and ((EnemyShip = nil) or (CurrentStar <> EnemyShip.CurrentStar)) then,identity,1
+aRanger,3417,TRanger.BuildCargoExtortionResponse,identity,other is player,if (GetPlayer = Self) and not PlayerAutomaticControl then,identity,1
+aRanger,3424,TRanger.BuildCargoExtortionResponse,world,member ScriptItemsAct,"GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, OtherShip, nil, 0);",follow,1
+aRanger,3429,TRanger.BuildCargoExtortionResponse,identity,other is player,Forced := (GetPlayer = OtherShip) and OtherShip.IsHealthEffectActive(heOneEyedKhamas);,identity,1
+aRanger,3433,TRanger.BuildCargoExtortionResponse,identity,other is player,else if (GetPlayer = OtherShip) and PlayerExtortionPactActive then,identity,1
+aRanger,3435,TRanger.BuildCargoExtortionResponse,identity,other is player,else if (GetPlayer = OtherShip) and (Galaxy.CurrentTurn < NextDemandTurn) then,identity,1
+aRanger,3447,TRanger.BuildCargoExtortionResponse,identity,other is player,if GetPlayer = OtherShip then,identity,1
+aRanger,3464,TRanger.BuildTrucePaymentResponse/AcceptTrucePayment,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,3474,TRanger.BuildTrucePaymentResponse/AcceptTrucePayment,world,member PirateLicenseTicks,if (GetPlayer.PirateLicenseTicks > 0),follow,1
+aRanger,3479,TRanger.BuildTrucePaymentResponse/AcceptTrucePayment,world,member PendingPirateLicenseCash,"Inc(GetPlayer.PendingPirateLicenseCash, Round(OfferedAmount * 0.1));",follow,1
+aRanger,3480,TRanger.BuildTrucePaymentResponse/AcceptTrucePayment,world,member PendingPirateLicenseCash,if GetPlayer.PendingPirateLicenseCash > MaxMonetaryValue then,follow,1
+aRanger,3481,TRanger.BuildTrucePaymentResponse/AcceptTrucePayment,world,member PendingPirateLicenseCash,GetPlayer.PendingPirateLicenseCash := MaxMonetaryValue;,follow,1
+aRanger,3499,TRanger.BuildTrucePaymentResponse,identity,other is player,if (GetPlayer = Self) and not PlayerAutomaticControl then,identity,1
+aRanger,3509,TRanger.BuildTrucePaymentResponse,world,member ScriptItemsAct,"GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, OtherShip, nil, 0);",follow,1
+aRanger,3514,TRanger.BuildTrucePaymentResponse,identity,other is player,else if (GetPlayer = OtherShip) and PlayerExtortionPactActive then,identity,1
+aRanger,3516,TRanger.BuildTrucePaymentResponse,identity,other is player,else if (GetPlayer = OtherShip) and (Galaxy.CurrentTurn < NextDemandTurn) then,identity,1
+aRanger,3550,TRanger.BuildAttackRequestResponse,identity,other is player,if (GetPlayer = Self) and not PlayerAutomaticControl then,identity,1
+aRanger,3566,TRanger.BuildAttackRequestResponse,world,member ScriptItemsAct,"GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, Requester, nil, 0);",follow,1
+aRanger,3642,TRanger.AcceptPartnershipOffer,identity,other is player,if GetPlayer = OtherShip then,identity,1
+aRanger,3643,TRanger.AcceptPartnershipOffer,ui,member AchievementStats,GetPlayer.AchievementStats.CheckMasterAchievement;,ui,3
+aRanger,4079,TRanger.RefreshCurrentStanding,identity,nil check,if (GetPlayer <> nil) and (GetPlayer = PartnerShip) then,identity,1
+aRanger,4079,TRanger.RefreshCurrentStanding,identity,other is player,if (GetPlayer <> nil) and (GetPlayer = PartnerShip) then,identity,1
+aRanger,4080,TRanger.RefreshCurrentStanding,world,member OwnerId,Owner := GetPlayer.OwnerId,follow,1
+aRanger,4114,TRanger.ProcessQuestTimersAndOutcomes,world,member CurrentPlanet,and (GetPlayer.CurrentPlanet = (Quest.ObjectiveTarget as TPlanet)) then,follow,1
+aRanger,4180,TRanger.ProcessQuestTimersAndOutcomes,world,member Name,"ReplaceTextToken(Text, '<Player>', GetPlayer.Name, TextHighlightColorTag);",follow,1
+aRanger,4232,TRanger.CheckQuestFailureAward/GrantQuestFailureMilestoneAward,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,4267,TRanger.ArchiveQuest,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,4355,TRanger.TryTurnInQuest/FinalizeSuccessfulQuestTurnIn,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,4367,TRanger.TryTurnInQuest/FinalizeSuccessfulQuestTurnIn,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,4375,TRanger.TryTurnInQuest/FinalizeSuccessfulQuestTurnIn,identity,other is player,if (GetPlayer = Self) and (CurrentPlanet <> nil) then,identity,1
+aRanger,4381,TRanger.TryTurnInQuest/FinalizeSuccessfulQuestTurnIn,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,4577,TRanger.TryTurnInQuest,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,4604,TRanger.TryTurnInQuest,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,4630,TRanger.TryTurnInQuest,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,4632,TRanger.TryTurnInQuest,world,member ScriptItemsAct,"GetPlayer.ScriptItemsAct(satOnGovItemReward, RewardItem, nil, 0);",follow,1
+aRanger,4664,TRanger.TryTurnInQuest,world,member NeedsMicroModule,until GetPlayer.NeedsMicroModule(ModuleIndex + 1);,follow,1
+aRanger,4667,TRanger.TryTurnInQuest,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,4669,TRanger.TryTurnInQuest,world,member ScriptItemsAct,"GetPlayer.ScriptItemsAct(satOnGovItemReward, ModuleItem, nil, 0);",follow,1
+aRanger,4675,TRanger.TryTurnInQuest,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,4755,TRanger.GrantPlanetQuestReward,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,4782,TRanger.GrantPlanetQuestReward,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,4805,TRanger.GrantPlanetQuestReward,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,4807,TRanger.GrantPlanetQuestReward,world,member ScriptItemsAct,"GetPlayer.ScriptItemsAct(satOnGovItemReward, RewardItem, nil, 0);",follow,1
+aRanger,4829,TRanger.GrantPlanetQuestReward,world,member NeedsMicroModule,until GetPlayer.NeedsMicroModule(ModuleIndex + 1);,follow,1
+aRanger,4832,TRanger.GrantPlanetQuestReward,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,4834,TRanger.GrantPlanetQuestReward,world,member ScriptItemsAct,"GetPlayer.ScriptItemsAct(satOnGovItemReward, ModuleItem, nil, 0);",follow,1
+aRanger,4840,TRanger.GrantPlanetQuestReward,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,4875,TRanger.GrantPlanetQuestReward,identity,self is player,if GetPlayer = Self then,identity,1
+aRanger,4980,TRanger.GenerateQuestOffer,world,member PilotRace,"OwnerToSys(RaceToOwner(GetPlayer.PilotRace)),",param,2
+aRanger,5013,TRanger.GenerateQuestOffer,world,member Wealth,"* Min(Galaxy.AverageRangerCapital * 0.01, GetPlayer.Wealth * 0.01));",param,2
+aRanger,5106,TRanger.GenerateQuestOffer,world,member PilotRace,"OwnerToSys(RaceToOwner(GetPlayer.PilotRace)),",param,2
+aRanger,5161,TRanger.GenerateQuestOffer,world,member Wealth,"RemapClamped(Target.Wealth, GetPlayer.Wealth div 2, 2 * GetPlayer.Wealth, 0, 30)",param,2
+aRanger,5161,TRanger.GenerateQuestOffer,world,member Wealth,"RemapClamped(Target.Wealth, GetPlayer.Wealth div 2, 2 * GetPlayer.Wealth, 0, 30)",param,2
+aRanger,5172,TRanger.GenerateQuestOffer,world,member Wealth,"* Min(Galaxy.AverageRangerCapital * 0.01, GetPlayer.Wealth * 0.01))",param,2
+aRanger,5173,TRanger.GenerateQuestOffer,world,member Wealth,"* RemapClamped(Target.Wealth, GetPlayer.Wealth div 2, 2 * GetPlayer.Wealth, 0.8, 1.2));",param,2
+aRanger,5173,TRanger.GenerateQuestOffer,world,member Wealth,"* RemapClamped(Target.Wealth, GetPlayer.Wealth div 2, 2 * GetPlayer.Wealth, 0.8, 1.2));",param,2
+aRanger,5281,TRanger.GenerateQuestOffer,world,member Wealth,"* Min(Galaxy.AverageRangerCapital * 0.01, GetPlayer.Wealth * 0.01))",param,2
+aRanger,5327,TRanger.GenerateQuestOffer,world,member PilotRace,"OwnerToSys(RaceToOwner(GetPlayer.PilotRace)),",param,2
+aRanger,5356,TRanger.GenerateQuestOffer,world,member Wealth,"* Min(Galaxy.AverageRangerCapital * 0.01, GetPlayer.Wealth * 0.01));",param,2
+aRanger,5387,TRanger.GenerateQuestOffer,identity,other is player,if GetPlayer <> Target then,identity,1
+aRanger,5414,TRanger.GenerateQuestOffer,world,member PilotRace,"OwnerToSys(RaceToOwner(GetPlayer.PilotRace)),",param,2
+aRanger,5479,TRanger.GenerateQuestOffer,world,member Wealth,"* Min(Galaxy.AverageRangerCapital * 0.01, GetPlayer.Wealth * 0.01));",param,2
+aRanger,5591,TRanger.BuildQuestText,world,member Name,"ReplaceTextToken(Text, '<Ranger>', GetPlayer.Name, TextHighlightColorTag);",follow,1
+aRanger,5764,TRanger.ProcessShipDestructionQuests,identity,other is player,if GetPlayer = Ranger then,identity,1
+aRanger,5796,TRanger.ProcessShipDestructionQuests,identity,other is player,if GetPlayer = Ranger then,identity,1
+aRanger,5810,TRanger.ProcessShipDestructionQuests,world,member BuildQuestText,"Quest.SpecialCompletionText := GetPlayer.BuildQuestText(Quest^, qtkProtectedShipLost);",follow,1
+aRanger,5821,TRanger.ProcessShipDestructionQuests,identity,other is player,if GetPlayer = Ranger then,identity,1
+aRanger,5864,TRanger.ShouldKeepShipForQuests,identity,self is player,if GetPlayer <> Self then,identity,1
+aRanger,5866,TRanger.ShouldKeepShipForQuests,world,stored reference,Player := GetPlayer;,follow,1
+aRanger,5891,TRanger.RefreshPlayerQuestTargets,identity,self is player,if GetPlayer <> Self then,identity,1
+aRanger,5893,TRanger.RefreshPlayerQuestTargets,world,stored reference,Player := GetPlayer;,follow,1
+aNormalShip,258,TNormalShip.NextDay,identity,other is player,if (GetPlayer = Self) and not GetPlayer.ProcessPendingPlayerFollowTargeting then,identity,1
+aNormalShip,258,TNormalShip.NextDay,world,member ProcessPendingPlayerFollowTargeting,if (GetPlayer = Self) and not GetPlayer.ProcessPendingPlayerFollowTargeting then,each,2
+aNormalShip,264,TNormalShip.NextDay,world,nil check,if (GetPlayer <> nil),each,2
+aNormalShip,265,TNormalShip.NextDay,world,member CurrentStar,and (GetPlayer.CurrentStar = CurrentStar),each,2
+aNormalShip,271,TNormalShip.NextDay,world,member InNormalSpace,and GetPlayer.InNormalSpace,each,2
+aNormalShip,272,TNormalShip.NextDay,world,member Position,"and (PointDistance(Position, GetPlayer.Position) < GetRadarRange)",each,2
+aNormalShip,274,TNormalShip.NextDay,world,member ProcessPendingPlayerFollowTargeting,and not GetPlayer.ProcessPendingPlayerFollowTargeting,each,2
+aNormalShip,351,TNormalShip.CollectLiberationRewards,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,419,TNormalShip.CollectLiberationRewards,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,446,TNormalShip.CollectLiberationRewards,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,469,TNormalShip.CollectLiberationRewards,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,471,TNormalShip.CollectLiberationRewards,world,member ScriptItemsAct,"GetPlayer.ScriptItemsAct(satOnGovItemReward, RewardItem, nil, 0);",follow,1
+aNormalShip,493,TNormalShip.CollectLiberationRewards,world,member NeedsMicroModule,until GetPlayer.NeedsMicroModule(ModuleIndex + 1);,follow,1
+aNormalShip,497,TNormalShip.CollectLiberationRewards,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,499,TNormalShip.CollectLiberationRewards,world,member ScriptItemsAct,"GetPlayer.ScriptItemsAct(satOnGovItemReward, ModuleItem, nil, 0);",follow,1
+aNormalShip,505,TNormalShip.CollectLiberationRewards,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,523,TNormalShip.CollectLiberationRewards,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,530,TNormalShip.CollectLiberationRewards,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,571,TNormalShip.ProcessShipKill/RecordShipKillCategory,identity,other is player,if GetPlayer = Ship then,identity,1
+aNormalShip,596,TNormalShip.ProcessShipKill,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,617,TNormalShip.ProcessShipKill,world,member Quests,for I := 0 to GetPlayer.Quests.Count - 1 do,follow,1
+aNormalShip,619,TNormalShip.ProcessShipKill,world,member Quests,Quest := GetPlayer.Quests[I];,follow,1
+aNormalShip,624,TNormalShip.ProcessShipKill,identity,other is player,if GetPlayer = PartnerShip then,identity,1
+aNormalShip,664,TNormalShip.ProcessShipKill,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,692,TNormalShip.ProcessShipKill,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,719,TNormalShip.ProcessShipKill,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,760,TNormalShip.ProcessShipKill,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,772,TNormalShip.ProcessShipKill,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,773,TNormalShip.ProcessShipKill,world,member DominatorKillsByType,Inc(GetPlayer.DominatorKillsByType[(Victim as TKling).KlingType]);,follow,1
+aNormalShip,780,TNormalShip.ProcessShipKill,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,786,TNormalShip.ProcessShipKill,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,787,TNormalShip.ProcessShipKill,world,member TryAwardDominatorPrograms,GetPlayer.TryAwardDominatorPrograms(Victim);,follow,1
+aNormalShip,788,TNormalShip.ProcessShipKill,identity,other is player,if (GetPlayer = Self) and GetPlayer.HasRadiationSickness then,identity,1
+aNormalShip,788,TNormalShip.ProcessShipKill,world,member HasRadiationSickness,if (GetPlayer = Self) and GetPlayer.HasRadiationSickness then,follow,1
+aNormalShip,789,TNormalShip.ProcessShipKill,world,member RadiationHealth,Experience := Round(GetPlayer.RadiationHealth[1].Progress * Experience);,follow,1
+aNormalShip,822,TNormalShip.ProcessShipKill,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,854,TNormalShip.ProcessShipKill,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,874,TNormalShip.ProcessShipKill,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,905,TNormalShip.ProcessShipKill,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,913,TNormalShip.ProcessShipKill,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,934,TNormalShip.ProcessShipKill,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,943,TNormalShip.ProcessShipKill,identity,other is player,if (GetPlayer = Self) and (GetPlayer.PirateLicenseTicks > 0) then,identity,1
+aNormalShip,943,TNormalShip.ProcessShipKill,world,member PirateLicenseTicks,if (GetPlayer = Self) and (GetPlayer.PirateLicenseTicks > 0) then,follow,1
+aNormalShip,948,TNormalShip.ProcessShipKill,world,member PirateLicenseCash,"Inc(GetPlayer.PirateLicenseCash, Round(Galaxy.AverageRangerCapital / 2000))",follow,1
+aNormalShip,950,TNormalShip.ProcessShipKill,world,member PirateLicenseCash,"Inc(GetPlayer.PirateLicenseCash, Round(Galaxy.AverageRangerCapital / 6000));",follow,1
+aNormalShip,953,TNormalShip.ProcessShipKill,world,member PirateLicenseCash,"Inc(GetPlayer.PirateLicenseCash, Round(Galaxy.AverageRangerCapital / 2000));",follow,1
+aNormalShip,955,TNormalShip.ProcessShipKill,identity,other is player,if (GetPlayer = Self) and (CurrentStar.ControlFaction = sfCoalition) then,identity,1
+aNormalShip,956,TNormalShip.ProcessShipKill,ui,member AchievementStats,GetPlayer.AchievementStats.CheckHaterAchievement;,ui,3
+aNormalShip,975,TNormalShip.ProcessShipKill,identity,other is player,if GetPlayer = PartnerShip then,identity,1
+aNormalShip,981,TNormalShip.ProcessShipKill,world,member ExperienceByDominators,ExperienceDelta := GetPlayer.ExperienceByDominators,follow,1
+aNormalShip,983,TNormalShip.ProcessShipKill,world,member ExperienceByPirates,ExperienceDelta := GetPlayer.ExperienceByPirates,follow,1
+aNormalShip,985,TNormalShip.ProcessShipKill,world,member ExperienceByNormals,ExperienceDelta := GetPlayer.ExperienceByNormals,follow,1
+aNormalShip,988,TNormalShip.ProcessShipKill,world,member GainExperience,"GetPlayer.GainExperience(SharedExperience, SourceKind);",follow,1
+aNormalShip,990,TNormalShip.ProcessShipKill,world,member ExperienceByDominators,ExperienceDelta := GetPlayer.ExperienceByDominators - ExperienceDelta,follow,1
+aNormalShip,992,TNormalShip.ProcessShipKill,world,member ExperienceByPirates,ExperienceDelta := GetPlayer.ExperienceByPirates - ExperienceDelta,follow,1
+aNormalShip,994,TNormalShip.ProcessShipKill,world,member ExperienceByNormals,ExperienceDelta := GetPlayer.ExperienceByNormals - ExperienceDelta;,follow,1
+aNormalShip,1015,TNormalShip.ProcessShipKill,identity,other is player,if (OtherShip is TTranclucator) and (GetPlayer = TTranclucator(OtherShip).OwnerShip) then,identity,1
+aNormalShip,1043,TNormalShip.ProcessShipKill,identity,other is player,if GetPlayer = OtherShip then,identity,1
+aNormalShip,1065,TNormalShip.ProcessShipKill,identity,other is player,if GetPlayer = OtherShip.PartnerShip then,identity,1
+aNormalShip,1106,TNormalShip.ProcessShipKill,identity,other is player,if GetPlayer = OtherShip then,identity,1
+aNormalShip,1107,TNormalShip.ProcessShipKill,world,member DominatorKillsByType,Inc(GetPlayer.DominatorKillsByType[(Victim as TKling).KlingType]);,follow,1
+aNormalShip,1114,TNormalShip.ProcessShipKill,identity,other is player,if (GetPlayer = OtherShip) and (Victim is TPirate) then,identity,1
+aNormalShip,1142,ProcessSystemLiberationRewards/LogPlayerEvent,identity,other is player,if GetPlayer = Ship then,identity,1
+aNormalShip,1148,ProcessSystemLiberationRewards/LogPlayerEvent,world,member PendingLiberationContribution,Event.AddData(GetPlayer.PendingLiberationContribution);,follow,1
+aNormalShip,1149,ProcessSystemLiberationRewards/LogPlayerEvent,world,member PendingLiberationCeremonyPlanet,Event.AddData(GetPlayer.PendingLiberationCeremonyPlanet.Id);,follow,1
+aNormalShip,1165,ProcessSystemLiberationRewards,identity,other is player,or ((GetPlayer <> Ship),identity,1
+aNormalShip,1191,ProcessSystemLiberationRewards,identity,other is player,if Ship.InNormalSpace and ((GetPlayer <> Ship) or PlayerAutomaticControl) then,identity,1
+aNormalShip,1234,ProcessSystemLiberationRewards,world,member CurrentStar,if (GetPlayer.CurrentStar = Star) and GetPlayer.InNormalSpace then,each,2
+aNormalShip,1234,ProcessSystemLiberationRewards,world,member InNormalSpace,if (GetPlayer.CurrentStar = Star) and GetPlayer.InNormalSpace then,each,2
+aNormalShip,1254,ProcessSystemLiberationRewards,identity,other is player,or ((GetPlayer <> Ship),identity,1
+aNormalShip,1274,ProcessSystemLiberationRewards,identity,other is player,if (GetPlayer = Ship) and (GetPlayer.PirateLicenseTicks > 0) then,identity,1
+aNormalShip,1274,ProcessSystemLiberationRewards,world,member PirateLicenseTicks,if (GetPlayer = Ship) and (GetPlayer.PirateLicenseTicks > 0) then,each,2
+aNormalShip,1275,ProcessSystemLiberationRewards,world,member PirateLicenseCash,"Inc(GetPlayer.PirateLicenseCash, Round(Galaxy.AverageRangerCapital / 1000));",each,2
+aNormalShip,1277,ProcessSystemLiberationRewards,identity,other is player,if Ship.InNormalSpace and ((GetPlayer <> Ship) or PlayerAutomaticControl) then,identity,1
+aNormalShip,1280,ProcessSystemLiberationRewards,identity,other is player,if GetPlayer = Ship then,identity,1
+aNormalShip,1282,ProcessSystemLiberationRewards,ui,member AchievementStats,Inc(GetPlayer.AchievementStats.SystemsCapturedForPirates);,ui,3
+aNormalShip,1283,ProcessSystemLiberationRewards,ui,member AchievementStats,"TrySetAchievementProgress('PIRATE', GetPlayer.AchievementStats.SystemsCapturedForPirates);",ui,3
+aNormalShip,1338,ProcessSystemLiberationRewards,world,member CurrentStar,if (GetPlayer.CurrentStar = Star) and GetPlayer.InNormalSpace then,each,2
+aNormalShip,1338,ProcessSystemLiberationRewards,world,member InNormalSpace,if (GetPlayer.CurrentStar = Star) and GetPlayer.InNormalSpace then,each,2
+aNormalShip,1373,TNormalShip.CheckKillCountAwards/Check,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,1404,TNormalShip.UpdateRelationsForNearbyCombat,identity,other is player,if not InNormalSpace or (GetPlayer = Self) then,identity,1
+aNormalShip,1417,TNormalShip.UpdateRelationsForNearbyCombat,identity,other is player,if (GetPlayer = Ship) or (NextRandomUnitFloat(RandomState) <= 0.1) then,identity,1
+aNormalShip,1506,TNormalShip.AddRankPoints,identity,other is player,if (Needed > 0) and (GetPlayer = Self) and GetPlayer.CanPromoteRank and (Galaxy.CoalitionDefeatedTurn = 0) then,identity,1
+aNormalShip,1506,TNormalShip.AddRankPoints,world,member CanPromoteRank,if (Needed > 0) and (GetPlayer = Self) and GetPlayer.CanPromoteRank and (Galaxy.CoalitionDefeatedTurn = 0) then,follow,1
+aNormalShip,1514,TNormalShip.AddRankPoints,world,member GetNextRankName,GetPlayer.GetNextRankName,follow,1
+aNormalShip,1578,TNormalShip.TryPromotePirateRank,identity,self is player,if GetPlayer = Self then,identity,1
+aNormalShip,1579,TNormalShip.TryPromotePirateRank,ui,member AchievementStats,GetPlayer.AchievementStats.CheckBaronAchievement;,ui,3
+aNormalShip,1625,TNormalShip.SelectSituationalMessage,identity,other is player,if (GetPlayer = PartnerShip) or GetPlayer.ChameleonActive or HasIndependentScriptFaction then,identity,1
+aNormalShip,1625,TNormalShip.SelectSituationalMessage,world,member ChameleonActive,if (GetPlayer = PartnerShip) or GetPlayer.ChameleonActive or HasIndependentScriptFaction then,param,2
+aNormalShip,1684,TNormalShip.SelectSituationalMessage,world,passed as argument,and not (Planet.GetRelationLevelToShip(GetPlayer) in Definitions[EntryIndex].ToPlanetRelations) then,param,2
+aNormalShip,1692,TNormalShip.SelectSituationalMessage,world,member ShopGoodsPurchasePrice,"and not (Galaxy.ClassifyGoodsPrice(GetPlayer.ShopGoodsPurchasePrice(Good, Planet), Good)",param,2
+aNormalShip,1696,TNormalShip.SelectSituationalMessage,world,member ShopGoodsSellPrice,"and not (Galaxy.ClassifyGoodsPrice(GetPlayer.ShopGoodsSellPrice(Good, Planet), Good)",param,2
+aNormalShip,1709,TNormalShip.SelectSituationalMessage,world,member PilotRace,and (((Definitions[EntryIndex].ToPlanetRaceIsPlayerRace = gcYes) and (not (GetPlayer.PilotRace = Planet.RaceId))),param,2
+aNormalShip,1710,TNormalShip.SelectSituationalMessage,world,member PilotRace,or ((Definitions[EntryIndex].ToPlanetRaceIsPlayerRace = gcNo) and (GetPlayer.PilotRace = Planet.RaceId))) then,param,2
+aNormalShip,1738,TNormalShip.SelectSituationalMessage,world,member ShopGoodsPurchasePrice,"IntToStr(GetPlayer.ShopGoodsPurchasePrice(Good, Planet)),",param,2
+aNormalShip,1745,TNormalShip.SelectSituationalMessage,world,member ShopGoodsSellPrice,"IntToStr(GetPlayer.ShopGoodsSellPrice(Good, Planet)),",param,2
+aNormalShip,1896,TNormalShip.SelectSituationalMessage,world,passed as argument,if (Definitions[EntryIndex].Relations <> []) and not (GetRelationLevelToShip(GetPlayer) in Definitions[EntryIndex].Relations) then,param,2
+aNormalShip,1900,TNormalShip.SelectSituationalMessage,world,member PilotRace,if (Definitions[EntryIndex].PlayerRace <> []) and not (GetPlayer.PilotRace in Definitions[EntryIndex].PlayerRace) then,param,2
+aNormalShip,1903,TNormalShip.SelectSituationalMessage,world,member PilotRace,and (((Definitions[EntryIndex].ShipRaceIsPlayerRace = gcYes) and (not (GetPlayer.PilotRace = PilotRace))),param,2
+aNormalShip,1904,TNormalShip.SelectSituationalMessage,world,member PilotRace,or ((Definitions[EntryIndex].ShipRaceIsPlayerRace = gcNo) and (GetPlayer.PilotRace = PilotRace))) then,param,2
+aNormalShip,1908,TNormalShip.SelectSituationalMessage,world,member OrderTarget,if GetPlayer.OrderTarget is TShip then,param,2
+aNormalShip,1910,TNormalShip.SelectSituationalMessage,world,member OrderTarget,Other := GetPlayer.OrderTarget as TShip;,param,2
+aNormalShip,1913,TNormalShip.SelectSituationalMessage,identity,other is player,and (GetPlayer <> Other.OrderTarget),identity,1
+aNormalShip,1915,TNormalShip.SelectSituationalMessage,world,passed as argument,and (Other.GetRelationLevelToShip(GetPlayer) = rlHostile);,param,2
+aNormalShip,1930,TNormalShip.SelectSituationalMessage,world,member OrderTarget,"(GetPlayer.OrderTarget as TShip).GetFullName(' ') + GetLocalObjectLink(GetPlayer.OrderTarget, Automatic),",param,2
+aNormalShip,1930,TNormalShip.SelectSituationalMessage,world,member OrderTarget,"(GetPlayer.OrderTarget as TShip).GetFullName(' ') + GetLocalObjectLink(GetPlayer.OrderTarget, Automatic),",param,2
+aNormalShip,1954,TNormalShip.SelectSituationalMessage,identity,other is player,and (((Definitions[EntryIndex].ShipFlyToPlayer = gcYes) and (not (GetPlayer = OrderTarget))),identity,1
+aNormalShip,1955,TNormalShip.SelectSituationalMessage,identity,other is player,or ((Definitions[EntryIndex].ShipFlyToPlayer = gcNo) and (GetPlayer = OrderTarget))) then,identity,1
+aNormalShip,1958,TNormalShip.SelectSituationalMessage,world,member OrderTarget,and (((Definitions[EntryIndex].PlayerFlyToShip = gcYes) and (not (GetPlayer.OrderTarget = Self))),param,2
+aNormalShip,1959,TNormalShip.SelectSituationalMessage,world,member OrderTarget,or ((Definitions[EntryIndex].PlayerFlyToShip = gcNo) and (GetPlayer.OrderTarget = Self))) then,param,2
+aNormalShip,1962,TNormalShip.SelectSituationalMessage,identity,other is player,and (((Definitions[EntryIndex].PlayerIsShipBad = gcYes) and (not (GetPlayer = EnemyShip))),identity,1
+aNormalShip,1963,TNormalShip.SelectSituationalMessage,identity,other is player,or ((Definitions[EntryIndex].PlayerIsShipBad = gcNo) and (GetPlayer = EnemyShip))) then,identity,1
+aNormalShip,1973,TNormalShip.SelectSituationalMessage,world,member EstimateOrderTravelTurns,"Count := Min(10, GetPlayer.EstimateOrderTravelTurns);",param,2
+aNormalShip,1990,TNormalShip.SelectSituationalMessage,world,member GetDominantCareer,if (Definitions[EntryIndex].PlayerStatus <> []) and not (GetPlayer.GetDominantCareer in Definitions[EntryIndex].PlayerStatus) then,param,2
+aNormalShip,1995,TNormalShip.SelectSituationalMessage,world,member GetRelativeStrengthCategory,and not (GetPlayer.GetRelativeStrengthCategory in Definitions[EntryIndex].PlayerStrength) then,param,2
+aNormalShip,2000,TNormalShip.SelectSituationalMessage,world,member GetHullConditionCategory,and not (GetPlayer.GetHullConditionCategory in Definitions[EntryIndex].PlayerStructure) then,param,2
+aNormalShip,2007,TNormalShip.SelectSituationalMessage,world,member GetRangerRatingBand,if (Definitions[EntryIndex].PlayerRating <> []) and not (GetPlayer.GetRangerRatingBand in Definitions[EntryIndex].PlayerRating) then,param,2
+aNormalShip,2011,TNormalShip.SelectSituationalMessage,world,member Rank,if (Definitions[EntryIndex].PlayerRank <> []) and not (GetPlayer.Rank in Definitions[EntryIndex].PlayerRank) then,param,2
+aNormalShip,2013,TNormalShip.SelectSituationalMessage,world,member PirateRank,if (Definitions[EntryIndex].PlayerPirateRank <> []) and not (GetPlayer.PirateRank in Definitions[EntryIndex].PlayerPirateRank) then,param,2
+aNormalShip,2018,TNormalShip.SelectSituationalMessage,world,member GetShipRatingComparison,and not (GetPlayer.GetShipRatingComparison(Self) in Definitions[EntryIndex].RatingShipWithPlayer) then,param,2
+aNormalShip,2021,TNormalShip.SelectSituationalMessage,world,member GetShipRankComparison,and not (GetPlayer.GetShipRankComparison(Self) in Definitions[EntryIndex].RankShipWithPlayer) then,param,2
+aNormalShip,2024,TNormalShip.SelectSituationalMessage,world,member GetShipPirateRankComparison,and not (GetPlayer.GetShipPirateRankComparison(Self) in Definitions[EntryIndex].RankShipWithPlayerExtra) then,param,2
+aNormalShip,2027,TNormalShip.SelectSituationalMessage,world,member GetShipStrengthComparison,and not (GetPlayer.GetShipStrengthComparison(Self) in Definitions[EntryIndex].StrengthShipWithPlayer) then,param,2
+aNormalShip,2035,TNormalShip.SelectSituationalMessage,world,member CargoGoods,"and not (Galaxy.ClassifyGoodsQuantity(GetPlayer.CargoGoods[Good].Count, Good) in Definitions[EntryIndex].PlayerGoodsCnt) then",param,2
+aNormalShip,2042,TNormalShip.SelectSituationalMessage,world,member CargoGoods,and (((Definitions[EntryIndex].PlayerHaveGoods = gcYes) and (GetPlayer.CargoGoods[Good].Count = 0)),param,2
+aNormalShip,2043,TNormalShip.SelectSituationalMessage,world,member CargoGoods,or ((Definitions[EntryIndex].PlayerHaveGoods = gcNo) and (GetPlayer.CargoGoods[Good].Count > 0))) then,param,2
+aNormalShip,2049,TNormalShip.SelectSituationalMessage,world,member CountCargoGoodsTypes,and not (GetPlayer.CountCargoGoodsTypes in Definitions[EntryIndex].PlayerGoodsTypeCnt) then,param,2
+aNormalShip,2053,TNormalShip.SelectSituationalMessage,world,passed as argument,and (not (CanResolveObjectWithScanner(GetPlayer) and (GetRadarRange > 0)))),param,2
+aNormalShip,2055,TNormalShip.SelectSituationalMessage,world,passed as argument,and (CanResolveObjectWithScanner(GetPlayer) and (GetRadarRange > 0)))) then,param,2
+aNormalShip,2097,TNormalShip.SelectSituationalMessage,world,passed as argument,and not (LastDockedPlanet.GetRelationLevelToShip(GetPlayer) in Definitions[EntryIndex].LastPlanetRelations) then,param,2
+aNormalShip,2106,TNormalShip.SelectSituationalMessage,world,member ShopGoodsPurchasePrice,"and not (Galaxy.ClassifyGoodsPrice(GetPlayer.ShopGoodsPurchasePrice(Good, LastDockedPlanet), Good)",param,2
+aNormalShip,2110,TNormalShip.SelectSituationalMessage,world,member ShopGoodsSellPrice,"and not (Galaxy.ClassifyGoodsPrice(GetPlayer.ShopGoodsSellPrice(Good, LastDockedPlanet), Good)",param,2
+aNormalShip,2130,TNormalShip.SelectSituationalMessage,world,member PilotRace,if (((Definitions[EntryIndex].LastPlanetRaceIsPlayerRace = gcYes) and (not (GetPlayer.PilotRace = LastDockedPlanet.RaceId))),param,2
+aNormalShip,2131,TNormalShip.SelectSituationalMessage,world,member PilotRace,or ((Definitions[EntryIndex].LastPlanetRaceIsPlayerRace = gcNo) and (GetPlayer.PilotRace = LastDockedPlanet.RaceId))) then,param,2
+aNormalShip,2198,TNormalShip.SelectSituationalMessage,world,member ShopGoodsPurchasePrice,"IntToStr(GetPlayer.ShopGoodsPurchasePrice(Good, LastDockedPlanet)),",param,2
+aNormalShip,2205,TNormalShip.SelectSituationalMessage,world,member ShopGoodsSellPrice,"IntToStr(GetPlayer.ShopGoodsSellPrice(Good, LastDockedPlanet)),",param,2
+aNormalShip,2233,TNormalShip.SelectSituationalMessage,ui,member GetRankName,"MessageText := ReplaceColoredToken(MessageText, '<PlayerRank>', GetPlayer.GetRankName, TextHighlightColorTag);",ui,3

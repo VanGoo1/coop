@@ -125,6 +125,9 @@ Measured run directories:
   about 6450 references; in game logic `aShip` 370, `aGalaxy` 300, `aScriptFun` 273,
   `aRanger` 131, `aNormalShip` 122. The detailed simulation of the player's star
   (`PlayerStar`) has 124 references in 15 files. These are the core co-op obstacles.
+- Inventory of `GetPlayer` in the four core files (2026-11-21): [GETPLAYER.md](GETPLAYER.md).
+  The port has 1032 references there: 528 mechanical ("is it a human?"), 427 that need
+  "for each human" or "which human", 77 UI. Another 434 sit in other logic units.
 - Do not try lockstep: one `System.Random` feeds both logic and visuals, and turns are
   computed on a separate calculation thread. The plan uses host-authoritative snapshots.
 - Compiler gotchas from `DEVELOPING.md`: `LEGACYPC24` rounds float arithmetic to 24-bit
@@ -245,6 +248,30 @@ TurretsDestroyed, BuildingsDestroyed. All six are the **player side's** counters
   For co-op this means a player can retry a battle freely before the host sees any result.
 - Pitfalls hit: `FindWindow` by class failed, find the window by PID with `EnumWindows`;
   log only the first `PlayMusic` call (it runs every frame).
+
+### Death, groups, partners and the start (2026-11-21)
+
+- Player death ends the game. When the player's hull drops below 1, `TShip` adds a
+  `PlayerDeath` galaxy event (`aShip.pas:4565`, `:4624`, `:5354`, `:5432`, `:5518`; and
+  `aGalaxy.pas:15504` when the station the player is docked at is destroyed) and calls
+  `ScoreScreen.RecordPlayerResult(False)`. `fGameEnd.pas:338` turns that event into the
+  end screen. There is no respawn or rescue mechanic, so co-op respawn is new design.
+- `TGroup` (`game/aGroup.pas`) is not a player party: it is an AI group of ships that
+  assembles at a star and liberates a system (`SelectLiberationTarget`,
+  `BuildLiberationOrders`). Nothing in the game decides "may attack" by group.
+- Existing hired-escort mechanic: `TShip.PartnerShip` plus `TPlayer.PiratePartners`. A
+  pirate takes money for N months (`TPirate.AcceptPartnershipOffer`, `aPirate.pas:2049`);
+  klings have a similar link (`aKling.pas:1568`).
+- Start planet (`fGameSettings.pas:313-432`): the first planet of the player's race; with
+  the custom rule `StartInCenter`, a star near the centre with at least 2 planets of that
+  race. Career preset (`CharacterPreset` 1-5: warrior, trader, pirate) sets
+  `CareerStatus` and starting kit through `InitializePlayerAtPlanet`.
+- The tutorial (trade, pick up items, shoot asteroids and drones, a training planetary
+  battle) is not Pascal code: it is a game script. Script templates come from the
+  `Script` block of the game data config (`Globals.pas:1110`) and their bodies from
+  `DATA\scripts.pkg`. The changelogs mention "the tutorial script" and that it spawns a
+  medical centre and ownerless drones for the player. Its exact template name is not
+  yet identified.
 
 ## 6. Open questions
 
