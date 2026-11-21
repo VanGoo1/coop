@@ -1,0 +1,70 @@
+"""Run the Win64 save spectator experiment against the workspace test copy."""
+
+import csv
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+from datetime import datetime
+
+
+def main():
+    repo = Path(__file__).resolve().parents[2]
+    game = repo.parent / "game"
+    binary = repo / ".local/win64-x86_64/debug/bin/Rangers.exe"
+    runs = repo.parent / "runs"
+    runs.mkdir(exist_ok=True)
+    run = Path(tempfile.mkdtemp(prefix=datetime.now().strftime("%Y%m%d-%H%M%S-save-probe-"), dir=runs))
+    print(run, flush=True)
+    config = (game / "CFG.TXT").read_bytes()
+    config = config.replace(b"Window=False", b"Window=True").replace(b"VideoMode=0,0", b"VideoMode=1024,768")
+    processes = {}
+    try:
+        for role in ("viewer", "host"):
+            profile = run / role
+            profile.mkdir()
+            (profile / "CFG.TXT").write_bytes(config)
+            env = dict(os.environ, SR_COOP_PROBE_DIR=str(run), SR_COOP_PROBE_ROLE=role, SR_LOG_LEVEL="info",
+                       SDL_AUDIODRIVER="dummy", SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software")
+            startup = subprocess.STARTUPINFO()
+            startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            processes[role] = subprocess.Popen(
+                [binary, f"--game-dir={game}", f"--user-dir={profile}", "--coop-save-probe"],
+                cwd=binary.parent, env=env, startupinfo=startup)
+        deadline = time.monotonic() + 180
+        while any(p.poll() is None for p in processes.values()):
+            for role, p in processes.items():
+                if p.poll() not in (None, 0):
+                    raise RuntimeError(f"{role} exited with {p.returncode}. See {run / role}")
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"See logs in {run}")
+            time.sleep(0.1)
+        measurements = {}
+        for role, p in processes.items():
+            log = (run / role / "rangers-fpc.log").read_text(encoding="utf-8-sig", errors="replace")
+            if p.returncode or "Completed five consecutive days" not in log:
+                raise RuntimeError(f"Incomplete {role} run. See {run / role}")
+            rows = re.findall(rf"{role},(\d+),(\d+),([0-9,-]+)", log)
+            if [int(seq) for seq, _, _ in rows] != list(range(1, 6)):
+                raise ValueError(f"Incomplete {role} measurements")
+            measurements[role] = rows
+        with (run / "results.csv").open("w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow("sequence,bytes,save_ms,load_ms,turn,seed,player_id,money,star_id,stars,planets,rangers,planet_money".split(","))
+            for host, viewer in zip(measurements["host"], measurements["viewer"]):
+                if host[2] != viewer[2]:
+                    raise ValueError(f"State mismatch on sample {host[0]}")
+                size = (run / f"day-{host[0]}.sav").stat().st_size
+                writer.writerow([host[0], size, host[1], viewer[1], *host[2].split(",")])
+        print((run / "results.csv").read_text(), end="")
+    finally:
+        for p in processes.values():
+            if p.poll() is None:
+                p.kill()
+            p.wait()
+
+
+if __name__ == "__main__":
+    main()

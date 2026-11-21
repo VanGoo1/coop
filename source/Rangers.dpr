@@ -31,6 +31,7 @@ uses
 {$ENDIF}
 {$IFDEF MSWINDOWS}
   Windows,
+  CoopSaveProbe,
 {$ENDIF}
   GameEvents,
   Classes,
@@ -603,7 +604,12 @@ begin
             PostLoadScreenId := screenMainMenu;
           if ScreenUsesCompositeLoadAssets(PostLoadScreenId) then
             ScreenLoadMode := 3;
-          RunMainScreenStateLoop;
+{$IFDEF MSWINDOWS}
+          if CoopSaveProbeRequested then
+            RunCoopSaveProbe
+          else
+{$ENDIF}
+            RunMainScreenStateLoop;
           // Stop calculation before releasing the UI and its script resources.
           if TurnCalculationThread <> nil then
           begin

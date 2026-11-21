@@ -421,6 +421,10 @@ begin
 end;
 
 function GameUserDirectory: UnicodeString;
+{$IFDEF MSWINDOWS}
+var
+  I: Integer;
+{$ENDIF}
 begin
 {$IFDEF SWITCH}
   Exit('sdmc:/switch/SpaceRangersHD/user/');
@@ -441,6 +445,15 @@ begin
   Result := GetUserDir + 'Library/Application Support/SpaceRangersHD/';
 {$ELSE}
   {$IFDEF MSWINDOWS}
+  for I := 1 to ParamCount do
+    if Copy(ParamStr(I), 1, 11) = '--user-dir=' then
+    begin
+      Result := UTF8Decode(Copy(ParamStr(I), 12, MaxInt));
+      if (ExtractFileDrive(Result) = '') or
+          not IsPathDelimiter(Result, Length(ExtractFileDrive(Result)) + 1) then
+        raise EInOutError.Create('--user-dir requires an absolute directory');
+      Exit(IncludeTrailingPathDelimiter(Result));
+    end;
   // FPC resolves redirected Documents folders through the Unicode shell API.
   Result := GetWindowsSpecialDirUnicode(CSIDL_PERSONAL);
   if Result = '' then

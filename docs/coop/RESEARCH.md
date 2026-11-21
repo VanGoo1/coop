@@ -72,6 +72,49 @@ quoting through `wsl.exe -- bash -lc` breaks). Branch `build-2025-10-13` matches
   `warning records=0; error records=0`, exits with code 0 on WM_CLOSE. The port defaults to
   `language=english`.
 
+- The Windows instance lock is an exclusive `instance.lock` file inside the profile
+  (`platform/GameSystem.pas`). The fork's `--user-dir=<absolute path>` selects that
+  directory before locking or opening the log. Separate profiles isolate both processes'
+  saves, settings and logs.
+- `SaveGameToFile` serializes the galaxy on the caller, then queues compression and
+  disk I/O on `SaveWriter`. The worker closes the temporary file and renames it to the
+  destination. Measure until the worker is idle and the destination exists. Measuring
+  only the return of `SaveGameToFile` misses part of the cost (`source/game/aSaveLoad.pas`).
+
+### Save spectator experiment (2026-11-21, checklist `r-spectator`)
+
+Two concurrent Win64 debug processes used the 2.1.2500 GOG test data, separate profiles
+and a common snapshot directory on the same drive. Both ran with SDL dummy video/audio
+and a software renderer. The host generated a new campaign and ran the game's player-star
+and galaxy calculations for each day. It published a complete save at the end of the day.
+The persistent viewer polled for the next file, called `LoadGameFromFile`, read back its
+own state, and acknowledged it before the host advanced.
+
+All **15 snapshots matched** across three independent campaigns (turns 302–306 each).
+Compared turn, seed, player ID, credits, current star ID, star/planet/ranger counts,
+and the sum of all planets' money. That last value changed on every day of every run.
+All six processes exited with code 0 and zero warning/error records.
+
+| Measurement (15 samples) | Minimum | Median | Maximum |
+|---|---:|---:|---:|
+| Snapshot (bytes on disk) | 493,118 | 509,490 | 511,649 |
+| Host save through writer completion (ms) | 31 | 31 | 32 |
+| Viewer load into game state (ms) | 62 | 93 | 94 |
+
+These local loads are below the plan's 1–2 s threshold for prototyping with full
+snapshots. Timings use `GetTickCount64` (coarse Windows ticks). The spectator
+reads from a warm local filesystem. The test omits UI previews, screen transitions,
+network transfer and long campaigns with accumulated film history.
+
+To reproduce on Windows after building the debug port, run
+`python tools/coop/run-save-probe.py` from the fork. Each run leaves both game logs,
+five saves, acknowledgements and `results.csv` under the workspace's `runs/`.
+Measured run directories:
+
+- `20261121-145105-save-probe-2b07yz3w` (seed 14346670)
+- `20261121-145133-save-probe-4cd6caqo` (seed 1110600663)
+- `20261121-145142-save-probe-t2hvrgzg` (seed 1678451424)
+
 ## 4. The FPC port: what matters for co-op
 
 - Same game logic as the decompilation, ported to FPC with an SDL2 platform layer
@@ -191,5 +234,6 @@ TurretsDestroyed, BuildingsDestroyed.
 - Correct briefing text format (`rh-brief`).
 - Whether a 64-bit host's state snapshot loads in a 32-bit client (and the reverse).
   Saves are documented as compatible, but not tested across bitness here.
-- Whether two copies of the port can run at once on one PC (`p0-window`).
+- Two processes with separate profiles work on one PC (section 3). Two visible,
+  simultaneously usable game windows still need a desktop test (`p0-window`).
 - Linux/macOS battles: Wine or automatic victory (`rh-nonwin`).
