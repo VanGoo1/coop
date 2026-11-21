@@ -59,6 +59,12 @@ quoting through `wsl.exe -- bash -lc` breaks). Branch `build-2025-10-13` matches
 - `tools/coop/run-game.ps1` starts the port with `--game-dir=E:\SRHD_Coop\game`, screenshots,
   closes it and copies the log into `runs\`. `-Interactive` lets you play.
 - `tools/coop/run-battle.ps1` runs one battle in `robot_host.exe` (see section 5).
+- `--load=<save file>` (fork, `Rangers.dpr`) opens that save instead of the main menu:
+  it sets `PendingLoadFileName` and `PostLoadScreenId := screenGameLoad`, the same path
+  the game uses after reloading mods for a save. A relative path is resolved at startup.
+  Only the first startup attempt uses it; a missing file logs a warning and opens the
+  menu. `run-game.ps1 -Load <file>` passes it. Verified 2026-11-21: a probe save opens
+  at the Ranger Center about 3 s after start (`Screen=TfGameLoad`, then the saved screen).
 - Both games write to `Documents\SpaceRangersHD\` (`GetGameUserDirectory`): saves, cache,
   logs. The port's log is `rangers-fpc.log`; `SR_LOG_LEVEL=debug|info|warning|error`.
   The original's log is `########.log`. `SR_USER_DIR` works only on Android;

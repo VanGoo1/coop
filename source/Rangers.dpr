@@ -339,6 +339,8 @@ var
   LanguageLine: AnsiString;
   StartupText: WideString;
   LanguageFile: TextFile;
+  // Co-op testing: --load=<save file> opens that save instead of the main menu.
+  StartupSaveFile: AnsiString = '';
 
 procedure HandleApplicationActivated;
 var
@@ -504,7 +506,10 @@ begin
   // The executable can live in an app bundle; resources are selected explicitly.
   for ArgumentIndex := 1 to ParamCount do
     if Copy(ParamStr(ArgumentIndex), 1, 11) = '--game-dir=' then
-      SetGameDirectory(UTF8Decode(Copy(ParamStr(ArgumentIndex), 12, MaxInt)));
+      SetGameDirectory(UTF8Decode(Copy(ParamStr(ArgumentIndex), 12, MaxInt)))
+    else if Copy(ParamStr(ArgumentIndex), 1, 7) = '--load=' then
+      // Resolved now, before the game changes the working directory.
+      StartupSaveFile := ExpandFileName(Copy(ParamStr(ArgumentIndex), 8, MaxInt));
   Randomize;
   Attempt := 0;
   repeat
@@ -515,6 +520,18 @@ begin
       try
         ExitCode := 0;
         PostLoadScreenId := screenMainMenu;
+        // Only the first attempt: a retry after a failure goes to the main menu.
+        if (Attempt = 1) and (StartupSaveFile <> '') then
+        begin
+          if FileExists(StartupSaveFile) then
+          begin
+            LogGameMessage(gllInfo, 'startup', 'Loading save from the command line: ' + StartupSaveFile);
+            PendingLoadFileName := StartupSaveFile;
+            PostLoadScreenId := screenGameLoad;
+          end
+          else
+            LogGameMessage(gllWarning, 'startup', 'Save from --load not found: ' + StartupSaveFile);
+        end;
         if SkipModsOnReload then
           LogGameMessage(gllWarning, 'startup', 'Retrying with mods disabled');
         SelectedLanguage := '';
