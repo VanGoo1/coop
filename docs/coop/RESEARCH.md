@@ -303,6 +303,37 @@ Measured run directories:
   logged creating `Documents\SpaceRangersHD\CFG.TXT` and started fullscreen at desktop size,
   as if it had no run profile. The cleanup still removed the folder, and the rerun loaded
   normally. Cause unknown; the earlier one-off 30 s load delay may be the same thing.
+- Hot-seat turn engine (p1-hotseat, step A, 2026-11-21). Only the active player's star
+  waited for orders: `TGalaxy.NextDay` simulates every other star in advance, during the
+  film, so a second human's star ran its day before that human gave orders. Now:
+  - `TGalaxy.NextDay` skips the active player's star as before and puts every star with
+    another human into `TGalaxy.DeferredHumanStars`; `ProcessPlayerStarTurn`
+    (`ThreadCalc.pas`) runs them with `Galaxy.RunDeferredHumanStars(PlayerStar)` right
+    after `PlayerStar.NextDay`, before `CompleteDay`. They run with
+    `PlayerStarDayPrepared = False`, so they prepare their day inline like any galaxy-job
+    star, and without a film. Leftovers (a galaxy job whose player-star half never ran)
+    are run at the start of the next `TGalaxy.NextDay` with a warning. Their wingmen miss
+    that day's leadership penalty, as the player's star always did
+    (`ApplyWingmanLeadershipPenalty` runs right after the galaxy star loop).
+  - The deferred star ids are saved at the end of the co-op block (Word count, DWord ids),
+    because a save falls between the two halves of a day. This changed the unreleased 168
+    layout; 168 saves made before it do not load.
+  - Every human skips the ranger AI: `TRanger.NextDay` compared with `GetPlayer`, so a
+    second human was flown by the AI; now `IsHumanPlayer(Self)`.
+    `ProcessPendingPlayerFollowTargeting` uses that human's own follow target and
+    automatic control.
+  - Inside `TPlayer` methods the original wrote `GetPlayer` for `Self` (54 uses, e.g.
+    satellites, transmitters, character preset storage, `CreateRuinsProxy`). With a second
+    human that is the wrong player: `CreateRuinsProxy` put the proxy into the active
+    player's star and then removed it from its own, `EListError: List index (-1)` on the
+    first save. All of them are `Self` now.
+  - Verified: the probe puts the saved second human in another star (planet of the first
+    player's race), takes off, then gives a move order 400 units away. Every day its star
+    is simulated exactly once (`DaysSincePlayerVisit` +1, 0 on the join day, which the
+    galaxy half computed before the join), it stays the only deferred star after the
+    galaxy half, it reaches the goal and keeps no other order. The follow target and the
+    deferred list go through every save (`HumanFields`). Fixed seed 123456789 against the
+    p1-save commit: all 5 days identical.
 - Inventory of `PlayerStar` (2026-11-21): [PLAYERSTAR.md](PLAYERSTAR.md), 129 references
   in 18 files. The player's star is not a separate simulation: every star runs the same
   `TStar.NextDay(RecordFilm)`. The player's star gets 200 movement steps per day instead

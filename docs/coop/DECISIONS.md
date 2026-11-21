@@ -110,3 +110,12 @@ original game and of the port (167 and older) still load: the new data is read o
 of the fork can still be written in 167 by lowering `CurrentSaveVersion`, which the save
 probe does for its fingerprint. If upstream (pakompom/SpaceRangersHD_FPC) ever raises its
 own version, merging it means renumbering one of the two formats.
+
+## 2026-11-21: Other humans' stars are simulated after the orders
+
+In hot-seat the galaxy half of a day (computed in advance, during the film) leaves out
+every star with a human, not only the active player's; the player-star half simulates
+them after the orders, without a film. Chosen over giving each human a full player-star
+pass (200 movement steps, film): it is the smallest change, and for one player the game
+is byte-identical. The cost is that only the active player's star gets the finer movement
+and the film; when a human becomes active, its star gets them from that turn on.

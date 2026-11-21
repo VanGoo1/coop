@@ -57,6 +57,9 @@ def main():
             # Two humans saved and loaded every day (checklist p1-save).
             if log.count("Saved human ok after") != (0 if os.environ.get("SR_COOP_PROBE_SEED") else 6 if role == "host" else 5):
                 raise RuntimeError(f"Saved human checks missing. See {run / role}")
+            # The other human's star waits for its orders (checklist p1-hotseat).
+            if role == "host" and log.count("Deferred star ok") != (0 if os.environ.get("SR_COOP_PROBE_SEED") else 5):
+                raise RuntimeError(f"Deferred star checks missing. See {run / role}")
             rows = re.findall(rf"{role},(\d+),(\d+),([0-9,-]+)", log)
             if [int(seq) for seq, _, _ in rows] != list(range(1, 6)):
                 raise ValueError(f"Incomplete {role} measurements")

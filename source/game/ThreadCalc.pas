@@ -118,6 +118,8 @@ begin
             or ((GetPlayer.Order = soTakeoff) and ((GetPlayer.CurrentPlanet <> nil) or (GetPlayer.DockedTo <> nil)))
             or (GetPlayer.InHyperspace and (Cardinal(GetPlayer.OrderStateData and $FFFF) <= 1));
     PlayerStar.NextDay(RecordFilm);
+    // Co-op: the stars of the other humans, now that their orders are in.
+    Galaxy.RunDeferredHumanStars(PlayerStar);
     Stage := 2;
     if Galaxy.StasisModEnabled <> 1 then
       Galaxy.CompleteDay(RecordFilm);

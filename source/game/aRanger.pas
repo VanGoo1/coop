@@ -682,9 +682,11 @@ begin
       PreferredCareer := rcTrader;
     ProcessCareerActivityAndEminentProgress;
     ProcessQuestTimersAndOutcomes;
-    if GetPlayer = Self then
+    // Co-op: every human, not only the active one, skips the AI below (the original
+    // compared with GetPlayer, so a second human was flown by the AI).
+    if IsHumanPlayer(Self) then
     begin
-      GetPlayer.EquipmentBrokenThisTurn := False;
+      TPlayer(Self).EquipmentBrokenThisTurn := False;
       if not ProcessPendingPlayerFollowTargeting then
         Exit;
     end;
@@ -977,12 +979,13 @@ begin
   end;
 end;
 
+// Runs for a human ranger itself (TRanger.NextDay, TfStarMap.EndTurnClicked).
 function TRanger.ProcessPendingPlayerFollowTargeting: Boolean;
 var
   I: Integer;
   Weapon: TWeapon;
 begin
-  if GetPlayer.AutomaticControl then
+  if TPlayer(Self).AutomaticControl then
   begin
     Result := True;
     AutoEquipInventory;
@@ -990,24 +993,24 @@ begin
   end;
   if (EnemyShip <> nil) and (EnemyShip.CurrentStar <> CurrentStar) then
     EnemyShip := nil;
-  if GetPlayer.FollowTarget <> nil then
+  if TPlayer(Self).FollowTarget <> nil then
   begin
-    if GetPlayer.FollowTarget.InNormalSpace and InNormalSpace and (GetPlayer.FollowTarget.CurrentStar = CurrentStar) then
+    if TPlayer(Self).FollowTarget.InNormalSpace and InNormalSpace and (TPlayer(Self).FollowTarget.CurrentStar = CurrentStar) then
     begin
-      OrderFollowShip(GetPlayer.FollowTarget, fmMinWeaponRange, False);
+      OrderFollowShip(TPlayer(Self).FollowTarget, fmMinWeaponRange, False);
       for I := 1 to WeaponCount do
       begin
         Weapon := Weapons[I];
         if IsEquipmentUsable(Weapon)
             and (not (Weapon.GetWeaponInfo.ShotType in [wstTorpedo..wstRocket]) or (Weapon.Ammo > 0))
-            and (GetWeaponRange(Weapon) * GetWeaponRange(Weapon) >= PointDistanceSquared(Position, GetPlayer.FollowTarget.Position)) then
-          Weapon.Target := GetPlayer.FollowTarget
+            and (GetWeaponRange(Weapon) * GetWeaponRange(Weapon) >= PointDistanceSquared(Position, TPlayer(Self).FollowTarget.Position)) then
+          Weapon.Target := TPlayer(Self).FollowTarget
         else
           Weapon.Target := nil;
       end;
     end
     else
-      GetPlayer.FollowTarget := nil;
+      TPlayer(Self).FollowTarget := nil;
   end;
   Result := False;
 end;

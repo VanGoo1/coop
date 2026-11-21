@@ -1205,15 +1205,15 @@ begin
       CreateAndEquipCargoHook(Round(CargoHookBaseSize * EquipmentSizeFactors[2]), 1, OwnerId);
       CreateAndEquipWeapon(t_IndustrialLaser, Round(WeaponInfos[t_IndustrialLaser].AverageSize * EquipmentSizeFactors[2]), 2, OwnerId);
       New(Entry);
-      GetPlayer.StorageEntries.Add(Entry);
+      Self.StorageEntries.Add(Entry);
       Entry.Item := TGoods.Create;
       Quantity := NextRandomIntRange(7, 17, RandomState);
       (Entry.Item as TGoods).Init(t_Luxury, Quantity);
       Entry.Item.Cost := Quantity * (GoodsMarket[Ord(t_Luxury)].AveragePrice div 4);
-      if GetPlayer.DockedTo <> nil then
-        Entry.LocationOwner := GetPlayer.DockedTo
+      if Self.DockedTo <> nil then
+        Entry.LocationOwner := Self.DockedTo
       else
-        Entry.LocationOwner := GetPlayer.CurrentPlanet;
+        Entry.LocationOwner := Self.CurrentPlanet;
       Entry.SlotIndex := 0;
     end;
     10:
@@ -1235,15 +1235,15 @@ begin
               .ConditionPercent :=
           NextRandomIntRange(60, 90, RandomState);
       New(Entry);
-      GetPlayer.StorageEntries.Add(Entry);
+      Self.StorageEntries.Add(Entry);
       Entry.Item := TGoods.Create;
       Quantity := NextRandomIntRange(4, 10, RandomState);
       (Entry.Item as TGoods).Init(t_Narcotics, Quantity);
       Entry.Item.Cost := Quantity * (GoodsMarket[Ord(t_Narcotics)].AveragePrice div 2);
-      if GetPlayer.DockedTo <> nil then
-        Entry.LocationOwner := GetPlayer.DockedTo
+      if Self.DockedTo <> nil then
+        Entry.LocationOwner := Self.DockedTo
       else
-        Entry.LocationOwner := GetPlayer.CurrentPlanet;
+        Entry.LocationOwner := Self.CurrentPlanet;
       Entry.SlotIndex := 0;
     end;
     11:
@@ -1281,15 +1281,15 @@ begin
               .ConditionPercent :=
           NextRandomIntRange(20, 80, RandomState);
       New(Entry);
-      GetPlayer.StorageEntries.Add(Entry);
+      Self.StorageEntries.Add(Entry);
       Entry.Item := TGoods.Create;
       Quantity := NextRandomIntRange(100, 200, RandomState);
       (Entry.Item as TGoods).Init(t_Minerals, Quantity);
       Entry.Item.Cost := Quantity * (GoodsMarket[Ord(t_Minerals)].AveragePrice div 2);
-      if GetPlayer.DockedTo <> nil then
-        Entry.LocationOwner := GetPlayer.DockedTo
+      if Self.DockedTo <> nil then
+        Entry.LocationOwner := Self.DockedTo
       else
-        Entry.LocationOwner := GetPlayer.CurrentPlanet;
+        Entry.LocationOwner := Self.CurrentPlanet;
       Entry.SlotIndex := 0;
     end;
     13:
@@ -1415,15 +1415,15 @@ begin
       CreateAndEquipCargoHook(Round(CargoHookBaseSize * EquipmentSizeFactors[2]), 1, OwnerId);
       CreateAndEquipWeapon(t_IndustrialLaser, Round(WeaponInfos[t_IndustrialLaser].AverageSize * EquipmentSizeFactors[2]), 1, OwnerId);
       New(Entry);
-      GetPlayer.StorageEntries.Add(Entry);
+      Self.StorageEntries.Add(Entry);
       Entry.Item := TGoods.Create;
       Quantity := NextRandomIntRange(14, 20, RandomState);
       (Entry.Item as TGoods).Init(t_Narcotics, Quantity);
       Entry.Item.Cost := Quantity * (GoodsMarket[Ord(t_Narcotics)].AveragePrice div 2);
-      if GetPlayer.DockedTo <> nil then
-        Entry.LocationOwner := GetPlayer.DockedTo
+      if Self.DockedTo <> nil then
+        Entry.LocationOwner := Self.DockedTo
       else
-        Entry.LocationOwner := GetPlayer.CurrentPlanet;
+        Entry.LocationOwner := Self.CurrentPlanet;
       Entry.SlotIndex := 0;
     end;
     21:
@@ -1467,15 +1467,15 @@ begin
       CreateAndEquipCargoHook(Round(CargoHookBaseSize * EquipmentSizeFactors[3]), 1, OwnerId);
       CreateAndEquipWeapon(t_IndustrialLaser, Round(WeaponInfos[t_IndustrialLaser].AverageSize * EquipmentSizeFactors[2]), 1, OwnerId);
       New(Entry);
-      GetPlayer.StorageEntries.Add(Entry);
+      Self.StorageEntries.Add(Entry);
       Entry.Item := TGoods.Create;
       Quantity := NextRandomIntRange(15, 30, RandomState);
       (Entry.Item as TGoods).Init(t_Luxury, Quantity);
       Entry.Item.Cost := Quantity * (GoodsMarket[Ord(t_Luxury)].AveragePrice div 2);
-      if GetPlayer.DockedTo <> nil then
-        Entry.LocationOwner := GetPlayer.DockedTo
+      if Self.DockedTo <> nil then
+        Entry.LocationOwner := Self.DockedTo
       else
-        Entry.LocationOwner := GetPlayer.CurrentPlanet;
+        Entry.LocationOwner := Self.CurrentPlanet;
       Entry.SlotIndex := 0;
     end;
     24:
@@ -1491,15 +1491,15 @@ begin
       CreateAndEquipRepairRobot(Round(RepairRobotBaseSize * EquipmentSizeFactors[3]), 2, OwnerId);
       CreateAndEquipWeapon(t_IndustrialLaser, Round(WeaponInfos[t_IndustrialLaser].AverageSize * EquipmentSizeFactors[3]), 1, OwnerId);
       New(Entry);
-      GetPlayer.StorageEntries.Add(Entry);
+      Self.StorageEntries.Add(Entry);
       Entry.Item := TGoods.Create;
       Quantity := NextRandomIntRange(10, 20, RandomState);
       (Entry.Item as TGoods).Init(t_Alcohol, Quantity);
       Entry.Item.Cost := Quantity * (GoodsMarket[Ord(t_Alcohol)].AveragePrice div 2);
-      if GetPlayer.DockedTo <> nil then
-        Entry.LocationOwner := GetPlayer.DockedTo
+      if Self.DockedTo <> nil then
+        Entry.LocationOwner := Self.DockedTo
       else
-        Entry.LocationOwner := GetPlayer.CurrentPlanet;
+        Entry.LocationOwner := Self.CurrentPlanet;
       Entry.SlotIndex := 0;
     end;
     25:
@@ -1539,7 +1539,7 @@ begin
   RefreshDerivedStats(True);
   RefreshGraphicSize;
   RefreshAssignedItemSlots;
-  HomePlanet.ChangeRelationToRanger(GetPlayer, 100);
+  HomePlanet.ChangeRelationToRanger(Self, 100);
   for I := 1 to 24 do
     StatusEffectSourceNames[TCaptainHealthEffect(I)] := '';
 end;
@@ -1860,7 +1860,7 @@ begin
           RadiationHealth[I].Progress := 0.0;
         end;
       Stage := 10;
-      StimulantExcess := CountActiveStimulants - GetPlayer.GetTotalStatBonus(bonStimCapacity);
+      StimulantExcess := CountActiveStimulants - Self.GetTotalStatBonus(bonStimCapacity);
       { The native one-pass loop retains its dormant footer after Break. }
       while StimulantExcess >= 2 do
       begin
@@ -1996,9 +1996,9 @@ var
   Transmitter: TArtefactTransmitter;
   I: Integer;
 begin
-  for I := 0 to GetPlayer.Artefacts.Count - 1 do
+  for I := 0 to Self.Artefacts.Count - 1 do
   begin
-    Item := GetPlayer.Artefacts[I];
+    Item := Self.Artefacts[I];
     if Item.ItemType = t_ArtefactTransmitter then
     begin
       Transmitter := Item as TArtefactTransmitter;
@@ -2234,7 +2234,7 @@ var
 begin
   for I := 0 to Satellites.Count - 1 do
   begin
-    Satellite := GetPlayer.Satellites[I];
+    Satellite := Self.Satellites[I];
     if Satellite.TargetPlanet <> nil then
     begin
       Result := True;
@@ -2251,7 +2251,7 @@ var
 begin
   for I := 0 to Satellites.Count - 1 do
   begin
-    Satellite := GetPlayer.Satellites[I];
+    Satellite := Self.Satellites[I];
     if Satellite.TargetPlanet = Planet then
     begin
       Result := True;
@@ -2305,7 +2305,7 @@ begin
     Planet := Galaxy.Planets[I];
     for J := 0 to Satellites.Count - 1 do
     begin
-      Satellite := GetPlayer.Satellites[J];
+      Satellite := Self.Satellites[J];
       if Satellite.TargetPlanet = Planet then
       begin
         if HeaderCount = 0 then
@@ -2408,9 +2408,9 @@ begin
   Water := 0;
   Land := 0;
   Hill := 0;
-  for I := 0 to GetPlayer.Satellites.Count - 1 do
+  for I := 0 to Self.Satellites.Count - 1 do
   begin
-    Probe := GetPlayer.Satellites[I];
+    Probe := Self.Satellites[I];
     if (Satellite.TargetPlanet = Probe.TargetPlanet) and (Probe.BrokenFlag = 0) then
     begin
       Water := Min(Planet.WaterTiles - Planet.WaterExplored, Water + Probe.WaterExplorationRate);
@@ -2450,9 +2450,9 @@ begin
   Planets[1] := nil;
   Planets[2] := nil;
   Planets[3] := nil;
-  for I := 0 to GetPlayer.Satellites.Count - 1 do
+  for I := 0 to Self.Satellites.Count - 1 do
   begin
-    Satellite := GetPlayer.Satellites[I];
+    Satellite := Self.Satellites[I];
     if (Satellite.TargetPlanet <> nil) and ((Satellite.TargetPlanet as TPlanet).CurrentStar = Star) then
     begin
       Remaining := GetSatelliteExplorationTurns(Satellite);
@@ -2699,7 +2699,7 @@ begin
   begin
     Galaxy.RefreshRangerRatingPlaces;
     Ranger := Ship as TRanger;
-    case Round(RemapClamped(Ranger.TotalExperience, GetPlayer.PlaceInRating / 3, 3 * GetPlayer.PlaceInRating, 0, 100)) of
+    case Round(RemapClamped(Ranger.TotalExperience, Self.PlaceInRating / 3, 3 * Self.PlaceInRating, 0, 100)) of
       0..20: Result := 1;
       21..40: Result := 2;
       41..60: Result := 3;
@@ -2719,7 +2719,7 @@ begin
   if Ship is TNormalShip then
   begin
     Normal := Ship as TNormalShip;
-    case Normal.Rank - GetPlayer.Rank of
+    case Normal.Rank - Self.Rank of
       -7..-2: Result := 1;
       -1: Result := 2;
       0: Result := 3;
@@ -2739,7 +2739,7 @@ begin
   if Ship is TNormalShip then
   begin
     Normal := Ship as TNormalShip;
-    case Normal.PirateRank - GetPlayer.PirateRank of
+    case Normal.PirateRank - Self.PirateRank of
       -8..-2: Result := 1;
       -1: Result := 2;
       0: Result := 3;
@@ -2754,7 +2754,7 @@ end;
 function TPlayer.GetShipStrengthComparison(Ship: TShip): Byte;
 begin
   Result := 0;
-  case Round(RemapClamped(Ship.Strength, GetPlayer.Strength / 3, GetPlayer.Strength * 3, 0, 100)) of
+  case Round(RemapClamped(Ship.Strength, Self.Strength / 3, Self.Strength * 3, 0, 100)) of
     0..20: Result := 1;
     21..40: Result := 2;
     41..60: Result := 3;
@@ -2783,7 +2783,7 @@ begin
     begin
       Ship := Star.Ships[J];
       if Ship.TypeId = stTranclucator then
-        if ((Ship as TTranclucator).OwnerShip = GetPlayer) and not Ship.IsHullDestroyed then
+        if ((Ship as TTranclucator).OwnerShip = Self) and not Ship.IsHullDestroyed then
         begin
           if HeaderCount = 0 then
           begin
@@ -3143,7 +3143,7 @@ var
 begin
   Result := -1;
   if IsInstallFeatureEnabled('Robot') then
-    if GetPlayer.IsOnPlanet
+    if Self.IsOnPlanet
         and ((Galaxy.BlazerSeriesResolvedTurn <= 0)
             or (Galaxy.KellerSeriesResolvedTurn <= 0)
             or (Galaxy.TerronSeriesResolvedTurn <= 0)) then
@@ -3180,11 +3180,11 @@ begin
               Continue;
             if RobotMapDefinitions[I].AfterLiberation then
             begin
-              if not ((Galaxy.CurrentTurn - GetPlayer.CurrentStar.LastLiberationRewardsTurn <= 40)
-                  and (GetPlayer.CurrentStar.LastLiberationRewardsTurn <= GetPlayer.CurrentStar.LastDominatorPresenceTurn)) then
+              if not ((Galaxy.CurrentTurn - Self.CurrentStar.LastLiberationRewardsTurn <= 40)
+                  and (Self.CurrentStar.LastLiberationRewardsTurn <= Self.CurrentStar.LastDominatorPresenceTurn)) then
                 Continue;
             end
-            else if not (Galaxy.CurrentTurn - GetPlayer.CurrentStar.LastDominatorPresenceTurn in [30..120]) then
+            else if not (Galaxy.CurrentTurn - Self.CurrentStar.LastDominatorPresenceTurn in [30..120]) then
               Continue;
           end;
           if (RobotMapDefinitions[I].PlayerPlayCount < RobotMapDefinitions[I].Reiteration)
@@ -3360,7 +3360,7 @@ procedure TPlayer.ApplyEquipmentConfiguration(Index: Integer);
   ); { Nested in ApplyEquipmentConfiguration; caller-popped static link, player -4 and preset index -8. }
   begin
     Entry.Item := nil;
-    GetPlayer.StorageEntries.Delete(GetPlayer.StorageEntries.IndexOf(Entry));
+    Self.StorageEntries.Delete(Self.StorageEntries.IndexOf(Entry));
     Dispose(Entry);
   end;
 
@@ -3757,10 +3757,13 @@ begin
   Result := inherited CalculateSpeed;
 end;
 
+// Co-op: inside TPlayer methods the original wrote GetPlayer for Self (one player); with
+// several humans that is another player, e.g. this proxy went into the active player's
+// star and was then removed from this one's. All such uses in TPlayer methods are Self now.
 procedure TPlayer.CreateRuinsProxy;
 begin
   RuinsProxy := TRuins.Create;
-  (RuinsProxy as TRuins).Init(rstMilitaryBase, GetPlayer.CurrentStar, '');
+  (RuinsProxy as TRuins).Init(rstMilitaryBase, Self.CurrentStar, '');
   CurrentStar.Ships.Delete(CurrentStar.Ships.IndexOf(RuinsProxy));
 end;
 
@@ -3891,12 +3894,12 @@ begin
       Result := False
     else if (Ship is TKling) and not Ship.HasIndependentScriptFaction then
     begin
-      if (GetPlayer.GetScanner = nil)
-          or (GetPlayer.GetScanner.OwnerId <> oiDominator)
-          or (GetPlayer.GetScanner.DominatorSeries <> TKling(Ship).DominatorSeries) then
+      if (Self.GetScanner = nil)
+          or (Self.GetScanner.OwnerId <> oiDominator)
+          or (Self.GetScanner.DominatorSeries <> TKling(Ship).DominatorSeries) then
         Result := False;
     end;
-    Result := GetPlayer.ScriptItemsAct(satOnScanPossibility, Ship, nil, Ord(Result)) <> 0;
+    Result := Self.ScriptItemsAct(satOnScanPossibility, Ship, nil, Ord(Result)) <> 0;
   end;
 end;
 

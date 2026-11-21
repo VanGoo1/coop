@@ -242,6 +242,11 @@ type
     // Replaces the original PlayerRangerIndex, an index into Rangers kept for the single
     // player. GetPlayer is the local/active one of them; IsHumanPlayer asks this list.
     HumanPlayers: TList;
+    // Co-op: stars that the last Galaxy.NextDay left out because a human other than the
+    // active player is there (TStar, not owned). Like the player's star they are simulated
+    // after the orders: ProcessPlayerStarTurn calls RunDeferredHumanStars. Saved in the
+    // co-op block, because a save can fall between the two halves of a day.
+    DeferredHumanStars: TList;
     Stars: TObjectList;
     Holes: TObjectList;
     StoredItems: TObjectList;
@@ -349,6 +354,8 @@ type
     procedure SaveOldQuests(Buffer: TBufEC; Player: TObject);
     procedure LoadOldQuests(Buffer: TBufEC; Player: TObject);
     procedure SaveHumanPlayers(Buffer: TBufEC);
+    function HasOtherHuman(Star: TObject): Boolean;
+    procedure RunDeferredHumanStars(SkipStar: TObject);
     procedure LoadHumanPlayers(Buffer: TBufEC);
     procedure AddHuman(Ship: TObject);
     procedure RemoveHuman(Ship: TObject);
@@ -951,6 +958,7 @@ begin
 {$ENDIF}
   GameEndReason := gerDefault;
   HumanPlayers := TList.Create;
+  DeferredHumanStars := TList.Create;
   for I := 0 to 8 do
     HangarScreen.ShipSlots[I].ShipId := 0;
   SaveCount := 0;
@@ -1181,6 +1189,7 @@ begin
     CustomWeaponTypes := nil;
   end;
   // Last, because destroying the ships above removes humans from the list.
+  DeferredHumanStars.Free;
   HumanPlayers.Free;
   HumanPlayers := nil;
   inherited Destroy;
@@ -2751,10 +2760,24 @@ begin
         WingmenPendingLeadershipPenalty := TList.Create
       else
         WingmenPendingLeadershipPenalty.Clear;
+      // Co-op: a day whose player-star half never ran leaves deferred stars behind; they
+      // get that day now, so every star is simulated once per day.
+      if DeferredHumanStars.Count > 0 then
+      begin
+        LogGameMessage(gllWarning, 'simulation', Format('Running %d human stars left over from the previous day',
+            [DeferredHumanStars.Count]));
+        RunDeferredHumanStars(nil);
+      end;
       for I := 0 to Stars.Count - 1 do
       begin
         Star := Stars[I];
-        if (GetPlayer = nil) or (GetPlayer.CurrentStar <> Star) then
+        // The active player's star is skipped as in the original; a star with another
+        // human waits for that human's orders (see DeferredHumanStars).
+        if (GetPlayer <> nil) and (GetPlayer.CurrentStar = Star) then
+          Continue;
+        if HasOtherHuman(Star) then
+          DeferredHumanStars.Add(Star)
+        else
           Star.NextDay(False);
       end;
       if (GetPlayer = nil) or (GetPlayer.GetHull.HullPoints <= 0) then
@@ -3429,6 +3452,45 @@ begin
       PersistentPlayerMessageLock.Leave;
     end;
   end;
+  Buffer.AddWideChar(WideChar(DeferredHumanStars.Count));
+  for I := 0 to DeferredHumanStars.Count - 1 do
+    Buffer.AddDWord(TStar(DeferredHumanStars[I]).Id);
+end;
+
+function TGalaxy.HasOtherHuman(Star: TObject): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to HumanPlayers.Count - 1 do
+    if (HumanPlayers[I] <> Pointer(GetPlayer)) and (TPlayer(HumanPlayers[I]).CurrentStar = Star) then
+    begin
+      Result := True;
+      Exit;
+    end;
+  Result := False;
+end;
+
+// The galaxy job runs ordinary stars with PlayerStarDayPrepared = False, so they prepare
+// their day inline (planets, news, standings); a deferred star does the same here. Like
+// the player's star, a deferred star's wingmen are not in this day's leadership penalty
+// (TGalaxy.NextDay applies it right after its own star loop).
+procedure TGalaxy.RunDeferredHumanStars(SkipStar: TObject);
+var
+  I: Integer;
+  Prepared: Boolean;
+begin
+  if DeferredHumanStars.Count = 0 then
+    Exit;
+  Prepared := Globals.PlayerStarDayPrepared;
+  Globals.PlayerStarDayPrepared := False;
+  try
+    for I := 0 to DeferredHumanStars.Count - 1 do
+      if DeferredHumanStars[I] <> Pointer(SkipStar) then
+        TStar(DeferredHumanStars[I]).NextDay(False);
+  finally
+    Globals.PlayerStarDayPrepared := Prepared;
+    DeferredHumanStars.Clear;
+  end;
 end;
 
 // Runs after all ships, planets and the active player are loaded (SetPlayer at stage 16),
@@ -3465,6 +3527,12 @@ begin
   end;
   if not IsHuman(Active) then
     raise EAbort.Create('Err in human players load: the active player is not listed');
+  DeferredHumanStars.Clear;
+  Count := Buffer.GetWord;
+  if Count > Stars.Count then
+    raise EAbort.Create('Err in human players load: deferred stars');
+  for I := 0 to Count - 1 do
+    DeferredHumanStars.Add(IdToStar(Buffer.GetUInt32));
 end;
 
 function TGalaxy.IdToShip(Id: Cardinal; RaiseIfMissing: Boolean): TObject;

@@ -11,7 +11,7 @@ implementation
 
 uses
   Classes, SysUtils, GameSystem, GameDiagnostics, GR_Main, Globals, GlobalsV,
-  CrcUnit, EC_Buf, aCalc, aConst, aGalaxy, aGalaxyEvent, aGalaxyStruct, aPlanet, aPlayer, aRanger, aSaveLoad, fGameSettings, fIntroduction;
+  CrcUnit, EC_Buf, aCalc, aConst, aGalaxy, aGalaxyEvent, aGalaxyStruct, aPlanet, aPlayer, aRanger, aSaveLoad, aShip, aMyFunction, EC_Struct, fGameSettings, fIntroduction;
 
 function CoopSaveProbeRequested: Boolean;
 var
@@ -310,18 +310,45 @@ begin
   Result := TPlayer(Galaxy.HumanPlayers[1]);
 end;
 
+// A planet of the first player's race in another star that has a second such planet.
+procedure FindPlanetsElsewhere(First: TPlayer; out Start, Target: TPlanet);
+var
+  I, J: Integer;
+  A, B: TPlanet;
+begin
+  for I := 0 to Galaxy.Planets.Count - 1 do
+  begin
+    A := TPlanet(Galaxy.Planets[I]);
+    if (A.CurrentStar = First.CurrentStar) or (A.OwnerId <> First.HomePlanet.OwnerId) then
+      Continue;
+    for J := 0 to Galaxy.Planets.Count - 1 do
+    begin
+      B := TPlanet(Galaxy.Planets[J]);
+      if (B <> A) and (B.CurrentStar = A.CurrentStar) and (B.OwnerId = A.OwnerId) then
+      begin
+        Start := A;
+        Target := B;
+        Exit;
+      end;
+    end;
+  end;
+  raise Exception.Create('No star with two planets of the player''s race besides the start');
+end;
+
 procedure JoinSavedHuman;
 var
   First, Second: TPlayer;
   OldQuest: PPlayerOldQuest;
+  Start, Target: TPlanet;
 begin
   First := GetPlayer;
+  // Checklist p1-hotseat: in another star, with an order, so that star waits for it.
+  FindPlanetsElsewhere(First, Start, Target);
   Second := TPlayer.Create;
-  Second.InitializePlayerAtPlanet(First.HomePlanet, 1000, 3);
-  Second.ApplyCharacterPreset(First.HomePlanet, 1000, 3);
+  Second.InitializePlayerAtPlanet(Start, 1000, 3);
+  Second.ApplyCharacterPreset(Start, 1000, 3);
   Second.Name := SavedHumanName;
   Galaxy.AddHuman(Second);
-  Second.FollowTarget := First;
   Second.TurnsSinceLastShipMessage := 5000;
   New(OldQuest);
   OldQuest.Planet := Second.HomePlanet;
@@ -334,6 +361,74 @@ begin
   Second.AddJournalRecord(SavedHumanJournal);
   AddOrUpdatePlayerBubbleFor(Second, pmUserNote, Galaxy.CurrentTurn, 'coop probe: kept in the save', SavedHumanBubble);
   AddGalaxyEvent(SavedHumanEvent, nil, Second);
+  Second.OrderTakeoff;
+  LogGameMessage(gllInfo, 'probe', Format('Saved human joins at planet %d of star %d and takes off (first player in star %d)',
+      [Start.Id, Start.CurrentStar.Id, First.CurrentStar.Id]));
+end;
+
+// Checklist p1-hotseat: the star of a human other than the active one is left out of the
+// galaxy half of the day and simulated once, after the orders, in the player-star half.
+// DaysSincePlayerVisit grows by one per simulated day of a star the active player is not in.
+var
+  SavedHumanGoal: TPointF;
+  SavedHumanGoalSet: Boolean = False;
+
+// Once it is in space the second human gets a move order; from then on its order may only
+// be that move or none, and it must stop at the goal: no AI flies a human that is not
+// the active player (checklist p1-hotseat).
+procedure CheckSavedHumanOrder(Sequence: Integer);
+var
+  Second: TPlayer;
+  Distance: Double;
+begin
+  Second := SavedHuman;
+  if not SavedHumanGoalSet then
+  begin
+    if Second.InNormalSpace and (Second.Order = soNone) then
+    begin
+      SavedHumanGoal := MakePointF(Second.Position.X + 400, Second.Position.Y);
+      Second.OrderMove(SavedHumanGoal, True);
+      SavedHumanGoalSet := True;
+      LogGameMessage(gllInfo, 'probe', Format('Day %d: the second human is ordered to %.0f,%.0f',
+          [Sequence, SavedHumanGoal.X, SavedHumanGoal.Y]));
+    end
+    else if Sequence >= 2 then
+      raise Exception.CreateFmt('Day %d: the second human did not take off (order %d)', [Sequence, Ord(Second.Order)]);
+    Exit;
+  end;
+  Distance := PointDistance(Second.Position, SavedHumanGoal);
+  LogGameMessage(gllInfo, 'probe', Format('Day %d: the second human is %.0f from its goal, order %d',
+      [Sequence, Distance, Ord(Second.Order)]));
+  if not (Second.Order in [soNone, soMove]) or ((Second.Order = soNone) and (Distance > 30)) then
+    raise Exception.CreateFmt('Day %d: something else gave the second human order %d, %.0f from its goal',
+        [Sequence, Ord(Second.Order), Distance]);
+  if (Sequence = 5) and (Distance > 30) then
+    raise Exception.CreateFmt('The second human did not reach its goal: %.0f away', [Distance]);
+end;
+
+procedure CheckDeferredStar(Sequence, VisitsBefore: Integer);
+var
+  Second: TPlayer;
+  Expected: Integer;
+  PlanetId: Cardinal;
+begin
+  Second := SavedHuman;
+  // The first galaxy half after the join was computed before the second human existed.
+  if Sequence = 1 then
+    Expected := 0
+  else
+    Expected := 1;
+  if Second.CurrentStar.DaysSincePlayerVisit - VisitsBefore <> Expected then
+    raise Exception.CreateFmt('Day %d: the second human''s star was simulated %d times, expected %d',
+        [Sequence, Second.CurrentStar.DaysSincePlayerVisit - VisitsBefore, Expected]);
+  if (Galaxy.DeferredHumanStars.Count <> 1) or (Galaxy.DeferredHumanStars[0] <> Pointer(Second.CurrentStar)) then
+    raise Exception.CreateFmt('Day %d: %d deferred stars after the galaxy half', [Sequence, Galaxy.DeferredHumanStars.Count]);
+  if Second.CurrentPlanet = nil then
+    PlanetId := 0
+  else
+    PlanetId := Second.CurrentPlanet.Id;
+  LogGameMessage(gllInfo, 'probe', Format('Deferred star ok on day %d: star %d; second human: planet %d, order %d, at %.0f,%.0f',
+      [Sequence, Second.CurrentStar.Id, PlanetId, Ord(Second.Order), Second.Position.X, Second.Position.Y]));
 end;
 
 procedure CheckSavedHuman(const Context: string);
@@ -347,8 +442,6 @@ begin
   Second := SavedHuman;
   if (Second.Name <> SavedHumanName) or (Second = First) then
     raise Exception.Create(Context + ': the second human is not the saved one');
-  if Second.FollowTarget <> First then
-    raise Exception.Create(Context + ': the second human lost its follow target');
   if Second.TurnsSinceLastShipMessage < 5000 then
     raise Exception.CreateFmt('%s: the second human''s counter is %d', [Context, Second.TurnsSinceLastShipMessage]);
   Quests := 0;
@@ -387,12 +480,15 @@ var
   I: Integer;
   Player: TPlayer;
 begin
-  Result := Format('humans %d, active messages %d', [Galaxy.HumanPlayers.Count, CountPersistentPlayerMessages]);
+  Result := Format('humans %d, active messages %d, deferred stars %d',
+      [Galaxy.HumanPlayers.Count, CountPersistentPlayerMessages, Galaxy.DeferredHumanStars.Count]);
   for I := 0 to Galaxy.HumanPlayers.Count - 1 do
   begin
     Player := TPlayer(Galaxy.HumanPlayers[I]);
     Result := Result + Format('; %d %d %d %d %d %d', [Player.Id, Player.Money, Player.TurnsSinceLastRequest,
         Player.TurnsSinceLastShipMessage, Player.OldQuests.Count, CountPersistentPlayerMessagesFor(Player)]);
+    if Player.FollowTarget <> nil then
+      Result := Result + Format(' follows %d', [Player.FollowTarget.Id]);
   end;
 end;
 
@@ -400,7 +496,7 @@ procedure RunCoopSaveProbe;
 var
   Directory, Role, Path, State, Ack: string;
   Seeded: Boolean;
-  Humans: Integer;
+  Humans, VisitsBefore: Integer;
   Observer: TStringList;
   Sequence, PreviousTurn, Attempt: Integer;
   Started, Elapsed: QWord;
@@ -442,10 +538,21 @@ begin
       if Role = 'host' then
       begin
         PreviousTurn := Galaxy.CurrentTurn;
+        if not Seeded then
+          VisitsBefore := SavedHuman.CurrentStar.DaysSincePlayerVisit;
         CalculatePlayerStarTurnAndWait;
         CalculateGalaxyTurnAndWait;
         if Galaxy.CurrentTurn <> PreviousTurn + 1 then
           raise Exception.Create('Host day did not advance');
+        if not Seeded then
+        begin
+          CheckDeferredStar(Sequence, VisitsBefore);
+          CheckSavedHumanOrder(Sequence);
+        end;
+        // The follow target only has to survive the save: set it for the save and clear it
+        // after the comparison, so it does not steer the second human.
+        if not Seeded then
+          SavedHuman.FollowTarget := GetPlayer;
         SaveManagerReturnScreenId := CurrentScreenId;
         Started := GetTickCount64;
         if not SaveGameToFile(Path, 'Co-op spectator probe') then
@@ -495,6 +602,8 @@ begin
         until False;
         if Trim(Observer.Text) <> State then
           raise Exception.Create('Viewer state differs on ' + Path);
+        if not Seeded then
+          SavedHuman.FollowTarget := nil;
       end
       else
       begin
