@@ -82,6 +82,18 @@ quoting through `wsl.exe -- bash -lc` breaks). Branch `build-2025-10-13` matches
   (`platform/GameSystem.pas`). The fork's `--user-dir=<absolute path>` selects that
   directory before locking or opening the log. Separate profiles isolate both processes'
   saves, settings and logs.
+- Two copies on one PC (2026-11-21, checklist `p0-window`): `tools/coop/run-two.ps1`
+  gives each copy its own profile in the run folder (`--user-dir`) with its own
+  `CFG.TXT` (`Window=True`, `VideoMode=1024,768`, `OverrideWindowPosition=x,y`; copy B
+  muted). The port reads `CFG.TXT` from the profile and copies the game's one there only
+  when it is missing. Verified: both reach the main menu, and with `-Load` both open the
+  same save, side by side without overlap, both exit with code 0, no warnings, and
+  `Documents\SpaceRangersHD` is not created. A window that loses focus keeps running in
+  windowed mode: `HandleApplicationDeactivated` (`Rangers.dpr`) leaves `RuntimeActive`
+  set when `WindowedModeRequested`. `OverrideWindowPosition` places the client area, so
+  `GetWindowRect` reports the frame about 8 px left and 31 px higher.
+- Do not pipe a test script into `Select-Object -First N`: it stops the script after N
+  lines, so its cleanup never runs (this once left `Documents\SpaceRangersHD` behind).
 - `SaveGameToFile` serializes the galaxy on the caller, then queues compression and
   disk I/O on `SaveWriter`. The worker closes the temporary file and renames it to the
   destination. Measure until the worker is idle and the destination exists. Measuring
