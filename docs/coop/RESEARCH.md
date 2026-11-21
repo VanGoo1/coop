@@ -136,6 +136,13 @@ Measured run directories:
   (531 references in 9 files). `TThreadCalc` runs three jobs: galaxy (every star except
   the player's), player-star preparation, player star with film; the next galaxy job
   starts while the current film plays (`fStarMap.pas:7229`).
+- UI screens that change game state (2026-11-21): [UI_WRITES.md](UI_WRITES.md). 22 of 45
+  screens write; the heaviest are `fRuinsTalk`, `fTalk`, `fShip2`, `fStarMap`, `fGov`
+  (~200 routines). Dialogs run game scripts inside the screen (`ExecuteDialogAnswer`,
+  `CallDialogMessage`), so co-op needs a remote dialog run by the host. Screens are
+  wrapped in an anti-tamper galaxy checksum (`TGalaxy.PrimeIntegrityChecksum` /
+  `CheckIntegrityChecksum`, `aGalaxy.pas:4410`, 458 calls) that a host snapshot would
+  trip; remove it together with `XorProtectedState` (`p0-xor`).
 - Do not try lockstep: one `System.Random` feeds both logic and visuals, and turns are
   computed on a separate calculation thread. The plan uses host-authoritative snapshots.
 - Compiler gotchas from `DEVELOPING.md`: `LEGACYPC24` rounds float arithmetic to 24-bit
