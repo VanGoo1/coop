@@ -148,6 +148,17 @@ type
     AwardedAchievementKeys: TBlockParEC;
     BombKillsThisTurn: Integer;
     ChameleonLogic: array[TDominatorSeries] of Byte;
+    // Co-op: per-human state that the original kept in globals (aRanger, aGalaxy), so
+    // GetPlayer can switch between humans without losing anyone's state. The save still
+    // stores them once, for the active player (aGalaxy SaveToBuffer/LoadFromBuffer).
+    FollowTarget: TShip;                 // was PendingPlayerFollowTarget
+    AutomaticControl: Boolean;           // was PlayerAutomaticControl
+    EquipmentBrokenThisTurn: Boolean;    // was PlayerEquipmentBrokenThisTurn
+    OldQuests: TList;                    // was PlayerOldQuests, of PPlayerOldQuest, owned
+    TurnsSinceLastRequest: Cardinal;     // was TurnsSinceLastRequestToPlayer
+    TurnsSinceLastShipMessage: Cardinal; // was TurnsSinceLastShipMessage
+    DialogueRequestCount: Byte;          // was PlayerDialogueRequestCount
+    procedure ClearOldQuests;
     procedure SaveToBuffer(Buffer: TBufEC); override;
     procedure LoadFromBuffer(Buffer: TBufEC; Galaxy: TGalaxy); override;
     procedure ResolveLoadedReferences(Galaxy: TGalaxy); override;
@@ -254,9 +265,20 @@ var
 
   StorageItemColumns: TStorageItemColumnTable = ((Heading: 190; Size: 300; Cost: 380), (Heading: 250; Size: 400; Cost: 490));
 
+// The local/active human player (the original's only player).
 function GetPlayer: TPlayer;
 
+// Makes Player the local/active one and registers it as a human of Galaxy.
 procedure SetPlayer(Player: TPlayer; Galaxy: TGalaxy);
+
+// Co-op hot-seat: makes another human of the current galaxy the active player. Only the
+// active-player pointer changes; per-human state lives in TPlayer. PlayerStar (the star
+// simulated in detail) is not moved here: that is phase 2.
+procedure SetActivePlayer(Player: TPlayer);
+
+// Co-op: True if Ship is one of the human rangers of the current galaxy. Use it where the
+// original asks "GetPlayer = Ship", unless the code really means the local player only.
+function IsHumanPlayer(Ship: TObject): Boolean;
 
 implementation
 
@@ -309,13 +331,27 @@ begin
   if Galaxy <> nil then
   begin
     CurrentPlayer := Player;
-    if Player = nil then
-      Galaxy.PlayerRangerIndex := -1
-    else if Galaxy.Rangers = nil then
-      Galaxy.PlayerRangerIndex := -1
-    else
-      Galaxy.PlayerRangerIndex := Galaxy.Rangers.IndexOf(Player);
+    SelectPlayerMessages(Player);
+    // SetPlayer(nil) only clears the active player; a human leaves the list when its
+    // ship is destroyed (TRanger.Destroy, TShip.Destroy).
+    if Player <> nil then
+      Galaxy.AddHuman(Player);
   end;
+end;
+
+procedure SetActivePlayer(Player: TPlayer);
+begin
+  if not IsHumanPlayer(Player) then
+    raise Exception.Create('SetActivePlayer: not a human player of the current galaxy');
+  CurrentPlayer := Player;
+  SelectPlayerMessages(Player);
+end;
+
+function IsHumanPlayer(Ship: TObject): Boolean;
+begin
+  // The active player first: with one human this is exactly the original "GetPlayer = Ship",
+  // also while a save loads (the global Galaxy is nil until LoadFromBuffer finishes).
+  Result := (Ship <> nil) and ((Ship = CurrentPlayer) or ((Galaxy <> nil) and Galaxy.IsHuman(Ship)));
 end;
 
 constructor TPlayer.Create;
@@ -328,6 +364,7 @@ var
 begin
   inherited Create;
   StorageEntries := TList.Create;
+  OldQuests := TList.Create;
   TalkLocked := False;
   ScanLocked := False;
   ScriptShipBindings := TList.Create;
@@ -394,11 +431,28 @@ begin
   QueuedTravelTarget := nil;
 end;
 
+procedure TPlayer.ClearOldQuests;
+var
+  I: Integer;
+  OldQuest: PPlayerOldQuest;
+begin
+  if OldQuests = nil then
+    Exit;
+  for I := OldQuests.Count - 1 downto 0 do
+  begin
+    OldQuest := OldQuests[I];
+    OldQuests.Delete(I);
+    Dispose(OldQuest);
+  end;
+end;
+
 destructor TPlayer.Destroy;
 var
   I: Integer;
   Entry: PStorageEntry;
 begin
+  ClearOldQuests;
+  FreeAndNil(OldQuests);
   if ScriptShipBindings <> nil then
   begin
     while ScriptShipBindings.Count > 0 do
@@ -460,6 +514,8 @@ begin
   AwardedAchievementKeys.Free;
   AwardedAchievementKeys := nil;
   inherited Destroy;
+  // After TRanger/TShip.Destroy, which make the player inactive (SetPlayer(nil)).
+  ReleasePlayerMessages(Self);
 end;
 
 procedure TPlayer.SaveToBuffer(Buffer: TBufEC);
@@ -1538,7 +1594,7 @@ begin
         Dec(MedicalPolicyTicks);
         LastMedicalPolicyTicks := MedicalPolicyTicks;
         if MedicalPolicyTicks = 0 then
-          AddOrUpdatePlayerBubble(
+          AddOrUpdatePlayerBubbleFor(Self, 
               pmGalaxyNews,
               Galaxy.CurrentTurn,
               PickLocalizedTextVariant('GalaxyNews.MedPolicy.End', Galaxy.CurrentTurn div 10),
@@ -1557,7 +1613,7 @@ begin
       begin
         Dec(PirateLicenseTicks);
         if PirateLicenseTicks = 0 then
-          AddOrUpdatePlayerBubble(
+          AddOrUpdatePlayerBubbleFor(Self, 
               pmGalaxyNews,
               Galaxy.CurrentTurn,
               PickLocalizedTextVariant('GalaxyNews.PirateLicense.End', Galaxy.CurrentTurn div 10),
@@ -1581,7 +1637,7 @@ begin
           if Found = 0 then
           begin
             PirateLicenseTicks := 0;
-            AddOrUpdatePlayerBubble(
+            AddOrUpdatePlayerBubbleFor(Self, 
                 pmGalaxyNews,
                 Galaxy.CurrentTurn,
                 PickLocalizedTextVariant('GalaxyNews.PirateLicense.DeadAllCB', Galaxy.CurrentTurn div 10),
@@ -1738,7 +1794,7 @@ begin
                           RemapClamped(SeededRandomUnitFloat(Integer(Galaxy.GenerationSeed) + I + Galaxy.CurrentTurn), 0.0, 1.0, 0.9, 2.0)
                               * CaptainHealthDefinitions[TCaptainHealthEffect(I)].Duration);
               Text := LocalizedColorText(WideString('Illness.Illness.' + IntToStr(I - 1) + '.Start'));
-              AddOrUpdatePlayerBubble(
+              AddOrUpdatePlayerBubbleFor(Self, 
                   pmGalaxyNews,
                   Galaxy.CurrentTurn,
                   FormatText2(
@@ -1761,7 +1817,7 @@ begin
             CaptainHealth[TCaptainHealthEffect(I)].Progress := 0.0;
             StatusEffectSourceNames[TCaptainHealthEffect(I)] := '';
             Text := LocalizedColorText(WideString('Illness.Illness.' + IntToStr(I - 1) + '.End'));
-            AddOrUpdatePlayerBubble(
+            AddOrUpdatePlayerBubbleFor(Self, 
                 pmGalaxyNews,
                 Galaxy.CurrentTurn,
                 FormatText2(
@@ -1782,7 +1838,7 @@ begin
             and (CaptainHealth[TCaptainHealthEffect(I)].ExpireTurn <= Galaxy.CurrentTurn) then
         begin
           Text := LocalizedColorText(WideString('Illness.Stimulant.' + IntToStr(I - 12 - 1) + '.End'));
-          AddOrUpdatePlayerBubble(
+          AddOrUpdatePlayerBubbleFor(Self, 
               pmGalaxyNews,
               Galaxy.CurrentTurn,
               FormatText1(Text, TextHighlightColorTag, '<Date>', Galaxy.FormatTurnDate(-1)),
@@ -1795,7 +1851,7 @@ begin
         if (RadiationHealth[I].Progress <> 0.0) and (RadiationHealth[I].ExpireTurn <= Galaxy.CurrentTurn) then
         begin
           Text := LocalizedColorText(WideString('Illness.ExtraIllness.' + IntToStr(I) + '.End'));
-          AddOrUpdatePlayerBubble(
+          AddOrUpdatePlayerBubbleFor(Self, 
               pmGalaxyNews,
               Galaxy.CurrentTurn,
               FormatText1(Text, TextHighlightColorTag, '<Date>', Galaxy.FormatTurnDate(-1)),
@@ -1826,7 +1882,7 @@ begin
                               * CaptainHealthDefinitions[TCaptainHealthEffect(I)].Duration);
               Inc(CaptainHealth[TCaptainHealthEffect(I)].ApplicationCount);
               Text := LocalizedColorText(WideString('Illness.Illness.' + IntToStr(I - 1) + '.Start'));
-              AddOrUpdatePlayerBubble(
+              AddOrUpdatePlayerBubbleFor(Self, 
                   pmGalaxyNews,
                   Galaxy.CurrentTurn,
                   FormatText2(
@@ -1856,7 +1912,7 @@ begin
               NextRandomIntRange(Galaxy.ComputeScaledSmallMoney(oiHuman), Galaxy.ComputeScaledAverageMoney(oiHuman), RandomState);
           SetMoney(TargetValue + Money);
           SoundManager.PlaySound('Sound.Sell');
-          AddOrUpdatePlayerBubble(
+          AddOrUpdatePlayerBubbleFor(Self, 
               pmGalaxyNews,
               Galaxy.CurrentTurn,
               FormatText2(
@@ -1871,7 +1927,7 @@ begin
           );
         end
         else
-          AddOrUpdatePlayerBubble(
+          AddOrUpdatePlayerBubbleFor(Self, 
               pmGalaxyNews,
               Galaxy.CurrentTurn,
               FormatText1(
@@ -1893,7 +1949,7 @@ begin
         TargetValue := NextRandomIntRange(Galaxy.ComputeScaledMiniMoney(oiHuman), Galaxy.ComputeScaledBigMoney(oiHuman), RandomState);
         JettisonCargoGoodsTowardTargetValue(TargetValue);
         SoundManager.PlaySound('Sound.Sell');
-        AddOrUpdatePlayerBubble(
+        AddOrUpdatePlayerBubbleFor(Self, 
             pmGalaxyNews,
             Galaxy.CurrentTurn,
             FormatText1(
@@ -2039,7 +2095,7 @@ begin
     Count := GetProgramRewardCount(ProgramIndex);
     Inc(ProgramRewardStocks[ProgramIndex], Count);
     if Galaxy.CoalitionDefeatedTurn = 0 then
-      AddOrUpdatePlayerBubble(
+      AddOrUpdatePlayerBubbleFor(Self, 
           pmGalaxyNews,
           Galaxy.CurrentTurn,
           FormatText2(
@@ -2418,7 +2474,7 @@ begin
     end;
   end;
   if Found then
-    with AddOrUpdatePlayerBubble(pmGalaxyNews, Galaxy.CurrentTurn, Text, '') do
+    with AddOrUpdatePlayerBubbleFor(Self, pmGalaxyNews, Galaxy.CurrentTurn, Text, '') do
     begin
       if Planets[1] <> nil then
         Targets[0].PlanetId := Planets[1].Id;
@@ -2912,10 +2968,10 @@ begin
       Text := WrapTextInColor(LocalizedText('FormShip.StorageInfo.Main'), GreenColorTag) + #13#10;
       Text := Text + BuildDeployedSatelliteSummary(AddedLines);
       Text := Text + Heading;
-      AddOrUpdatePlayerBubble(pmStorage, Galaxy.CurrentTurn, Text, 'sys_storage1');
+      AddOrUpdatePlayerBubbleFor(Self, pmStorage, Galaxy.CurrentTurn, Text, 'sys_storage1');
     end
     else
-      RemovePlayerBubblePages('sys_storage', 0);
+      RemovePlayerBubblePagesFor(Self, 'sys_storage', 0);
   end
   else
   begin
@@ -2936,7 +2992,7 @@ begin
                 ' (' + LocalizedText('FormShip.StorageInfo.Page') + ' ' + WrapTextInColor(IntToStr(Page), MagentaColorTag) + ')',
                 ''
             );
-          AddOrUpdatePlayerBubble(pmStorage, Galaxy.CurrentTurn, Text, 'sys_storage' + IntToStr(Page));
+          AddOrUpdatePlayerBubbleFor(Self, pmStorage, Galaxy.CurrentTurn, Text, 'sys_storage' + IntToStr(Page));
           Inc(Page);
           Text :=
               WrapTextInColor(
@@ -3029,7 +3085,7 @@ begin
               ' (' + LocalizedText('FormShip.StorageInfo.Page') + ' ' + WrapTextInColor(IntToStr(Page), MagentaColorTag) + ')',
               ''
           );
-        AddOrUpdatePlayerBubble(pmStorage, Galaxy.CurrentTurn, Text, 'sys_storage' + IntToStr(Page));
+        AddOrUpdatePlayerBubbleFor(Self, pmStorage, Galaxy.CurrentTurn, Text, 'sys_storage' + IntToStr(Page));
         Inc(Page);
         Text :=
             WrapTextInColor(
@@ -3057,7 +3113,7 @@ begin
               ' (' + LocalizedText('FormShip.StorageInfo.Page') + ' ' + WrapTextInColor(IntToStr(Page), MagentaColorTag) + ')',
               ''
           );
-        AddOrUpdatePlayerBubble(pmStorage, Galaxy.CurrentTurn, Text, 'sys_storage' + IntToStr(Page));
+        AddOrUpdatePlayerBubbleFor(Self, pmStorage, Galaxy.CurrentTurn, Text, 'sys_storage' + IntToStr(Page));
         Inc(Page);
         Text :=
             WrapTextInColor(
@@ -3074,10 +3130,10 @@ begin
     end;
     if Page = 1 then
       ReplaceTextToken(Text, 'onepage', '', '');
-    AddOrUpdatePlayerBubble(pmStorage, Galaxy.CurrentTurn, Text, 'sys_storage' + IntToStr(Page));
+    AddOrUpdatePlayerBubbleFor(Self, pmStorage, Galaxy.CurrentTurn, Text, 'sys_storage' + IntToStr(Page));
   end;
-  RemovePlayerBubblePages('sys_storage', Page + 1);
-  RemovePlayerBubbleByKey('sys_storage');
+  RemovePlayerBubblePagesFor(Self, 'sys_storage', Page + 1);
+  RemovePlayerBubbleByKeyFor(Self, 'sys_storage');
 end;
 
 function TPlayer.SelectPlanetBattleMap: Integer;

@@ -48,6 +48,12 @@ def main():
                 raise RuntimeError(f"Incomplete {role} run. See {run / role}")
             if role == "host" and "Protected state is not masked" not in log:
                 raise RuntimeError(f"Protected state check missing. See {run / role}")
+            # Human player list (checklist p1-index): after the new game and every day.
+            if log.count("Human players ok after") != (7 if role == "host" and not os.environ.get("SR_COOP_PROBE_SEED") else 6 if role == "host" else 5):
+                raise RuntimeError(f"Human player checks missing. See {run / role}")
+            # Active player switch with two humans (checklist p1-local).
+            if role == "host" and "Player switch ok" not in log and not os.environ.get("SR_COOP_PROBE_SEED"):
+                raise RuntimeError(f"Player switch check missing. See {run / role}")
             rows = re.findall(rf"{role},(\d+),(\d+),([0-9,-]+)", log)
             if [int(seq) for seq, _, _ in rows] != list(range(1, 6)):
                 raise ValueError(f"Incomplete {role} measurements")

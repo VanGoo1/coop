@@ -1623,7 +1623,7 @@ procedure SF_AutoBattle(av: array of TVarEC; code: TCodeEC);
 begin
   if High(av) <> 1 then
     raise Exception.Create('Error.Script AutoBattle');
-  PendingPlayerFollowTarget := TShip(av[1].AsDword);
+  GetPlayer.FollowTarget := TShip(av[1].AsDword);
 end;
 
 procedure SF_GetOwner(av: array of TVarEC; code: TCodeEC);
@@ -3109,7 +3109,7 @@ begin
   Ship.OrderJump(TStar(av[2].AsDword), Absolute);
   Ship.AbsoluteScriptOrder := SavedOrderLock;
   if GetPlayer = Ship then
-    PendingPlayerFollowTarget := nil;
+    GetPlayer.FollowTarget := nil;
   if (GetPlayer = Ship) and (GetInnermostScreenLoop = StarMapScreen) and (StarMapScreen.Mode = smmOrders) then
   begin
     StarMapScreen.ClearPathOverlay(True);
@@ -3136,7 +3136,7 @@ begin
   Ship.OrderLanding(TObject(av[2].AsDword), Absolute);
   Ship.AbsoluteScriptOrder := SavedOrderLock;
   if GetPlayer = Ship then
-    PendingPlayerFollowTarget := nil;
+    GetPlayer.FollowTarget := nil;
   if (GetPlayer = Ship) and (GetInnermostScreenLoop = StarMapScreen) and (StarMapScreen.Mode = smmOrders) then
   begin
     StarMapScreen.ClearPathOverlay(True);
@@ -9584,7 +9584,7 @@ begin
   Ship.OrderNone(False);
   Ship.AbsoluteScriptOrder := SavedOrderLock;
   if GetPlayer = Ship then
-    PendingPlayerFollowTarget := nil;
+    GetPlayer.FollowTarget := nil;
   if (GetPlayer = Ship) and (GetInnermostScreenLoop = StarMapScreen) and (StarMapScreen.Mode = smmOrders) then
   begin
     StarMapScreen.ClearPathOverlay(True);
@@ -9632,7 +9632,7 @@ begin
   end;
   Ship.AbsoluteScriptOrder := SavedOrderLock;
   if GetPlayer = Ship then
-    PendingPlayerFollowTarget := nil;
+    GetPlayer.FollowTarget := nil;
   if (GetPlayer = Ship) and (GetInnermostScreenLoop = StarMapScreen) and (StarMapScreen.Mode = smmOrders) then
   begin
     StarMapScreen.ClearPathOverlay(True);
@@ -9669,7 +9669,7 @@ begin
         Ship.OrderTeleport(TStar(av[2].AsDword), Destination, TransitionData, Absolute);
         Ship.AbsoluteScriptOrder := SavedOrderLock;
         if GetPlayer = Ship then
-          PendingPlayerFollowTarget := nil;
+          GetPlayer.FollowTarget := nil;
         if (GetPlayer = Ship) and (GetInnermostScreenLoop = StarMapScreen) and (StarMapScreen.Mode = smmOrders) then
         begin
           StarMapScreen.ClearPathOverlay(True);
@@ -9749,7 +9749,7 @@ begin
     Ship.OrderJumpHole(Hole, Absolute);
     Ship.AbsoluteScriptOrder := SavedOrderLock;
     if GetPlayer = Ship then
-      PendingPlayerFollowTarget := nil;
+      GetPlayer.FollowTarget := nil;
     if (GetPlayer = Ship) and (GetInnermostScreenLoop = StarMapScreen) and (StarMapScreen.Mode = smmOrders) then
     begin
       StarMapScreen.ClearPathOverlay(True);
@@ -10780,7 +10780,7 @@ begin
       raise Exception.Create('Error.Script ShipOrder - unknown key ' + av[2].AsString);
     Exit;
   end;
-  if (GetPlayer = Ship) and (PendingPlayerFollowTarget <> nil) then
+  if (GetPlayer = Ship) and (GetPlayer.FollowTarget <> nil) then
     av[0].AsInteger := -1
   else
     av[0].AsInteger := Ord(Ship.Order);
@@ -10827,14 +10827,14 @@ begin
   Ship := TShip(av[1].AsDword);
   if Ship <> nil then
   begin
-    if (GetPlayer = Ship) and (PendingPlayerFollowTarget <> nil) then
-      av[0].AsDword := PtrUInt(PendingPlayerFollowTarget)
+    if (GetPlayer = Ship) and (GetPlayer.FollowTarget <> nil) then
+      av[0].AsDword := PtrUInt(GetPlayer.FollowTarget)
     else
       av[0].AsDword := PtrUInt(Ship.OrderTarget);
     if High(av) > 1 then
     begin
-      if (GetPlayer = Ship) and (PendingPlayerFollowTarget <> nil) then
-        PendingPlayerFollowTarget := TShip(av[2].AsDword)
+      if (GetPlayer = Ship) and (GetPlayer.FollowTarget <> nil) then
+        GetPlayer.FollowTarget := TShip(av[2].AsDword)
       else
         Ship.OrderTarget := TObject(av[2].AsDword);
     end;
@@ -14508,10 +14508,10 @@ var
   Index: Integer;
 begin
   av[0].AsInteger := 0;
-  if (PlayerOldQuests <> nil) and (PlayerOldQuests.Count > 0) then
-    for Index := 0 to PlayerOldQuests.Count - 1 do
+  if (GetPlayer <> nil) and (GetPlayer.OldQuests.Count > 0) then
+    for Index := 0 to GetPlayer.OldQuests.Count - 1 do
     begin
-      Quest := PlayerOldQuests[Index];
+      Quest := GetPlayer.OldQuests[Index];
       if ((High(av) < 1) or (TQuestType(av[1].AsInteger) = Quest.QuestType)) and (Quest.Successful) then
         av[0].AsInteger := av[0].AsInteger + 1;
     end;
@@ -14528,10 +14528,10 @@ begin
     raise Exception.Create('Error.Script QuestsStatusByNom');
   Kind := TQuestType(av[1].AsInteger);
   Number := av[2].AsInteger;
-  if (PlayerOldQuests <> nil) and (PlayerOldQuests.Count > 0) then
-    for Index := 0 to PlayerOldQuests.Count - 1 do
+  if (GetPlayer <> nil) and (GetPlayer.OldQuests.Count > 0) then
+    for Index := 0 to GetPlayer.OldQuests.Count - 1 do
     begin
-      OldQuest := PlayerOldQuests[Index];
+      OldQuest := GetPlayer.OldQuests[Index];
       if (OldQuest.QuestType = Kind) and (OldQuest.QuestNumber = Number) then
       begin
         if OldQuest.Successful then

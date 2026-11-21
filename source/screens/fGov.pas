@@ -1673,7 +1673,7 @@ begin
   Quest.Description := 'PlanetQuestClose';
   Quest.Successful := False;
   Quest.Declined := True;
-  PlayerOldQuests.Add(Quest);
+  GetPlayer.OldQuests.Add(Quest);
   BuildGovernmentChoices(True);
 end;
 

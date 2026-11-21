@@ -19,6 +19,9 @@ type
     Turn: Integer;
     Data: TList;
     TextData: TList;
+    // Co-op: Id of the human ranger the event is about (0: galaxy-wide, or unknown because
+    // it came from a save; the save format does not carry it yet, see checklist p1-save).
+    PlayerId: Cardinal;
     constructor Create(EventType: WideString);
     destructor Destroy; override;
     procedure AddData(Value: Integer);
@@ -29,16 +32,25 @@ type
     procedure ClearTextData;
     procedure LoadFromBuffer(Buffer: TBufEC);
     procedure SaveToBuffer(Buffer: TBufEC);
+    // Co-op: True if the event may be about Ship (an event of unknown player counts for all).
+    function IsAbout(Ship: TObject): Boolean;
   end;
 
-function AddGalaxyEvent(EventType: WideString; Galaxy: TGalaxy = nil): TGalaxyEvent;
+// Player: the human the event is about. Left nil, "Player..." events are about the active
+// player, as in the original, and other events are galaxy-wide.
+function AddGalaxyEvent(EventType: WideString; Galaxy: TGalaxy = nil; Player: TObject = nil): TGalaxyEvent;
 
 implementation
+
+uses
+  aPlayer,
+  aShip;
 
 constructor TGalaxyEvent.Create(EventType: WideString);
 begin
   Self.EventType := EventType;
   Turn := 0;
+  PlayerId := 0;
   Data := nil;
   TextData := nil;
 end;
@@ -171,7 +183,12 @@ begin
   end;
 end;
 
-function AddGalaxyEvent(EventType: WideString; Galaxy: TGalaxy): TGalaxyEvent;
+function TGalaxyEvent.IsAbout(Ship: TObject): Boolean;
+begin
+  Result := (PlayerId = 0) or ((Ship is TShip) and (TShip(Ship).Id = PlayerId));
+end;
+
+function AddGalaxyEvent(EventType: WideString; Galaxy: TGalaxy; Player: TObject): TGalaxyEvent;
 var
   Target: TGalaxy;
 begin
@@ -186,6 +203,10 @@ begin
   end;
   Result := TGalaxyEvent.Create(EventType);
   Result.Turn := Target.CurrentTurn;
+  if (Player = nil) and (Copy(EventType, 1, 6) = 'Player') then
+    Player := GetPlayer;
+  if Player is TShip then
+    Result.PlayerId := TShip(Player).Id;
   Target.GalaxyEvents.Add(Result);
   while Target.GalaxyEvents.Count >= 10000 do
   begin

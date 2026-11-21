@@ -159,7 +159,7 @@ begin
         for Index := Galaxy.GalaxyEvents.Count - 1 downto 0 do
         begin
           Event := Galaxy.GalaxyEvents[Index];
-          if (Event.EventType = 'PlayerUsesSubportal')
+          if (Event.EventType = 'PlayerUsesSubportal') and Event.IsAbout(GetPlayer)
               and (Event.GetData(0) = Integer(Hole.Id))
               and (Event.GetData(1) = Hole.CreatedTurn) then
           begin
@@ -174,7 +174,7 @@ begin
           Event := Galaxy.GalaxyEvents[Index];
           if Event.Turn + SubportalRewardPenaltyTurns < Galaxy.CurrentTurn then
             Break;
-          if Event.EventType = 'PlayerJumpsThroughSubportal' then
+          if (Event.EventType = 'PlayerJumpsThroughSubportal') and Event.IsAbout(GetPlayer) then
             Inc(RepeatPenalty, SubportalRewardPenalty);
         end;
       Reward := nil;

@@ -918,8 +918,11 @@ var
   Storage: PStorageEntry;
   SavedAbsoluteOrder: Byte;
 begin
-  if PendingPlayerFollowTarget = Self then
-    PendingPlayerFollowTarget := nil;
+  // Co-op: any human may be following this ship.
+  if (Galaxy <> nil) and (Galaxy.HumanPlayers <> nil) then
+    for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+      if TPlayer(Galaxy.HumanPlayers[I]).FollowTarget = Self then
+        TPlayer(Galaxy.HumanPlayers[I]).FollowTarget := nil;
   if (TerronShip = Self) and not DestroyQueued then
     Galaxy.TerronLandingLockTurn := 0;
   if ScriptShip <> nil then
@@ -1038,6 +1041,8 @@ begin
     CustomShipInfos := nil;
   end;
   MovementPath.Free;
+  if Galaxy <> nil then
+    Galaxy.RemoveHuman(Self);
   if GetPlayer = Self then
     SetPlayer(nil, Galaxy);
   if BlazerShip = Self then
@@ -2162,14 +2167,14 @@ begin
   if GetFuelTanks.Fuel < Lost then
     Lost := GetFuelTanks.Fuel;
   Dec(GetFuelTanks.Fuel, Lost);
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
   begin
-    AddOrUpdatePlayerBubble(pmShipNegative, Galaxy.CurrentTurn, LocalizedText('Items.FuelTanks.LostFuel'), '').Targets[0].ShipId := Id;
+    AddOrUpdatePlayerBubbleFor(Self, pmShipNegative, Galaxy.CurrentTurn, LocalizedText('Items.FuelTanks.LostFuel'), '').Targets[0].ShipId := Id;
   end;
-  if (GetPlayer = Self) and InNormalSpace and (Order = soJump) then
+  if IsHumanPlayer(Self) and InNormalSpace and (Order = soJump) then
     if GetFuelTanks.Fuel < Round(PointDistance((OrderTarget as TStar).Position, CurrentStar.Position)) then
     begin
-      AddOrUpdatePlayerBubble(
+      AddOrUpdatePlayerBubbleFor(Self, 
                   pmShipNegative,
                   Galaxy.CurrentTurn,
                   FormatText1(LocalizedText('Items.FuelTanks.NoFuelJump'), TextHighlightColorTag, '<Star>', (OrderTarget as TStar).Name),
@@ -2264,7 +2269,7 @@ begin
       if GetRelationLevelToShip(TShip(OrderTarget)) > rlHostile then
         if PartnerShip <> OrderTarget then
           if not (Self is TTranclucator) or ((Self as TTranclucator).OwnerShip <> OrderTarget) then
-            if (GetPlayer <> Self) and not HasScriptControl then
+            if (not IsHumanPlayer(Self)) and not HasScriptControl then
               OrderNone(False);
     Stage := 1;
     CancelInvalidTravelOrder;
@@ -2341,7 +2346,7 @@ begin
         RefreshDerivedStats(True);
       end;
       Stage := 8;
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
       begin
         if InNormalSpace then
         begin
@@ -2366,7 +2371,7 @@ begin
                 if Order = soJump then
                   if GetFuelLimitedJumpRange < System.Round(PointDistance((OrderTarget as TStar).Position, CurrentStar.Position)) then
                   begin
-                    AddOrUpdatePlayerBubble(
+                    AddOrUpdatePlayerBubbleFor(Self, 
                                 pmShipNegative,
                                 aGalaxy.Galaxy.CurrentTurn,
                                 FormatText1(
@@ -2769,14 +2774,14 @@ begin
   end;
   for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
     Inc(Capital, CargoGoods[Good].TotalCost);
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
   begin
-    for I := 0 to GetPlayer.StorageEntries.Count - 1 do
+    for I := 0 to TPlayer(Self).StorageEntries.Count - 1 do
     begin
-      Entry := PStorageEntry(GetPlayer.StorageEntries[I]);
+      Entry := PStorageEntry(TPlayer(Self).StorageEntries[I]);
       Inc(Capital, Entry.Item.Cost);
     end;
-    Inc(Capital, GetPlayer.ComputeDepositAccruedValue);
+    Inc(Capital, TPlayer(Self).ComputeDepositAccruedValue);
   end;
   if Capital > MaxInt then
     Result := MaxInt
@@ -2829,7 +2834,7 @@ function TShip.CalculateStrength: Double;
 begin
   Result := CalculateAttackStrength * CalculateDefenseStrength * GetRepairStrengthFactor;
   Strength := Result;
-  if (GetPlayer = Self) and (Galaxy <> nil) then
+  if IsHumanPlayer(Self) and (Galaxy <> nil) then
     Galaxy.RefreshRangerStrengthStats;
 end;
 
@@ -3085,7 +3090,7 @@ begin
     Exit;
   ReleaseSpaceObject(Graphic);
   CollisionRadius := 32;
-  if (GetPlayer = Self) and (Galaxy <> nil) and (Galaxy.SpecialSimulationMode <> 0) then
+  if IsHumanPlayer(Self) and (Galaxy <> nil) and (Galaxy.SpecialSimulationMode <> 0) then
   begin
     RetainSpaceObject(Graphic, CreateSpaceObjectByName('Ship2', 'Ship.Tranclucator', Classes.Point(0, 0)));
     Graphic.SetAlpha(0);
@@ -3409,10 +3414,10 @@ end;
 
 function TShip.InNormalSpace: Boolean;
 begin
-  if (GetPlayer <> Self) or (GetPlayer.RuinsMode = 0) then
+  if not IsHumanPlayer(Self) or (TPlayer(Self).RuinsMode = 0) then
     Result := (CurrentStar <> nil) and (CurrentPlanet = nil) and (DockedTo = nil) and not InHyperspace
   else
-    Result := (CurrentStar <> nil) and (GetPlayer.RuinsSavedPlanet = nil) and (GetPlayer.RuinsSavedDockedTo = nil);
+    Result := (CurrentStar <> nil) and (TPlayer(Self).RuinsSavedPlanet = nil) and (TPlayer(Self).RuinsSavedDockedTo = nil);
 end;
 
 function TShip.IsOutsideStarSpace: Boolean;
@@ -3450,7 +3455,7 @@ procedure TShip.CancelInvalidTravelOrder;
   procedure Cancel; { Caller-popped static link; ship at ParentFrame-4. }
   begin
     if GetPlayer = Self then
-      PendingPlayerFollowTarget := nil;
+      GetPlayer.FollowTarget := nil;
     OrderNone(False);
   end;
 begin
@@ -4120,7 +4125,7 @@ begin
   else if (Attacker <> nil) and (Attacker.TypeId = stKling) and ((Attacker as TKling).KlingType = ktBoss) then
     DamageValue := DamageValue * 2 * Galaxy.InterpolateDifficulty(-1, 0.7, 1, 1.2, 1.5);
   AdjustedDamage := Round(DamageValue);
-  if (GetPlayer = Self) and ((Galaxy.GodModEnabled = 1) or (Galaxy.SpecialSimulationMode <> 0)) then
+  if IsHumanPlayer(Self) and ((Galaxy.GodModEnabled = 1) or (Galaxy.SpecialSimulationMode <> 0)) then
     AdjustedDamage := 0;
   if (Order = soTeleport) and (OrderTarget <> nil) and (OrderTarget <> CurrentStar) then
     AdjustedDamage := 0;
@@ -4298,7 +4303,7 @@ begin
       else if TypeId in [stRanger..stPirate] then
         JettisonCargoGoodsTowardTargetValue(Galaxy.ComputeScaledAverageMoney(OwnerId));
     end;
-    if GetPlayer = Attacker then
+    if IsHumanPlayer(Attacker) then
       TryDropTreasureMap;
     if Artefacts.Count > 0 then
       DropAllArtefactsOnDestruction;
@@ -4342,7 +4347,7 @@ begin
         Wear := RemapClamped(AdjustedDamage, 1, GetHull.Weight * 0.1, 0.05, 0.15);
         if Self is TRanger then
         begin
-          if GetPlayer = Self then
+          if IsHumanPlayer(Self) then
             Wear := Wear
           else
             Wear := Wear * 0.8;
@@ -4367,7 +4372,7 @@ begin
             Wear := Wear * 0.3
           else if Self is TRanger then
           begin
-            if GetPlayer = Self then
+            if IsHumanPlayer(Self) then
               Wear := Wear
             else
               Wear := Wear * 0.6;
@@ -4424,7 +4429,7 @@ begin
       else
         AddCombatStatusStrength(cseMagnetic, 0.1 + Max(0, Damage + GetArmor) * 0.05, Attacker);
   end;
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
     DamageColor := OwnerToFilmColor(RaceToOwner(PilotRace))
   else if HasNamedScriptFaction then
     DamageColor := CustomFactionToFilmColor(TScriptShip(ScriptShip).StateText)
@@ -4443,7 +4448,7 @@ begin
     end;
     Attacker.GetHull.HullPoints := Min(Attacker.GetHull.Weight, AdjustedDamage + Attacker.GetHull.HullPoints);
   end;
-  if (GetPlayer = Self) and (RandomIntRange(0, 100) = 0) then
+  if IsHumanPlayer(Self) and (RandomIntRange(0, 100) = 0) then
     SysUtils.Sleep(1);
   if (GetHull.HullPoints <> ExpectedHullPoints) and not GR_Main.CCInterface.GetTamperDetected then
     GR_Main.CCInterface.SetTamperDetected(True);
@@ -5129,7 +5134,7 @@ begin
     Effect := TWeaponSE.Create('Weapon.NoGraph', Classes.Point(0, 0), 0, -1);
     Film := PrimaryFilm.AddObject(0, Effect);
     PrimaryFilm.SetWeaponEndpoints(StepIndex, Film, FilmObject, FilmObject);
-    if GetPlayer = Self then
+    if IsHumanPlayer(Self) then
       DisplayColor := OwnerToFilmColor(RaceToOwner(PilotRace))
     else if HasNamedScriptFaction then
       DisplayColor := CustomFactionToFilmColor(TScriptShip(ScriptShip).StateText)
@@ -5264,7 +5269,7 @@ begin
       end;
     end;
   end
-  else if (GetPlayer = Self) and (Target is TGoods) and (Target as TGoods).NaturalFlag then
+  else if IsHumanPlayer(Self) and (Target is TGoods) and (Target as TGoods).NaturalFlag then
   begin
     Quantity := (Target as TGoods).Quantity;
     if Quantity >= 5 then
@@ -5417,7 +5422,7 @@ begin
       end;
     end;
   end;
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
     DamageColor := OwnerToFilmColor(RaceToOwner(PilotRace))
   else if HasNamedScriptFaction then
     DamageColor := CustomFactionToFilmColor(TScriptShip(ScriptShip).StateText)
@@ -5486,7 +5491,7 @@ begin
       begin
         if (GetPlayer = Self) and (SourceShip.ScriptShip <> nil) then
           TScriptShip(SourceShip.ScriptShip).HitPlayer := True;
-        if (GetPlayer = SourceShip) and (ScriptShip <> nil) then
+        if IsHumanPlayer(SourceShip) and (ScriptShip <> nil) then
           TScriptShip(ScriptShip).Hit := True;
       end;
       if Item.ItemType = t_ArtefactBomb then
@@ -5892,10 +5897,10 @@ begin
     end;
   end;
   if HasPositiveSpeed then
-    if GetPlayer = Self then
+    if IsHumanPlayer(Self) then
     begin
       OrderNone(False);
-      PendingPlayerFollowTarget := Target;
+      TPlayer(Self).FollowTarget := Target;
     end
     else
       OrderFollowShip(EnemyShip, fmMinWeaponRange, True);
@@ -5910,10 +5915,10 @@ begin
     end;
   end;
   if Ally.HasPositiveSpeed then
-    if GetPlayer = Ally then
+    if IsHumanPlayer(Ally) then
     begin
-      GetPlayer.OrderNone(False);
-      PendingPlayerFollowTarget := Target;
+      TPlayer(Ally).OrderNone(False);
+      TPlayer(Ally).FollowTarget := Target;
     end
     else
       Ally.OrderFollowShip(Ally.EnemyShip, fmMinWeaponRange, True);
@@ -6007,13 +6012,13 @@ begin
   begin
     if TypeId = stRanger then
       (Self as TRanger).AddPirateCareerActivity(2);
-    if (GetPlayer = Target) and not PlayerAutomaticControl then
+    if (GetPlayer = Target) and not GetPlayer.AutomaticControl then
     begin
-      if TurnsSinceLastRequestToPlayer < 7 then
+      if GetPlayer.TurnsSinceLastRequest < 7 then
         Exit;
-      TurnsSinceLastRequestToPlayer := 0;
-      Inc(PlayerDialogueRequestCount);
-      if PlayerDialogueRequestCount > 1 then
+      GetPlayer.TurnsSinceLastRequest := 0;
+      Inc(GetPlayer.DialogueRequestCount);
+      if GetPlayer.DialogueRequestCount > 1 then
         Exit;
     end;
     if (GetCargoHook <> nil) and (CargoFreeSpace > 20) and (NextRandomUnitFloat(RandomState) > 0.4) and Target.HasCargoGoods then
@@ -6022,7 +6027,7 @@ begin
         Result := True;
       if (GetPlayer.CurrentStar = CurrentStar)
           and (Result or (NextRandomUnitFloat(RandomState) > 0.8))
-          and ((GetPlayer <> Target) or PlayerAutomaticControl) then
+          and ((GetPlayer <> Target) or GetPlayer.AutomaticControl) then
         NotifyCargoDemand(Target, Response);
     end
     else
@@ -6032,7 +6037,7 @@ begin
         Result := True;
       if (GetPlayer.CurrentStar = CurrentStar)
           and (Result or (NextRandomUnitFloat(RandomState) > 0.8))
-          and ((GetPlayer <> Target) or PlayerAutomaticControl) then
+          and ((GetPlayer <> Target) or GetPlayer.AutomaticControl) then
         NotifyMoneyDemand(Target, Response, Amount);
     end;
   end;
@@ -6045,15 +6050,16 @@ var
   Missile: TMissile;
   Other: TShip;
 begin
-  if ((GetPlayer = Ship) and (PendingPlayerFollowTarget = Self)) or ((GetPlayer = Self) and (PendingPlayerFollowTarget = Ship)) then
-    PendingPlayerFollowTarget := nil;
+  if (GetPlayer <> nil)
+      and (((GetPlayer = Ship) and (GetPlayer.FollowTarget = Self)) or ((GetPlayer = Self) and (GetPlayer.FollowTarget = Ship))) then
+    GetPlayer.FollowTarget := nil;
   if EnemyShip = Ship then
     EnemyShip := nil;
   if Ship.EnemyShip = Self then
     Ship.EnemyShip := nil;
   TruceShip := Ship;
-  if GetPlayer = Ship then
-    GetPlayer.TruceShip := Self;
+  if IsHumanPlayer(Ship) then
+    TPlayer(Ship).TruceShip := Self;
   for I := 1 to WeaponCount do
   begin
     Weapon := Weapons[I];
@@ -6081,14 +6087,14 @@ begin
   if (Order = soFollowShip) and ((OrderTarget as TShip) = Ship) then
   begin
     OrderNone(False);
-    if GetPlayer <> Self then
+    if not IsHumanPlayer(Self) then
       NextDay;
     RefreshDerivedStats(True);
   end;
   if (Ship.Order = soFollowShip) and ((Ship.OrderTarget as TShip) = Self) then
   begin
     Ship.OrderNone(False);
-    if GetPlayer <> Ship then
+    if not IsHumanPlayer(Ship) then
       Ship.NextDay;
     Ship.RefreshDerivedStats(True);
   end;
@@ -6171,18 +6177,18 @@ begin
                 or not (Target is TNormalShip)
                 or (Target.OwnerId <> oiPirate)) then
         begin
-          if (GetPlayer = Other) and not PlayerAutomaticControl then
+          if (GetPlayer = Other) and not GetPlayer.AutomaticControl then
           begin
-            if TurnsSinceLastRequestToPlayer < 7 then
+            if GetPlayer.TurnsSinceLastRequest < 7 then
               Continue;
-            TurnsSinceLastRequestToPlayer := 0;
-            Inc(PlayerDialogueRequestCount);
-            if PlayerDialogueRequestCount > 1 then
+            GetPlayer.TurnsSinceLastRequest := 0;
+            Inc(GetPlayer.DialogueRequestCount);
+            if GetPlayer.DialogueRequestCount > 1 then
               Continue;
           end;
           if (Other.BuildAttackRequestResponse(Self, Response, Target) or (NextRandomUnitFloat(RandomState) > 0.8))
               and (GetPlayer.CurrentStar = CurrentStar)
-              and ((GetPlayer <> Other) or PlayerAutomaticControl) then
+              and ((GetPlayer <> Other) or GetPlayer.AutomaticControl) then
           begin
             NotifyAttackRequest(Other, Response, Target);
             Break;
@@ -6197,9 +6203,9 @@ end;
 
 function TShip.IsInPrison: Boolean;
 begin
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
   begin
-    Result := GetPlayer.InPrison;
+    Result := TPlayer(Self).InPrison;
     Exit;
   end;
   case TypeId of
@@ -6411,9 +6417,9 @@ begin
       if (GetPlayer = Self) and (Count >= 50) then
         TryAddAchievementProgress('CONTRABAND', 1);
     end;
-    if GetPlayer <> Self then
+    if not IsHumanPlayer(Self) then
       TRanger(Self).AddTraderCareerActivity(2);
-    if (GetPlayer = Self) and (Count > 0) and (CargoGoods[Good].PurchasedCount > 0) then
+    if IsHumanPlayer(Self) and (Count > 0) and (CargoGoods[Good].PurchasedCount > 0) then
     begin
       if CargoGoods[Good].PurchasedCount < Count then
         PurchasedCount := CargoGoods[Good].PurchasedCount
@@ -6505,11 +6511,11 @@ begin
     begin
       if Illegal then
         TRanger(Self).ApplyIllegalGoodsTradeRelationsPenalty(ShopGoodsPurchasePrice(Good, nil) * Count);
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
       begin
         if CurrentPlanet <> nil then
         begin
-          Event := AddGalaxyEvent('PlayerBuysGoodsFromPlanet');
+          Event := AddGalaxyEvent('PlayerBuysGoodsFromPlanet', nil, Self);
           Event.AddData(Good);
           Event.AddData(Count);
           Event.AddData(Value);
@@ -7117,7 +7123,7 @@ begin
     Result := 0
   else
     Result := CalculateRadarRange(GetRadar);
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
   begin
     if IsHealthEffectActive(hePsychotropicCache) then
       Result := Result * 2;
@@ -7548,7 +7554,7 @@ begin
   Mode := TFollowMode(Byte(OrderStateData));
   if (Mode in [fmFollowNear, fmKamikaze]) or (WeaponCount <= 0) then
     Exit;
-  if (GetPlayer <> Self) and (SeededRandomIntRange(0, 6, Seed + Galaxy.CurrentTurn) = 0) then
+  if (not IsHumanPlayer(Self)) and (SeededRandomIntRange(0, 6, Seed + Galaxy.CurrentTurn) = 0) then
     Exit;
   BoundarySquared := Sqr(CurrentStar.MapDiameter / 2);
   DistanceSquared := Sqr(Position.X) + Sqr(Position.Y);
@@ -8243,7 +8249,7 @@ begin
       Range := Max(Range, TemplateRange)
     else if Self is TRuins then
       Range := Max(Range, TemplateRange)
-    else if Galaxy.AreMaxRangeMissilesEnabled or (GetPlayer = Self) then
+    else if Galaxy.AreMaxRangeMissilesEnabled or (IsHumanPlayer(Self)) then
       Range := Min(GetRadarRange, Max(Range, TemplateRange))
     else
       Range := Min(GetRadarRange, Range);
@@ -9467,7 +9473,7 @@ end;
 function TShip.CanDropTreasureMap: Boolean;
 begin
   Result := False;
-  if (Self is TPirate) and ((Self as TPirate).PirateType = 0) and (GetPlayer <> PartnerShip) and (ScriptShip = nil) then
+  if (Self is TPirate) and ((Self as TPirate).PirateType = 0) and (not IsHumanPlayer(PartnerShip)) and (ScriptShip = nil) then
     if SeededRandomIntRange(1, 100, Seed) <= 15 then
       Result := True;
 end;
@@ -9565,7 +9571,7 @@ var
 begin
   if (Item is TEquipment) and (TEquipment(Item).EquippedFlag <> 0) then
     UnequipItem(TEquipment(Item));
-  if GetPlayer <> Self then
+  if not IsHumanPlayer(Self) then
   begin
     if Item is TArtefact then
     begin
@@ -9586,8 +9592,8 @@ begin
     Angle := SeededRandomIntRange(0, 360, CurrentStar.GenerationSeed * Galaxy.CurrentTurn * Item.Id) * Pi / 180;
     if Item is TWeapon then
       (Item as TWeapon).Target := nil;
-    Item.Position.X := GetPlayer.Position.X + Sin(Angle) * 100;
-    Item.Position.Y := GetPlayer.Position.Y - Cos(Angle) * 100;
+    Item.Position.X := TPlayer(Self).Position.X + Sin(Angle) * 100;
+    Item.Position.Y := TPlayer(Self).Position.Y - Cos(Angle) * 100;
     ActionResult := ScriptItemsAct(satOnDropItemFixed, Item, nil, 0);
     if Item is TEquipmentWithActCode then
       ActionResult := RunItemConfigActionCode(Item, satOnDropItemFixed, Self, Item, nil, ActionResult);
@@ -9745,7 +9751,7 @@ begin
   if ActionResult = 0 then
   begin
     CurrentStar.MovingDropItems.Add(Drop);
-    if not ((Self is TKling) and (Item is TProtoplasm)) and (GetPlayer <> Self) then
+    if not ((Self is TKling) and (Item is TProtoplasm)) and (not IsHumanPlayer(Self)) then
       AddRecentlyDroppedItem(Item);
   end
   else
@@ -10144,7 +10150,7 @@ begin
     if AttackCount > 1 then
       DurabilityDamage := DurabilityDamage / AttackCount;
   end;
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
   begin
     DurabilityDamage := DurabilityDamage * GalaxyDifficultyTuning[Galaxy.DifficultyLevels[3]].EquipmentWearFactor;
     if IsHealthEffectActive(heDrugAddiction) then
@@ -10183,15 +10189,15 @@ begin
     end;
     Result := True;
     Item.BrokenFlag := 1;
-    if (GetPlayer = Self) and (Item.EquippedFlag <> 0) then
+    if IsHumanPlayer(Self) and (Item.EquippedFlag <> 0) then
     begin
       case Kind of
-        idkBattle: AddOrUpdatePlayerBubble(pmShipNegative, Galaxy.CurrentTurn, Item.GetBrokenInBattleText, '').Targets[0].ShipId := Id;
+        idkBattle: AddOrUpdatePlayerBubbleFor(Self, pmShipNegative, Galaxy.CurrentTurn, Item.GetBrokenInBattleText, '').Targets[0].ShipId := Id;
         idkUse, idkAfterburner:
-          AddOrUpdatePlayerBubble(pmShipNegative, Galaxy.CurrentTurn, Item.GetBrokenInUseText, '').Targets[0].ShipId := Id;
-        idkForce: AddOrUpdatePlayerBubble(pmShipNegative, Galaxy.CurrentTurn, Item.GetBrokenByForceText, '').Targets[0].ShipId := Id;
+          AddOrUpdatePlayerBubbleFor(Self, pmShipNegative, Galaxy.CurrentTurn, Item.GetBrokenInUseText, '').Targets[0].ShipId := Id;
+        idkForce: AddOrUpdatePlayerBubbleFor(Self, pmShipNegative, Galaxy.CurrentTurn, Item.GetBrokenByForceText, '').Targets[0].ShipId := Id;
       end;
-      PlayerEquipmentBrokenThisTurn := True;
+      TPlayer(Self).EquipmentBrokenThisTurn := True;
     end;
     if (GetPlayer = Self) and (Item is TSatellite) and ((Item as TSatellite).TargetPlanet <> nil) then
     begin
@@ -10200,7 +10206,7 @@ begin
     end;
     RefreshDerivedStats(True);
   end;
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
   begin
     if RandomIntRange(0, 100) = 0 then
       SysUtils.Sleep(1);
@@ -10215,7 +10221,7 @@ var
   Item: TEquipment;
 begin
   Result := False;
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
   begin
     Result := True;
     Exit;
@@ -11610,10 +11616,10 @@ begin
           Break;
       end;
   end;
-  if (GetPlayer = Self) and (Order = soJump) and InNormalSpace then
+  if IsHumanPlayer(Self) and (Order = soJump) and InNormalSpace then
     if GetFuelTanks.Fuel < Round(PointDistance((OrderTarget as TStar).Position, CurrentStar.Position)) then
     begin
-      AddOrUpdatePlayerBubble(
+      AddOrUpdatePlayerBubbleFor(Self, 
                   pmShipNegative,
                   Galaxy.CurrentTurn,
                   FormatText1(LocalizedText('Items.FuelTanks.NoFuelJump'), TextHighlightColorTag, '<Star>', (OrderTarget as TStar).Name),
@@ -11814,7 +11820,7 @@ begin
             if CurrentStar.StarDistances[I].Distance > 40 then
               Break;
             Star := CurrentStar.StarDistances[I].Star;
-            if (Star.Dominion <> nil) and ((GetPlayer <> Self) or Star.IsConstellationVisible) then
+            if (Star.Dominion <> nil) and ((not IsHumanPlayer(Self)) or Star.IsConstellationVisible) then
               TRuins(Star.Dominion).TryAbductDepartingShip(Self);
           end;
         if RecordFilm then
@@ -12013,8 +12019,8 @@ begin
             TryAddAchievementProgress('JUMPER', 1);
           end;
         end;
-        if (GetPlayer = Self) and (GetPlayer.QueuedTravelTarget <> nil) then
-          GetPlayer.QueuedTravelTarget := nil;
+        if IsHumanPlayer(Self) and (TPlayer(Self).QueuedTravelTarget <> nil) then
+          TPlayer(Self).QueuedTravelTarget := nil;
       end;
     end;
   end
@@ -12217,7 +12223,7 @@ begin
   end
   else
     raise Exception.Create('Error in TShip.StepDayStart');
-  if RecordFilm and (GetPlayer = Self) then
+  if RecordFilm and IsHumanPlayer(Self) then
     PrimaryFilm.SetRadarCenter(StartStepIndex, Position);
 end;
 
@@ -12323,8 +12329,8 @@ begin
       end;
       if ((MovementPath.ActiveHead = nil) or (MovementPath.ActiveHead.Next = nil)) and (OrderStateData = 1) then
       begin
-        if GetPlayer = Self then
-          GetPlayer.ProcessCareerActivityAndEminentProgress;
+        if IsHumanPlayer(Self) then
+          TPlayer(Self).ProcessCareerActivityAndEminentProgress;
         ClearPickupTargets;
         if OrderTarget is TShip then
           DockedTo := OrderTarget as TShip
@@ -12398,7 +12404,7 @@ begin
   end
   else if Order = soJump then
   begin
-    if (GetPlayer = Self) and (GetPlayer.QueuedTravelTarget <> nil) and (StepIndex >= 50) then
+    if IsHumanPlayer(Self) and (TPlayer(Self).QueuedTravelTarget <> nil) and (StepIndex >= 50) then
       FilmAlphaStep := -1.785;
     if not InHyperspace and (MovementPath.ActiveHead <> nil) then
     begin
@@ -12421,7 +12427,7 @@ begin
         begin
           Fuel := GetFuelTanks.Fuel - Integer(Round(PointDistance((OrderTarget as TStar).Position, CurrentStar.Position)));
           GetFuelTanks.Fuel := Fuel;
-          if GetPlayer = Self then
+          if IsHumanPlayer(Self) then
           begin
             SysUtils.Sleep(1);
             if (GetFuelTanks.Fuel <> Fuel) and not GR_Main.CCInterface.GetTamperDetected then
@@ -12450,7 +12456,7 @@ begin
         if THole(OrderTarget).HoleType in [1] then
           THole(OrderTarget).HoleType := 3;
         if (THole(OrderTarget).HoleType = 4)
-            and (GetPlayer = Self)
+            and IsHumanPlayer(Self)
             and ((KellerShip = nil) or KellerShip.InHyperspace)
             and (Galaxy.KellerMissionState = 5) then
           THole(OrderTarget).CreatedTurn := Galaxy.CurrentTurn - 10 - 1;
@@ -12683,7 +12689,7 @@ var
   Node: PSPathNode;
 begin
   JumpDeparturePathCommitted := False;
-  if (PlayerStar = CurrentStar) and (GetPlayer = Self) then
+  if (PlayerStar = CurrentStar) and IsHumanPlayer(Self) then
     MovementSpeed := Max(0.5, MovementSpeed);
   MovementDirection := WrapHeadingDegrees(MovementDirection);
   ClearMovementPath;
@@ -12722,7 +12728,7 @@ begin
     Planet := OrderTarget as TPlanet;
     OuterRadius := Planet.GraphicRadius + 150;
     InnerRadius := Planet.GraphicRadius + 50;
-    if GetPlayer = Self then
+    if IsHumanPlayer(Self) then
     begin
       Point := AddPointsF(Planet.PredictPosition(Steps), OrderDestination);
       if PointDistanceSquared(Position, Planet.GetPosition) > Sqr(OuterRadius) then
@@ -13811,6 +13817,9 @@ begin
       if TGalaxyEvent(Galaxy.GalaxyEvents[I]).Turn + Max(TransmitterSameSystemPenaltyTurns, TransmitterAnySystemPenaltyTurns)
           < Galaxy.CurrentTurn then
         Break;
+      // Co-op: only this ranger's own uses of a beacon count against it.
+      if not TGalaxyEvent(Galaxy.GalaxyEvents[I]).IsAbout(Self) then
+        Continue;
       if (TGalaxyEvent(Galaxy.GalaxyEvents[I]).EventType = 'PlayerUsesBeacon')
           and (TGalaxyEvent(Galaxy.GalaxyEvents[I]).Turn + TransmitterAnySystemPenaltyTurns < Galaxy.CurrentTurn) then
         Inc(Penalty, TransmitterAnySystemPenalty);
@@ -13819,7 +13828,7 @@ begin
           and (TGalaxyEvent(Galaxy.GalaxyEvents[I]).Turn + TransmitterSameSystemPenaltyTurns < Galaxy.CurrentTurn) then
         Inc(Penalty, TransmitterSameSystemPenalty);
     end;
-    Event := AddGalaxyEvent('PlayerUsesBeacon');
+    Event := AddGalaxyEvent('PlayerUsesBeacon', nil, Self);
     Event.AddData(CurrentStar.Id);
     Selected := 0;
     Strength := 0;
@@ -14227,8 +14236,8 @@ begin
     if (Item.ConditionPercent > 0) and (Item.BrokenFlag <> 0) then
     begin
       Item.BrokenFlag := 0;
-      if GetPlayer = Self then
-        AddOrUpdatePlayerBubble(
+      if IsHumanPlayer(Self) then
+        AddOrUpdatePlayerBubbleFor(Self, 
                     pmShipPositive,
                     Galaxy.CurrentTurn,
                     FormatText1(LocalizedText('Artefacts.ArtNano.RepairItem'), TextHighlightColorTag, '<Name>', Item.GetDisplayName),
@@ -14569,7 +14578,7 @@ var
 begin
   if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then
   begin
-    if (GetPlayer = Leader) and not PlayerAutomaticControl and not Leader.NoTalk then
+    if (GetPlayer = Leader) and not GetPlayer.AutomaticControl and not Leader.NoTalk then
     begin
       ShowPlayerDialogue(tkPartnerBreak, LookupTalkText('Talk.Partner.MateBreak'), 0);
       GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
@@ -14610,7 +14619,7 @@ var
 begin
   if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then
   begin
-    if (GetPlayer = Leader) and not PlayerAutomaticControl and not Leader.NoTalk then
+    if (GetPlayer = Leader) and not GetPlayer.AutomaticControl and not Leader.NoTalk then
     begin
       if GetPlayer.GetEffectiveSkillLevel(psLeadership) > GetPlayer.CountWingmen then
         ShowPlayerDialogue(tkPartnerEnd, LookupTalkText('Talk.Partner.MateTheEnd'), 0)
@@ -14657,7 +14666,7 @@ var
 begin
   if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then
   begin
-    if (GetPlayer = Leader) and not PlayerAutomaticControl and not Leader.NoTalk then
+    if (GetPlayer = Leader) and not GetPlayer.AutomaticControl and not Leader.NoTalk then
     begin
       ShowPlayerDialogue(tkPartnerRiot, LookupTalkText('Talk.Partner.MateRiot'), 0);
       GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
@@ -14695,7 +14704,7 @@ procedure TShip.ShowMessageToPlayer(Text: WideString);
 begin
   if not NoTalk and not GetPlayer.NoTalk then
   begin
-    TurnsSinceLastShipMessage := 0;
+    GetPlayer.TurnsSinceLastShipMessage := 0;
     with AddOrUpdatePlayerBubble(
         pmRadio,
         Galaxy.CurrentTurn,
@@ -14715,7 +14724,7 @@ var
 begin
   if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then
   begin
-    if (GetPlayer = Leader) and not PlayerAutomaticControl and not Leader.NoTalk then
+    if (GetPlayer = Leader) and not GetPlayer.AutomaticControl and not Leader.NoTalk then
     begin
       ShowPlayerDialogue(tkPartnerBreak, LookupTalkText('Talk.Pirate.MateBreakRelation'), 0);
       GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
@@ -14756,7 +14765,7 @@ var
 begin
   if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then
   begin
-    if (GetPlayer = Leader) and not PlayerAutomaticControl and not Leader.NoTalk then
+    if (GetPlayer = Leader) and not GetPlayer.AutomaticControl and not Leader.NoTalk then
     begin
       ShowPlayerDialogue(tkPartnerBreak, LookupTalkText('Talk.Pirate.MateBreakRating'), 0);
       GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
@@ -14797,7 +14806,7 @@ var
 begin
   if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then
   begin
-    if (GetPlayer = Leader) and not PlayerAutomaticControl and not Leader.NoTalk then
+    if (GetPlayer = Leader) and not GetPlayer.AutomaticControl and not Leader.NoTalk then
     begin
       if GetPlayer.GetEffectiveSkillLevel(psLeadership) > GetPlayer.CountWingmen then
         ShowPlayerDialogue(tkPartnerEnd, LookupTalkText('Talk.Pirate.MateTheEnd'), 0)
@@ -14844,7 +14853,7 @@ var
 begin
   if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then
   begin
-    if (GetPlayer = Leader) and not PlayerAutomaticControl and not Leader.NoTalk then
+    if (GetPlayer = Leader) and not GetPlayer.AutomaticControl and not Leader.NoTalk then
     begin
       ShowPlayerDialogue(tkPartnerRiot, LookupTalkText('Talk.Pirate.MateRiot'), 0);
       GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
@@ -14891,7 +14900,7 @@ begin
     Exit;
   end;
   Result := Round(RemapClamped(Amount, Wealth / 45, Wealth / 8, 8, 36) * RemapClamped(RelationToShip(OtherShip), 50, 100, 0.7, 1.5));
-  if (GetPlayer = OtherShip) and OtherShip.IsHealthEffectActive(heShakhmandooLeader) then
+  if IsHumanPlayer(OtherShip) and OtherShip.IsHealthEffectActive(heShakhmandooLeader) then
     Result := Result * 2;
 end;
 
@@ -15266,27 +15275,27 @@ begin
   end
   else
   begin
-    if GetPlayer = Self then
+    if IsHumanPlayer(Self) then
       case SourceKind of
         esDominators:
         begin
-          Awarded := Round(Awarded / (GetPlayer.ExperienceByDominators * 0.000001 + 1));
-          Inc(GetPlayer.ExperienceByDominators, Awarded);
+          Awarded := Round(Awarded / (TPlayer(Self).ExperienceByDominators * 0.000001 + 1));
+          Inc(TPlayer(Self).ExperienceByDominators, Awarded);
         end;
         esPirates:
         begin
-          Awarded := Round(Awarded / ((GetPlayer.ExperienceByPirates + GetPlayer.ExperienceByNormals) * 0.000001 + 1));
-          Inc(GetPlayer.ExperienceByPirates, Awarded);
+          Awarded := Round(Awarded / ((TPlayer(Self).ExperienceByPirates + TPlayer(Self).ExperienceByNormals) * 0.000001 + 1));
+          Inc(TPlayer(Self).ExperienceByPirates, Awarded);
         end;
         esNormalShips:
         begin
-          Awarded := Round(Awarded / ((GetPlayer.ExperienceByPirates + GetPlayer.ExperienceByNormals) * 0.000001 + 1));
-          Inc(GetPlayer.ExperienceByNormals, Awarded);
+          Awarded := Round(Awarded / ((TPlayer(Self).ExperienceByPirates + TPlayer(Self).ExperienceByNormals) * 0.000001 + 1));
+          Inc(TPlayer(Self).ExperienceByNormals, Awarded);
         end;
         esTraderCareer:
         begin
-          Awarded := Round(Awarded / (GetPlayer.ExperienceByTraderCareer * 0.000001 + 1));
-          Inc(GetPlayer.ExperienceByTraderCareer, Awarded);
+          Awarded := Round(Awarded / (TPlayer(Self).ExperienceByTraderCareer * 0.000001 + 1));
+          Inc(TPlayer(Self).ExperienceByTraderCareer, Awarded);
         end;
       end
     else
@@ -15682,8 +15691,8 @@ begin
   for I := Low(TCaptainDisease) to High(TCaptainDisease) do
     if (CaptainHealth[I].Progress > 0)
         and (CurrentPlanet <> nil)
-        and (GetPlayer = Self)
-        and (CurrentPlanet.GetFullName(' ') = GetPlayer.StatusEffectSourceNames[I]) then
+        and IsHumanPlayer(Self)
+        and (CurrentPlanet.GetFullName(' ') = TPlayer(Self).StatusEffectSourceNames[I]) then
     begin
       Result := True;
       Exit;
@@ -15698,8 +15707,8 @@ begin
   for I := Low(TCaptainDisease) to High(TCaptainDisease) do
     if (CaptainHealth[I].Progress > 0)
         and (DockedTo <> nil)
-        and (GetPlayer = Self)
-        and (DockedTo.GetName = GetPlayer.StatusEffectSourceNames[I]) then
+        and IsHumanPlayer(Self)
+        and (DockedTo.GetName = TPlayer(Self).StatusEffectSourceNames[I]) then
     begin
       Result := True;
       Exit;
@@ -15716,7 +15725,7 @@ procedure TShip.SimulateNpcHealthEffects;
 var
   Index, I: Integer;
 begin
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
     Exit;
   if (ScriptShip <> nil) and IsOnPlanet then
     RefuelAtLocation;
@@ -15792,7 +15801,7 @@ begin
     Exit;
   if CargoFreeSpace < 0 then
     Exit;
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
   begin
     if not CanUseEquipmentTech(GetFuelTanks) then
       Exit;
@@ -15932,7 +15941,7 @@ begin
     Exit;
   end;
   Current := nil;
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
     Strategy := GetHull.InterceptorTargetingStrategy
   else
     Strategy := itsMostHullPoints;
@@ -15950,7 +15959,7 @@ begin
         and ((GetPlayer <> Self)
             or (Ship.GetRelationLevelToShip(Self) <= rlHostile)
             or (EnemyShip = Ship)
-            or (PendingPlayerFollowTarget = Ship))
+            or (GetPlayer.FollowTarget = Ship))
         and (Sqr(Ship.Position.X) + Sqr(Ship.Position.Y) >= CurrentStar.DamageRadius * CurrentStar.DamageRadius)
         and (PointDistanceSquared(Position, Ship.Position) <= InterceptorTargetRangeSquared)
         and (Ship.InterceptorPassesRemaining <= 0)
@@ -16451,13 +16460,13 @@ begin
   try
     SavedScript := CurrentScript;
     CurrentScript := nil;
-    if GetPlayer = Self then
+    if IsHumanPlayer(Self) then
     begin
       Stage := 1;
-      I := GetPlayer.ScriptShipBindings.Count - 1;
+      I := TPlayer(Self).ScriptShipBindings.Count - 1;
       while I >= 0 do
       begin
-        Binding := GetPlayer.ScriptShipBindings[I];
+        Binding := TPlayer(Self).ScriptShipBindings[I];
         Param := Binding.RunActionCode(ActionType, Self, Object1, Object2, Param);
         if IsHullDestroyed and (ActionType <> satOnDeath) then
         begin
@@ -16465,12 +16474,12 @@ begin
           Result := Param;
           Exit;
         end;
-        if (GetPlayer.ScriptShipBindings.Count <= I) or (GetPlayer.ScriptShipBindings[I] <> Binding) then
+        if (TPlayer(Self).ScriptShipBindings.Count <= I) or (TPlayer(Self).ScriptShipBindings[I] <> Binding) then
         begin
-          NewIndex := GetPlayer.ScriptShipBindings.IndexOf(Binding);
+          NewIndex := TPlayer(Self).ScriptShipBindings.IndexOf(Binding);
           if NewIndex < 0 then
           begin
-            I := Min(I - 1, GetPlayer.ScriptShipBindings.Count - 1);
+            I := Min(I - 1, TPlayer(Self).ScriptShipBindings.Count - 1);
             Continue;
           end;
           I := NewIndex;

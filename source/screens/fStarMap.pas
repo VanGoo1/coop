@@ -1426,7 +1426,7 @@ begin
     begin
       if GetPlayer.CalculateSpeed = 0 then
         GetPlayer.OrderNone(False);
-      if PendingPlayerFollowTarget <> nil then
+      if GetPlayer.FollowTarget <> nil then
         GetPlayer.ProcessPendingPlayerFollowTargeting;
       PreviousFilmActivity := 0;
       MainPanel.TryAutoTurnSave;
@@ -1436,7 +1436,7 @@ begin
       ClearPathOverlay(False);
       StopOrderMode;
       BreakOnNextFilm := IsVirtualKeyDown(VK_SHIFT);
-      PlayerAutomaticControl := False;
+      GetPlayer.AutomaticControl := False;
       FilmCameraFollow := ViewFollowShip;
       if not PlayerStarDayPrepared then
         LogGameMessage(gllWarning, 'simulation', 'Player star turn was not prepared');
@@ -1739,10 +1739,10 @@ begin
   LandingTurns := -1;
   if Ship = TerronShip then
     Exit;
-  if (Ship.Order = soFollowShip) or ((Ship = GetPlayer) and (PendingPlayerFollowTarget <> nil)) then
+  if (Ship.Order = soFollowShip) or ((Ship = GetPlayer) and (GetPlayer.FollowTarget <> nil)) then
   begin
-    if (Ship = GetPlayer) and (PendingPlayerFollowTarget <> nil) then
-      TargetShip := PendingPlayerFollowTarget
+    if (Ship = GetPlayer) and (GetPlayer.FollowTarget <> nil) then
+      TargetShip := GetPlayer.FollowTarget
     else
       TargetShip := Ship.OrderTarget as TShip;
     if TargetShip.IsOnPlanet then
@@ -1883,7 +1883,7 @@ begin
       end;
       Node := LastNode.Next;
     end;
-    if (Ship.Order = soLand) and not ((Ship = GetPlayer) and (PendingPlayerFollowTarget <> nil)) then
+    if (Ship.Order = soLand) and not ((Ship = GetPlayer) and (GetPlayer.FollowTarget <> nil)) then
     begin
       if Ship.OrderTarget is TShip then
         EndPosition := TruncatePointF(AddPointsF((Ship.OrderTarget as TShip).Position, Ship.OrderDestination))
@@ -1895,7 +1895,7 @@ begin
     EndImage := TgaiGI.Create(Owner);
     if not DelayEndImage then
     begin
-      if (PendingPlayerFollowTarget <> nil) and (Ship = GetPlayer) then
+      if (GetPlayer.FollowTarget <> nil) and (Ship = GetPlayer) then
         EndImage.SetImagePath('Bm.PI.PathEndAutoBattle')
       else if Ship.Order = soFollowShip then
       begin
@@ -1919,7 +1919,7 @@ begin
     end
     else
     begin
-      if (PendingPlayerFollowTarget <> nil) and (Ship = GetPlayer) then
+      if (GetPlayer.FollowTarget <> nil) and (Ship = GetPlayer) then
       begin
         EndImage.SetImagePath(InitialImagePath);
         EndImage.HelpText := 'Bm.PI.PathEndAutoBattle';
@@ -3298,7 +3298,7 @@ begin
   if CursorObject = nil then
   begin
     ClearPathOverlay(True);
-    PendingPlayerFollowTarget := nil;
+    GetPlayer.FollowTarget := nil;
     Galaxy.CheckIntegrityChecksum(27);
     GetPlayer.OrderMove(Destination, False);
     GetPlayer.BuildOrderMovementPath(FullPathNodeLimit);
@@ -3342,7 +3342,7 @@ begin
     Location := CursorObject as TPlanet;
     ClearPathOverlay(True);
     Galaxy.CheckIntegrityChecksum(33);
-    PendingPlayerFollowTarget := nil;
+    GetPlayer.FollowTarget := nil;
     if not (((GetPlayer.Order = soLand) and (GetPlayer.OrderTarget = Location))
         or ((CursorObject as TPlanet).OwnerId = oiDominator)
         or ((GetPlayer.CurrentStar.Status.CustomFaction <> '') and ((CursorObject as TPlanet).OwnerId <> oiUninhabited))) then
@@ -3364,7 +3364,7 @@ begin
     Hole := CursorObject as THole;
     ClearPathOverlay(True);
     Galaxy.CheckIntegrityChecksum(35);
-    PendingPlayerFollowTarget := nil;
+    GetPlayer.FollowTarget := nil;
     if not ((GetPlayer.Order = soJumpHole) and (GetPlayer.OrderTarget = Hole)) then
     begin
       GetPlayer.OrderJumpHole(Hole, False);
@@ -3384,7 +3384,7 @@ begin
     Ship := CursorObject as TShip;
     ClearPathOverlay(True);
     Galaxy.CheckIntegrityChecksum(37);
-    PendingPlayerFollowTarget := nil;
+    GetPlayer.FollowTarget := nil;
     if HadWeapons and (GetPlayer <> CursorObject) then
     begin
       Mode := 0;
@@ -3563,7 +3563,7 @@ begin
       Galaxy.CheckIntegrityChecksum(43);
       GetPlayer.OrderNone(False);
       if GetPlayer.CanSelectShipTarget(CursorObject as TShip) then
-        PendingPlayerFollowTarget := CursorObject as TShip;
+        GetPlayer.FollowTarget := CursorObject as TShip;
       Galaxy.PrimeIntegrityChecksum(44);
       BuildShipPathOverlay(GetPlayer, False, '');
       ShowLargeHelp(LookupLocalizedTextByKey('Help.MoveAuto'));
@@ -3572,14 +3572,14 @@ begin
     begin
       ClearPathOverlay(True);
       Galaxy.CheckIntegrityChecksum(45);
-      PendingPlayerFollowTarget := nil;
+      GetPlayer.FollowTarget := nil;
       GetPlayer.OrderNone(False);
       Galaxy.PrimeIntegrityChecksum(46);
     end
     else
     begin
       Mode := 0;
-      if PendingPlayerFollowTarget = Ship then
+      if GetPlayer.FollowTarget = Ship then
         Mode := 1
       else if (GetPlayer.Order = soFollowShip) and (GetPlayer.OrderTarget = Ship) then
       begin
@@ -3632,18 +3632,18 @@ begin
         if Mode = 1 then
         begin
           GetPlayer.OrderNone(False);
-          PendingPlayerFollowTarget := CursorObject as TShip;
+          GetPlayer.FollowTarget := CursorObject as TShip;
           ShowLargeHelp(LookupLocalizedTextByKey('Help.MoveAuto'));
         end
         else if Mode = 2 then
         begin
-          PendingPlayerFollowTarget := nil;
+          GetPlayer.FollowTarget := nil;
           GetPlayer.OrderFollowShip(Ship, fmFollowNear, False);
           ShowLargeHelp(LookupLocalizedTextByKey('Help.MoveNear'));
         end
         else if Mode = 3 then
         begin
-          PendingPlayerFollowTarget := nil;
+          GetPlayer.FollowTarget := nil;
           GetPlayer.OrderFollowShip(Ship, fmMinWeaponRange, False);
           ShowLargeHelp(LookupLocalizedTextByKey('Help.MoveShot'));
         end;
@@ -3819,7 +3819,7 @@ begin
       Hole := CursorObject as THole;
       ClearPathOverlay(True);
       Galaxy.CheckIntegrityChecksum(61);
-      PendingPlayerFollowTarget := nil;
+      GetPlayer.FollowTarget := nil;
       GetPlayer.OrderJumpHole(Hole, False);
       GetPlayer.OrderDestination := Destination;
       GetPlayer.BuildOrderMovementPath(FullPathNodeLimit);
@@ -3832,7 +3832,7 @@ begin
       Ship := CursorObject as TShip;
       ClearPathOverlay(True);
       Galaxy.CheckIntegrityChecksum(63);
-      PendingPlayerFollowTarget := nil;
+      GetPlayer.FollowTarget := nil;
       GetPlayer.OrderLanding(Ship, False);
       GetPlayer.OrderDestination := SubtractPointsF(Destination, Ship.Position);
       Galaxy.PrimeIntegrityChecksum(64);
@@ -3842,7 +3842,7 @@ begin
       ClearPathOverlay(True);
       Ship := CursorObject as TShip;
       FollowMode := 0;
-      if PendingPlayerFollowTarget = Ship then
+      if GetPlayer.FollowTarget = Ship then
         FollowMode := 1
       else if (GetPlayer.Order = soFollowShip) and (GetPlayer.OrderTarget = Ship) then
       begin
@@ -3877,18 +3877,18 @@ begin
       if FollowMode = 1 then
       begin
         GetPlayer.OrderNone(False);
-        PendingPlayerFollowTarget := CursorObject as TShip;
+        GetPlayer.FollowTarget := CursorObject as TShip;
         ShowLargeHelp(LookupLocalizedTextByKey('Help.MoveAuto'));
       end
       else if FollowMode = 2 then
       begin
-        PendingPlayerFollowTarget := nil;
+        GetPlayer.FollowTarget := nil;
         GetPlayer.OrderFollowShip(Ship, fmFollowNear, False);
         ShowLargeHelp(LookupLocalizedTextByKey('Help.MoveNear'));
       end
       else if FollowMode = 3 then
       begin
-        PendingPlayerFollowTarget := nil;
+        GetPlayer.FollowTarget := nil;
         GetPlayer.OrderFollowShip(Ship, fmMinWeaponRange, False);
         ShowLargeHelp(LookupLocalizedTextByKey('Help.MoveShot'));
       end;
@@ -3899,7 +3899,7 @@ begin
       Planet := CursorObject as TPlanet;
       ClearPathOverlay(True);
       Galaxy.CheckIntegrityChecksum(67);
-      PendingPlayerFollowTarget := nil;
+      GetPlayer.FollowTarget := nil;
       if ((CursorObject as TPlanet).OwnerId <> oiDominator)
           and ((GetPlayer.CurrentStar.Status.CustomFaction = '') or ((CursorObject as TPlanet).OwnerId = oiUninhabited)) then
       begin
@@ -3921,7 +3921,7 @@ begin
       Vector.X := Round(TItem(CursorObject).Position.X + Scale * Vector.X);
       Vector.Y := Round(TItem(CursorObject).Position.Y + Scale * Vector.Y);
       Galaxy.CheckIntegrityChecksum(69);
-      PendingPlayerFollowTarget := nil;
+      GetPlayer.FollowTarget := nil;
       GetPlayer.OrderMove(Vector, False);
       if CanCargoHookHandleItem(TItem(CursorObject), GetPlayer) and not GetPlayer.IsRecentlyDroppedItem(TItem(CursorObject)) then
       begin
@@ -4054,7 +4054,7 @@ begin
         begin
           ClearPathOverlay(True);
           FollowMode := 0;
-          if PendingPlayerFollowTarget = Ship then
+          if GetPlayer.FollowTarget = Ship then
             FollowMode := 1
           else if (GetPlayer.Order = soFollowShip) and (GetPlayer.OrderTarget = Ship) then
           begin
@@ -4091,18 +4091,18 @@ begin
           if FollowMode = 1 then
           begin
             GetPlayer.OrderNone(False);
-            PendingPlayerFollowTarget := CursorObject as TShip;
+            GetPlayer.FollowTarget := CursorObject as TShip;
             ShowLargeHelp(LookupLocalizedTextByKey('Help.MoveAuto'));
           end
           else if FollowMode = 2 then
           begin
-            PendingPlayerFollowTarget := nil;
+            GetPlayer.FollowTarget := nil;
             GetPlayer.OrderFollowShip(Ship, fmFollowNear, False);
             ShowLargeHelp(LookupLocalizedTextByKey('Help.MoveNear'));
           end
           else if FollowMode = 3 then
           begin
-            PendingPlayerFollowTarget := nil;
+            GetPlayer.FollowTarget := nil;
             GetPlayer.OrderFollowShip(Ship, fmMinWeaponRange, False);
             ShowLargeHelp(LookupLocalizedTextByKey('Help.MoveShot'));
           end;
@@ -6709,12 +6709,12 @@ var
   FollowMode: Integer;
   Ship: TShip;
 begin
-  if (Mode = smmOrders) and ((GetPlayer.Order = soFollowShip) or (PendingPlayerFollowTarget <> nil)) then
+  if (Mode = smmOrders) and ((GetPlayer.Order = soFollowShip) or (GetPlayer.FollowTarget <> nil)) then
   begin
     ClearPathOverlay(True);
-    if PendingPlayerFollowTarget <> nil then
+    if GetPlayer.FollowTarget <> nil then
     begin
-      Ship := PendingPlayerFollowTarget;
+      Ship := GetPlayer.FollowTarget;
       FollowMode := 1;
     end
     else if TFollowMode(Byte(GetPlayer.OrderStateData)) = fmMinWeaponRange then
@@ -6746,18 +6746,18 @@ begin
     if FollowMode = 1 then
     begin
       GetPlayer.OrderNone(False);
-      PendingPlayerFollowTarget := Ship;
+      GetPlayer.FollowTarget := Ship;
       ShowLargeHelp(LookupLocalizedTextByKey('Help.MoveAuto'));
     end
     else if FollowMode = 2 then
     begin
-      PendingPlayerFollowTarget := nil;
+      GetPlayer.FollowTarget := nil;
       GetPlayer.OrderFollowShip(Ship, fmFollowNear, False);
       ShowLargeHelp(LookupLocalizedTextByKey('Help.MoveNear'));
     end
     else if FollowMode = 3 then
     begin
-      PendingPlayerFollowTarget := nil;
+      GetPlayer.FollowTarget := nil;
       GetPlayer.OrderFollowShip(Ship, fmMinWeaponRange, False);
       ShowLargeHelp(LookupLocalizedTextByKey('Help.MoveShot'));
     end;
@@ -7044,7 +7044,7 @@ begin
         LoadPanel.StartClosingShutters;
         ReleaseAllTextureSurfaces;
       end
-      else if (GetPlayer <> nil) and not PlayerAutomaticControl and GetPlayer.IsOnPlanet and not GetPlayer.Graphic.IsAttachedToSpace then
+      else if (GetPlayer <> nil) and not GetPlayer.AutomaticControl and GetPlayer.IsOnPlanet and not GetPlayer.Graphic.IsAttachedToSpace then
       begin
         Stage := 17;
         StopTurnFilm(True);
@@ -7064,7 +7064,7 @@ begin
         ReleaseAllTextureSurfaces;
       end
       else if (GetPlayer <> nil)
-          and not PlayerAutomaticControl
+          and not GetPlayer.AutomaticControl
           and GetPlayer.IsDockedToShip
           and not GetPlayer.Graphic.IsAttachedToSpace then
       begin

@@ -199,6 +199,15 @@ type
     function GetPressedImageName: WideString;
   end;
 
+  // Co-op: the message bubbles of one human player (radio, news, quests, storage...).
+  // Owner is the TPlayer; the unassigned box (Owner nil) holds messages while no player is
+  // active, e.g. those read from a save before its galaxy, and hands them to the next one.
+  TPlayerMessageBox = class(TObject)
+    Owner: TObject;
+    First: TMessagePlayer;
+    Last: TMessagePlayer;
+  end;
+
 var
 
   MainMenuScreen: TfMainForm;
@@ -389,9 +398,10 @@ var
 
   PersistentPlayerMessageLock: TCriticalSection;
 
-  FirstPersistentPlayerMessage: TMessagePlayer;
+  // The active player's box: the UI and the original single-list routines use it.
+  PlayerMessages: TPlayerMessageBox;
 
-  LastPersistentPlayerMessage: TMessagePlayer;
+  UnassignedPlayerMessages: TPlayerMessageBox;
 
   ArcadeExplosionSounds: array of WideString;
 
@@ -694,6 +704,45 @@ function AddOrUpdatePlayerBubble(Kind: TPlayerMessageKind; Turn: Integer; const 
 
 procedure PruneExpiredPersistentPlayerMessages;
 
+// Co-op: the box of one human player (created on first use); nil means the active one.
+// While no player is active it is the unassigned box, which the next active player adopts.
+function PlayerMessageBox(Player: TObject): TPlayerMessageBox;
+
+// Co-op: makes Player's box the active one (nil: the unassigned box). Messages waiting in
+// the unassigned box move to the player's box, so a loaded save keeps its messages.
+procedure SelectPlayerMessages(Player: TObject);
+
+// Co-op: frees Player's box when the player object goes away. If no other player is active
+// its messages stay visible in the unassigned box, as the single list did before.
+procedure ReleasePlayerMessages(Player: TObject);
+
+// Co-op: the same routines for the box of one player.
+procedure ClearPersistentPlayerMessagesFor(Player: TObject);
+
+function CountPersistentPlayerMessagesFor(Player: TObject): Integer;
+
+function IsPersistentPlayerMessageQueuedFor(Player: TObject; MessageEntry: TMessagePlayer; SkipLock: Boolean): Boolean;
+
+procedure RemovePersistentPlayerMessageFor(Player: TObject; MessageEntry: TMessagePlayer; SkipLock: Boolean);
+
+function RemovePlayerMessagesExceptKindsFor(Player: TObject; Key: WideString; ExcludedKinds: TPlayerMessageKindSet; SkipLock: Boolean): Boolean;
+
+function FindPlayerBubbleByTextFor(Player: TObject; const Text: WideString; SkipLock: Boolean): TMessagePlayer;
+
+function FindPlayerBubbleByKeyFor(Player: TObject; const Key: WideString; SkipLock: Boolean): TMessagePlayer;
+
+procedure RemovePlayerBubbleByKeyFor(Player: TObject; const Key: WideString);
+
+procedure RemovePlayerBubblePagesFor(Player: TObject; const Prefix: WideString; FirstPage: Integer);
+
+function FindPlayerMessageExceptKindsFor(Player: TObject; const Key: WideString; ExcludedKinds: TPlayerMessageKindSet; SkipLock: Boolean): TMessagePlayer;
+
+function CreatePersistentPlayerMessageFor(Player: TObject): TMessagePlayer;
+
+function AddOrUpdatePlayerBubbleFor(Player: TObject; Kind: TPlayerMessageKind; Turn: Integer; const Text: WideString; const Key: WideString): TMessagePlayer;
+
+procedure PruneExpiredPersistentPlayerMessagesFor(Player: TObject);
+
 function FindScriptTemplateIndex(const Name: WideString): Integer;
 
 procedure CollectInactiveScriptTemplates(Dest: TList);
@@ -754,9 +803,31 @@ uses
   SysUtils,
   ab_Global;
 
+var
+  // Co-op: the boxes of all player objects that have one (TPlayerMessageBox, owned).
+  PlayerMessageBoxes: TList;
+
+// Co-op: the message-list routines on one player's box (defined further down).
+procedure ClearPersistentPlayerMessagesIn(Box: TPlayerMessageBox); forward;
+function CountPersistentPlayerMessagesIn(Box: TPlayerMessageBox): Integer; forward;
+function IsPersistentPlayerMessageQueuedIn(Box: TPlayerMessageBox; MessageEntry: TMessagePlayer; SkipLock: Boolean): Boolean; forward;
+procedure RemovePersistentPlayerMessageIn(Box: TPlayerMessageBox; MessageEntry: TMessagePlayer; SkipLock: Boolean); forward;
+function RemovePlayerMessagesExceptKindsIn(Box: TPlayerMessageBox; Key: WideString; ExcludedKinds: TPlayerMessageKindSet; SkipLock: Boolean): Boolean; forward;
+function FindPlayerBubbleByTextIn(Box: TPlayerMessageBox; const Text: WideString; SkipLock: Boolean): TMessagePlayer; forward;
+function FindPlayerBubbleByKeyIn(Box: TPlayerMessageBox; const Key: WideString; SkipLock: Boolean): TMessagePlayer; forward;
+procedure RemovePlayerBubbleByKeyIn(Box: TPlayerMessageBox; const Key: WideString); forward;
+procedure RemovePlayerBubblePagesIn(Box: TPlayerMessageBox; const Prefix: WideString; FirstPage: Integer); forward;
+function FindPlayerMessageExceptKindsIn(Box: TPlayerMessageBox; const Key: WideString; ExcludedKinds: TPlayerMessageKindSet; SkipLock: Boolean): TMessagePlayer; forward;
+function CreatePersistentPlayerMessageIn(Box: TPlayerMessageBox): TMessagePlayer; forward;
+function AddOrUpdatePlayerBubbleIn(Box: TPlayerMessageBox; Kind: TPlayerMessageKind; Turn: Integer; const Text, Key: WideString): TMessagePlayer; forward;
+procedure PruneExpiredPersistentPlayerMessagesIn(Box: TPlayerMessageBox); forward;
+
 procedure InitializeScriptHostRuntime;
 begin
   PersistentPlayerMessageLock := TCriticalSection.Create;
+  UnassignedPlayerMessages := TPlayerMessageBox.Create;
+  PlayerMessages := UnassignedPlayerMessages;
+  PlayerMessageBoxes := TList.Create;
   SaveLoadLock := TCriticalSection.Create;
   InitializePathNodePool;
   FilmHistory := TFilmFile.Create;
@@ -860,6 +931,15 @@ begin
   begin
     SaveLoadLock.Free;
     SaveLoadLock := nil;
+  end;
+  if PlayerMessageBoxes <> nil then
+  begin
+    while PlayerMessageBoxes.Count > 0 do
+      ReleasePlayerMessages(TPlayerMessageBox(PlayerMessageBoxes[0]).Owner);
+    FreeAndNil(PlayerMessageBoxes);
+    ClearPersistentPlayerMessagesIn(UnassignedPlayerMessages);
+    FreeAndNil(UnassignedPlayerMessages);
+    PlayerMessages := nil;
   end;
   if PersistentPlayerMessageLock <> nil then
   begin
@@ -2078,27 +2158,37 @@ begin
     Result := ImageNameOverride + 'D';
 end;
 
-procedure ClearPersistentPlayerMessages;
+// Co-op: the player whose box this is; the unassigned box answers for the active player,
+// as the single list did.
+function MessageBoxPlayer(Box: TPlayerMessageBox): TPlayer;
+begin
+  if Box.Owner <> nil then
+    Result := TPlayer(Box.Owner)
+  else
+    Result := GetPlayer;
+end;
+
+procedure ClearPersistentPlayerMessagesIn(Box: TPlayerMessageBox);
 var
   Next, Entry: TMessagePlayer;
 begin
   PersistentPlayerMessageLock.Enter;
   try
-    Next := FirstPersistentPlayerMessage;
+    Next := Box.First;
     while Next <> nil do
     begin
       Entry := Next;
       Next := Next.Next;
       Entry.Free;
     end;
-    FirstPersistentPlayerMessage := nil;
-    LastPersistentPlayerMessage := nil;
+    Box.First := nil;
+    Box.Last := nil;
   finally
     PersistentPlayerMessageLock.Leave;
   end;
 end;
 
-function CountPersistentPlayerMessages: Integer;
+function CountPersistentPlayerMessagesIn(Box: TPlayerMessageBox): Integer;
 var
   Entry: TMessagePlayer;
   Count: Integer;
@@ -2106,7 +2196,7 @@ begin
   PersistentPlayerMessageLock.Enter;
   try
     Count := 0;
-    Entry := FirstPersistentPlayerMessage;
+    Entry := Box.First;
     while Entry <> nil do
     begin
       Inc(Count);
@@ -2118,14 +2208,14 @@ begin
   end;
 end;
 
-function IsPersistentPlayerMessageQueued(MessageEntry: TMessagePlayer; SkipLock: Boolean): Boolean;
+function IsPersistentPlayerMessageQueuedIn(Box: TPlayerMessageBox; MessageEntry: TMessagePlayer; SkipLock: Boolean): Boolean;
 var
   Entry: TMessagePlayer;
 begin
   if not SkipLock then
     PersistentPlayerMessageLock.Enter;
   try
-    Entry := FirstPersistentPlayerMessage;
+    Entry := Box.First;
     while Entry <> nil do
     begin
       if Entry = MessageEntry then
@@ -2142,7 +2232,7 @@ begin
   end;
 end;
 
-procedure RemovePersistentPlayerMessage(MessageEntry: TMessagePlayer; SkipLock: Boolean);
+procedure RemovePersistentPlayerMessageIn(Box: TPlayerMessageBox; MessageEntry: TMessagePlayer; SkipLock: Boolean);
 begin
   if not SkipLock then
     PersistentPlayerMessageLock.Enter;
@@ -2151,10 +2241,10 @@ begin
       MessageEntry.Prev.Next := MessageEntry.Next;
     if MessageEntry.Next <> nil then
       MessageEntry.Next.Prev := MessageEntry.Prev;
-    if LastPersistentPlayerMessage = MessageEntry then
-      LastPersistentPlayerMessage := MessageEntry.Prev;
-    if FirstPersistentPlayerMessage = MessageEntry then
-      FirstPersistentPlayerMessage := MessageEntry.Next;
+    if Box.Last = MessageEntry then
+      Box.Last := MessageEntry.Prev;
+    if Box.First = MessageEntry then
+      Box.First := MessageEntry.Next;
     MessageEntry.Free;
   finally
     if not SkipLock then
@@ -2162,7 +2252,7 @@ begin
   end;
 end;
 
-function RemovePlayerMessagesExceptKinds(Key: WideString; ExcludedKinds: TPlayerMessageKindSet; SkipLock: Boolean): Boolean;
+function RemovePlayerMessagesExceptKindsIn(Box: TPlayerMessageBox; Key: WideString; ExcludedKinds: TPlayerMessageKindSet; SkipLock: Boolean): Boolean;
 var
   MessageEntry: TMessagePlayer;
 begin
@@ -2171,10 +2261,10 @@ begin
     PersistentPlayerMessageLock.Enter;
   try
     repeat
-      MessageEntry := FindPlayerMessageExceptKinds(Key, ExcludedKinds, True);
+      MessageEntry := FindPlayerMessageExceptKindsIn(Box, Key, ExcludedKinds, True);
       if MessageEntry <> nil then
       begin
-        RemovePersistentPlayerMessage(MessageEntry, True);
+        RemovePersistentPlayerMessageIn(Box, MessageEntry, True);
         Result := True;
       end;
     until MessageEntry = nil;
@@ -2184,7 +2274,7 @@ begin
   end;
 end;
 
-function FindPlayerBubbleByText(const Text: WideString; SkipLock: Boolean): TMessagePlayer;
+function FindPlayerBubbleByTextIn(Box: TPlayerMessageBox; const Text: WideString; SkipLock: Boolean): TMessagePlayer;
 var
   Entry: TMessagePlayer;
 begin
@@ -2192,7 +2282,7 @@ begin
   if not SkipLock then
     PersistentPlayerMessageLock.Enter;
   try
-    Entry := FirstPersistentPlayerMessage;
+    Entry := Box.First;
     while Entry <> nil do
     begin
       if Entry.Text = Text then
@@ -2208,7 +2298,7 @@ begin
   end;
 end;
 
-function FindPlayerBubbleByKey(const Key: WideString; SkipLock: Boolean): TMessagePlayer;
+function FindPlayerBubbleByKeyIn(Box: TPlayerMessageBox; const Key: WideString; SkipLock: Boolean): TMessagePlayer;
 var
   Entry: TMessagePlayer;
 begin
@@ -2216,7 +2306,7 @@ begin
   if not SkipLock then
     PersistentPlayerMessageLock.Enter;
   try
-    Entry := FirstPersistentPlayerMessage;
+    Entry := Box.First;
     while Entry <> nil do
     begin
       if Entry.Key = Key then
@@ -2232,13 +2322,13 @@ begin
   end;
 end;
 
-procedure RemovePlayerBubbleByKey(const Key: WideString);
+procedure RemovePlayerBubbleByKeyIn(Box: TPlayerMessageBox; const Key: WideString);
 var
   Entry: TMessagePlayer;
 begin
   PersistentPlayerMessageLock.Enter;
   try
-    Entry := FirstPersistentPlayerMessage;
+    Entry := Box.First;
     while Entry <> nil do
     begin
       if Entry.Key = Key then
@@ -2247,10 +2337,10 @@ begin
           Entry.Prev.Next := Entry.Next;
         if Entry.Next <> nil then
           Entry.Next.Prev := Entry.Prev;
-        if LastPersistentPlayerMessage = Entry then
-          LastPersistentPlayerMessage := Entry.Prev;
-        if FirstPersistentPlayerMessage = Entry then
-          FirstPersistentPlayerMessage := Entry.Next;
+        if Box.Last = Entry then
+          Box.Last := Entry.Prev;
+        if Box.First = Entry then
+          Box.First := Entry.Next;
         Entry.Free;
         Exit;
       end;
@@ -2261,7 +2351,7 @@ begin
   end;
 end;
 
-procedure RemovePlayerBubblePages(const Prefix: WideString; FirstPage: Integer);
+procedure RemovePlayerBubblePagesIn(Box: TPlayerMessageBox; const Prefix: WideString; FirstPage: Integer);
 var
   Entry, Next: TMessagePlayer;
   PrefixLength: Integer;
@@ -2269,7 +2359,7 @@ var
 begin
   PersistentPlayerMessageLock.Enter;
   try
-    Entry := FirstPersistentPlayerMessage;
+    Entry := Box.First;
     while Entry <> nil do
     begin
       Next := Entry.Next;
@@ -2284,10 +2374,10 @@ begin
             Entry.Prev.Next := Entry.Next;
           if Entry.Next <> nil then
             Entry.Next.Prev := Entry.Prev;
-          if LastPersistentPlayerMessage = Entry then
-            LastPersistentPlayerMessage := Entry.Prev;
-          if FirstPersistentPlayerMessage = Entry then
-            FirstPersistentPlayerMessage := Entry.Next;
+          if Box.Last = Entry then
+            Box.Last := Entry.Prev;
+          if Box.First = Entry then
+            Box.First := Entry.Next;
           Entry.Free;
         end;
       end;
@@ -2298,7 +2388,7 @@ begin
   end;
 end;
 
-function FindPlayerMessageExceptKinds(const Key: WideString; ExcludedKinds: TPlayerMessageKindSet; SkipLock: Boolean): TMessagePlayer;
+function FindPlayerMessageExceptKindsIn(Box: TPlayerMessageBox; const Key: WideString; ExcludedKinds: TPlayerMessageKindSet; SkipLock: Boolean): TMessagePlayer;
 var
   MessageEntry: TMessagePlayer;
 begin
@@ -2306,7 +2396,7 @@ begin
   if not SkipLock then
     PersistentPlayerMessageLock.Enter;
   try
-    MessageEntry := FirstPersistentPlayerMessage;
+    MessageEntry := Box.First;
     while MessageEntry <> nil do
     begin
       if not (MessageEntry.Kind in ExcludedKinds) and ((Length(Key) = 0) or (Pos(Key, MessageEntry.Key) > 0)) then
@@ -2322,27 +2412,27 @@ begin
   end;
 end;
 
-function CreatePersistentPlayerMessage: TMessagePlayer;
+function CreatePersistentPlayerMessageIn(Box: TPlayerMessageBox): TMessagePlayer;
 var
   Entry: TMessagePlayer;
 begin
   PersistentPlayerMessageLock.Enter;
   try
     Entry := TMessagePlayer.Create;
-    if LastPersistentPlayerMessage <> nil then
-      LastPersistentPlayerMessage.Next := Entry;
-    Entry.Prev := LastPersistentPlayerMessage;
+    if Box.Last <> nil then
+      Box.Last.Next := Entry;
+    Entry.Prev := Box.Last;
     Entry.Next := nil;
-    LastPersistentPlayerMessage := Entry;
-    if FirstPersistentPlayerMessage = nil then
-      FirstPersistentPlayerMessage := Entry;
+    Box.Last := Entry;
+    if Box.First = nil then
+      Box.First := Entry;
   finally
     PersistentPlayerMessageLock.Leave;
   end;
   Result := Entry;
 end;
 
-function AddOrUpdatePlayerBubble(Kind: TPlayerMessageKind; Turn: Integer; const Text, Key: WideString): TMessagePlayer;
+function AddOrUpdatePlayerBubbleIn(Box: TPlayerMessageBox; Kind: TPlayerMessageKind; Turn: Integer; const Text, Key: WideString): TMessagePlayer;
 var
   Entry: TMessagePlayer;
 begin
@@ -2350,7 +2440,7 @@ begin
   try
     if Key <> '' then
     begin
-      Entry := FindPlayerBubbleByKey(Key, True);
+      Entry := FindPlayerBubbleByKeyIn(Box, Key, True);
       if Entry <> nil then
       begin
         if Entry.Kind <> Kind then
@@ -2366,20 +2456,20 @@ begin
         Exit;
       end;
     end;
-    Entry := FindPlayerBubbleByText(Text, True);
+    Entry := FindPlayerBubbleByTextIn(Box, Text, True);
     if Entry <> nil then
     begin
       Result := Entry;
       Exit;
     end;
     Entry := TMessagePlayer.Create;
-    if LastPersistentPlayerMessage <> nil then
-      LastPersistentPlayerMessage.Next := Entry;
-    Entry.Prev := LastPersistentPlayerMessage;
+    if Box.Last <> nil then
+      Box.Last.Next := Entry;
+    Entry.Prev := Box.Last;
     Entry.Next := nil;
-    LastPersistentPlayerMessage := Entry;
-    if FirstPersistentPlayerMessage = nil then
-      FirstPersistentPlayerMessage := Entry;
+    Box.Last := Entry;
+    if Box.First = nil then
+      Box.First := Entry;
     Entry.Key := Key;
     Entry.Kind := Kind;
     Entry.Turn := Turn;
@@ -2392,26 +2482,260 @@ begin
   end;
 end;
 
-procedure PruneExpiredPersistentPlayerMessages;
+procedure PruneExpiredPersistentPlayerMessagesIn(Box: TPlayerMessageBox);
 var
   Next, Entry: TMessagePlayer;
 begin
   PersistentPlayerMessageLock.Enter;
   try
-    Next := FirstPersistentPlayerMessage;
+    Next := Box.First;
     while Next <> nil do
     begin
       Entry := Next;
       Next := Next.Next;
       if Entry.WasRead and (Entry.Kind in [pmTip]) and (Galaxy.CurrentTurn - Entry.Turn >= 7) then
-        RemovePersistentPlayerMessage(Entry, True)
+        RemovePersistentPlayerMessageIn(Box, Entry, True)
       else if Galaxy.CurrentTurn - Entry.Turn >= PlayerMessagePresentations[Entry.Kind].LifetimeTurns then
-        RemovePersistentPlayerMessage(Entry, True)
+        RemovePersistentPlayerMessageIn(Box, Entry, True)
       else if Entry.WasRead and (Entry.Kind in [pmGalaxyNews..pmShipPositive, pmQuestSucceeded, pmQuestCancelled, pmShipNegative]) then
-        RemovePersistentPlayerMessage(Entry, True)
-      else if not GetPlayer.InNormalSpace and (Entry.Kind = pmRadio) then
-        RemovePersistentPlayerMessage(Entry, True);
+        RemovePersistentPlayerMessageIn(Box, Entry, True)
+      else if not MessageBoxPlayer(Box).InNormalSpace and (Entry.Kind = pmRadio) then
+        RemovePersistentPlayerMessageIn(Box, Entry, True);
     end;
+  finally
+    PersistentPlayerMessageLock.Leave;
+  end;
+end;
+
+procedure ClearPersistentPlayerMessages;
+begin
+  ClearPersistentPlayerMessagesIn(PlayerMessages);
+end;
+
+procedure ClearPersistentPlayerMessagesFor(Player: TObject);
+begin
+  ClearPersistentPlayerMessagesIn(PlayerMessageBox(Player));
+end;
+
+function CountPersistentPlayerMessages: Integer;
+begin
+  Result := CountPersistentPlayerMessagesIn(PlayerMessages);
+end;
+
+function CountPersistentPlayerMessagesFor(Player: TObject): Integer;
+begin
+  Result := CountPersistentPlayerMessagesIn(PlayerMessageBox(Player));
+end;
+
+function IsPersistentPlayerMessageQueued(MessageEntry: TMessagePlayer; SkipLock: Boolean): Boolean;
+begin
+  Result := IsPersistentPlayerMessageQueuedIn(PlayerMessages, MessageEntry, SkipLock);
+end;
+
+function IsPersistentPlayerMessageQueuedFor(Player: TObject; MessageEntry: TMessagePlayer; SkipLock: Boolean): Boolean;
+begin
+  Result := IsPersistentPlayerMessageQueuedIn(PlayerMessageBox(Player), MessageEntry, SkipLock);
+end;
+
+procedure RemovePersistentPlayerMessage(MessageEntry: TMessagePlayer; SkipLock: Boolean);
+begin
+  RemovePersistentPlayerMessageIn(PlayerMessages, MessageEntry, SkipLock);
+end;
+
+procedure RemovePersistentPlayerMessageFor(Player: TObject; MessageEntry: TMessagePlayer; SkipLock: Boolean);
+begin
+  RemovePersistentPlayerMessageIn(PlayerMessageBox(Player), MessageEntry, SkipLock);
+end;
+
+function RemovePlayerMessagesExceptKinds(Key: WideString; ExcludedKinds: TPlayerMessageKindSet; SkipLock: Boolean): Boolean;
+begin
+  Result := RemovePlayerMessagesExceptKindsIn(PlayerMessages, Key, ExcludedKinds, SkipLock);
+end;
+
+function RemovePlayerMessagesExceptKindsFor(Player: TObject; Key: WideString; ExcludedKinds: TPlayerMessageKindSet; SkipLock: Boolean): Boolean;
+begin
+  Result := RemovePlayerMessagesExceptKindsIn(PlayerMessageBox(Player), Key, ExcludedKinds, SkipLock);
+end;
+
+function FindPlayerBubbleByText(const Text: WideString; SkipLock: Boolean): TMessagePlayer;
+begin
+  Result := FindPlayerBubbleByTextIn(PlayerMessages, Text, SkipLock);
+end;
+
+function FindPlayerBubbleByTextFor(Player: TObject; const Text: WideString; SkipLock: Boolean): TMessagePlayer;
+begin
+  Result := FindPlayerBubbleByTextIn(PlayerMessageBox(Player), Text, SkipLock);
+end;
+
+function FindPlayerBubbleByKey(const Key: WideString; SkipLock: Boolean): TMessagePlayer;
+begin
+  Result := FindPlayerBubbleByKeyIn(PlayerMessages, Key, SkipLock);
+end;
+
+function FindPlayerBubbleByKeyFor(Player: TObject; const Key: WideString; SkipLock: Boolean): TMessagePlayer;
+begin
+  Result := FindPlayerBubbleByKeyIn(PlayerMessageBox(Player), Key, SkipLock);
+end;
+
+procedure RemovePlayerBubbleByKey(const Key: WideString);
+begin
+  RemovePlayerBubbleByKeyIn(PlayerMessages, Key);
+end;
+
+procedure RemovePlayerBubbleByKeyFor(Player: TObject; const Key: WideString);
+begin
+  RemovePlayerBubbleByKeyIn(PlayerMessageBox(Player), Key);
+end;
+
+procedure RemovePlayerBubblePages(const Prefix: WideString; FirstPage: Integer);
+begin
+  RemovePlayerBubblePagesIn(PlayerMessages, Prefix, FirstPage);
+end;
+
+procedure RemovePlayerBubblePagesFor(Player: TObject; const Prefix: WideString; FirstPage: Integer);
+begin
+  RemovePlayerBubblePagesIn(PlayerMessageBox(Player), Prefix, FirstPage);
+end;
+
+function FindPlayerMessageExceptKinds(const Key: WideString; ExcludedKinds: TPlayerMessageKindSet; SkipLock: Boolean): TMessagePlayer;
+begin
+  Result := FindPlayerMessageExceptKindsIn(PlayerMessages, Key, ExcludedKinds, SkipLock);
+end;
+
+function FindPlayerMessageExceptKindsFor(Player: TObject; const Key: WideString; ExcludedKinds: TPlayerMessageKindSet; SkipLock: Boolean): TMessagePlayer;
+begin
+  Result := FindPlayerMessageExceptKindsIn(PlayerMessageBox(Player), Key, ExcludedKinds, SkipLock);
+end;
+
+function CreatePersistentPlayerMessage: TMessagePlayer;
+begin
+  Result := CreatePersistentPlayerMessageIn(PlayerMessages);
+end;
+
+function CreatePersistentPlayerMessageFor(Player: TObject): TMessagePlayer;
+begin
+  Result := CreatePersistentPlayerMessageIn(PlayerMessageBox(Player));
+end;
+
+function AddOrUpdatePlayerBubble(Kind: TPlayerMessageKind; Turn: Integer; const Text: WideString; const Key: WideString): TMessagePlayer;
+begin
+  Result := AddOrUpdatePlayerBubbleIn(PlayerMessages, Kind, Turn, Text, Key);
+end;
+
+function AddOrUpdatePlayerBubbleFor(Player: TObject; Kind: TPlayerMessageKind; Turn: Integer; const Text: WideString; const Key: WideString): TMessagePlayer;
+begin
+  Result := AddOrUpdatePlayerBubbleIn(PlayerMessageBox(Player), Kind, Turn, Text, Key);
+end;
+
+procedure PruneExpiredPersistentPlayerMessages;
+begin
+  PruneExpiredPersistentPlayerMessagesIn(PlayerMessages);
+end;
+
+procedure PruneExpiredPersistentPlayerMessagesFor(Player: TObject);
+begin
+  PruneExpiredPersistentPlayerMessagesIn(PlayerMessageBox(Player));
+end;
+
+function FindPlayerMessageBox(Player: TObject): TPlayerMessageBox;
+var
+  I: Integer;
+begin
+  for I := 0 to PlayerMessageBoxes.Count - 1 do
+    if TPlayerMessageBox(PlayerMessageBoxes[I]).Owner = Player then
+    begin
+      Result := TPlayerMessageBox(PlayerMessageBoxes[I]);
+      Exit;
+    end;
+  Result := nil;
+end;
+
+// Finds or creates Player's own box.
+function ObtainPlayerMessageBox(Player: TObject): TPlayerMessageBox;
+begin
+  Result := FindPlayerMessageBox(Player);
+  if Result = nil then
+  begin
+    Result := TPlayerMessageBox.Create;
+    Result.Owner := Player;
+    PlayerMessageBoxes.Add(Result);
+  end;
+end;
+
+function PlayerMessageBox(Player: TObject): TPlayerMessageBox;
+begin
+  PersistentPlayerMessageLock.Enter;
+  try
+    if Player = nil then
+      Result := PlayerMessages
+    else
+    begin
+      Result := FindPlayerMessageBox(Player);
+      // No player active yet (a save or a new game being set up): the message waits in the
+      // unassigned box like in the single list, and the player selected next takes it over.
+      if Result = nil then
+        if PlayerMessages = UnassignedPlayerMessages then
+          Result := UnassignedPlayerMessages
+        else
+          Result := ObtainPlayerMessageBox(Player);
+    end;
+  finally
+    PersistentPlayerMessageLock.Leave;
+  end;
+end;
+
+// Appends all messages of Source to Target, leaving Source empty.
+procedure MovePlayerMessages(Source, Target: TPlayerMessageBox);
+begin
+  if Source.First = nil then
+    Exit;
+  if Target.Last <> nil then
+    Target.Last.Next := Source.First
+  else
+    Target.First := Source.First;
+  Source.First.Prev := Target.Last;
+  Target.Last := Source.Last;
+  Source.First := nil;
+  Source.Last := nil;
+end;
+
+procedure SelectPlayerMessages(Player: TObject);
+var
+  Box: TPlayerMessageBox;
+begin
+  PersistentPlayerMessageLock.Enter;
+  try
+    if Player = nil then
+      Box := UnassignedPlayerMessages
+    else
+      Box := ObtainPlayerMessageBox(Player);
+    if (PlayerMessages = UnassignedPlayerMessages) and (Box <> UnassignedPlayerMessages) then
+      MovePlayerMessages(UnassignedPlayerMessages, Box);
+    PlayerMessages := Box;
+  finally
+    PersistentPlayerMessageLock.Leave;
+  end;
+end;
+
+procedure ReleasePlayerMessages(Player: TObject);
+var
+  Box: TPlayerMessageBox;
+begin
+  if Player = nil then
+    Exit;
+  PersistentPlayerMessageLock.Enter;
+  try
+    Box := FindPlayerMessageBox(Player);
+    if Box = nil then
+      Exit;
+    if PlayerMessages = Box then
+      PlayerMessages := UnassignedPlayerMessages;
+    if (PlayerMessages = UnassignedPlayerMessages) and (UnassignedPlayerMessages.First = nil) then
+      MovePlayerMessages(Box, UnassignedPlayerMessages)
+    else
+      ClearPersistentPlayerMessagesIn(Box);
+    PlayerMessageBoxes.Remove(Box);
+    Box.Free;
   finally
     PersistentPlayerMessageLock.Leave;
   end;

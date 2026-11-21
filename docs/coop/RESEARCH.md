@@ -165,6 +165,115 @@ Measured run directories:
 - Inventory of `GetPlayer` in the four core files (2026-11-21): [GETPLAYER.md](GETPLAYER.md).
   The port has 1032 references there: 528 mechanical ("is it a human?"), 427 that need
   "for each human" or "which human", 77 UI. Another 434 sit in other logic units.
+- Human player list (2026-11-21, checklist `p1-index`, `p1-ishuman`). The original's
+  `TGalaxy.PlayerRangerIndex` was an index into `Galaxy.Rangers` that only `SetPlayer` and
+  `TRanger.Destroy` (index shift on delete) maintained; the save never wrote it (it writes
+  `GetPlayer.Id`, and the load reused the field as a temporary id). It is now
+  `TGalaxy.HumanPlayers: TList` of `TPlayer` in join order, not owned, with
+  `IsHuman/AddHuman/RemoveHuman`; the global `IsHumanPlayer(Ship)` (`aPlayer.pas`) asks the
+  current galaxy. `SetPlayer(P)` makes P the active player and registers it as human;
+  `SetPlayer(nil)` only clears the active player. A human leaves the list when its ship is
+  destroyed (`TRanger.Destroy`, `TShip.Destroy`); the list is freed last in
+  `TGalaxy.Destroy`. Save tag 255 already creates a `TPlayer` for each such ship in a star,
+  so several players will load as `TPlayer`; the save format is still one player
+  (`p1-save`). Verified with `run-save-probe.py` (it now checks after the new game and every
+  day on both sides: exactly the local player is human, it is one of the 51 rangers, a
+  second human can join and leave) and with `run-game.ps1 -Load` on the probe save.
+- Active player (2026-11-21, checklist `p1-local`). `GetPlayer` is now "the active one of
+  the humans"; `SetActivePlayer(P)` (`aPlayer.pas`) switches it and refuses a non-human.
+  Per-player state that the original kept in globals moved into `TPlayer` fields, so a
+  switch loses nothing: `PendingPlayerFollowTarget` -> `FollowTarget`,
+  `PlayerAutomaticControl` -> `AutomaticControl`, `PlayerEquipmentBrokenThisTurn` ->
+  `EquipmentBrokenThisTurn`, `PlayerOldQuests` -> `OldQuests` (owned and freed by
+  `TPlayer`), `TurnsSinceLastRequestToPlayer` -> `TurnsSinceLastRequest`,
+  `TurnsSinceLastShipMessage`, `PlayerDialogueRequestCount` -> `DialogueRequestCount`.
+  175 references became `GetPlayer.X` (same behaviour for one player, nil-guarded where
+  the player can be missing); `TGalaxy.NextDay` advances the counters of every human, and
+  `TShip.Destroy` clears every human's follow target. The save still writes these values
+  once, for the active player, in the same place (`p1-save` extends it).
+  - Deliberately still global: `PlayerStar` (the detailed star, phase 2),
+    `WingmenPendingLeadershipPenalty` (a scratch list rebuilt every day), and screen state
+    of the local UI: `PlayerHoldEntries`/`PlayerHoldShip` (`fShip2`), the temporary shop
+    grid `TemporaryShopSlots/Planet/Station` (`fEquipmentShop`),
+    `PendingEquipmentPurchasePrice`, `HangarScreen`. A hot-seat switch must reset or rebuild
+    them (`p1-hotseat`).
+  - Verified with `run-save-probe.py`: a second bare `TPlayer` joins at the first one's
+    home planet; each sees only its own state after `SetActivePlayer` both ways; a full
+    galaxy day runs with two humans (the inactive one's request counter advances by 1);
+    freeing the second clears the first one's follow target and leaves one human. Then
+    the usual 5 save/load days match. `run-game.ps1 -Load` reaches the station screen.
+    Not yet exercised interactively: star-map orders (follow, autopilot) in the UI.
+- `IsHumanPlayer(X)` checks `X = CurrentPlayer` first, so with one human it equals the
+  original `GetPlayer = X` exactly, also during `LoadFromBuffer` (the global `Galaxy` is
+  nil there until the load finishes: `aSaveLoad` sets it aside as `LoadingGalaxy`).
+- p1-logic, first pass (2026-11-21): `tools/coop/getplayer_convert.py` rewrote 117 `if`
+  statements in `aShip`, `aGalaxy`, `aRanger`, `aNormalShip` (173 references):
+  `GetPlayer = X` -> `IsHumanPlayer(X)`, and inside the branch that runs only for X,
+  `GetPlayer.Y` -> `TPlayer(X).Y`. It works per statement on a token parse and skips
+  anything ambiguous: a test that is not in a plain `and` (for `=`) or `or` (for `<>`),
+  GetPlayer in the non-player branch, two different objects, an early
+  `Exit/Continue/Break` with GetPlayer later in the routine (except a top-level
+  `if GetPlayer <> X then Exit`, whose rest of routine is the player's part), and any
+  player branch that shows something to the player. Rerun it until it reports nothing
+  (one more statement became convertible after the first pass). Skipped now: 225 by
+  condition shape (mostly "for each human": `GetPlayer.CurrentStar`, `GetPlayer <> nil`),
+  153 because they show something (camera anchors 18, galaxy events 13, message bubbles
+  12, achievements 25, score screen 7), 20 with GetPlayer in the non-player branch, 11
+  early exits. `--skipped` lists them with the reason.
+- Single-player equivalence check (2026-11-21). The probe has a fixed-seed mode:
+  `SR_COOP_PROBE_SEED=<n>` makes `TGalaxy.Create` seed the RNG with n instead of
+  `Randomize` (`CoopForcedGenerationSeed`) and skips the two-human switch test;
+  `SR_COOP_PROBE_DUMP=1` also writes the serialized galaxy of each host day
+  (`galaxy-<crc>.bin`, CRC logged as `fingerprint,<day>,<crc>`).
+  `tools/coop/compare_galaxy_dumps.py <run A> <run B>` compares two runs day by day.
+  Two runs of one build are identical except 80 four-byte script values that hold heap
+  addresses (type byte `02` then a pointer, in script state near the end of the buffer);
+  the tool ignores exactly those. HEAD (`b3bee93`) with the same hook versus this work
+  (p1-index, p1-local, the 117 rewrites), seed 123456789: **all 5 days identical**.
+  Coverage is what the probe plays: a docked player, AI and galaxy simulation; player
+  combat and travel paths are not exercised by it.
+- The probe's host could fail with `EFOpenError` reading the viewer's `.ack` right after
+  the viewer renamed it into place (seen once in five runs); it now retries.
+- Per-player message bubbles (p1-separate, 2026-11-21). The original kept one global
+  doubly linked list (`FirstPersistentPlayerMessage`/`LastPersistentPlayerMessage`,
+  `Globals.pas`) under `PersistentPlayerMessageLock`; only `aSaveLoad` (save/snapshot) and
+  `fPanelMain` (the bubble bar) read it directly, everything else goes through 13 routines
+  (`AddOrUpdatePlayerBubble`, `FindPlayerBubbleByKey`, `RemovePlayerBubblePages`, ...).
+  Now each human has a `TPlayerMessageBox` (First/Last/Owner), kept in `Globals` by player
+  object (no field in `TPlayer`, so no new unit dependency):
+  - `PlayerMessages` is the active player's box; the 13 routines keep their names and work
+    on it, so the UI and the save are unchanged. `<Name>For(Player, ...)` address one
+    player's box (`tools/coop/split_player_messages.py` generated both from `<Name>In(Box)`).
+  - `SetPlayer`/`SetActivePlayer` call `SelectPlayerMessages`. `UnassignedPlayerMessages`
+    holds messages while no player is active (a save puts its messages there before its
+    galaxy and player exist; `TGalaxy.Create` clears it) and the next selected player takes
+    them over. `PlayerMessageBox(P)` for a P without a box also answers the unassigned box
+    while nobody is active, so storage bubbles built during a load update the loaded ones
+    by key as before. `TPlayer.Destroy` calls `ReleasePlayerMessages` after inherited
+    Destroy; with nobody else active the messages stay in the unassigned box, as before.
+  - The save still stores one list, the active player's (p1-save). Pruning
+    (`PruneExpiredPersistentPlayerMessages`) runs on the active box only; lifetimes are
+    turn based, so another player's box catches up when it becomes active, except the
+    "radio disappears outside normal space" rule, which is checked at that moment.
+  - All `TPlayer` methods (21 calls in `aPlayer`) now use `...For(Self, ...)`.
+- Galaxy events carry the human they are about (p1-separate, 2026-11-21):
+  `TGalaxyEvent.PlayerId` (ranger Id, 0 = galaxy-wide or unknown), set by
+  `AddGalaxyEvent(Type, Galaxy, Player)`; with Player nil, `Player*` event types get the
+  active player as before. Not in the save yet (p1-save): events read from a save have 0,
+  and `IsAbout(Ship)` counts those for everyone. Readers that mean one player filter with
+  `IsAbout`: the beacon penalty (`TShip.UseDominatorTransmitter`) and the subportal reward
+  penalty (`ab_ShipAI`, local player). Scripts (`SF_GalaxyEvent*`) still see all events.
+- The converter (`getplayer_convert.py`) now rewrites, inside the branch for X, the 7
+  bubble routines to `...For(X, ...)` and `AddGalaxyEvent(...)` to pass X. Second pass:
+  19 more `if` statements, 21 bubble/event calls. Left as "shows to the player": 134
+  (film camera 23, achievements 27, score screen 8, talk/screen state, `HasPlayerQuestHistory`).
+- Verified (2026-11-21): the probe's two-human test (`CheckPlayerSwitch`) now also checks
+  that money (`SetMoney`), hold (`CargoGoods`), rating (`ExperienceByPirates`), journal
+  (`AddJournalRecord`), bubbles and events stay with their own human across
+  `SetActivePlayer`, and that freeing the second human drops its box. The fixed-seed
+  fingerprint now includes the active player's bubbles (2326 bytes in that run): HEAD versus
+  this work, seed 123456789, all 5 days identical. `run-game -Load` of a probe save:
+  no warnings or errors, but it opened on the ruins screen, so the bubble bar was not shown.
 - Inventory of `PlayerStar` (2026-11-21): [PLAYERSTAR.md](PLAYERSTAR.md), 129 references
   in 18 files. The player's star is not a separate simulation: every star runs the same
   `TStar.NextDay(RecordFilm)`. The player's star gets 200 movement steps per day instead

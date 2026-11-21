@@ -11,7 +11,7 @@ implementation
 
 uses
   Classes, SysUtils, GameSystem, GameDiagnostics, GR_Main, Globals, GlobalsV,
-  aCalc, aConst, aGalaxy, aGalaxyStruct, aPlanet, aPlayer, aSaveLoad, fGameSettings, fIntroduction;
+  CrcUnit, EC_Buf, aCalc, aConst, aGalaxy, aGalaxyEvent, aGalaxyStruct, aPlanet, aPlayer, aRanger, aSaveLoad, fGameSettings, fIntroduction;
 
 function CoopSaveProbeRequested: Boolean;
 var
@@ -111,11 +111,188 @@ begin
   LogGameMessage(gllInfo, 'probe', 'Protected state is not masked; tamper flag stays off');
 end;
 
+// Checklist p1-index / p1-ishuman: the galaxy keeps its humans in HumanPlayers. A
+// single-player galaxy, new or loaded, has exactly the local player there, and it is
+// one of Galaxy.Rangers (the original kept it as an index into that list).
+procedure CheckHumanPlayers(const Context: string);
+var
+  I, Humans: Integer;
+  Other: TObject;
+begin
+  if (Galaxy.HumanPlayers.Count <> 1) or (Galaxy.HumanPlayers[0] <> Pointer(GetPlayer)) then
+    raise Exception.CreateFmt('%s: expected the local player as the only human, found %d',
+        [Context, Galaxy.HumanPlayers.Count]);
+  if not IsHumanPlayer(GetPlayer) or IsHumanPlayer(nil) then
+    raise Exception.Create(Context + ': IsHumanPlayer is wrong for the local player or nil');
+  Humans := 0;
+  Other := nil;
+  for I := 0 to Galaxy.Rangers.Count - 1 do
+    if IsHumanPlayer(TObject(Galaxy.Rangers[I])) then
+      Inc(Humans)
+    else if Other = nil then
+      Other := TObject(Galaxy.Rangers[I]);
+  if Humans <> 1 then
+    raise Exception.CreateFmt('%s: %d humans among %d rangers', [Context, Humans, Galaxy.Rangers.Count]);
+  if Other = nil then
+    raise Exception.Create(Context + ': no AI ranger to test with');
+  // A second human joins and leaves; the local player stays and stays first.
+  Galaxy.AddHuman(Other);
+  Galaxy.AddHuman(Other);
+  if (Galaxy.HumanPlayers.Count <> 2) or not IsHumanPlayer(Other) or (Galaxy.HumanPlayers[0] <> Pointer(GetPlayer)) then
+    raise Exception.Create(Context + ': adding a second human failed');
+  Galaxy.RemoveHuman(Other);
+  if (Galaxy.HumanPlayers.Count <> 1) or IsHumanPlayer(Other) or not IsHumanPlayer(GetPlayer) then
+    raise Exception.Create(Context + ': removing the second human failed');
+  LogGameMessage(gllInfo, 'probe', Format('Human players ok after %s: 1 of %d rangers',
+      [Context, Galaxy.Rangers.Count]));
+end;
+
+// Checklist p1-local: GetPlayer is the active one of several humans, and the state the
+// original kept in globals (follow target, autopilot, request counters, quest history)
+// stays with each human across switches and a galaxy day. The second human here is a
+// bare test ship at the first player's home planet; joining a real player is p1-hotseat.
+procedure CheckPlayerSwitch;
+const
+  ProbeQuestNumber = 65000;
+var
+  First, Second: TPlayer;
+  OldQuest: PPlayerOldQuest;
+  FirstQuests, PreviousTurn: Integer;
+  FirstMoney, FirstCargo, FirstPirates, FirstJournal, SecondJournal: Integer;
+  Event: TGalaxyEvent;
+begin
+  First := GetPlayer;
+  Second := TPlayer.Create;
+  Second.InitializePlayerAtPlanet(First.HomePlanet, 1000, 3);
+  Second.ApplyCharacterPreset(First.HomePlanet, 1000, 3);
+  Second.Name := 'CoopProbe2';
+  Galaxy.AddHuman(Second);
+  if not IsHumanPlayer(Second) or (GetPlayer <> First) or (Galaxy.HumanPlayers.Count <> 2) then
+    raise Exception.Create('The second human did not join');
+  FirstQuests := First.OldQuests.Count;
+  First.AutomaticControl := False;
+  First.TurnsSinceLastRequest := 11;
+  First.FollowTarget := nil;
+  Second.AutomaticControl := True;
+  Second.TurnsSinceLastRequest := 22;
+  Second.FollowTarget := First;
+  New(OldQuest);
+  OldQuest.Planet := Second.HomePlanet;
+  OldQuest.Description := 'probe';
+  OldQuest.Successful := True;
+  OldQuest.Declined := False;
+  OldQuest.QuestType := qtSendLetter;
+  OldQuest.QuestNumber := ProbeQuestNumber;
+  Second.OldQuests.Add(OldQuest);
+
+  SetActivePlayer(Second);
+  if (GetPlayer <> Second) or not GetPlayer.AutomaticControl or (GetPlayer.TurnsSinceLastRequest <> 22)
+      or (GetPlayer.FollowTarget <> First) or (GetPlayer.OldQuests.Count <> 1)
+      or not Galaxy.HasPlayerQuestHistory(qtSendLetter, ProbeQuestNumber) then
+    raise Exception.Create('The second human does not see its own state');
+  SetActivePlayer(First);
+  if (GetPlayer <> First) or GetPlayer.AutomaticControl or (GetPlayer.TurnsSinceLastRequest <> 11)
+      or (GetPlayer.FollowTarget <> nil) or (GetPlayer.OldQuests.Count <> FirstQuests)
+      or Galaxy.HasPlayerQuestHistory(qtSendLetter, ProbeQuestNumber) then
+    raise Exception.Create('Switching back did not restore the first human''s state');
+  // Separate money, hold, rating, journal, message bubbles and events (checklist p1-separate).
+  FirstMoney := First.Money;
+  FirstCargo := First.CargoGoods[Low(TGoodsIndex)].Count;
+  FirstPirates := First.ExperienceByPirates;
+  FirstJournal := First.JournalRecords.Count;
+  SecondJournal := Second.JournalRecords.Count;
+  Second.SetMoney(FirstMoney + 777);
+  Second.CargoGoods[Low(TGoodsIndex)].Count := FirstCargo + 5;
+  Second.ExperienceByPirates := FirstPirates + 9;
+  Second.AddJournalRecord('coop probe: second human');
+  AddOrUpdatePlayerBubbleFor(Second, pmUserNote, Galaxy.CurrentTurn, 'coop probe: for the second human', 'coop_probe_second');
+  AddOrUpdatePlayerBubble(pmUserNote, Galaxy.CurrentTurn, 'coop probe: for the first human', 'coop_probe_first');
+  if (FindPlayerBubbleByKey('coop_probe_second', False) <> nil) or (FindPlayerBubbleByKey('coop_probe_first', False) = nil)
+      or (FindPlayerBubbleByKeyFor(Second, 'coop_probe_first', False) <> nil)
+      or (FindPlayerBubbleByKeyFor(Second, 'coop_probe_second', False) = nil) then
+    raise Exception.Create('Message bubbles are shared between the humans');
+  SetActivePlayer(Second);
+  Event := AddGalaxyEvent('PlayerCoopProbe');
+  if (FindPlayerBubbleByKey('coop_probe_second', False) = nil) or (FindPlayerBubbleByKey('coop_probe_first', False) <> nil)
+      or (GetPlayer.Money <> FirstMoney + 777) or (GetPlayer.CargoGoods[Low(TGoodsIndex)].Count <> FirstCargo + 5)
+      or (GetPlayer.ExperienceByPirates <> FirstPirates + 9) or (GetPlayer.JournalRecords.Count <> SecondJournal + 1) then
+    raise Exception.Create('The second human does not see its own money, hold, rating, journal or messages');
+  if (Event.PlayerId <> Second.Id) or Event.IsAbout(First) or not Event.IsAbout(Second)
+      or not AddGalaxyEvent('CoopProbeGalaxyWide').IsAbout(First) then
+    raise Exception.Create('Galaxy events are not attributed to the active human');
+  SetActivePlayer(First);
+  if (First.Money <> FirstMoney) or (First.CargoGoods[Low(TGoodsIndex)].Count <> FirstCargo)
+      or (First.ExperienceByPirates <> FirstPirates) or (First.JournalRecords.Count <> FirstJournal)
+      or (FindPlayerBubbleByKey('coop_probe_first', False) = nil)
+      or (FindPlayerBubbleByKey('coop_probe_second', False) <> nil) then
+    raise Exception.Create('The second human changed the first one''s money, hold, rating, journal or messages');
+  RemovePlayerBubbleByKey('coop_probe_first');
+  try
+    SetActivePlayer(TPlayer(nil));
+    raise Exception.Create('SetActivePlayer accepted a non-human');
+  except
+    on E: Exception do
+      if Pos('not a human', E.Message) = 0 then
+        raise;
+  end;
+
+  // One galaxy day with both humans: the request counters advance for each of them
+  // (a ship may reset the active one's counter to 0 by asking it something).
+  PreviousTurn := Galaxy.CurrentTurn;
+  CalculatePlayerStarTurnAndWait;
+  CalculateGalaxyTurnAndWait;
+  if Galaxy.CurrentTurn <> PreviousTurn + 1 then
+    raise Exception.Create('The day with two humans did not advance');
+  if (Second.TurnsSinceLastRequest <> 23) or ((First.TurnsSinceLastRequest <> 0) and (First.TurnsSinceLastRequest <> 12)) then
+    raise Exception.CreateFmt('Per-human counters after a day: first %d, second %d',
+        [First.TurnsSinceLastRequest, Second.TurnsSinceLastRequest]);
+  if not IsHumanPlayer(Second) or (GetPlayer <> First) then
+    raise Exception.Create('The second human was lost during the day');
+
+  // The second human leaves; anyone following it stops.
+  First.FollowTarget := Second;
+  Second.Free;
+  if (Galaxy.HumanPlayers.Count <> 1) or (GetPlayer <> First) or (First.FollowTarget <> nil)
+      or (FindPlayerBubbleByKey('coop_probe_second', False) <> nil) or (PlayerMessageBox(First) <> PlayerMessages) then
+    raise Exception.Create('Destroying the second human left references behind');
+  LogGameMessage(gllInfo, 'probe', Format('Player switch ok: two humans, day %d', [Galaxy.CurrentTurn]));
+end;
+
+// CRC of the whole serialized galaxy: equal fingerprints mean equal game state.
+function GalaxyFingerprint: Cardinal;
+var
+  Buffer: TBufEC;
+  Message: TMessagePlayer;
+begin
+  Buffer := TBufEC.Create;
+  try
+    Galaxy.SaveToBuffer(Buffer);
+    // The active player's message bubbles are game state too (saved before the galaxy).
+    Message := PlayerMessages.First;
+    while Message <> nil do
+    begin
+      Message.SaveToBuffer(Buffer);
+      Message := Message.Next;
+    end;
+    Result := ComputeCrc32(Buffer.Data, Buffer.DataSize);
+    if GetEnvironmentVariable('SR_COOP_PROBE_DUMP') <> '' then
+      with TFileStream.Create(IncludeTrailingPathDelimiter(GetEnvironmentVariable('SR_COOP_PROBE_DIR'))
+          + Format('galaxy-%.8x.bin', [Result]), fmCreate) do
+        try
+          WriteBuffer(Buffer.Data^, Buffer.DataSize);
+        finally
+          Free;
+        end;
+  finally
+    Buffer.Free;
+  end;
+end;
+
 procedure RunCoopSaveProbe;
 var
   Directory, Role, Path, State, Ack: string;
   Observer: TStringList;
-  Sequence, PreviousTurn: Integer;
+  Sequence, PreviousTurn, Attempt: Integer;
   Started, Elapsed: QWord;
 begin
   Directory := GetEnvironmentVariable('SR_COOP_PROBE_DIR');
@@ -127,9 +304,16 @@ begin
     raise Exception.Create('The save probe needs a separate profile for each process');
   Observer := TStringList.Create;
   try
+    CoopForcedGenerationSeed := StrToIntDef(GetEnvironmentVariable('SR_COOP_PROBE_SEED'), 0);
     if Role = 'host' then
     begin
       GenerateCampaign;
+      CheckHumanPlayers('new game');
+      if GetEnvironmentVariable('SR_COOP_PROBE_SEED') = '' then
+      begin
+        CheckPlayerSwitch;
+        CheckHumanPlayers('player switch');
+      end;
       CheckProtectedStateNotMasked;
     end;
     PreviousTurn := -1;
@@ -164,12 +348,30 @@ begin
         PreviousTurn := Galaxy.CurrentTurn;
       end;
       Elapsed := GetTickCount64 - Started;
+      if Role = 'host' then
+        LogGameMessage(gllInfo, 'probe', Format('fingerprint,%d,%.8x', [Sequence, GalaxyFingerprint]));
+      CheckHumanPlayers(Role + ' day ' + IntToStr(Sequence));
       State := StateFields;
       LogGameMessage(gllInfo, 'probe', Format('%s,%d,%d,%s', [Role, Sequence, Elapsed, State]));
       if Role = 'host' then
       begin
         WaitForFile(Ack);
-        Observer.LoadFromFile(Ack);
+        // The viewer renames the file into place; Windows can still hold it briefly.
+        Attempt := 0;
+        repeat
+          try
+            Observer.LoadFromFile(Ack);
+            Break;
+          except
+            on EFOpenError do
+            begin
+              Inc(Attempt);
+              if Attempt > 100 then
+                raise;
+              Sleep(10);
+            end;
+          end;
+        until False;
         if Trim(Observer.Text) <> State then
           raise Exception.Create('Viewer state differs on ' + Path);
       end

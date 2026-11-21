@@ -195,19 +195,15 @@ type
 
 var
 
-  PendingPlayerFollowTarget: TShip = nil;
-
-  PlayerAutomaticControl: Boolean = False;
-
-  PlayerEquipmentBrokenThisTurn: Boolean = False;
+  // Co-op: PendingPlayerFollowTarget, PlayerAutomaticControl, PlayerEquipmentBrokenThisTurn
+  // and PlayerOldQuests are now fields of TPlayer (FollowTarget, AutomaticControl,
+  // EquipmentBrokenThisTurn, OldQuests), so each human keeps its own.
 
   RangerSkillBonusEvaluationWeights: array[TRangerCareer] of array[bonSkill1..bonSkill6] of Integer =
       ((70, 70, 100, 100, 50, 50), (100, 80, 80, 80, 70, 50), (80, 100, 100, 80, 50, 80));
 
   RangerSlotBonusEvaluationWeights: array[TRangerCareer] of array[bonSlotRadar..bonSlotForsage] of Integer =
       ((150, 80, 100, 500, 100, 75, 30, 30), (100, 150, 150, 500, 150, 150, 30, 50), (120, 120, 200, 500, 200, 100, 30, 30));
-
-  PlayerOldQuests: TList;
 
 implementation
 
@@ -241,7 +237,6 @@ var
   I, J, RangerIndex: Integer;
   Planet: TPlanet;
   Quest: PQuest;
-  OldQuest: PPlayerOldQuest;
   Star: TStar;
   Ship: TShip;
 begin
@@ -253,16 +248,7 @@ begin
       Quests.Delete(I);
       Dispose(Quest);
     end;
-  if GetPlayer = Self then
-  begin
-    for I := PlayerOldQuests.Count - 1 downto 0 do
-    begin
-      OldQuest := PlayerOldQuests[I];
-      PlayerOldQuests.Delete(I);
-      Dispose(OldQuest);
-    end;
-    PlayerOldQuests.Clear;
-  end;
+  // Co-op: the quest history is now owned by TPlayer (TPlayer.Destroy frees it).
   RangerIndex := Galaxy.Rangers.IndexOf(Self);
   for I := 0 to Galaxy.Stars.Count - 1 do
   begin
@@ -279,13 +265,13 @@ begin
     Planet := Galaxy.Planets[I];
     Planet.RangerRelations.Delete(RangerIndex);
   end;
-  if Galaxy.PlayerRangerIndex = RangerIndex then
+  // Co-op: humans are kept by reference, so deleting a ranger shifts no player index.
+  if Galaxy.IsHuman(Self) then
   begin
-    Galaxy.PlayerRangerIndex := -1;
-    SetPlayer(nil, Galaxy);
-  end
-  else if Galaxy.PlayerRangerIndex > RangerIndex then
-    Dec(Galaxy.PlayerRangerIndex);
+    Galaxy.RemoveHuman(Self);
+    if GetPlayer = Self then
+      SetPlayer(nil, Galaxy);
+  end;
   Galaxy.Rangers.Delete(RangerIndex);
   if Galaxy.WealthiestRanger = Self then
     Galaxy.RefreshRangerWealthStats;
@@ -698,7 +684,7 @@ begin
     ProcessQuestTimersAndOutcomes;
     if GetPlayer = Self then
     begin
-      PlayerEquipmentBrokenThisTurn := False;
+      GetPlayer.EquipmentBrokenThisTurn := False;
       if not ProcessPendingPlayerFollowTargeting then
         Exit;
     end;
@@ -755,7 +741,7 @@ begin
             RestoreEssentialEquipment;
             if not ScanForCollectableItems and NeedsWealthCatchup and (CountWingmen = 0) and (PartnerShip = nil) then
               BuyProfitableGoods;
-            if GetPlayer <> Self then
+            if not IsHumanPlayer(Self) then
               SimulateUnseenProgression;
             TrainSkillsAutomatically;
             OrderTakeoff;
@@ -789,7 +775,7 @@ begin
           if (Rank < 6) or ((GetPlayer <> nil) and (GetPlayer.Rank >= 7)) then
             TryPromoteRank;
       end;
-      if GetPlayer <> Self then
+      if not IsHumanPlayer(Self) then
         SimulateUnseenProgression;
       RepairBrokenEquipmentAtLocation;
       AutoEquipInventory;
@@ -816,7 +802,7 @@ begin
     if not InNormalSpace then
       Exit;
     Stage := 7;
-    if (GetPlayer <> Self) and ((Integer(Seed) + Galaxy.CurrentTurn) mod 53 = 0) then
+    if (not IsHumanPlayer(Self)) and ((Integer(Seed) + Galaxy.CurrentTurn) mod 53 = 0) then
       SimulateUnseenProgression;
     AutoApplyMicroModules;
     BuildReachablePlanetQueue;
@@ -996,7 +982,7 @@ var
   I: Integer;
   Weapon: TWeapon;
 begin
-  if PlayerAutomaticControl then
+  if GetPlayer.AutomaticControl then
   begin
     Result := True;
     AutoEquipInventory;
@@ -1004,24 +990,24 @@ begin
   end;
   if (EnemyShip <> nil) and (EnemyShip.CurrentStar <> CurrentStar) then
     EnemyShip := nil;
-  if PendingPlayerFollowTarget <> nil then
+  if GetPlayer.FollowTarget <> nil then
   begin
-    if PendingPlayerFollowTarget.InNormalSpace and InNormalSpace and (PendingPlayerFollowTarget.CurrentStar = CurrentStar) then
+    if GetPlayer.FollowTarget.InNormalSpace and InNormalSpace and (GetPlayer.FollowTarget.CurrentStar = CurrentStar) then
     begin
-      OrderFollowShip(PendingPlayerFollowTarget, fmMinWeaponRange, False);
+      OrderFollowShip(GetPlayer.FollowTarget, fmMinWeaponRange, False);
       for I := 1 to WeaponCount do
       begin
         Weapon := Weapons[I];
         if IsEquipmentUsable(Weapon)
             and (not (Weapon.GetWeaponInfo.ShotType in [wstTorpedo..wstRocket]) or (Weapon.Ammo > 0))
-            and (GetWeaponRange(Weapon) * GetWeaponRange(Weapon) >= PointDistanceSquared(Position, PendingPlayerFollowTarget.Position)) then
-          Weapon.Target := PendingPlayerFollowTarget
+            and (GetWeaponRange(Weapon) * GetWeaponRange(Weapon) >= PointDistanceSquared(Position, GetPlayer.FollowTarget.Position)) then
+          Weapon.Target := GetPlayer.FollowTarget
         else
           Weapon.Target := nil;
       end;
     end
     else
-      PendingPlayerFollowTarget := nil;
+      GetPlayer.FollowTarget := nil;
   end;
   Result := False;
 end;
@@ -1454,7 +1440,7 @@ begin
   if PendingCareerActivity[rcTrader] > 0 then
   begin
     Delta := PendingCareerActivity[rcTrader];
-    if GetPlayer = Self then
+    if IsHumanPlayer(Self) then
     begin
       Amount := TradeExperience;
       TradeExperience := 0;
@@ -2146,7 +2132,7 @@ begin
         Self,
         -Round(RemapClamped(TotalTradeValue, Galaxy.AverageRangerCapital div 30, Galaxy.AverageRangerCapital div 7, 20, 70))
     );
-    if GetPlayer = Self then
+    if IsHumanPlayer(Self) then
       AddPirateCareerActivity(4)
     else if NextRandomUnitFloat(RandomState) < 0.2 then
       AddPirateCareerActivity(4);
@@ -2266,7 +2252,7 @@ begin
   end;
   if (Relation < RelationBadMin) and ((EnemyShip = nil) or (EnemyShip.CurrentStar <> CurrentStar)) then
     EnemyShip := TShip(Ranger);
-  if GetPlayer = Ranger then
+  if IsHumanPlayer(Ranger) then
   begin
     if RandomIntRange(0, 100) = 0 then
       SysUtils.Sleep(1);
@@ -2350,10 +2336,10 @@ begin
     if Threat + (AttackerCount - 1) * Threat * 0.3 > HullThreshold + RemapClamped(Aggression, 0, 100, 0, 1) then
       Result := True;
   end;
-  if (GetPlayer = PartnerShip)
+  if IsHumanPlayer(PartnerShip)
       and (GetHullIntegrityPercent > 35)
-      and (GetPlayer.CurrentStar = CurrentStar)
-      and GetPlayer.InNormalSpace
+      and (TPlayer(PartnerShip).CurrentStar = CurrentStar)
+      and TPlayer(PartnerShip).InNormalSpace
       and OrderAbsolute then
     Result := False;
   InFear := Result;
@@ -2395,7 +2381,7 @@ function TRanger.AcceptsRansomDemandFrom(Ship: TShip): Boolean;
 var
   LicenseFactor: Single;
 begin
-  if (GetPlayer = Ship) and (GetPlayer.PirateLicenseTicks > 0) then
+  if IsHumanPlayer(Ship) and (TPlayer(Ship).PirateLicenseTicks > 0) then
     LicenseFactor := 1.15
   else
     LicenseFactor := 1;
@@ -2437,7 +2423,7 @@ begin
     Exit;
   if Victim.HasScriptBindings then
     Exit;
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
     LastStar := Galaxy.Stars.Count - 1
   else
     LastStar := Galaxy.Stars.Count div 3;
@@ -2449,7 +2435,7 @@ begin
       Effect := RemapClamped(I, 0, LastStar, 0.5, 0.05) * Severity;
       if (Victim.OwnerId = oiDominator) or (Victim.OwnerId = oiPirate) then
         Effect := 0.05 * Effect
-      else if GetPlayer <> Self then
+      else if not IsHumanPlayer(Self) then
         Effect := 0.1 * Effect;
       if Victim is TRuins then
         Effect := Effect * 3;
@@ -2477,7 +2463,7 @@ begin
     Effect := Effect * 3
   else if Victim.OwnerId <> oiPirate then
     Effect := 0.05 * Effect;
-  if GetPlayer <> Self then
+  if not IsHumanPlayer(Self) then
     Effect := 0.1 * Effect;
   if (Galaxy.CoalitionDefeatedTurn <> 0) and (CurrentStar.Battle = 0) then
     Effect := 0.2 * Effect;
@@ -2495,7 +2481,7 @@ var
   Planet: TPlanet;
   Ship: TShip;
 begin
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
     Activity := 8
   else
     Activity := 1;
@@ -2507,7 +2493,7 @@ begin
     if ((Star.ControlFaction = sfCoalition) or (Star.Battle <> 0)) and ((Star.Status.CustomFaction = '') or (Star.Battle <> 0)) then
     begin
       Effect := RemapClamped(I, 0, LastStar, 0.3, 0.05);
-      if GetPlayer <> Self then
+      if not IsHumanPlayer(Self) then
         Effect := 0.1 * Effect;
       for J := 0 to Star.Ships.Count - 1 do
       begin
@@ -3181,7 +3167,7 @@ begin
       end
       else if (CurrentStar.Battle <> 0) or (RelationToShip(Ship) >= RelationBadMin) then
         Continue;
-      if ((Chance < 1) and not IsTargetStillPursuable(Ship)) or ((Ship.TypeId = stRanger) and (Chance < 0.9) and (GetPlayer <> Ship)) then
+      if ((Chance < 1) and not IsTargetStillPursuable(Ship)) or ((Ship.TypeId = stRanger) and (Chance < 0.9) and (not IsHumanPlayer(Ship))) then
         Continue;
     end;
     EnemyShip := Ship;
@@ -3253,7 +3239,7 @@ end;
 
 procedure TRanger.ReactToExtortionDemand(Ranger: Pointer);
 begin
-  if (GetPlayer = Ranger) or (NextRandomUnitFloat(RandomState) < 0.05) then
+  if (IsHumanPlayer(Ranger)) or (NextRandomUnitFloat(RandomState) < 0.05) then
   begin
     ChangeRelationToRanger(Ranger, -15);
     HomePlanet.ChangeRelationToRanger(Ranger, -5);
@@ -3304,16 +3290,16 @@ var
   end;
 begin
   Result := False;
-  if (GetPlayer = OtherShip) and (GetPlayer.PirateLicenseTicks > 0) then
+  if IsHumanPlayer(OtherShip) and (TPlayer(OtherShip).PirateLicenseTicks > 0) then
     LicenseFactor := 1.15
   else
     LicenseFactor := 1;
   NextDemandTurn := LastPlayerExtortionTurn + 30;
   if OtherShip is TRanger then
     ReactToExtortionDemand(OtherShip);
-  if ((GetPlayer <> OtherShip) or (PlayerAutomaticControl <> False)) and ((EnemyShip = nil) or (CurrentStar <> EnemyShip.CurrentStar)) then
+  if ((GetPlayer <> OtherShip) or (GetPlayer.AutomaticControl <> False)) and ((EnemyShip = nil) or (CurrentStar <> EnemyShip.CurrentStar)) then
     EnemyShip := OtherShip;
-  if (GetPlayer = Self) and not PlayerAutomaticControl then
+  if (GetPlayer = Self) and not GetPlayer.AutomaticControl then
   begin
     if OtherShip.ShowPlayerDialogue(
             tkMoneyDemand,
@@ -3412,9 +3398,9 @@ begin
   Result := False;
   if OtherShip is TRanger then
     ReactToExtortionDemand(OtherShip);
-  if ((GetPlayer <> OtherShip) or (PlayerAutomaticControl <> False)) and ((EnemyShip = nil) or (CurrentStar <> EnemyShip.CurrentStar)) then
+  if ((GetPlayer <> OtherShip) or (GetPlayer.AutomaticControl <> False)) and ((EnemyShip = nil) or (CurrentStar <> EnemyShip.CurrentStar)) then
     EnemyShip := OtherShip;
-  if (GetPlayer = Self) and not PlayerAutomaticControl then
+  if (GetPlayer = Self) and not GetPlayer.AutomaticControl then
   begin
     if OtherShip.ShowPlayerDialogue(tkGoodsDemand, OtherShip.LookupTalkText('Talk.Goods.Send'), 0) <> 0 then
     begin
@@ -3496,9 +3482,9 @@ begin
   NextDemandTurn := LastPlayerExtortionTurn + 30;
   if OtherShip is TRanger then
     (OtherShip as TRanger).AddTraderCareerActivity(1);
-  if (GetPlayer = Self) and not PlayerAutomaticControl then
+  if (GetPlayer = Self) and not GetPlayer.AutomaticControl then
   begin
-    if TurnsSinceLastRequestToPlayer < 7 then
+    if GetPlayer.TurnsSinceLastRequest < 7 then
       Exit;
     Text := OtherShip.LookupTalkText('Talk.Truce.' + OtherShip.GetTypeNameKey + 'Send');
     if OtherShip.ShowPlayerDialogue(tkTruceOffer, FormatText1(Text, TextHighlightColorTag, '<Money>', IntToStr(OfferedAmount)), 0) <> 0 then
@@ -3547,7 +3533,7 @@ begin
     else
       (Requester as TRanger).AddPirateCareerActivity(8);
   end;
-  if (GetPlayer = Self) and not PlayerAutomaticControl then
+  if (GetPlayer = Self) and not GetPlayer.AutomaticControl then
   begin
     if Requester.ShowPlayerDialogue(
             tkAttack,
@@ -4198,9 +4184,11 @@ var
   Quest: PPlayerOldQuest;
 begin
   Result := 0;
-  for I := 0 to PlayerOldQuests.Count - 1 do
+  if GetPlayer = nil then
+    Exit;
+  for I := 0 to GetPlayer.OldQuests.Count - 1 do
   begin
-    Quest := PlayerOldQuests[I];
+    Quest := GetPlayer.OldQuests[I];
     if not Quest.Successful and not Quest.Declined and (Quest.Planet.OwnerId = OwnerId) and (Quest.QuestType in QuestTypes) then
       Inc(Result);
   end;
@@ -4264,7 +4252,7 @@ var
   Quest: PQuest;
 begin
   Quest := Quests[Index];
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
   begin
     New(OldQuest);
     OldQuest.QuestType := Quest.QuestType;
@@ -4273,7 +4261,7 @@ begin
     OldQuest.Description := Quest.Description;
     OldQuest.Successful := Quest.Successful;
     OldQuest.Declined := False;
-    PlayerOldQuests.Add(OldQuest);
+    TPlayer(Self).OldQuests.Add(OldQuest);
   end;
   Quests.Delete(Index);
   Dispose(Quest);
@@ -4574,7 +4562,7 @@ begin
       if Award <> AwardNotFound then
       begin
         AddAward(Award);
-        if GetPlayer = Self then
+        if IsHumanPlayer(Self) then
         begin
           ResponseText := ResponseText + #13#10 + LocalizedColorText('PlanetCongratulations.Quest.AddReward');
           ReplaceTextToken(ResponseText, '<Reward>', GetAwardInfo(Award).Name, TextHighlightColorTag);
@@ -4601,7 +4589,7 @@ begin
               Integer(ProgramIndex) + CurrentStar.GenerationSeed * (Galaxy.CurrentTurn div 25)
           );
       Inc(ProgramCounts[ProgramIndex], Quantity);
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
       begin
         ResponseText := ResponseText + #13#10 + LocalizedColorText('PlanetCongratulations.Quest.AddProgramms');
         ReplaceTextToken(ResponseText, '<Programm>', GetProgramName(ProgramIndex), TextHighlightColorTag);
@@ -4627,9 +4615,9 @@ begin
         Artefacts.Add(RewardItem)
       else
         Inventory.Add(RewardItem);
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
       begin
-        GetPlayer.ScriptItemsAct(satOnGovItemReward, RewardItem, nil, 0);
+        TPlayer(Self).ScriptItemsAct(satOnGovItemReward, RewardItem, nil, 0);
         ResponseText :=
             ResponseText + #13#10 + LocalizedColorText('PlanetCongratulations.Quest.AddArtefact') + #13#10 + RewardItem.GetDescriptionText;
         ReplaceTextToken(ResponseText, '<Artefact>', RewardItem.GetDisplayName, TextHighlightColorTag);
@@ -4664,15 +4652,15 @@ begin
       until GetPlayer.NeedsMicroModule(ModuleIndex + 1);
       ModuleItem := TMicroModule.Create;
       ModuleItem.Init(ModuleIndex);
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
       begin
-        GetPlayer.ScriptItemsAct(satOnGovItemReward, ModuleItem, nil, 0);
-        Event := AddGalaxyEvent('PlayerReceivesMMAsReward');
+        TPlayer(Self).ScriptItemsAct(satOnGovItemReward, ModuleItem, nil, 0);
+        Event := AddGalaxyEvent('PlayerReceivesMMAsReward', nil, Self);
         Event.AddData(ModuleItem.Id);
         Event.AddData(ModuleItem.MicroModuleIndex - 1);
       end;
       Inventory.Add(ModuleItem);
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
       begin
         if CurrentPlanet.OwnerId = oiPirate then
           ResponseText :=
@@ -4752,7 +4740,7 @@ begin
       if Award <> AwardNotFound then
       begin
         AddAward(Award);
-        if GetPlayer = Self then
+        if IsHumanPlayer(Self) then
         begin
           Result := Result + #13#10 + LocalizedColorText('PlanetCongratulations.Quest.AddReward');
           ReplaceTextToken(Result, '<Reward>', GetAwardInfo(Award).Name, TextHighlightColorTag);
@@ -4779,7 +4767,7 @@ begin
               Integer(ProgramIndex) + CurrentStar.GenerationSeed * (Galaxy.CurrentTurn div 25)
           );
       Inc(ProgramCounts[ProgramIndex], Quantity);
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
       begin
         Result := Result + #13#10 + LocalizedColorText('PlanetCongratulations.Quest.AddProgramms');
         ReplaceTextToken(Result, '<Programm>', GetProgramName(ProgramIndex), TextHighlightColorTag);
@@ -4802,9 +4790,9 @@ begin
         Artefacts.Add(RewardItem)
       else
         Inventory.Add(RewardItem);
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
       begin
-        GetPlayer.ScriptItemsAct(satOnGovItemReward, RewardItem, nil, 0);
+        TPlayer(Self).ScriptItemsAct(satOnGovItemReward, RewardItem, nil, 0);
         Result := Result + #13#10 + LocalizedColorText('PlanetCongratulations.Quest.AddArtefact') + #13#10 + RewardItem.GetDescriptionText;
         ReplaceTextToken(Result, '<Artefact>', RewardItem.GetDisplayName, TextHighlightColorTag);
       end
@@ -4829,15 +4817,15 @@ begin
       until GetPlayer.NeedsMicroModule(ModuleIndex + 1);
       ModuleItem := TMicroModule.Create;
       ModuleItem.Init(ModuleIndex);
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
       begin
-        GetPlayer.ScriptItemsAct(satOnGovItemReward, ModuleItem, nil, 0);
-        Event := AddGalaxyEvent('PlayerReceivesMMAsReward');
+        TPlayer(Self).ScriptItemsAct(satOnGovItemReward, ModuleItem, nil, 0);
+        Event := AddGalaxyEvent('PlayerReceivesMMAsReward', nil, Self);
         Event.AddData(ModuleItem.Id);
         Event.AddData(ModuleItem.MicroModuleIndex - 1);
       end;
       Inventory.Add(ModuleItem);
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
       begin
         if CurrentPlanet.OwnerId = oiPirate then
           Result :=
@@ -4872,7 +4860,7 @@ begin
   end;
   GainExperience(Amount, esUnscaled);
   ExperienceAwarded := Amount;
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
   begin
     Result :=
         Result + #13#10 + ' ' + #13#10 + WrapTextInColor(LocalizedColorText('PlanetCongratulations.Quest.AddPoints'), DarkGreenColorTag);
@@ -5761,14 +5749,14 @@ begin
           if MainPiratePlanet.GetRelationLevelToShip(Self) >= rlExcellent then
             MainPiratePlanet.SetRelationLevelToRanger(Self, rlGood);
         end;
-        if GetPlayer = Ranger then
+        if IsHumanPlayer(Ranger) then
         begin
           Text := PickLocalizedTextVariant('GalaxyNews.Quest.Failure.DeadShipInDefSystem', Seed * Cardinal(Galaxy.CurrentTurn div 10));
           ReplaceTextToken(Text, '<Planet>', Quest.Planet.Name, TextHighlightColorTag);
           ReplaceTextToken(Text, '<Relation>', Quest.Planet.GetRelationLevelTextToShip(Ranger), TextHighlightColorTag);
           ReplaceTextToken(Text, '<Ship>', Ship.GetFullName(' '), TextHighlightColorTag);
           ReplaceTextToken(Text, '<Star>', (Quest.ObjectiveTarget as TStar).Name, TextHighlightColorTag);
-          AddOrUpdatePlayerBubble(pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
+          AddOrUpdatePlayerBubbleFor(Ranger, pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
         end;
         { The original calls these on Self, even while iterating another ranger's quests. }
         PublishQuestStatus(Quest, -1);
@@ -5793,14 +5781,14 @@ begin
             if MainPiratePlanet.GetRelationLevelToShip(Self) >= rlExcellent then
               MainPiratePlanet.SetRelationLevelToRanger(Self, rlGood);
           end;
-          if GetPlayer = Ranger then
+          if IsHumanPlayer(Ranger) then
           begin
             Text := PickLocalizedTextVariant('GalaxyNews.Quest.Failure.DeadDefShip', Seed * Cardinal(Galaxy.CurrentTurn div 10));
             ReplaceTextToken(Text, '<Planet>', Quest.Planet.Name, TextHighlightColorTag);
             ReplaceTextToken(Text, '<Relation>', Quest.Planet.GetRelationLevelTextToShip(Ranger), TextHighlightColorTag);
             ReplaceTextToken(Text, '<Ship>', Ship.GetFullName(' '), TextHighlightColorTag);
             ReplaceTextToken(Text, '<Star>', Ship.CurrentStar.Name, TextHighlightColorTag);
-            AddOrUpdatePlayerBubble(pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
+            AddOrUpdatePlayerBubbleFor(Ranger, pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
           end;
           PublishQuestStatus(Quest, -1);
           ArchiveQuest(J);
@@ -5818,13 +5806,13 @@ begin
       Quest := PQuest(Ranger.Quests[J]);
       if not Quest.Successful and (Quest.QuestType = qtKillShip) and (Ship = Quest.ObjectiveTarget) then
       begin
-        if GetPlayer = Ranger then
+        if IsHumanPlayer(Ranger) then
         begin
           Text :=
               PickLocalizedTextVariant('GalaxyNews.Quest.Successful.KillShip', Galaxy.GenerationSeed * Cardinal(Galaxy.CurrentTurn div 10));
           ReplaceTextToken(Text, '<Planet>', Quest.Planet.Name, TextHighlightColorTag);
           ReplaceTextToken(Text, '<Ship>', Ship.GetFullName(' '), TextHighlightColorTag);
-          AddOrUpdatePlayerBubble(pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
+          AddOrUpdatePlayerBubbleFor(Ranger, pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
         end;
         Quest.Successful := True;
         PublishQuestStatus(Quest, 0);
@@ -5874,9 +5862,9 @@ begin
     if Result then
       Exit;
   end;
-  if PlayerOldQuests.Count > 0 then
+  if GetPlayer.OldQuests.Count > 0 then
   begin
-    OldQuest := PlayerOldQuests[PlayerOldQuests.Count - 1];
+    OldQuest := GetPlayer.OldQuests[GetPlayer.OldQuests.Count - 1];
     if Pos(Ship.Name, OldQuest.Description) > 0 then
       Result := True;
   end;

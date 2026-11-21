@@ -7239,9 +7239,9 @@ begin
           TextHighlightColorTag
       );
     CompletedQuests := 0;
-    for I := 0 to PlayerOldQuests.Count - 1 do
+    for I := 0 to GetPlayer.OldQuests.Count - 1 do
     begin
-      Quest := PlayerOldQuests[I];
+      Quest := GetPlayer.OldQuests[I];
       if Quest.Successful then
         Inc(CompletedQuests);
     end;

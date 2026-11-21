@@ -1400,7 +1400,7 @@ begin
   end
   else
     Galaxy.CheckIntegrityChecksum(152);
-  PendingPlayerFollowTarget := nil;
+  GetPlayer.FollowTarget := nil;
   Galaxy.PrimeIntegrityChecksum(154);
   SpaceViewPosition := GetPlayer.Position;
   RequestedScreenId := screenStarMap;

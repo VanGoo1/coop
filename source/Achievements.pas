@@ -360,10 +360,10 @@ var
   Quest: PPlayerOldQuest;
 begin
   if GetPlayer <> nil then
-    if PlayerOldQuests <> nil then
-      for I := 0 to PlayerOldQuests.Count - 1 do
+    if GetPlayer.OldQuests <> nil then
+      for I := 0 to GetPlayer.OldQuests.Count - 1 do
       begin
-        Quest := PlayerOldQuests[I];
+        Quest := GetPlayer.OldQuests[I];
         if Quest.Successful then
           Exit;
       end;

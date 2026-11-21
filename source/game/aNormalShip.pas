@@ -265,12 +265,12 @@ begin
         and (GetPlayer.CurrentStar = CurrentStar)
         and (Order <> soNone)
         and PlayerStarDayPrepared
-        and (TurnsSinceLastShipMessage > 5)
+        and (GetPlayer.TurnsSinceLastShipMessage > 5)
         and (((Integer(Seed) * Galaxy.CurrentTurn) mod 7) = 0)
         and InNormalSpace
         and GetPlayer.InNormalSpace
         and (PointDistance(Position, GetPlayer.Position) < GetRadarRange)
-        and not PlayerAutomaticControl
+        and not GetPlayer.AutomaticControl
         and not GetPlayer.ProcessPendingPlayerFollowTargeting
         and (ScriptShip = nil)
         and (LiberationGroup = nil) then
@@ -416,7 +416,7 @@ begin
     begin
       Award := SelectAward(RaceToOwner(CurrentPlanet.RaceId), RewardKinds, RewardVictims);
       AddAward(Award);
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
       begin
         Result := Result + #13#10 + LocalizedColorText(Prefix + 'AddReward');
         ReplaceTextToken(Result, '<Reward>', GetAwardInfo(Award).Name, TextHighlightColorTag);
@@ -443,7 +443,7 @@ begin
                 Integer(ProgramIndex) + CurrentStar.GenerationSeed * (Galaxy.CurrentTurn div 25)
             );
         Inc((Self as TRanger).ProgramCounts[ProgramIndex], Quantity);
-        if GetPlayer = Self then
+        if IsHumanPlayer(Self) then
         begin
           Result := Result + #13#10 + LocalizedColorText(Prefix + 'AddProgramms');
           ReplaceTextToken(Result, '<Programm>', (Self as TRanger).GetProgramName(ProgramIndex), TextHighlightColorTag);
@@ -466,9 +466,9 @@ begin
         Artefacts.Add(RewardItem)
       else
         Inventory.Add(RewardItem);
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
       begin
-        GetPlayer.ScriptItemsAct(satOnGovItemReward, RewardItem, nil, 0);
+        TPlayer(Self).ScriptItemsAct(satOnGovItemReward, RewardItem, nil, 0);
         Result := Result + #13#10 + LocalizedColorText(Prefix + 'AddArtefact') + #13#10 + RewardItem.GetDescriptionText;
         ReplaceTextToken(Result, '<Artefact>', RewardItem.GetDisplayName, TextHighlightColorTag);
       end
@@ -494,15 +494,15 @@ begin
       ModuleItem := TMicroModule.Create;
       ModuleItem.Init(ModuleIndex);
       ModuleItem.OwnerId := CurrentPlanet.OwnerId;
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
       begin
-        GetPlayer.ScriptItemsAct(satOnGovItemReward, ModuleItem, nil, 0);
-        Event := AddGalaxyEvent('PlayerReceivesMMAsReward');
+        TPlayer(Self).ScriptItemsAct(satOnGovItemReward, ModuleItem, nil, 0);
+        Event := AddGalaxyEvent('PlayerReceivesMMAsReward', nil, Self);
         Event.AddData(ModuleItem.Id);
         Event.AddData(ModuleItem.MicroModuleIndex - 1);
       end;
       Inventory.Add(ModuleItem);
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
       begin
         Result := Result + #13#10 + LocalizedColorText(Prefix + 'AddNod') + #13#10 + ModuleItem.GetInfoText(TextHighlightColorTag, nil);
         ReplaceTextToken(Result, '<Nod>', MicroModuleTemplates[ModuleIndex].Name, TextHighlightColorTag);
@@ -520,14 +520,14 @@ begin
               + Ln(PendingLiberationContribution * 0.2 + 1) * 1000
       );
   GainExperience(I, esUnscaled);
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
   begin
     Result := Result + #13#10 + ' ' + #13#10 + WrapTextInColor(LocalizedColorText(Prefix + 'AddPoints'), DarkGreenColorTag);
     ReplaceTextToken(Result, '<Points>', IntToStr(I), '');
   end
   else
     Result := '';
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
   begin
     ReplaceTextToken(Result, '<Star>', CurrentPlanet.CurrentStar.Name, TextHighlightColorTag);
     ReplaceTextToken(Result, '<Planet>', CurrentPlanet.Name, TextHighlightColorTag);
@@ -593,9 +593,9 @@ begin
     Exit;
   SourceKind := esNormalShips;
   QuestTargetKill := False;
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
   begin
-    Event := AddGalaxyEvent('PlayerKillsShip');
+    Event := AddGalaxyEvent('PlayerKillsShip', nil, Self);
     Event.AddData(Ord(Victim.TypeId));
     Event.AddData(Victim.CurrentStar.Id);
     Event.AddData(Victim.Id);
@@ -614,16 +614,16 @@ begin
       Event.AddData(Byte((Victim as TPirate).PirateType))
     else
       Event.AddData(0);
-    for I := 0 to GetPlayer.Quests.Count - 1 do
+    for I := 0 to TPlayer(Self).Quests.Count - 1 do
     begin
-      Quest := GetPlayer.Quests[I];
+      Quest := TPlayer(Self).Quests[I];
       if not Quest.Successful and (Quest.QuestType = qtKillShip) and (Quest.ObjectiveTarget = Victim) then
         QuestTargetKill := True;
     end;
   end;
-  if GetPlayer = PartnerShip then
+  if IsHumanPlayer(PartnerShip) then
   begin
-    Event := AddGalaxyEvent('PlayerCompanionKillsShip');
+    Event := AddGalaxyEvent('PlayerCompanionKillsShip', nil, PartnerShip);
     Event.AddData(Ord(Victim.TypeId));
     Event.AddData(Victim.CurrentStar.Id);
     Event.AddData(Victim.Id);
@@ -661,7 +661,7 @@ begin
     SourceKind := esUnscaled;
     if Self is TRanger then
     begin
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
         ActivityAmount := 4
       else
         ActivityAmount := 8;
@@ -689,7 +689,7 @@ begin
       PirateReward := 8;
       Experience := Round(Experience * 1.5);
     end;
-    if GetPlayer = Self then
+    if IsHumanPlayer(Self) then
       ActivityAmount := 4
     else
       ActivityAmount := 1;
@@ -716,7 +716,7 @@ begin
             and ((PartnerShip as TNormalShip).CurrentSystemKills.Normal = 0) then
           Inc(TNormalShip(PartnerShip).CurrentSystemKills.Normal);
       end;
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
         ActivityAmount := 8
       else
         ActivityAmount := 2;
@@ -769,24 +769,24 @@ begin
   else if Victim is TKling then
   begin
     Inc(DominatorKillCount);
-    if GetPlayer = Self then
-      Inc(GetPlayer.DominatorKillsByType[(Victim as TKling).KlingType]);
+    if IsHumanPlayer(Self) then
+      Inc(TPlayer(Self).DominatorKillsByType[(Victim as TKling).KlingType]);
     IncrementWordSaturating(CurrentSystemKills.Dominator);
     RankReward := DominatorShipDefinitions[(Victim as TKling).KlingType].RankPoints;
     Experience := Round(DominatorShipDefinitions[(Victim as TKling).KlingType].KillExperience * Galaxy.GetDominatorKillExperienceScale);
     SourceKind := esDominators;
     if Self is TRanger then
     begin
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
         ActivityAmount := 4
       else
         ActivityAmount := 8;
       if Galaxy.CoalitionDefeatedTurn = 0 then
         (Self as TRanger).AddWarriorCareerActivity(ActivityAmount);
-      if GetPlayer = Self then
-        GetPlayer.TryAwardDominatorPrograms(Victim);
-      if (GetPlayer = Self) and GetPlayer.HasRadiationSickness then
-        Experience := Round(GetPlayer.RadiationHealth[1].Progress * Experience);
+      if IsHumanPlayer(Self) then
+        TPlayer(Self).TryAwardDominatorPrograms(Victim);
+      if IsHumanPlayer(Self) and TPlayer(Self).HasRadiationSickness then
+        Experience := Round(TPlayer(Self).RadiationHealth[1].Progress * Experience);
     end;
     if (PartnerShip <> nil) and (PartnerShip is TNormalShip) and (PartnerShip.CurrentStar = CurrentStar) and PartnerShip.InNormalSpace then
     begin
@@ -819,7 +819,7 @@ begin
     end;
     if Self is TRanger then
     begin
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
         ActivityAmount := 8
       else
         ActivityAmount := 2;
@@ -851,7 +851,7 @@ begin
       PirateReward := 32;
     if Self is TRanger then
     begin
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
         ActivityAmount := 8
       else
         ActivityAmount := 2;
@@ -871,7 +871,7 @@ begin
       PirateReward := 24;
     if Self is TRanger then
     begin
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
         ActivityAmount := 4
       else
         ActivityAmount := 1;
@@ -902,7 +902,7 @@ begin
     end;
     if (Victim.TypeId <> rstPirateBase) and (Self is TRanger) then
     begin
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
         ActivityAmount := 4
       else
         ActivityAmount := 1;
@@ -910,7 +910,7 @@ begin
     end;
     if (Victim.TypeId = rstPirateBase) and (Self is TRanger) then
     begin
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
         ActivityAmount := 4
       else
         ActivityAmount := 1;
@@ -931,7 +931,7 @@ begin
     end;
     if Self is TRanger then
     begin
-      if GetPlayer = Self then
+      if IsHumanPlayer(Self) then
         ActivityAmount := 4
       else
         ActivityAmount := 1;
@@ -940,17 +940,17 @@ begin
   end;
   if Victim.CurrentStanding <> ssCustom then
   begin
-    if (GetPlayer = Self) and (GetPlayer.PirateLicenseTicks > 0) then
+    if IsHumanPlayer(Self) and (TPlayer(Self).PirateLicenseTicks > 0) then
     begin
       if Victim is TWarrior then
       begin
         if (Victim as TWarrior).WarriorType = wtFlagship then
-          Inc(GetPlayer.PirateLicenseCash, Round(Galaxy.AverageRangerCapital / 2000))
+          Inc(TPlayer(Self).PirateLicenseCash, Round(Galaxy.AverageRangerCapital / 2000))
         else
-          Inc(GetPlayer.PirateLicenseCash, Round(Galaxy.AverageRangerCapital / 6000));
+          Inc(TPlayer(Self).PirateLicenseCash, Round(Galaxy.AverageRangerCapital / 6000));
       end;
       if Victim.TypeId = rstMilitaryBase then
-        Inc(GetPlayer.PirateLicenseCash, Round(Galaxy.AverageRangerCapital / 2000));
+        Inc(TPlayer(Self).PirateLicenseCash, Round(Galaxy.AverageRangerCapital / 2000));
     end;
     if (GetPlayer = Self) and (CurrentStar.ControlFaction = sfCoalition) then
       GetPlayer.AchievementStats.CheckHaterAchievement;
@@ -972,26 +972,26 @@ begin
       if (PartnerShip <> nil) and (PartnerShip.CurrentStar = CurrentStar) and PartnerShip.InNormalSpace then
       begin
         SharedExperience := Round(Experience * LeadershipExperiencePercent[PartnerShip.GetEffectiveSkillLevel(psLeadership)] * 0.01);
-        if GetPlayer = PartnerShip then
+        if IsHumanPlayer(PartnerShip) then
         begin
-          Event := AddGalaxyEvent('PlayerGotExpFromPartner');
+          Event := AddGalaxyEvent('PlayerGotExpFromPartner', nil, PartnerShip);
           Event.AddData(Id);
           Event.AddData(PartnerShip.GetEffectiveSkillLevel(psLeadership));
           if SourceKind = esDominators then
-            ExperienceDelta := GetPlayer.ExperienceByDominators
+            ExperienceDelta := TPlayer(PartnerShip).ExperienceByDominators
           else if SourceKind = esPirates then
-            ExperienceDelta := GetPlayer.ExperienceByPirates
+            ExperienceDelta := TPlayer(PartnerShip).ExperienceByPirates
           else if SourceKind = esNormalShips then
-            ExperienceDelta := GetPlayer.ExperienceByNormals
+            ExperienceDelta := TPlayer(PartnerShip).ExperienceByNormals
           else
             ExperienceDelta := 0;
-          GetPlayer.GainExperience(SharedExperience, SourceKind);
+          TPlayer(PartnerShip).GainExperience(SharedExperience, SourceKind);
           if SourceKind = esDominators then
-            ExperienceDelta := GetPlayer.ExperienceByDominators - ExperienceDelta
+            ExperienceDelta := TPlayer(PartnerShip).ExperienceByDominators - ExperienceDelta
           else if SourceKind = esPirates then
-            ExperienceDelta := GetPlayer.ExperienceByPirates - ExperienceDelta
+            ExperienceDelta := TPlayer(PartnerShip).ExperienceByPirates - ExperienceDelta
           else if SourceKind = esNormalShips then
-            ExperienceDelta := GetPlayer.ExperienceByNormals - ExperienceDelta;
+            ExperienceDelta := TPlayer(PartnerShip).ExperienceByNormals - ExperienceDelta;
           Event.AddData(Ord(SourceKind));
           Event.AddData(SharedExperience);
           Event.AddData(ExperienceDelta);
@@ -1040,9 +1040,9 @@ begin
       if not (OtherShip is TNormalShip) then
         Continue;
       OtherNormal := TNormalShip(OtherShip);
-      if GetPlayer = OtherShip then
+      if IsHumanPlayer(OtherShip) then
       begin
-        Event := AddGalaxyEvent('PlayerAssistKillsShip');
+        Event := AddGalaxyEvent('PlayerAssistKillsShip', nil, OtherShip);
         Event.AddData(Ord(Victim.TypeId));
         Event.AddData(Victim.CurrentStar.Id);
         Event.AddData(Victim.Id);
@@ -1062,9 +1062,9 @@ begin
         else
           Event.AddData(0);
       end;
-      if GetPlayer = OtherShip.PartnerShip then
+      if IsHumanPlayer(OtherShip.PartnerShip) then
       begin
-        Event := AddGalaxyEvent('PlayerCompanionAssistKillsShip');
+        Event := AddGalaxyEvent('PlayerCompanionAssistKillsShip', nil, OtherShip.PartnerShip);
         Event.AddData(Ord(Victim.TypeId));
         Event.AddData(Victim.CurrentStar.Id);
         Event.AddData(Victim.Id);
@@ -1103,8 +1103,8 @@ begin
       begin
         Inc(OtherNormal.DominatorKillCount);
         IncrementWordSaturating(OtherNormal.CurrentSystemKills.Dominator);
-        if GetPlayer = OtherShip then
-          Inc(GetPlayer.DominatorKillsByType[(Victim as TKling).KlingType]);
+        if IsHumanPlayer(OtherShip) then
+          Inc(TPlayer(OtherShip).DominatorKillsByType[(Victim as TKling).KlingType]);
       end
       else if (Victim is TPirate) or ((Victim is TRanger) and ((Victim as TRanger).GetDominantCareer = rcPirate)) then
       begin
@@ -1188,7 +1188,7 @@ begin
               if Planet.IsCoalitionOwned then
                 Planet.ChangeRelationToRanger(Ship, 100);
             end;
-          if Ship.InNormalSpace and ((GetPlayer <> Ship) or PlayerAutomaticControl) then
+          if Ship.InNormalSpace and ((GetPlayer <> Ship) or GetPlayer.AutomaticControl) then
             Ship.OrderLanding(CeremonyPlanet, True);
           LogPlayerEvent(Ship);
         end;
@@ -1271,10 +1271,10 @@ begin
             if MainPiratePlanet <> nil then
             begin
               MainPiratePlanet.ChangeRelationToRanger(Ship, 10);
-              if (GetPlayer = Ship) and (GetPlayer.PirateLicenseTicks > 0) then
-                Inc(GetPlayer.PirateLicenseCash, Round(Galaxy.AverageRangerCapital / 1000));
+              if IsHumanPlayer(Ship) and (TPlayer(Ship).PirateLicenseTicks > 0) then
+                Inc(TPlayer(Ship).PirateLicenseCash, Round(Galaxy.AverageRangerCapital / 1000));
             end;
-          if Ship.InNormalSpace and ((GetPlayer <> Ship) or PlayerAutomaticControl) then
+          if Ship.InNormalSpace and ((GetPlayer <> Ship) or GetPlayer.AutomaticControl) then
             Ship.OrderLanding(CeremonyPlanet, True);
           LogPlayerEvent(Ship);
           if GetPlayer = Ship then
@@ -1401,7 +1401,7 @@ var
   Ranger: TRanger;
   Change: Boolean;
 begin
-  if not InNormalSpace or (GetPlayer = Self) then
+  if not InNormalSpace or (IsHumanPlayer(Self)) then
     Exit;
   for I := 0 to CurrentStar.Ships.Count - 1 do
   begin
@@ -1414,7 +1414,7 @@ begin
         Target := Ranger.OrderTarget as TShip;
         if GetRelationLevelToShip(Target) = rlExcellent then
         begin
-          if (GetPlayer = Ship) or (NextRandomUnitFloat(RandomState) <= 0.1) then
+          if (IsHumanPlayer(Ship)) or (NextRandomUnitFloat(RandomState) <= 0.1) then
           begin
             Change := (Target.OrderTarget <> Ranger) and (Target.GetRelationLevelToShip(Ranger) = rlHostile);
             if Change then
@@ -1503,15 +1503,15 @@ var
 begin
   Needed := GetRankPointsToNextRank;
   Inc(RankPoints, Min(Amount, Needed));
-  if (Needed > 0) and (GetPlayer = Self) and GetPlayer.CanPromoteRank and (Galaxy.CoalitionDefeatedTurn = 0) then
-    AddOrUpdatePlayerBubble(
+  if (Needed > 0) and IsHumanPlayer(Self) and TPlayer(Self).CanPromoteRank and (Galaxy.CoalitionDefeatedTurn = 0) then
+    AddOrUpdatePlayerBubbleFor(Self, 
         pmGalaxyNews,
         Galaxy.CurrentTurn,
         FormatText1(
             PickLocalizedTextVariant('GalaxyNews.WB.NewRank', Seed * (Galaxy.CurrentTurn div 10)),
             TextHighlightColorTag,
             '<Rank>',
-            GetPlayer.GetNextRankName
+            TPlayer(Self).GetNextRankName
         ),
         ''
     );

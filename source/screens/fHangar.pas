@@ -870,7 +870,7 @@ begin
   SaveManagerReturnScreenId := FormToId(Self);
   SaveGameToFile(SaveManagerScreen.GetAutoSavePath, 'as');
   Galaxy.PrimeIntegrityChecksum(223);
-  PlayerAutomaticControl := False;
+  GetPlayer.AutomaticControl := False;
   (GetByName('ButRepair') as TGraphButtonGI).SetDisabled(True);
   (GetByName('ButRefuel') as TGraphButtonGI).SetDisabled(True);
   (GetByName('ButTakeOff') as TGraphButtonGI).SetDisabled(True);

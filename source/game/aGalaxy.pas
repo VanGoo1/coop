@@ -238,7 +238,10 @@ type
     NextShipId: Cardinal;
     NextItemId: Cardinal;
     NextMissileId: Cardinal;
-    PlayerRangerIndex: Integer;
+    // Co-op: the human rangers of this galaxy in join order (TPlayer objects, not owned).
+    // Replaces the original PlayerRangerIndex, an index into Rangers kept for the single
+    // player. GetPlayer is the local/active one of them; IsHumanPlayer asks this list.
+    HumanPlayers: TList;
     Stars: TObjectList;
     Holes: TObjectList;
     StoredItems: TObjectList;
@@ -342,6 +345,9 @@ type
     function IdToHole(Id: Cardinal): THole;
     function IdToPlanet(Id: Cardinal; RaiseIfMissing: Boolean = True): TObject;
     function IdToShip(Id: Cardinal; RaiseIfMissing: Boolean): TObject;
+    function IsHuman(Ship: TObject): Boolean;
+    procedure AddHuman(Ship: TObject);
+    procedure RemoveHuman(Ship: TObject);
     function IdToItem(Id: Cardinal; RaiseIfMissing: Boolean): Pointer;
     function IdToAsteroid(Id: Cardinal): Pointer;
     function IdToMissile(Id: Cardinal): Pointer;
@@ -759,9 +765,8 @@ type
 
 var
 
-  TurnsSinceLastRequestToPlayer: Cardinal = 0;
-
-  TurnsSinceLastShipMessage: Cardinal = 0;
+  // Co-op: TurnsSinceLastRequestToPlayer, TurnsSinceLastShipMessage and
+  // PlayerDialogueRequestCount are now fields of TPlayer.
 
   ModuleSizeIntegrityStatus: Integer = 0;
 
@@ -771,9 +776,11 @@ var
 
   Galaxy: TGalaxy;
 
-  PlayerStar: TStar;
+  // Test hook (save probe, SR_COOP_PROBE_SEED): a new galaxy seeds the RNG with this
+  // instead of Randomize, so two runs generate and simulate the same campaign.
+  CoopForcedGenerationSeed: Integer = 0;
 
-  PlayerDialogueRequestCount: Byte;
+  PlayerStar: TStar;
 
   WingmenPendingLeadershipPenalty: TList;
 
@@ -939,14 +946,17 @@ begin
   ModuleSizeIntegrityStatus := RandomIntRange(-2021352435, -1235457467);
 {$ENDIF}
   GameEndReason := gerDefault;
-  PlayerRangerIndex := -1;
+  HumanPlayers := TList.Create;
   for I := 0 to 8 do
     HangarScreen.ShipSlots[I].ShipId := 0;
   SaveCount := 0;
   LoadCount := 0;
   if not MemorySnapshotActive then
     GR_Main.CCInterface.Buffer.Clear;
-  Randomize;
+  if CoopForcedGenerationSeed <> 0 then
+    RandSeed := CoopForcedGenerationSeed
+  else
+    Randomize;
   GenerationSeed := RandomIntRange(100000, MaxInt);
   SetCheatPoints(0);
   RandomState := GenerationSeed;
@@ -998,8 +1008,6 @@ begin
   EminentCareerShips[rcTrader] := nil;
   EminentCareerShips[rcPirate] := nil;
   EminentCareerShips[rcWarrior] := nil;
-  TurnsSinceLastRequestToPlayer := 0;
-  TurnsSinceLastShipMessage := 0;
   IronWill := False;
   DominatorModLevel := 0;
   TechnicModEnabled := 0;
@@ -1168,6 +1176,9 @@ begin
     CustomWeaponTypes.Free;
     CustomWeaponTypes := nil;
   end;
+  // Last, because destroying the ships above removes humans from the list.
+  HumanPlayers.Free;
+  HumanPlayers := nil;
   inherited Destroy;
 end;
 
@@ -1401,10 +1412,10 @@ begin
   for Difficulty := 0 to 7 do
     Buffer.AddAnsiChar(AnsiChar(DifficultyLevels[Difficulty]));
   Buffer.AddDWord(GetPlayer.Id);
-  if PendingPlayerFollowTarget = nil then
+  if GetPlayer.FollowTarget = nil then
     Buffer.AddDWord(0)
   else
-    Buffer.AddDWord(PendingPlayerFollowTarget.Id);
+    Buffer.AddDWord(GetPlayer.FollowTarget.Id);
   if BlazerShip = nil then
     Buffer.AddDWord(0)
   else
@@ -1426,11 +1437,11 @@ begin
     else
       Buffer.AddDWord((EminentCareerShips[Career] as TShip).Id);
   end;
-  Count := PlayerOldQuests.Count;
+  Count := GetPlayer.OldQuests.Count;
   Buffer.AddWideChar(WideChar(Count));
   for I := 0 to Count - 1 do
   begin
-    OldQuest := PlayerOldQuests[I];
+    OldQuest := GetPlayer.OldQuests[I];
     if OldQuest.Planet = nil then
       Buffer.AddDWord(0)
     else
@@ -1451,8 +1462,8 @@ begin
     Buffer.AddAnsiChar(AnsiChar(News.NewsType));
     Buffer.AddWideStringZ(News.Text);
   end;
-  Buffer.AddDWord(TurnsSinceLastRequestToPlayer);
-  Buffer.AddDWord(TurnsSinceLastShipMessage);
+  Buffer.AddDWord(GetPlayer.TurnsSinceLastRequest);
+  Buffer.AddDWord(GetPlayer.TurnsSinceLastShipMessage);
   Buffer.AddSingle(ChecksumScalarD0);
   for Series := Low(TDominatorSeries) to High(TDominatorSeries) do
   begin
@@ -1620,6 +1631,7 @@ var
   PositionOverride: TInterfacePosOverride;
   SizeOverride: TInterfaceSizeOverride;
   Stage: Integer;
+  SavedPlayerId, SavedFollowTargetId: Cardinal;
   TemplateName, SavedMods: WideString;
   Stored: TStoredItem;
   WeaponInfo: PWeaponInfo;
@@ -1891,8 +1903,8 @@ begin
     CurrentTurn := Buffer.GetUInt32;
     for Difficulty := 0 to 7 do
       DifficultyLevels[Difficulty] := Buffer.GetByte;
-    PlayerRangerIndex := Buffer.GetUInt32;
-    PendingPlayerFollowTarget := TShip(Buffer.GetUInt32);
+    SavedPlayerId := Buffer.GetUInt32;
+    SavedFollowTargetId := Buffer.GetUInt32;
     BlazerShip := TKling(Buffer.GetUInt32);
     KellerShip := TKling(Buffer.GetUInt32);
     TerronShip := TKling(Buffer.GetUInt32);
@@ -1906,7 +1918,9 @@ begin
     for I := 0 to Count - 1 do
       Rangers[I] := IdToShip(Cardinal(Rangers[I]), True) as TShip;
     Stage := 16;
-    SetPlayer(IdToShip(PlayerRangerIndex, True) as TPlayer, Self);
+    // The save format still holds one player (multi-player saves are checklist p1-save).
+    HumanPlayers.Clear;
+    SetPlayer(IdToShip(SavedPlayerId, True) as TPlayer, Self);
     Stage := 17;
     Count := Constellations.Count;
     for I := 0 to Count - 1 do
@@ -1948,7 +1962,7 @@ begin
     if KellerTargetStar <> nil then
       KellerTargetStar := TObject(IdToStar(Cardinal(KellerTargetStar))) as TStar;
     Stage := 23;
-    PendingPlayerFollowTarget := IdToShip(Cardinal(PendingPlayerFollowTarget), True) as TShip;
+    GetPlayer.FollowTarget := IdToShip(SavedFollowTargetId, True) as TShip;
     BlazerShip := IdToShip(Cardinal(BlazerShip), True) as TKling;
     KellerShip := IdToShip(Cardinal(KellerShip), True) as TKling;
     TerronShip := IdToShip(Cardinal(TerronShip), True) as TKling;
@@ -1957,12 +1971,7 @@ begin
     for Career := Low(TRangerCareer) to High(TRangerCareer) do
       EminentCareerShips[Career] := IdToShip(Cardinal(EminentCareerShips[Career]), True) as TRanger;
     Stage := 25;
-    if PlayerOldQuests <> nil then
-    begin
-      PlayerOldQuests.Free;
-      PlayerOldQuests := nil;
-    end;
-    PlayerOldQuests := TList.Create;
+    GetPlayer.ClearOldQuests;
     Count := Buffer.GetWord;
     Stage := 26;
     if (Count < 0) or (Count > MaxSavedListCount) then
@@ -1970,7 +1979,7 @@ begin
     for I := 0 to Count - 1 do
     begin
       New(OldQuest);
-      PlayerOldQuests.Add(OldQuest);
+      GetPlayer.OldQuests.Add(OldQuest);
       OldQuest.Planet := TPlanet(Buffer.GetUInt32);
       OldQuest.Planet := IdToPlanet(Cardinal(OldQuest.Planet)) as TPlanet;
       OldQuest.QuestType := TQuestType(Buffer.GetByte);
@@ -1993,8 +2002,8 @@ begin
       News.Text := Buffer.ReadWideString;
     end;
     Stage := 28;
-    TurnsSinceLastRequestToPlayer := Buffer.GetUInt32;
-    TurnsSinceLastShipMessage := Buffer.GetUInt32;
+    GetPlayer.TurnsSinceLastRequest := Buffer.GetUInt32;
+    GetPlayer.TurnsSinceLastShipMessage := Buffer.GetUInt32;
     ChecksumScalarD0 := Buffer.GetSingle;
     for Series := Low(TDominatorSeries) to High(TDominatorSeries) do
     begin
@@ -2814,9 +2823,13 @@ begin
       Stage := 9;
       UpdateConstellationMilitaryStats;
       Stage := 10;
-      PlayerDialogueRequestCount := 0;
-      Inc(TurnsSinceLastRequestToPlayer);
-      Inc(TurnsSinceLastShipMessage);
+      for I := 0 to HumanPlayers.Count - 1 do
+        with TPlayer(HumanPlayers[I]) do
+        begin
+          DialogueRequestCount := 0;
+          Inc(TurnsSinceLastRequest);
+          Inc(TurnsSinceLastShipMessage);
+        end;
       if CurrentTurn mod TurnsPerYear = 0 then
         ComputeGlobalGoodsPriceBands;
       Stage := 11;
@@ -3167,7 +3180,7 @@ begin
     Ship := ShipsInTransit[I];
     if Ship.OrderTarget <> nil then
     begin
-      if Ship = GetPlayer then
+      if IsHumanPlayer(Ship) then
       begin
         repeat
           Effect := NextRandomIntRange(0, 2, RandomState)
@@ -3331,6 +3344,23 @@ begin
     raise Exception.Create('function TGalaxy.IdToPlanet (id: Cardinal; exc: boolean = True): TObject;')
   else
     Result := nil;
+end;
+
+function TGalaxy.IsHuman(Ship: TObject): Boolean;
+begin
+  Result := (Ship <> nil) and (HumanPlayers <> nil) and (HumanPlayers.IndexOf(Ship) >= 0);
+end;
+
+procedure TGalaxy.AddHuman(Ship: TObject);
+begin
+  if (Ship <> nil) and not IsHuman(Ship) then
+    HumanPlayers.Add(Ship);
+end;
+
+procedure TGalaxy.RemoveHuman(Ship: TObject);
+begin
+  if HumanPlayers <> nil then
+    HumanPlayers.Remove(Ship);
 end;
 
 function TGalaxy.IdToShip(Id: Cardinal; RaiseIfMissing: Boolean): TObject;
@@ -5315,7 +5345,7 @@ begin
   begin
     Ship := Ships[I];
     Key := DecodeTextW('S5heifphI4d') + IntToStr(Ship.Id); // 'ShipId'
-    if GetPlayer <> Ship then
+    if not IsHumanPlayer(Ship) then
       Ship.SaveToBlock(ShipBlock.AddBlockByPath(Key));
   end;
   ShipBlock.AddParam(DecodeTextW('CorzeSafteetNgehwjRuuti5nrse'), ''); // 'CreateNewRuins'
@@ -5400,7 +5430,7 @@ begin
     begin
       Ship := Ships[I];
       Key := DecodeTextW('S5heifphI4d') + IntToStr(Ship.Id); // 'ShipId'
-      if GetPlayer <> Ship then
+      if not IsHumanPlayer(Ship) then
         Ship.LoadFromBlock(GetBlockByPath(Key));
     end;
     Key := GetParam(DecodeTextW('CorzeSafteetNgehwjRuuti5nrse')); // 'CreateNewRuins'
@@ -6121,7 +6151,7 @@ begin
       if Ship.Graphic is TShip2SE then
       begin
         with TShip2SE(Ship.Graphic) do
-          if (ShipTail = 2) or ((ShipTail = 1) and (GetPlayer = Ship)) then
+          if (ShipTail = 2) or ((ShipTail = 1) and (IsHumanPlayer(Ship))) then
             SetTailMode(1)
           else
             SetTailMode(0);
@@ -6311,7 +6341,7 @@ begin
       begin
         Ship := Ships[I];
         Stage := 1;
-        if not Ship.IsHullDestroyed and ((GetPlayer = Ship) or (Galaxy.StasisModEnabled <> 1)) then
+        if not Ship.IsHullDestroyed and ((IsHumanPlayer(Ship)) or (Galaxy.StasisModEnabled <> 1)) then
           Ship.ScriptItemsAct(satOnStep, nil, nil, TurnPhase);
         Stage := 2;
       end;
@@ -6384,17 +6414,17 @@ begin
     Result := False;
     Exit;
   end;
-  if PlayerEquipmentBrokenThisTurn then
+  if GetPlayer.EquipmentBrokenThisTurn then
   begin
     Result := False;
     Exit;
   end;
-  if (PendingPlayerFollowTarget <> nil) and (GetPlayer.GetHullIntegrityPercent < 25) then
+  if (GetPlayer.FollowTarget <> nil) and (GetPlayer.GetHullIntegrityPercent < 25) then
   begin
     Result := False;
     Exit;
   end;
-  if PlayerAutomaticControl or ((PendingPlayerFollowTarget <> nil) and not PlayerStar.InterruptLongTravel) then
+  if GetPlayer.AutomaticControl or ((GetPlayer.FollowTarget <> nil) and not PlayerStar.InterruptLongTravel) then
     Result := True
   else
   begin
@@ -6428,8 +6458,8 @@ begin
     Exit;
   if GetPlayer.PickupTargets <> nil then
     Exit;
-  if PendingPlayerFollowTarget <> nil then
-    Destination := PendingPlayerFollowTarget.Position
+  if GetPlayer.FollowTarget <> nil then
+    Destination := GetPlayer.FollowTarget.Position
   else if GetPlayer.Order = soMove then
     Destination := GetPlayer.OrderDestination
   else if GetPlayer.Order = soJump then
@@ -9148,9 +9178,12 @@ var
   I: Integer;
   Quest: PPlayerOldQuest;
 begin
-  for I := PlayerOldQuests.Count - 1 downto 0 do
+  Result := False;
+  if GetPlayer = nil then
+    Exit;
+  for I := GetPlayer.OldQuests.Count - 1 downto 0 do
   begin
-    Quest := PlayerOldQuests[I];
+    Quest := GetPlayer.OldQuests[I];
     if (QuestType = Quest.QuestType) and (QuestNumber = Quest.QuestNumber) then
     begin
       Result := True;
@@ -11540,7 +11573,7 @@ begin
       Ship := Ships[Index];
       if not Ship.InHyperspace
           and (Ship is TNormalShip)
-          and ((GetPlayer <> Ship) or ((Ship.CurrentPlanet = nil) and (Ship.DockedTo = nil)) or (Ship.ConsecutiveDockedDays <= 2)) then
+          and ((not IsHumanPlayer(Ship)) or ((Ship.CurrentPlanet = nil) and (Ship.DockedTo = nil)) or (Ship.ConsecutiveDockedDays <= 2)) then
         if Ship.CurrentStanding = ssCoalitionMilitary then
         begin
           CoalitionMilitaryPresent := True;
@@ -12329,7 +12362,7 @@ begin
       Inc(Count);
       Strength := Strength + Ship.Strength;
     end;
-    if (GetPlayer = Ship) and (GetPlayer.OwnerId = oiPirate) and IncludeIndependent then
+    if IsHumanPlayer(Ship) and (TPlayer(Ship).OwnerId = oiPirate) and IncludeIndependent then
     begin
       Inc(Count);
       Strength := Strength + Ship.Strength;
@@ -12415,7 +12448,7 @@ begin
     begin
       if (Ship is TPirate) and (Ship.OwnerId = oiPirate) then
         Inc(Count);
-      if (Ship = GetPlayer) and (GetPlayer.OwnerId = oiPirate) then
+      if IsHumanPlayer(Ship) and (TPlayer(Ship).OwnerId = oiPirate) then
         Inc(Count);
     end;
   end;
@@ -13121,7 +13154,7 @@ var
       Ship.RefreshDerivedStats(True);
     end
     else if (Item.ItemType in [t_FuelTanks..t_CustomWeapon])
-        and (PlayerAutomaticControl or ((GetPlayer <> Ship) and (Ship.TypeId <> stTranclucator))) then
+        and (((GetPlayer <> nil) and GetPlayer.AutomaticControl) or ((GetPlayer <> Ship) and (Ship.TypeId <> stTranclucator))) then
     begin
       Ship.AutoEquipInventory;
       Ship.ClearUnequippedWeaponTargets;
@@ -13206,7 +13239,7 @@ begin
       for Index := (Self.Ships.Count - 1) downto 0 do
       begin
         Ship := Self.Ships[Index];
-        if (Galaxy.StasisModEnabled <> 1) or (GetPlayer = Ship) then
+        if (Galaxy.StasisModEnabled <> 1) or (IsHumanPlayer(Ship)) then
           Ship.NextDay;
         if (Ship.PartnerShip <> nil) and ((Ship.PartnershipDaysRemaining > 0) and (WingmenPendingLeadershipPenalty.IndexOf(Ship) < 0)) then
           WingmenPendingLeadershipPenalty.Add(Ship);
@@ -13355,7 +13388,7 @@ begin
                 end;
                 if Ship.TypeId <> stKling then
                 begin
-                  if (GetPlayer = Ship) and Ship.IsHealthEffectActive(heBitterPelenosia) then
+                  if IsHumanPlayer(Ship) and Ship.IsHealthEffectActive(heBitterPelenosia) then
                     WearMultiplier := 3.0
                   else
                     WearMultiplier := 1.0;
@@ -13447,7 +13480,7 @@ begin
         begin
           OwnerShip := Ship.OrderTarget as TShip;
           PickupWeight := 0;
-          if (GetPlayer = OwnerShip) and ((OwnerShip.PickupTargets <> nil) and OwnerShip.InNormalSpace) then
+          if IsHumanPlayer(OwnerShip) and ((OwnerShip.PickupTargets <> nil) and OwnerShip.InNormalSpace) then
             for PickupIndex := 0 to (OwnerShip.PickupTargets.Count - 1) do
             begin
               if OwnerShip.IsItemInPickupRange(OwnerShip.PickupTargets[PickupIndex]) then
@@ -13478,7 +13511,7 @@ begin
           end
           else
             Point := OwnerShip.OrderDestination;
-          if (Galaxy.StasisModEnabled = 1) and (GetPlayer = Ship) then
+          if (Galaxy.StasisModEnabled = 1) and IsHumanPlayer(Ship) then
             Point := OwnerShip.Position;
           if (Ship.GetEffectiveFollowMode = fmFollowNear)
               and ((Ship is TTranclucator) and (Ship as TTranclucator).CanFollowOwnerInCurrentStar) then
@@ -13564,7 +13597,7 @@ begin
                       or (((Ship as TKling).KlingType <> ktBoss) or ((Ship as TKling).DominatorSeries <> dsTerron)))) then
           begin
             WorkScale := Ship.MovementSpeed;
-            if (Galaxy.StasisModEnabled = 1) and (GetPlayer <> Ship) then
+            if (Galaxy.StasisModEnabled = 1) and (not IsHumanPlayer(Ship)) then
               WorkScale := 0.0;
             Distance := PointDistanceSquared(Ship.RepulsionPosition, Ship.OrderDestination);
             if Distance <> 0.0 then
@@ -14175,7 +14208,7 @@ begin
                 begin
                   CreateFilmEffect('Weapon.NoGraph', 0, Effect, EffectFilm);
                   PrimaryFilm.SetWeaponEndpoints(StepIndex, EffectFilm, Missile.OwnerShip.FilmObject, Missile.OwnerShip.FilmObject);
-                  if GetPlayer <> Missile.OwnerShip then
+                  if not IsHumanPlayer(Missile.OwnerShip) then
                     PrimaryFilm
                         .SetWeaponHit(StepIndex, EffectFilm, Word(OwnerToFilmColor(Missile.OwnerShip.OwnerId)), -DrainedDamage, False, True)
                   else
@@ -14714,7 +14747,7 @@ begin
               begin
                 Distance := PointDistanceSquared(Ship.Position, Item.Position);
                 if (Sqr(aConst.BombDamageRadius) >= Distance)
-                    and ((GetPlayer <> Ship) or (Galaxy.GodModEnabled <> 1) and (Galaxy.SpecialSimulationMode = 0)) then
+                    and ((not IsHumanPlayer(Ship)) or (Galaxy.GodModEnabled <> 1) and (Galaxy.SpecialSimulationMode = 0)) then
                 begin
                   Damage := Cardinal(Ship.ApplyExplosionDamage(nil, Item, 0, nil));
                   DamageColor := GR_Main.CurrentPixelFormat.PackRgbBytes(255, 0, 0);
@@ -14921,7 +14954,7 @@ begin
                         if not OwnerShip.IsHullDestroyed
                             and (OwnerShip.InNormalSpace
                                 and ((PointDistanceSquared(Ship.Position, OwnerShip.Position) <= 22500.0)
-                                    and ((GetPlayer <> OwnerShip)
+                                    and ((not IsHumanPlayer(OwnerShip))
                                         or (Galaxy.GodModEnabled <> 1) and (Galaxy.SpecialSimulationMode = 0)))) then
                         begin
                           if not (OwnerShip is TKling) or ((OwnerShip as TKling).DominatorSeries <> (Ship as TKling).DominatorSeries) then
@@ -15204,7 +15237,7 @@ begin
           end;
         end;
         Stage := 2976;
-        if (Galaxy.StasisModEnabled <> 1) and (Ship.CargoFreeSpace < 0) and (GetPlayer <> Ship) then
+        if (Galaxy.StasisModEnabled <> 1) and (Ship.CargoFreeSpace < 0) and (not IsHumanPlayer(Ship)) then
         begin
           Ship.AutoEquipInventory;
           Ship.DropCargoUntilNotOverloaded;
@@ -15213,7 +15246,7 @@ begin
             Ship.ClearPickupTargets;
         end;
         Stage := 2977;
-        if (Galaxy.StasisModEnabled <> 1) or (GetPlayer = Ship) then
+        if (Galaxy.StasisModEnabled <> 1) or (IsHumanPlayer(Ship)) then
         begin
           if not Ship.ProcessMovementStep(StepIndex, RecordFilm) then
             Inc(Index);
@@ -15769,10 +15802,10 @@ begin
     Stage := 44;
     if (GetPlayer <> nil)
         and ((GetPlayer.CurrentStar = Self)
-            and ((aRanger.PendingPlayerFollowTarget <> nil)
-                and ((aRanger.PendingPlayerFollowTarget.CurrentStar <> Self) or not aRanger.PendingPlayerFollowTarget.InNormalSpace))) then
+            and ((GetPlayer.FollowTarget <> nil)
+                and ((GetPlayer.FollowTarget.CurrentStar <> Self) or not GetPlayer.FollowTarget.InNormalSpace))) then
     begin
-      aRanger.PendingPlayerFollowTarget := nil;
+      GetPlayer.FollowTarget := nil;
       GetPlayer.OrderNone(False);
     end;
     Self.RecordingTurnFilm := False;

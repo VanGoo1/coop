@@ -184,3 +184,20 @@ fixed player (the host's).
 
 Total about 5-6 weeks: the upper half of the plan's 3-6 weeks. The capsule is extra and
 belongs with phase 5.
+
+## Progress
+
+- 2026-11-21, group 1 first pass: `tools/coop/getplayer_convert.py` rewrote 117 `if`
+  statements (173 references) to `IsHumanPlayer(X)` / `TPlayer(X).Y`; method, skip rules
+  and the single-player equivalence check are in RESEARCH.md section 4. In the four files
+  `GetPlayer` went from 1032 to 942 references (the per-player globals moved into `TPlayer`
+  added some `GetPlayer.X`); `IsHumanPlayer` now appears 118 times.
+- What blocks most of the rest of group 1: the player branch shows something to the
+  player (camera anchors, galaxy events, message bubbles, achievements, score screen).
+  Those need a recipient: per-player messages and events (`p1-separate`) come first,
+  then the same tool can take them.
+- 2026-11-21, second pass after per-player bubbles and events: 19 more statements, 21
+  bubble/event calls now addressed to X. In the four files `GetPlayer` is at 909
+  references, `IsHumanPlayer` at 137. Still "shows to the player": 134, mostly the film
+  camera (23, PlayerStar work), achievements (27, stay local to the machine), score screen
+  (8) and talk/screen state; they are not messages and need their own decision.

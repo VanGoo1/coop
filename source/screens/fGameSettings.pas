@@ -524,7 +524,6 @@ begin
     SetPlayer(Player, Galaxy);
     GetPlayer.HomePlanet.ChangeRelationToRanger(GetPlayer, 100);
     GetPlayer.Name := PlayerName;
-    PlayerOldQuests := aMyFunction.TObjectList.Create;
     LastLoadedPlayerName := PlayerName;
     Stage := 8;
     if IsStopRequested then

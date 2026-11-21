@@ -300,7 +300,7 @@ begin
       GameState.AddIntegerValue(0);
       Count := CountPersistentPlayerMessages;
       GameState.AddIntegerValue(Count);
-      Message := FirstPersistentPlayerMessage;
+      Message := PlayerMessages.First;
       while Message <> nil do
       begin
         Message.SaveToBuffer(GameState);
@@ -579,7 +579,7 @@ begin
     RestoreTemporaryShopStock;
   Count := CountPersistentPlayerMessages;
   MemorySnapshotBuffer.AddIntegerValue(Count);
-  Message := FirstPersistentPlayerMessage;
+  Message := PlayerMessages.First;
   while Message <> nil do
   begin
     Message.SaveToBuffer(MemorySnapshotBuffer);

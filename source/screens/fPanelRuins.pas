@@ -207,7 +207,7 @@ begin
   SaveGameToFile(SaveManagerScreen.GetAutoSavePath, 'as');
   if MusicManager.CategoryOverride = '' then
     MusicManager.RequestFadeOut;
-  PlayerAutomaticControl := False;
+  GetPlayer.AutomaticControl := False;
   PruneExpiredPersistentPlayerMessages;
   GetPlayer.OrderTakeoff;
   for Index := 0 to Galaxy.Scripts.Count - 1 do

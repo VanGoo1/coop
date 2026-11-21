@@ -197,10 +197,10 @@ begin
   if GR_Main.CCInterface.Buffer.DataSize > 0 then
     ScoreTags.AddBytes(GR_Main.CCInterface.Buffer.Data, GR_Main.CCInterface.Buffer.DataSize);
   GenerationSeed := Galaxy.GenerationSeed;
-  SetLength(QuestResults, PlayerOldQuests.Count);
-  for I := 0 to PlayerOldQuests.Count - 1 do
+  SetLength(QuestResults, GetPlayer.OldQuests.Count);
+  for I := 0 to GetPlayer.OldQuests.Count - 1 do
   begin
-    Quest := PlayerOldQuests[I];
+    Quest := GetPlayer.OldQuests[I];
     QuestResults[I].Successful := Quest.Successful;
     QuestResults[I].QuestType := Quest.QuestType;
     QuestResults[I].QuestNumber := Quest.QuestNumber;

@@ -3445,7 +3445,7 @@ begin
     if not (Ship.TargetingRestriction in [1, 2]) then
       if (TalkShip.OrderTarget = Ship)
           and (TalkShip.GetRelationLevelToShip(Ship) = rlHostile)
-          and ((GetPlayer.OrderTarget = Ship) or (PendingPlayerFollowTarget = Ship))
+          and ((GetPlayer.OrderTarget = Ship) or (GetPlayer.FollowTarget = Ship))
           and (GetPlayer.GetRelationLevelToShip(Ship) = rlHostile) then
         Result := True
       else if (GetPlayer <> Ship)
@@ -3466,7 +3466,7 @@ begin
           );
           Result := True;
         end
-        else if PendingPlayerFollowTarget = Ship then
+        else if GetPlayer.FollowTarget = Ship then
         begin
           AddChoice(
               '- '
