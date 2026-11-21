@@ -128,6 +128,14 @@ Measured run directories:
 - Inventory of `GetPlayer` in the four core files (2026-11-21): [GETPLAYER.md](GETPLAYER.md).
   The port has 1032 references there: 528 mechanical ("is it a human?"), 427 that need
   "for each human" or "which human", 77 UI. Another 434 sit in other logic units.
+- Inventory of `PlayerStar` (2026-11-21): [PLAYERSTAR.md](PLAYERSTAR.md), 129 references
+  in 18 files. The player's star is not a separate simulation: every star runs the same
+  `TStar.NextDay(RecordFilm)`. The player's star gets 200 movement steps per day instead
+  of 50 (`TStar.RefreshMovementStepParameters`), path resampling and
+  `AvoidShipPathCollisions`, and is the only one recorded into the global `PrimaryFilm`
+  (531 references in 9 files). `TThreadCalc` runs three jobs: galaxy (every star except
+  the player's), player-star preparation, player star with film; the next galaxy job
+  starts while the current film plays (`fStarMap.pas:7229`).
 - Do not try lockstep: one `System.Random` feeds both logic and visuals, and turns are
   computed on a separate calculation thread. The plan uses host-authoritative snapshots.
 - Compiler gotchas from `DEVELOPING.md`: `LEGACYPC24` rounds float arithmetic to 24-bit
