@@ -346,6 +346,10 @@ type
     function IdToPlanet(Id: Cardinal; RaiseIfMissing: Boolean = True): TObject;
     function IdToShip(Id: Cardinal; RaiseIfMissing: Boolean): TObject;
     function IsHuman(Ship: TObject): Boolean;
+    procedure SaveOldQuests(Buffer: TBufEC; Player: TObject);
+    procedure LoadOldQuests(Buffer: TBufEC; Player: TObject);
+    procedure SaveHumanPlayers(Buffer: TBufEC);
+    procedure LoadHumanPlayers(Buffer: TBufEC);
     procedure AddHuman(Ship: TObject);
     procedure RemoveHuman(Ship: TObject);
     function IdToItem(Id: Cardinal; RaiseIfMissing: Boolean): Pointer;
@@ -1437,21 +1441,7 @@ begin
     else
       Buffer.AddDWord((EminentCareerShips[Career] as TShip).Id);
   end;
-  Count := GetPlayer.OldQuests.Count;
-  Buffer.AddWideChar(WideChar(Count));
-  for I := 0 to Count - 1 do
-  begin
-    OldQuest := GetPlayer.OldQuests[I];
-    if OldQuest.Planet = nil then
-      Buffer.AddDWord(0)
-    else
-      Buffer.AddDWord(OldQuest.Planet.Id);
-    Buffer.AddAnsiChar(AnsiChar(OldQuest.QuestType));
-    Buffer.AddWideChar(WideChar(OldQuest.QuestNumber));
-    Buffer.AddWideStringZ(OldQuest.Description);
-    Buffer.AddBoolean(OldQuest.Successful);
-    Buffer.AddBoolean(OldQuest.Declined);
-  end;
+  SaveOldQuests(Buffer, GetPlayer);
   Count := PlanetNews.Count;
   Buffer.AddWideChar(WideChar(Count));
   for I := 0 to Count - 1 do
@@ -1598,6 +1588,8 @@ begin
   Buffer.AddBoolean(False);
   Buffer.AddBoolean(False);
   Buffer.AddBoolean(False);
+  if CurrentSaveVersion >= CoopSaveVersion then
+    SaveHumanPlayers(Buffer);
   if CampaignFlag183 <> 0 then
     SaveEditableState;
 end;
@@ -1971,23 +1963,7 @@ begin
     for Career := Low(TRangerCareer) to High(TRangerCareer) do
       EminentCareerShips[Career] := IdToShip(Cardinal(EminentCareerShips[Career]), True) as TRanger;
     Stage := 25;
-    GetPlayer.ClearOldQuests;
-    Count := Buffer.GetWord;
-    Stage := 26;
-    if (Count < 0) or (Count > MaxSavedListCount) then
-      raise EAbort.Create('Err in PlayerQuests load');
-    for I := 0 to Count - 1 do
-    begin
-      New(OldQuest);
-      GetPlayer.OldQuests.Add(OldQuest);
-      OldQuest.Planet := TPlanet(Buffer.GetUInt32);
-      OldQuest.Planet := IdToPlanet(Cardinal(OldQuest.Planet)) as TPlanet;
-      OldQuest.QuestType := TQuestType(Buffer.GetByte);
-      OldQuest.QuestNumber := Buffer.GetWord;
-      OldQuest.Description := Buffer.ReadWideString;
-      OldQuest.Successful := Buffer.GetBoolean;
-      OldQuest.Declined := Buffer.GetBoolean;
-    end;
+    LoadOldQuests(Buffer, GetPlayer);
     Stage := 27;
     Count := Buffer.GetWord;
     if (Count < 0) or (Count > MaxSavedListCount) then
@@ -2474,6 +2450,9 @@ begin
       CustomRules.OldSpeedCalculation := False;
       CustomRules.OldMissileBonuses := False;
     end;
+    Stage := 50;
+    if LoadedSaveVersion >= CoopSaveVersion then
+      LoadHumanPlayers(Buffer);
     Stage := 51;
     Event := AddGalaxyEvent('SaveLoaded', Self);
     ShipCount := CountDelimitedPartsW(SelectedMods, ',');
@@ -3361,6 +3340,131 @@ procedure TGalaxy.RemoveHuman(Ship: TObject);
 begin
   if HumanPlayers <> nil then
     HumanPlayers.Remove(Ship);
+end;
+
+procedure TGalaxy.SaveOldQuests(Buffer: TBufEC; Player: TObject);
+var
+  I, Count: Integer;
+  OldQuest: PPlayerOldQuest;
+begin
+  Count := TPlayer(Player).OldQuests.Count;
+  Buffer.AddWideChar(WideChar(Count));
+  for I := 0 to Count - 1 do
+  begin
+    OldQuest := TPlayer(Player).OldQuests[I];
+    if OldQuest.Planet = nil then
+      Buffer.AddDWord(0)
+    else
+      Buffer.AddDWord(OldQuest.Planet.Id);
+    Buffer.AddAnsiChar(AnsiChar(OldQuest.QuestType));
+    Buffer.AddWideChar(WideChar(OldQuest.QuestNumber));
+    Buffer.AddWideStringZ(OldQuest.Description);
+    Buffer.AddBoolean(OldQuest.Successful);
+    Buffer.AddBoolean(OldQuest.Declined);
+  end;
+end;
+
+// Planets must be loaded already (they are resolved by id right away).
+procedure TGalaxy.LoadOldQuests(Buffer: TBufEC; Player: TObject);
+var
+  I, Count: Integer;
+  OldQuest: PPlayerOldQuest;
+begin
+  TPlayer(Player).ClearOldQuests;
+  Count := Buffer.GetWord;
+  if (Count < 0) or (Count > MaxSavedListCount) then
+    raise EAbort.Create('Err in PlayerQuests load');
+  for I := 0 to Count - 1 do
+  begin
+    New(OldQuest);
+    TPlayer(Player).OldQuests.Add(OldQuest);
+    OldQuest.Planet := TPlanet(Buffer.GetUInt32);
+    OldQuest.Planet := IdToPlanet(Cardinal(OldQuest.Planet)) as TPlanet;
+    OldQuest.QuestType := TQuestType(Buffer.GetByte);
+    OldQuest.QuestNumber := Buffer.GetWord;
+    OldQuest.Description := Buffer.ReadWideString;
+    OldQuest.Successful := Buffer.GetBoolean;
+    OldQuest.Declined := Buffer.GetBoolean;
+  end;
+end;
+
+// Co-op save block (format CoopSaveVersion, the end of the galaxy data): the humans in
+// join order, by ship id. The active player's state is stored in the original places
+// above; every other human follows its id with its own follow target, request counters,
+// old quests and message bubbles. The TPlayer objects themselves are saved with their
+// stars (tag 255), like the original player. AutomaticControl, DialogueRequestCount and
+// EquipmentBrokenThisTurn were never saved for the original player either.
+procedure TGalaxy.SaveHumanPlayers(Buffer: TBufEC);
+var
+  I: Integer;
+  Player: TPlayer;
+  Box: TPlayerMessageBox;
+  Message: TMessagePlayer;
+begin
+  Buffer.AddWideChar(WideChar(HumanPlayers.Count));
+  for I := 0 to HumanPlayers.Count - 1 do
+  begin
+    Player := TPlayer(HumanPlayers[I]);
+    Buffer.AddDWord(Player.Id);
+    if Player = GetPlayer then
+      Continue;
+    if Player.FollowTarget = nil then
+      Buffer.AddDWord(0)
+    else
+      Buffer.AddDWord(Player.FollowTarget.Id);
+    Buffer.AddDWord(Player.TurnsSinceLastRequest);
+    Buffer.AddDWord(Player.TurnsSinceLastShipMessage);
+    SaveOldQuests(Buffer, Player);
+    PersistentPlayerMessageLock.Enter;
+    try
+      Box := PlayerMessageBox(Player);
+      Buffer.AddIntegerValue(CountPersistentPlayerMessagesFor(Player));
+      Message := Box.First;
+      while Message <> nil do
+      begin
+        Message.SaveToBuffer(Buffer);
+        Message := Message.Next;
+      end;
+    finally
+      PersistentPlayerMessageLock.Leave;
+    end;
+  end;
+end;
+
+// Runs after all ships, planets and the active player are loaded (SetPlayer at stage 16),
+// so the other humans' messages go to their own boxes.
+procedure TGalaxy.LoadHumanPlayers(Buffer: TBufEC);
+var
+  I, J, Count, MessageCount: Integer;
+  Active, Player: TPlayer;
+  Ship: TObject;
+begin
+  Active := GetPlayer;
+  Count := Buffer.GetWord;
+  if (Count < 1) or (Count > MaxSavedListCount) then
+    raise EAbort.Create('Err in human players load');
+  HumanPlayers.Clear;
+  for I := 0 to Count - 1 do
+  begin
+    Ship := IdToShip(Buffer.GetUInt32, True);
+    if not (Ship is TPlayer) then
+      raise EAbort.Create('Err in human players load: not a player ship');
+    Player := TPlayer(Ship);
+    AddHuman(Player);
+    if Player = Active then
+      Continue;
+    Player.FollowTarget := IdToShip(Buffer.GetUInt32, True) as TShip;
+    Player.TurnsSinceLastRequest := Buffer.GetUInt32;
+    Player.TurnsSinceLastShipMessage := Buffer.GetUInt32;
+    LoadOldQuests(Buffer, Player);
+    MessageCount := Buffer.GetInt32;
+    if (MessageCount < 0) or (MessageCount > MaxSavedListCount) then
+      raise EAbort.Create('Err in human players load: messages');
+    for J := 0 to MessageCount - 1 do
+      CreatePersistentPlayerMessageFor(Player).LoadFromBuffer(Buffer);
+  end;
+  if not IsHuman(Active) then
+    raise EAbort.Create('Err in human players load: the active player is not listed');
 end;
 
 function TGalaxy.IdToShip(Id: Cardinal; RaiseIfMissing: Boolean): TObject;

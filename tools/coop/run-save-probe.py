@@ -54,6 +54,9 @@ def main():
             # Active player switch with two humans (checklist p1-local).
             if role == "host" and "Player switch ok" not in log and not os.environ.get("SR_COOP_PROBE_SEED"):
                 raise RuntimeError(f"Player switch check missing. See {run / role}")
+            # Two humans saved and loaded every day (checklist p1-save).
+            if log.count("Saved human ok after") != (0 if os.environ.get("SR_COOP_PROBE_SEED") else 6 if role == "host" else 5):
+                raise RuntimeError(f"Saved human checks missing. See {run / role}")
             rows = re.findall(rf"{role},(\d+),(\d+),([0-9,-]+)", log)
             if [int(seq) for seq, _, _ in rows] != list(range(1, 6)):
                 raise ValueError(f"Incomplete {role} measurements")

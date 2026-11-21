@@ -100,3 +100,13 @@ copy of the game. A launcher finds the installed game (GOG or Steam) or asks for
 folder, checks that the data version matches the build, and starts the game with
 `--game-dir`. The player's install is never modified. Chosen over unpacking into the game
 folder because it keeps the original and the co-op build apart.
+
+## 2026-11-21: Co-op saves are format 168
+
+Saves of the co-op build carry every human player (checklist `p1-save`), so they are a new
+format, `CoopSaveVersion = 168` in `aConst.pas`, and the header says `v168`. Saves of the
+original game and of the port (167 and older) still load: the new data is read only when
+`LoadedSaveVersion >= 168`. The original game cannot read 168 saves; a single-player game
+of the fork can still be written in 167 by lowering `CurrentSaveVersion`, which the save
+probe does for its fingerprint. If upstream (pakompom/SpaceRangersHD_FPC) ever raises its
+own version, merging it means renumbering one of the two formats.

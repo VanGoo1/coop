@@ -20,7 +20,7 @@ type
     Data: TList;
     TextData: TList;
     // Co-op: Id of the human ranger the event is about (0: galaxy-wide, or unknown because
-    // it came from a save; the save format does not carry it yet, see checklist p1-save).
+    // it came from a save older than CoopSaveVersion).
     PlayerId: Cardinal;
     constructor Create(EventType: WideString);
     destructor Destroy; override;
@@ -43,8 +43,10 @@ function AddGalaxyEvent(EventType: WideString; Galaxy: TGalaxy = nil; Player: TO
 implementation
 
 uses
+  aConst,
   aPlayer,
-  aShip;
+  aShip,
+  GlobalsV;
 
 constructor TGalaxyEvent.Create(EventType: WideString);
 begin
@@ -135,6 +137,7 @@ var
 begin
   EventType := Buffer.ReadWideString;
   Turn := Buffer.GetInt32;
+  PlayerId := 0;
   Data := nil;
   Count := Buffer.GetInt32;
   if Count > 0 then
@@ -155,6 +158,8 @@ begin
       TextData.Add(Cell);
     end;
   end;
+  if LoadedSaveVersion >= CoopSaveVersion then
+    PlayerId := Buffer.GetUInt32;
 end;
 
 procedure TGalaxyEvent.SaveToBuffer(Buffer: TBufEC);
@@ -181,6 +186,8 @@ begin
     for i := 0 to Count - 1 do
       Buffer.AddWideStringZ(PWideString(TextData[i])^);
   end;
+  if CurrentSaveVersion >= CoopSaveVersion then
+    Buffer.AddDWord(PlayerId);
 end;
 
 function TGalaxyEvent.IsAbout(Ship: TObject): Boolean;

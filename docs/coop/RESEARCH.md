@@ -251,7 +251,8 @@ Measured run directories:
     while nobody is active, so storage bubbles built during a load update the loaded ones
     by key as before. `TPlayer.Destroy` calls `ReleasePlayerMessages` after inherited
     Destroy; with nobody else active the messages stay in the unassigned box, as before.
-  - The save still stores one list, the active player's (p1-save). Pruning
+  - The save stores the active player's list in its original place and every other
+    human's in the co-op block (format 168, see below). Pruning
     (`PruneExpiredPersistentPlayerMessages`) runs on the active box only; lifetimes are
     turn based, so another player's box catches up when it becomes active, except the
     "radio disappears outside normal space" rule, which is checked at that moment.
@@ -259,8 +260,8 @@ Measured run directories:
 - Galaxy events carry the human they are about (p1-separate, 2026-11-21):
   `TGalaxyEvent.PlayerId` (ranger Id, 0 = galaxy-wide or unknown), set by
   `AddGalaxyEvent(Type, Galaxy, Player)`; with Player nil, `Player*` event types get the
-  active player as before. Not in the save yet (p1-save): events read from a save have 0,
-  and `IsAbout(Ship)` counts those for everyone. Readers that mean one player filter with
+  active player as before. Saved from format 168 on; events from older saves have 0, and
+  `IsAbout(Ship)` counts those for everyone. Readers that mean one player filter with
   `IsAbout`: the beacon penalty (`TShip.UseDominatorTransmitter`) and the subportal reward
   penalty (`ab_ShipAI`, local player). Scripts (`SF_GalaxyEvent*`) still see all events.
 - The converter (`getplayer_convert.py`) now rewrites, inside the branch for X, the 7
@@ -274,6 +275,34 @@ Measured run directories:
   fingerprint now includes the active player's bubbles (2326 bytes in that run): HEAD versus
   this work, seed 123456789, all 5 days identical. `run-game -Load` of a probe save:
   no warnings or errors, but it opened on the ruins screen, so the bubble bar was not shown.
+- Save format 168 (p1-save, 2026-11-21; decision in DECISIONS.md). Every ship object,
+  including every `TPlayer`, is already saved inside its star (tag 255 = `TPlayer`), and
+  ships in hyperspace are listed by id (`ShipsInTransit`), so all humans' ships, money,
+  hold, journal and `TPlayer` fields were in the save before; only "who is human" and the
+  per-player state that the original kept in globals were missing. Added:
+  - a block at the end of the galaxy data (`TGalaxy.SaveHumanPlayers/LoadHumanPlayers`,
+    after the last `CustomRules` byte; `SaveEditableState` writes elsewhere): the humans in
+    join order by ship id; every human except the active one follows with its follow
+    target id, `TurnsSinceLastRequest`, `TurnsSinceLastShipMessage`, old quests (same
+    encoding as the original list, now `SaveOldQuests/LoadOldQuests`) and message bubbles.
+    The active player's values stay in their original places. `AutomaticControl`,
+    `DialogueRequestCount` and `EquipmentBrokenThisTurn` were never saved for the original
+    player either. The load reads the block at stage 50, after `SetPlayer` (stage 16) and
+    all ships, so the other humans' bubbles land in their own boxes;
+  - `TGalaxyEvent.PlayerId` after each event's text data.
+  The memory snapshot uses `Galaxy.SaveToBuffer` too, so it carries the block.
+- Verified (2026-11-21): the probe now keeps a second human (`CoopProbeSaved`, with a
+  follow target, a counter at 5000, an old quest, a journal record, a bubble and an event)
+  through all five days. The viewer loads it back from every save; host and viewer agree
+  on every human's id, money, counters, old-quest and bubble counts (`HumanFields`, part
+  of the `.ack` state). The fixed-seed fingerprint is written in format 167
+  (`CurrentSaveVersion := 167` around the save): previous commit versus this one, seed
+  123456789, all 5 days identical. `run-game -Load`: a 167 save of the previous build and
+  a 168 save with two humans both load without warnings or errors.
+- `run-game.ps1` once did not reach the load (no `TfGameLoad` in 30 s). That run also
+  logged creating `Documents\SpaceRangersHD\CFG.TXT` and started fullscreen at desktop size,
+  as if it had no run profile. The cleanup still removed the folder, and the rerun loaded
+  normally. Cause unknown; the earlier one-off 30 s load delay may be the same thing.
 - Inventory of `PlayerStar` (2026-11-21): [PLAYERSTAR.md](PLAYERSTAR.md), 129 references
   in 18 files. The player's star is not a separate simulation: every star runs the same
   `TStar.NextDay(RecordFilm)`. The player's star gets 200 movement steps per day instead

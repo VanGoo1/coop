@@ -96,11 +96,21 @@ type
 
   THullShipTypeMask = set of THullType;
 
+const
+
+  // Co-op save format (checklist p1-save): every human player with its own state (the
+  // block at the end of TGalaxy.SaveToBuffer) and the player of each galaxy event.
+  // 167 is the original game's format; such saves still load.
+  CoopSaveVersion = 168;
+
 var
 
   IntegrityDataBegin: Cardinal = 0;
 
-  CurrentSaveVersion: Integer = 167;
+  // The version saves are written in. Co-op raised it to CoopSaveVersion; writers test it,
+  // so lowering it back to 167 writes the original format (the save probe does that to
+  // compare game state with the unmodified game).
+  CurrentSaveVersion: Integer = 168;
 
   MinimumLoadableSaveVersion: Integer = 44;
 
