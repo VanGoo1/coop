@@ -108,6 +108,7 @@ const
 implementation
 
 uses
+  CoopHotSeat,
   GameDiagnostics,
   fGalaxy2,
   GameInput,
@@ -330,6 +331,13 @@ begin
   SaveGameToFile(SaveManagerScreen.GetAutoSavePath, 'as');
   PruneExpiredPersistentPlayerMessages;
   GetPlayer.OrderTakeoff;
+  // Co-op hot-seat: only the order; the scripts' day code and the day itself
+  // run once, for the last human of the round.
+  if HotSeatTurnPasses then
+  begin
+    HotSeatPassTurn;
+    Exit;
+  end;
   for I := 0 to Galaxy.Scripts.Count - 1 do
     TScript(Galaxy.Scripts[I]).RunTurnCode;
   StarMapScreen.SetMapCenterManually(TruncatePointF(GetPlayer.Position));

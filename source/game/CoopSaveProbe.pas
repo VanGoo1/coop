@@ -11,7 +11,7 @@ implementation
 
 uses
   Classes, SysUtils, GameSystem, GameDiagnostics, GR_Main, Globals, GlobalsV,
-  CrcUnit, EC_Buf, aCalc, aConst, aGalaxy, aGalaxyEvent, aGalaxyStruct, aPlanet, aPlayer, aRanger, aSaveLoad, aShip, aMyFunction, EC_Struct, fGameSettings, fIntroduction;
+  CrcUnit, EC_Buf, aCalc, aConst, aGalaxy, aGalaxyEvent, aGalaxyStruct, aPlanet, aPlayer, aRanger, aSaveLoad, aShip, aMyFunction, EC_Struct, ThreadCalc, fGameSettings, fIntroduction;
 
 function CoopSaveProbeRequested: Boolean;
 var
@@ -335,6 +335,10 @@ begin
   raise Exception.Create('No star with two planets of the player''s race besides the start');
 end;
 
+// The star where the second human joins: it ran the join day before the join.
+var
+  JoinStar: TObject = nil;
+
 procedure JoinSavedHuman;
 var
   First, Second: TPlayer;
@@ -362,6 +366,10 @@ begin
   AddOrUpdatePlayerBubbleFor(Second, pmUserNote, Galaxy.CurrentTurn, 'coop probe: kept in the save', SavedHumanBubble);
   AddGalaxyEvent(SavedHumanEvent, nil, Second);
   Second.OrderTakeoff;
+  // Its star ran this day already, in the galaxy half: for this day the new human counts as
+  // having ended its turn, so the day comes when the first one ends it.
+  Galaxy.HotSeatPassed := 1;
+  JoinStar := Start.CurrentStar;
   LogGameMessage(gllInfo, 'probe', Format('Saved human joins at planet %d of star %d and takes off (first player in star %d)',
       [Start.Id, Start.CurrentStar.Id, First.CurrentStar.Id]));
 end;
@@ -406,23 +414,22 @@ begin
     raise Exception.CreateFmt('The second human did not reach its goal: %.0f away', [Distance]);
 end;
 
-procedure CheckDeferredStar(Sequence, VisitsBefore: Integer);
+// Checklist p1-hotseat: the second human's star waits for the day in the deferred list;
+// prepared when that human has handed the turn over this round (HotSeatPassed = 1), not yet
+// when the galaxy half has just put it there.
+procedure CheckDeferredStar(Sequence: Integer);
 var
   Second: TPlayer;
-  Expected: Integer;
   PlanetId: Cardinal;
+  Prepared: Boolean;
 begin
   Second := SavedHuman;
-  // The first galaxy half after the join was computed before the second human existed.
-  if Sequence = 1 then
-    Expected := 0
-  else
-    Expected := 1;
-  if Second.CurrentStar.DaysSincePlayerVisit - VisitsBefore <> Expected then
-    raise Exception.CreateFmt('Day %d: the second human''s star was simulated %d times, expected %d',
-        [Sequence, Second.CurrentStar.DaysSincePlayerVisit - VisitsBefore, Expected]);
   if (Galaxy.DeferredHumanStars.Count <> 1) or (Galaxy.DeferredHumanStars[0] <> Pointer(Second.CurrentStar)) then
-    raise Exception.CreateFmt('Day %d: %d deferred stars after the galaxy half', [Sequence, Galaxy.DeferredHumanStars.Count]);
+    raise Exception.CreateFmt('Day %d: %d deferred stars', [Sequence, Galaxy.DeferredHumanStars.Count]);
+  Prepared := Galaxy.PreparedDeferredStars.IndexOf(Second.CurrentStar) >= 0;
+  if (Galaxy.PreparedDeferredStars.Count > 1) or (Prepared <> (Galaxy.HotSeatPassed = 1)) then
+    raise Exception.CreateFmt('Day %d: deferred star prepared %s with %d humans passed',
+        [Sequence, BoolToStr(Prepared, True), Galaxy.HotSeatPassed]);
   if Second.CurrentPlanet = nil then
     PlanetId := 0
   else
@@ -442,8 +449,8 @@ begin
   Second := SavedHuman;
   if (Second.Name <> SavedHumanName) or (Second = First) then
     raise Exception.Create(Context + ': the second human is not the saved one');
-  if Second.TurnsSinceLastShipMessage < 5000 then
-    raise Exception.CreateFmt('%s: the second human''s counter is %d', [Context, Second.TurnsSinceLastShipMessage]);
+  // TurnsSinceLastShipMessage starts at 5000 but resets when a ship messages the second
+  // human during its own turns; HumanFields compares it between host and viewer.
   Quests := 0;
   for I := 0 to Second.OldQuests.Count - 1 do
     if PPlayerOldQuest(Second.OldQuests[I]).QuestNumber = SavedHumanQuest then
@@ -474,14 +481,115 @@ begin
       [Context, Second.Id, CountPersistentPlayerMessagesFor(Second)]));
 end;
 
+// Every star runs exactly one day per probe day, and never prepares a day twice or runs
+// one it has not prepared: CoopDaysPrepared - CoopDaysSimulated only grows by one while a
+// prepared day waits for the orders. It is compared with its value at the first probe day,
+// because the new-game generation already leaves it off by one for some stars.
+// Counters are not saved: host only.
+var
+  StarDaysBefore: array of Cardinal;
+  StarAheadBase: array of Int64;
+
+function PreparedDayWaits(Star: TStar): Boolean;
+begin
+  Result := ((Star = PlayerStar) and PlayerStarDayPrepared) or (Galaxy.PreparedDeferredStars.IndexOf(Star) >= 0);
+end;
+
+function StarAhead(Star: TStar): Int64;
+begin
+  Result := Int64(Star.CoopDaysPrepared) - Int64(Star.CoopDaysSimulated) - Ord(PreparedDayWaits(Star));
+end;
+
+procedure RememberStarDays;
+var
+  I: Integer;
+begin
+  if Length(StarAheadBase) = 0 then
+  begin
+    SetLength(StarAheadBase, Galaxy.Stars.Count);
+    for I := 0 to Galaxy.Stars.Count - 1 do
+      StarAheadBase[I] := StarAhead(TStar(Galaxy.Stars[I]));
+  end;
+  SetLength(StarDaysBefore, Galaxy.Stars.Count);
+  for I := 0 to Galaxy.Stars.Count - 1 do
+    StarDaysBefore[I] := TStar(Galaxy.Stars[I]).CoopDaysSimulated;
+end;
+
+procedure CheckStarDays(Sequence: Integer);
+var
+  I: Integer;
+  Star: TStar;
+  Ahead: Int64;
+  Expected: Cardinal;
+begin
+  for I := 0 to Galaxy.Stars.Count - 1 do
+  begin
+    Star := TStar(Galaxy.Stars[I]);
+    if (Sequence = 1) and (Star = JoinStar) then
+      Expected := 0
+    else
+      Expected := 1;
+    if Star.CoopDaysSimulated - StarDaysBefore[I] <> Expected then
+      raise Exception.CreateFmt('Day %d: star %d ran %d days, expected %d',
+          [Sequence, Star.Id, Star.CoopDaysSimulated - StarDaysBefore[I], Expected]);
+    Ahead := StarAhead(Star);
+    if Ahead <> StarAheadBase[I] then
+      raise Exception.CreateFmt('Day %d: star %d prepared %d and ran %d days, waiting %s (base %d)',
+          [Sequence, Star.Id, Star.CoopDaysPrepared, Star.CoopDaysSimulated,
+           BoolToStr(PreparedDayWaits(Star), True), StarAheadBase[I]]);
+  end;
+  LogGameMessage(gllInfo, 'probe', Format('Star days ok on day %d: %d stars', [Sequence, Galaxy.Stars.Count]));
+end;
+
+// What the screens do (CoopHotSeat.HotSeatPassTurn) without the screens.
+procedure HandOverTurn;
+begin
+  if Galaxy.HotSeatHandOver then
+  begin
+    StartPlayerStarPreparation;
+    WaitForTurnCalculation;
+  end;
+end;
+
+// One hot-seat day as the UI plays it: the humans of the round hand the turn over, the
+// last one's end of turn computes the day, its star prepares the next one (end of the
+// film), and the turn goes round until the first human is active again for the save.
+procedure PlayHotSeatDay(Sequence: Integer);
+var
+  HandOvers: Integer;
+  First: TObject;
+begin
+  First := Galaxy.HumanPlayers[0];
+  HandOvers := 0;
+  while Galaxy.HotSeatTurnPasses do
+  begin
+    HandOverTurn;
+    Inc(HandOvers);
+  end;
+  CalculatePlayerStarTurnAndWait;
+  CalculateGalaxyTurnAndWait;
+  if Galaxy.HotSeatPassed <> 0 then
+    raise Exception.CreateFmt('Day %d: the round did not restart', [Sequence]);
+  StartPlayerStarPreparation;
+  WaitForTurnCalculation;
+  while GetPlayer <> First do
+  begin
+    HandOverTurn;
+    Inc(HandOvers);
+  end;
+  LogGameMessage(gllInfo, 'probe', Format('Hot-seat round ok on day %d: %d hand-overs, %d of %d humans passed',
+      [Sequence, HandOvers, Galaxy.HotSeatPassed, Galaxy.HumanPlayers.Count]));
+end;
+
 // What host and viewer must agree on about the humans, besides StateFields.
 function HumanFields: string;
 var
   I: Integer;
   Player: TPlayer;
 begin
-  Result := Format('humans %d, active messages %d, deferred stars %d',
-      [Galaxy.HumanPlayers.Count, CountPersistentPlayerMessages, Galaxy.DeferredHumanStars.Count]);
+  Result := Format('humans %d, active messages %d, deferred stars %d, prepared %d, passed %d, player star %d',
+      [Galaxy.HumanPlayers.Count, CountPersistentPlayerMessages, Galaxy.DeferredHumanStars.Count,
+       Galaxy.PreparedDeferredStars.Count, Galaxy.HotSeatPassed, PlayerStar.Id]);
   for I := 0 to Galaxy.HumanPlayers.Count - 1 do
   begin
     Player := TPlayer(Galaxy.HumanPlayers[I]);
@@ -496,7 +604,7 @@ procedure RunCoopSaveProbe;
 var
   Directory, Role, Path, State, Ack: string;
   Seeded: Boolean;
-  Humans, VisitsBefore: Integer;
+  Humans: Integer;
   Observer: TStringList;
   Sequence, PreviousTurn, Attempt: Integer;
   Started, Elapsed: QWord;
@@ -538,15 +646,21 @@ begin
       if Role = 'host' then
       begin
         PreviousTurn := Galaxy.CurrentTurn;
-        if not Seeded then
-          VisitsBefore := SavedHuman.CurrentStar.DaysSincePlayerVisit;
-        CalculatePlayerStarTurnAndWait;
-        CalculateGalaxyTurnAndWait;
+        RememberStarDays;
+        if Seeded then
+        begin
+          // As before co-op, so the fingerprint compares with the unmodified game.
+          CalculatePlayerStarTurnAndWait;
+          CalculateGalaxyTurnAndWait;
+        end
+        else
+          PlayHotSeatDay(Sequence);
         if Galaxy.CurrentTurn <> PreviousTurn + 1 then
           raise Exception.Create('Host day did not advance');
+        CheckStarDays(Sequence);
         if not Seeded then
         begin
-          CheckDeferredStar(Sequence, VisitsBefore);
+          CheckDeferredStar(Sequence);
           CheckSavedHumanOrder(Sequence);
         end;
         // The follow target only has to survive the save: set it for the save and clear it

@@ -84,6 +84,7 @@ const
 implementation
 
 uses
+  CoopHotSeat,
   GameDiagnostics,
   fEquipmentShop,
   GameInput,
@@ -529,6 +530,13 @@ begin
   end;
 
   Result := True;
+  // Co-op hot-seat: only the order; the scripts' day code and the day itself
+  // run once, for the last human of the round.
+  if HotSeatTurnPasses then
+  begin
+    HotSeatPassTurn(False);
+    Exit;
+  end;
   for I := 0 to Galaxy.Scripts.Count - 1 do
     TScript(Galaxy.Scripts[I]).RunTurnCode;
   StarMapWeaponPanelOpen := False;

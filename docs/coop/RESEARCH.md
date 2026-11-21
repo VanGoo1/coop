@@ -334,6 +334,48 @@ Measured run directories:
     galaxy half, it reaches the goal and keeps no other order. The follow target and the
     deferred list go through every save (`HumanFields`). Fixed seed 123456789 against the
     p1-save commit: all 5 days identical.
+- Hot-seat turns in the UI (p1-hotseat, step B, 2026-11-21):
+  - Where a human ends a turn: `TfStarMap.EndTurnClicked` (space, then the turn film),
+    `TfPanelMain.EndTurnClicked` (planet or station, no film; the hangar calls it), and the
+    takeoffs `TfPlanetNO.TakeoffClicked`, `TfPanelRuins.TakeOffForStationTravel`,
+    `TfHangar.TryTakeOff` (a day passes, then the star map with the film). Days also pass
+    in `fJump`, the arcade (`ab_MainForm`) and after planetary battles (`TfStarMap.OnOpen`):
+    step D. A long flight goes on by itself during the film (`UpdateTurnCalculation` ->
+    `ShouldContinuePlayerTravel`); with several humans that is off, except
+    `KeepFilmRunning`, which only scripts set.
+  - The film ends in `TfStarMap.ProcessTurnFilm` (stage 26): wait for the galaxy job, then
+    `QueuePlayerStarPreparation` + `StartScriptRequestThread`, wait for idle or a talk
+    request, `StartOrderMode`. `TfStarMap.WaitForTurnOrTalk` (ResumeMode `smrWaitForTurn`)
+    does the same wait. `TPlanet.RequestDialog` blocks the calculation thread until the UI
+    answers, while the player is in normal space, so preparing a star of a player in space
+    must not be awaited synchronously.
+  - `TStar.PrepareNextDay` and the prepare part of `TStar.NextDay` both ran the presence
+    block (`DaysSincePlayerVisit`, `PlayerPresenceLevel`) for "the player's star"; the
+    player's star ran it twice a day. Now it tests "any human in the star"
+    (`TGalaxy.HasHuman`), and `BombKillsThisTurn` resets for every human there.
+  - A screen goes to another one through `RequestedScreenId` and `RequestClose(1)`, or the
+    load panel's shutters (`ActiveLoadPanel.StartClosingShutters`); to the star map through
+    the loading screen (`ScreenLoadMode := 2; PostLoadScreenId := screenStarMap;
+    RequestedScreenId := screenLoad`). The star map opens centred on `SpaceViewPosition`
+    (`TfStarMap.SetMapCenterManually` has no effect while the map is closed). Where a player
+    goes on: docked -> `screenRuinsTalk`, planet -> `screenPlanet`/`screenPlanetNO`, else
+    the star map (as `TPlayer.CloseRuinsModeScreen`).
+  - Texts come from `LanguageDataConfig` (`CFG\<Lang>\Lang.dat` plus the mods'), read
+    with `LocalizedText('Path.Key')`; `<Player>` becomes the active player's highlighted
+    name. `SR_DUMP_LANG=<file>` (new) writes the loaded data as UTF-16 text; `--language=
+    russian|english` picks the language. The co-op texts are in `source/game/CoopText.pas`
+    and are merged after the mods. Terms of the original: "Конец хода" / "End Turn",
+    "рейнджер" / "ranger"; a plain message is `ShowMessageBoxGI(Screen, Text, mbgOK)`.
+  - Verified: the probe plays real rounds through `TGalaxy.HotSeatHandOver` (and the
+    preparation the UI starts): every star runs exactly one day per probe day and its
+    prepared-minus-run count never drifts from the start (the new-game generation leaves
+    it off by one for some stars, in the original code too); the second human's star
+    waits prepared after it handed the turn over; host and viewer agree on the round state.
+    Fixed seed: identical to before. In the UI (`tools/coop/ui-steps.ps1`, a two-human
+    probe save): End Turn at the station shows "Ход рейнджера CoopProbeSaved.", OK opens
+    that human's star map centred on its ship with its money; its End Turn computes the
+    day with the film; its next End Turn hands back to the first human at the station.
+    No warnings or errors in the log.
 - Inventory of `PlayerStar` (2026-11-21): [PLAYERSTAR.md](PLAYERSTAR.md), 129 references
   in 18 files. The player's star is not a separate simulation: every star runs the same
   `TStar.NextDay(RecordFilm)`. The player's star gets 200 movement steps per day instead

@@ -58,8 +58,14 @@ def main():
             if log.count("Saved human ok after") != (0 if os.environ.get("SR_COOP_PROBE_SEED") else 6 if role == "host" else 5):
                 raise RuntimeError(f"Saved human checks missing. See {run / role}")
             # The other human's star waits for its orders (checklist p1-hotseat).
-            if role == "host" and log.count("Deferred star ok") != (0 if os.environ.get("SR_COOP_PROBE_SEED") else 5):
+            seeded = bool(os.environ.get("SR_COOP_PROBE_SEED"))
+            if role == "host" and log.count("Deferred star ok") != (0 if seeded else 5):
                 raise RuntimeError(f"Deferred star checks missing. See {run / role}")
+            # Every star runs one day per day, prepared once (also single player).
+            if role == "host" and log.count("Star days ok") != 5:
+                raise RuntimeError(f"Star day checks missing. See {run / role}")
+            if role == "host" and log.count("Hot-seat round ok") != (0 if seeded else 5):
+                raise RuntimeError(f"Hot-seat round checks missing. See {run / role}")
             rows = re.findall(rf"{role},(\d+),(\d+),([0-9,-]+)", log)
             if [int(seq) for seq, _, _ in rows] != list(range(1, 6)):
                 raise ValueError(f"Incomplete {role} measurements")

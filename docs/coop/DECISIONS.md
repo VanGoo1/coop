@@ -119,3 +119,22 @@ them after the orders, without a film. Chosen over giving each human a full play
 pass (200 movement steps, film): it is the smallest change, and for one player the game
 is byte-identical. The cost is that only the active player's star gets the finer movement
 and the film; when a human becomes active, its star gets them from that turn on.
+
+## 2026-11-21: Hot-seat round order: the last human goes first next day
+
+In hot-seat the humans end their turns in `HumanPlayers` order, starting from the active
+one; the day is computed after the last of them, and that human starts the next round.
+It has just seen the film of its star, so the screen does not switch at the end of the
+film, and every hand-over happens at an End Turn, when nothing is being computed. The
+order therefore rotates by one every day. The round needs only a counter of humans who
+have ended their turn (`TGalaxy.HotSeatPassed`, saved in the co-op block). A human who
+joins after the galaxy half of a day counts as having ended that day's turn, because its
+star has already run the day.
+
+## 2026-11-21: Co-op interface texts are compiled into the game
+
+New interface texts live in `source/game/CoopText.pas`, in the format of the game's
+language data, with a Russian and an English version, and are merged into the loaded
+language data after `Lang.dat` and the mods. The game data stays untouched and every
+platform build gets them without packaging extra files. They follow the original's style
+and terms.

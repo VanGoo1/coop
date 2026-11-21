@@ -120,6 +120,8 @@ begin
     PlayerStar.NextDay(RecordFilm);
     // Co-op: the stars of the other humans, now that their orders are in.
     Galaxy.RunDeferredHumanStars(PlayerStar);
+    // The day is computed: a new hot-seat round starts with the active player.
+    Galaxy.HotSeatPassed := 0;
     Stage := 2;
     if Galaxy.StasisModEnabled <> 1 then
       Galaxy.CompleteDay(RecordFilm);

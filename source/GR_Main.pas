@@ -2087,6 +2087,7 @@ procedure LogPresentationParameters;
 implementation
 
 uses
+  CoopText,
   GameDiagnostics,
   GameGraphics,
   GameAudio,
@@ -3946,8 +3947,13 @@ begin
       Inc(Index);
     until Index >= CountDelimitedPartsW(ModNames, ',');
   end;
+  // Co-op: the interface texts of the co-op build, after the mods (CoopText).
+  MergeCoopTexts(LanguageDataConfig, LanguageInstallConfig.GetParam('Lang'));
   if DumpLoadedConfig then
     LanguageDataConfig.SaveTextFile('Lang.txt', False, True);
+  // Co-op tooling: SR_DUMP_LANG=<file> writes the loaded language data as text.
+  if GetEnvironmentVariable('SR_DUMP_LANG') <> '' then
+    LanguageDataConfig.SaveTextFile(PWideChar(WideString(GetEnvironmentVariable('SR_DUMP_LANG'))), False, True);
   CacheDataRoot := TDataEC.Create;
   LoadCacheDatConfig(CacheDataRoot, 'CFG\CacheData.dat');
   Index := 0;

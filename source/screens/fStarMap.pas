@@ -299,6 +299,7 @@ function GetTurnFilmFrameInterval(Activity: Cardinal): Integer;
 implementation
 
 uses
+  CoopHotSeat,
   GameDiagnostics,
   GameWindow,
   GameGraphics,
@@ -1429,7 +1430,9 @@ begin
       if GetPlayer.FollowTarget <> nil then
         GetPlayer.ProcessPendingPlayerFollowTargeting;
       PreviousFilmActivity := 0;
-      MainPanel.TryAutoTurnSave;
+      // Co-op hot-seat: the autosave is made once per day, by the last human of the round.
+      if not HotSeatTurnPasses then
+        MainPanel.TryAutoTurnSave;
       SoundManager.PlaySound('Sound.Turn');
       PruneExpiredPersistentPlayerMessages;
       ClearPathOverlay(True);
@@ -1441,6 +1444,11 @@ begin
       if not PlayerStarDayPrepared then
         LogGameMessage(gllWarning, 'simulation', 'Player star turn was not prepared');
       GetPlayer.NextDay;
+      if HotSeatTurnPasses then
+      begin
+        HotSeatPassTurn;
+        Exit;
+      end;
       QueuePlayerStarTurnCalculation;
       Events[0] := TurnCalculationThread.IdleEvent;
       Events[1] := TalkRequestEvent;

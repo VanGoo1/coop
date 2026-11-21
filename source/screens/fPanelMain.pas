@@ -126,6 +126,7 @@ var
 implementation
 
 uses
+  CoopHotSeat,
   GameDiagnostics,
   Math,
   GameWindow,
@@ -580,6 +581,13 @@ begin
   end;
   if not IsTurnCalculationRunningUI then
   begin
+    if HotSeatTurnPasses then
+    begin
+      SoundManager.PlaySound('Sound.Turn');
+      PruneExpiredPersistentPlayerMessages;
+      HotSeatPassTurn;
+      Exit;
+    end;
     TryAutoTurnSave;
     SoundManager.PlaySound('Sound.Turn');
     PruneExpiredPersistentPlayerMessages;

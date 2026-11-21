@@ -247,6 +247,13 @@ type
     // after the orders: ProcessPlayerStarTurn calls RunDeferredHumanStars. Saved in the
     // co-op block, because a save can fall between the two halves of a day.
     DeferredHumanStars: TList;
+    // Co-op hot-seat: the deferred stars whose day is already prepared (each was the
+    // player's star of a human who then handed the turn over). A subset of DeferredHumanStars.
+    PreparedDeferredStars: TList;
+    // Co-op hot-seat: how many humans have ended their turn in this round. The round is the
+    // humans in HumanPlayers order, starting from the active one; the day is computed when the
+    // last of them ends the turn, and that human starts the next round (it saw the film).
+    HotSeatPassed: Integer;
     Stars: TObjectList;
     Holes: TObjectList;
     StoredItems: TObjectList;
@@ -356,6 +363,11 @@ type
     procedure SaveHumanPlayers(Buffer: TBufEC);
     function HasOtherHuman(Star: TObject): Boolean;
     procedure RunDeferredHumanStars(SkipStar: TObject);
+    function HasHuman(Star: TObject): Boolean;
+    function HotSeatTurnPasses: Boolean;
+    function HotSeatNextHuman: TObject;
+    function HandOverPlayerStar(NewStar: TObject): Boolean;
+    function HotSeatHandOver: Boolean;
     procedure LoadHumanPlayers(Buffer: TBufEC);
     procedure AddHuman(Ship: TObject);
     procedure RemoveHuman(Ship: TObject);
@@ -650,6 +662,9 @@ type
     Radius: Integer;
     Graphic: TObjectSE;
     DaysSincePlayerVisit: Integer;
+    // Co-op checks only, not saved: how many times this star ran its day and prepared it.
+    // Every star must do each exactly once per day (CoopSaveProbe).
+    CoopDaysSimulated, CoopDaysPrepared: Cardinal;
     DaysSinceLastNpcShipSpawn: Integer;
     PlayerPresenceLevel: Integer;
     BackgroundImage: Integer;
@@ -959,6 +974,7 @@ begin
   GameEndReason := gerDefault;
   HumanPlayers := TList.Create;
   DeferredHumanStars := TList.Create;
+  PreparedDeferredStars := TList.Create;
   for I := 0 to 8 do
     HangarScreen.ShipSlots[I].ShipId := 0;
   SaveCount := 0;
@@ -1190,6 +1206,7 @@ begin
   end;
   // Last, because destroying the ships above removes humans from the list.
   DeferredHumanStars.Free;
+  PreparedDeferredStars.Free;
   HumanPlayers.Free;
   HumanPlayers := nil;
   inherited Destroy;
@@ -3454,7 +3471,11 @@ begin
   end;
   Buffer.AddWideChar(WideChar(DeferredHumanStars.Count));
   for I := 0 to DeferredHumanStars.Count - 1 do
+  begin
     Buffer.AddDWord(TStar(DeferredHumanStars[I]).Id);
+    Buffer.AddBoolean(PreparedDeferredStars.IndexOf(DeferredHumanStars[I]) >= 0);
+  end;
+  Buffer.AddWideChar(WideChar(HotSeatPassed));
 end;
 
 function TGalaxy.HasOtherHuman(Star: TObject): Boolean;
@@ -3482,15 +3503,108 @@ begin
   if DeferredHumanStars.Count = 0 then
     Exit;
   Prepared := Globals.PlayerStarDayPrepared;
-  Globals.PlayerStarDayPrepared := False;
   try
     for I := 0 to DeferredHumanStars.Count - 1 do
       if DeferredHumanStars[I] <> Pointer(SkipStar) then
+      begin
+        Globals.PlayerStarDayPrepared := PreparedDeferredStars.IndexOf(DeferredHumanStars[I]) >= 0;
         TStar(DeferredHumanStars[I]).NextDay(False);
+      end;
   finally
     Globals.PlayerStarDayPrepared := Prepared;
     DeferredHumanStars.Clear;
+    PreparedDeferredStars.Clear;
   end;
+end;
+
+function TGalaxy.HasHuman(Star: TObject): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to HumanPlayers.Count - 1 do
+    if TPlayer(HumanPlayers[I]).CurrentStar = Star then
+    begin
+      Result := True;
+      Exit;
+    end;
+  Result := False;
+end;
+
+// True when the active human ends the turn without ending the day: others of the round
+// still have to give their orders.
+function TGalaxy.HotSeatTurnPasses: Boolean;
+begin
+  Result := (HumanPlayers.Count > 1) and (HotSeatPassed < HumanPlayers.Count - 1);
+end;
+
+function TGalaxy.HotSeatNextHuman: TObject;
+var
+  Index: Integer;
+begin
+  Index := HumanPlayers.IndexOf(GetPlayer);
+  if Index < 0 then
+    raise Exception.Create('Hot-seat: the active player is not a human of the galaxy');
+  Result := TObject(HumanPlayers[(Index + 1) mod HumanPlayers.Count]);
+end;
+
+// The player's star becomes NewStar. The old one, prepared or not, waits for the day in
+// the deferred list like any other human's star; NewStar leaves it. Returns True when
+// NewStar still has to prepare its day (the caller starts StartPlayerStarPreparation).
+function TGalaxy.HandOverPlayerStar(NewStar: TObject): Boolean;
+var
+  OldStar: TStar;
+  Index: Integer;
+begin
+  OldStar := PlayerStar;
+  if OldStar = NewStar then
+  begin
+    Result := not Globals.PlayerStarDayPrepared;
+    Exit;
+  end;
+  if (OldStar <> nil) and (DeferredHumanStars.IndexOf(OldStar) < 0) then
+  begin
+    DeferredHumanStars.Add(OldStar);
+    if Globals.PlayerStarDayPrepared then
+      PreparedDeferredStars.Add(OldStar);
+  end;
+  Index := DeferredHumanStars.IndexOf(NewStar);
+  if Index >= 0 then
+  begin
+    DeferredHumanStars.Delete(Index);
+    Index := PreparedDeferredStars.IndexOf(NewStar);
+    Result := Index < 0;
+    if Index >= 0 then
+      PreparedDeferredStars.Delete(Index);
+  end
+  else
+  begin
+    // Only a human who joined after this day's galaxy half gets here: its star has run
+    // the day already, so it must not prepare it again.
+    LogGameMessage(gllWarning, 'simulation', 'Hot-seat: the next human''s star is not waiting for the day');
+    Result := False;
+  end;
+  Globals.PlayerStarDayPrepared := not Result;
+  PlayerStar := TStar(NewStar);
+  PlayerStar.RebuildShipMovementPaths;
+  if OldStar <> nil then
+    OldStar.RebuildShipMovementPaths;
+end;
+
+// The active human ended the turn and others of the round have not: the next one becomes
+// the active player. The caller has done the player's own end-of-turn work. Returns True
+// when the new player's star still has to prepare its day.
+function TGalaxy.HotSeatHandOver: Boolean;
+var
+  Next: TPlayer;
+begin
+  if not HotSeatTurnPasses then
+    raise Exception.Create('Hot-seat: no turn to hand over');
+  Next := TPlayer(HotSeatNextHuman);
+  Inc(HotSeatPassed);
+  LogGameMessage(gllInfo, 'hotseat', Format('Turn of %s (%d of %d) on day %d',
+      [Next.Name, HotSeatPassed + 1, HumanPlayers.Count, CurrentTurn]));
+  SetActivePlayer(Next);
+  Result := HandOverPlayerStar(Next.CurrentStar);
 end;
 
 // Runs after all ships, planets and the active player are loaded (SetPlayer at stage 16),
@@ -3528,11 +3642,19 @@ begin
   if not IsHuman(Active) then
     raise EAbort.Create('Err in human players load: the active player is not listed');
   DeferredHumanStars.Clear;
+  PreparedDeferredStars.Clear;
   Count := Buffer.GetWord;
   if Count > Stars.Count then
     raise EAbort.Create('Err in human players load: deferred stars');
   for I := 0 to Count - 1 do
+  begin
     DeferredHumanStars.Add(IdToStar(Buffer.GetUInt32));
+    if Buffer.GetBoolean then
+      PreparedDeferredStars.Add(DeferredHumanStars.Last);
+  end;
+  HotSeatPassed := Buffer.GetWord;
+  if HotSeatPassed >= HumanPlayers.Count then
+    raise EAbort.Create('Err in human players load: hot-seat round');
 end;
 
 function TGalaxy.IdToShip(Id: Cardinal; RaiseIfMissing: Boolean): TObject;
@@ -6007,7 +6129,9 @@ var
   Ship: TShip;
   I: Integer;
 begin
-  if (GetPlayer <> nil) and (GetPlayer.CurrentStar = Self) then
+  Inc(CoopDaysPrepared);
+  // Co-op: a star with any human counts as visited (the original: the player's star).
+  if Galaxy.HasHuman(Self) then
   begin
     DaysSincePlayerVisit := 0;
     if PlayerPresenceLevel < 90 then
@@ -6578,6 +6702,13 @@ begin
   if PlayerStar.KeepFilmRunning then
   begin
     Result := True;
+    Exit;
+  end;
+  // Co-op hot-seat: every day waits for the orders of all humans, so a long flight does
+  // not go on by itself (scripted scenes above still keep the film running).
+  if Galaxy.HumanPlayers.Count > 1 then
+  begin
+    Result := False;
     Exit;
   end;
   if not HasShownPlayerTip(18) and (GetPlayer.Order = soJumpHole) then
@@ -13364,10 +13495,14 @@ begin
   Stage := 0;
   try
     Self.RefreshMovementStepParameters;
-    if (GetPlayer <> nil) and (GetPlayer.CurrentStar = Self) then
+    Inc(Self.CoopDaysSimulated);
+    // Co-op: every human here, not only the active player (one human: the original test).
+    if Galaxy.HasHuman(Self) then
     begin
       Self.DaysSincePlayerVisit := 0;
-      GetPlayer.BombKillsThisTurn := 0;
+      for Index := 0 to Galaxy.HumanPlayers.Count - 1 do
+        if TPlayer(Galaxy.HumanPlayers[Index]).CurrentStar = Self then
+          TPlayer(Galaxy.HumanPlayers[Index]).BombKillsThisTurn := 0;
       if Self.PlayerPresenceLevel < 90 then
         Inc(Self.PlayerPresenceLevel);
     end
@@ -13378,7 +13513,10 @@ begin
         Dec(Self.PlayerPresenceLevel);
     end;
     if not Globals.PlayerStarDayPrepared then
+    begin
+      Inc(Self.CoopDaysPrepared);
       Inc(Self.DaysSinceLastNpcShipSpawn);
+    end;
     Self.RecordingTurnFilm := RecordFilm;
     Self.PlayerCombatOccurred := False;
     Self.InterruptLongTravel := False;

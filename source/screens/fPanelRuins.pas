@@ -33,6 +33,7 @@ type
 implementation
 
 uses
+  CoopHotSeat,
   GameDiagnostics,
   aRanger,
   fEquipmentShop,
@@ -210,6 +211,13 @@ begin
   GetPlayer.AutomaticControl := False;
   PruneExpiredPersistentPlayerMessages;
   GetPlayer.OrderTakeoff;
+  // Co-op hot-seat: only the order; the scripts' day code and the day itself
+  // run once, for the last human of the round.
+  if HotSeatTurnPasses then
+  begin
+    HotSeatPassTurn;
+    Exit;
+  end;
   for Index := 0 to Galaxy.Scripts.Count - 1 do
     TScript(Galaxy.Scripts[Index]).RunTurnCode;
   StarMapWeaponPanelOpen := False;
