@@ -481,6 +481,26 @@ Measured run directories:
     jumper gets its turn at the new star; its End Turn plays the film there. No warnings.
     Not yet played: a real text quest with other humans, an active human in debt, the
     Terron battle (the port has no planetary battle yet), a black hole.
+- First manual hot-seat playtest (2026-11-22, `run-game.ps1 -Interactive -GameArgs
+  '--coop-players=2'`, 21 minutes, days 301-367, run `20261122-121128-game`):
+  - 66 hand-overs, every one between the two rangers in turn; no warnings or errors.
+  - The first ranger jumped on day 334: the film ended on `fJump`, which handed the turn to
+    the second ranger ("in hyperspace" in the log line); the round of day 336 had no
+    hand-over (the first ranger was still in hyperspace, the second played alone), and
+    the first got the turn back at the new star on day 337.
+  - No text quest was played (no `TfPlanetQuest` screen, no "Quest day" log lines): the
+    quest the user took is the start script given in the ranger center dialogue.
+  - That start quest exists once per galaxy: after the first ranger took it, the second
+    one's ranger center dialogue opened at the options that follow its acceptance. Script
+    state is per galaxy; one instance per player is phase 6 (`p6-owner`, DECISIONS.md
+    "Death, rescue, PvP, transfers and start").
+  - Hangar duplicates, fixed: `TfHangar.ShipSlots` is one array kept between visits; slot 0
+    is the player, the others are restored by ship id when the ship is still there. A slot
+    filled during the second ranger's visit held the first ranger, so the first one then
+    saw itself twice (slot 0 and the restored slot). `RefreshDockedShips` now skips the
+    active human when it restores slots 1-8; with one human it is never in them.
+    UI check with a 4-human probe save: the hangar shows 3 ships (the 3 docked humans) for
+    every ranger over 6 turns.
 - Inventory of `PlayerStar` (2026-11-21): [PLAYERSTAR.md](PLAYERSTAR.md), 129 references
   in 18 files. The player's star is not a separate simulation: every star runs the same
   `TStar.NextDay(RecordFilm)`. The player's star gets 200 movement steps per day instead

@@ -1189,6 +1189,10 @@ begin
     if (ShipSlots[I].AnimationState = 0) and (ShipSlots[I].ShipId <> 0) then
     begin
       Ship := TShip(Galaxy.IdToShip(ShipSlots[I].ShipId, False));
+      // Co-op hot-seat: the slot may remember the active human from another human's visit;
+      // the active one is always shown in slot 0 (never happens with one human).
+      if Ship = GetPlayer then
+        Ship := nil;
       if Ship <> nil then
       begin
         if not ((GetPlayer.IsOnPlanet and (GetPlayer.CurrentPlanet = Ship.CurrentPlanet))
