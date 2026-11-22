@@ -501,6 +501,18 @@ Measured run directories:
     active human when it restores slots 1-8; with one human it is never in them.
     UI check with a 4-human probe save: the hangar shows 3 ships (the 3 docked humans) for
     every ranger over 6 turns.
+- Test aid `--coop-test-quests` (2026-11-22): `TRanger.GenerateQuestOffer` (`aRanger.pas`,
+  called only by the government screen) already had a forced mode, `ForcedPlanetQuestId`
+  (`GlobalsV.pas`, never set by the port): only text quests, no offer probability, no
+  race, career, difficulty or history filters, search from the current star outwards, but
+  for one quest number. `CoopTestQuests` (`aGalaxy.pas`) enables the same for any number
+  and then swaps `TextQuestId` between the planet found and the government's own planet,
+  so the quest can be started right after accepting it (the nearest text quest is usually
+  several jumps away; the set of quests stays the same). Off, the function is unchanged.
+  Probe `SR_COOP_PROBE_QUEST=1` (2+ players, 20 days): the second human lands on its home
+  planet (3-11 days) and gets a text quest there; 4 runs passed. The run of the quest
+  itself (`fPlanet` prompt, `TfPlanetQuest`, `AdvanceDays`) is left to a manual playtest:
+  `run-game.ps1 -Interactive -GameArgs '--coop-players=2','--coop-test-quests'`.
 - Inventory of `PlayerStar` (2026-11-21): [PLAYERSTAR.md](PLAYERSTAR.md), 129 references
   in 18 files. The player's star is not a separate simulation: every star runs the same
   `TStar.NextDay(RecordFilm)`. The player's star gets 200 movement steps per day instead

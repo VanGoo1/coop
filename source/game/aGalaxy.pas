@@ -814,6 +814,11 @@ var
   // 1..MaxHumanPlayers, from --coop-players=N. The others copy the first one's choices.
   CoopNewGamePlayers: Integer = 1;
 
+  // Co-op test aid (checklist p1-hotseat, step D): --coop-test-quests makes every planet
+  // government offer a text quest, on the nearest planet that has one, as the original's
+  // ForcedPlanetQuestId does for one quest number. For playtests only.
+  CoopTestQuests: Boolean = False;
+
   PlayerStar: TStar;
 
   WingmenPendingLeadershipPenalty: TList;

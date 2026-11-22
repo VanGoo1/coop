@@ -4,7 +4,8 @@ Modes (environment): SR_COOP_PROBE_SEED=<n> plays one human with a fixed seed, f
 with the unmodified game; SR_COOP_PROBE_PLAYERS=<2..4> starts a new game with that many
 humans (checklist p1-hotseat, step C), and with SR_COOP_PROBE_BUSY=1 (3 or more players) the
 second one jumps to another star and the third sits out quest days for 25 days (step D);
-neither: a second human joins after the new game.
+SR_COOP_PROBE_QUEST=1 (2 or more players, 20 days) lands the second one on its home planet and
+checks the --coop-test-quests offer; neither: a second human joins after the new game.
 """
 
 import csv
@@ -41,7 +42,8 @@ def main():
                 [binary, f"--game-dir={game}", f"--user-dir={profile}", "--coop-save-probe"],
                 cwd=binary.parent, env=env, startupinfo=startup)
         busy = os.environ.get("SR_COOP_PROBE_BUSY") == "1" and int(os.environ.get("SR_COOP_PROBE_PLAYERS") or 0) >= 3
-        days = 25 if busy else 5
+        quest = not busy and os.environ.get("SR_COOP_PROBE_QUEST") == "1" and int(os.environ.get("SR_COOP_PROBE_PLAYERS") or 0) >= 2
+        days = 25 if busy else 20 if quest else 5
         deadline = time.monotonic() + (480 if busy else 180)
         while any(p.poll() is None for p in processes.values()):
             for role, p in processes.items():
@@ -56,7 +58,7 @@ def main():
         joined = not seeded and players <= 1
         for role, p in processes.items():
             log = (run / role / "rangers-fpc.log").read_text(encoding="utf-8-sig", errors="replace")
-            done = f"Completed {days} consecutive days" if busy else "Completed five consecutive days"
+            done = f"Completed {days} consecutive days" if days != 5 else "Completed five consecutive days"
             if p.returncode or done not in log:
                 raise RuntimeError(f"Incomplete {role} run. See {run / role}")
             if role == "host" and "Protected state is not masked" not in log:
@@ -84,6 +86,8 @@ def main():
             # Humans who cannot act are skipped by the round (checklist p1-hotseat, step D).
             if role == "host" and log.count("Busy humans ok") != (days if busy else 0):
                 raise RuntimeError(f"Busy human checks missing. See {run / role}")
+            if role == "host" and log.count("Test quest offer ok") != (1 if quest else 0):
+                raise RuntimeError(f"Test quest offer check missing. See {run / role}")
             rows = re.findall(rf"{role},(\d+),(\d+),([0-9,-]+)", log)
             if [int(seq) for seq, _, _ in rows] != list(range(1, days + 1)):
                 raise ValueError(f"Incomplete {role} measurements")

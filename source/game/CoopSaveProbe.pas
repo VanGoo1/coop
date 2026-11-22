@@ -348,6 +348,10 @@ var
   JumpTarget: TStar = nil;
   JumpArrivedDay: Integer = 0;
   ExpectedDebt: Integer = 0;
+  // SR_COOP_PROBE_QUEST=1 with 2 or more new-game humans: the second human lands on its home
+  // planet, and its government must offer a text quest under --coop-test-quests.
+  QuestMode: Boolean = False;
+  QuestOfferDay: Integer = 0;
   // Hand-overs of the next round already made when the previous day's round turned back to
   // the first human (PlayHotSeatDay).
   CarriedHandOvers: Integer = 0;
@@ -792,6 +796,60 @@ begin
       [Sequence, BoolToStr(Jumper.InHyperspace, True), Jumper.CurrentStar.Id, Debtor.TimeDebt]));
 end;
 
+// Test aid --coop-test-quests (CoopTestQuests): once the second human is on its home planet,
+// TRanger.GenerateQuestOffer, as the government screen calls it, offers a text quest on a
+// planet that has one. The offer is not taken, so the state stays as without the aid.
+procedure CheckTestQuestOffer(Sequence: Integer);
+var
+  Human: TPlayer;
+  Quest: TQuest;
+  Text: WideString;
+  Offered: Boolean;
+  Target: TPlanet;
+begin
+  Human := TPlayer(Galaxy.HumanPlayers[1]);
+  if QuestOfferDay > 0 then
+    Exit;
+  if not Human.IsOnPlanet then
+  begin
+    if Human.InNormalSpace and (Human.Order = soNone) then
+    begin
+      if Human.HomePlanet.CurrentStar <> Human.CurrentStar then
+        raise Exception.Create('The home planet is in another star');
+      Human.OrderLanding(Human.HomePlanet, True);
+      LogGameMessage(gllInfo, 'probe', Format('Day %d: human %d lands on its home planet %d',
+          [Sequence, Human.Id, Human.HomePlanet.Id]));
+    end
+    else if (Sequence >= 2) and (Human.Order <> soLand) then
+      raise Exception.CreateFmt('Day %d: the second human does not land (order %d)', [Sequence, Ord(Human.Order)])
+    else
+      LogGameMessage(gllInfo, 'probe', Format('Day %d: human %d is %.0f from its home planet, order %d',
+          [Sequence, Human.Id, PointDistance(Human.Position, Human.HomePlanet.GetPosition), Ord(Human.Order)]));
+    Exit;
+  end;
+  Quest := Default(TQuest);
+  Text := '';
+  CoopTestQuests := True;
+  try
+    Offered := Human.GenerateQuestOffer(Quest, Text);
+  finally
+    CoopTestQuests := False;
+  end;
+  if not Offered then
+    raise Exception.Create('No quest offered with --coop-test-quests: ' + UTF8Encode(Text));
+  if Quest.QuestType <> qtPlanetQuest then
+    raise Exception.CreateFmt('The offer is not a text quest: type %d', [Ord(Quest.QuestType)]);
+  Target := Quest.ObjectiveTarget as TPlanet;
+  if Target <> Human.CurrentPlanet then
+    raise Exception.CreateFmt('The test quest is on planet %d, not on the government''s own', [Target.Id]);
+  if Target.TextQuestId <> Quest.QuestNumber then
+    raise Exception.CreateFmt('Text quest %d offered for planet %d, which has quest %d',
+        [Quest.QuestNumber, Target.Id, Target.TextQuestId]);
+  QuestOfferDay := Sequence;
+  LogGameMessage(gllInfo, 'probe', Format('Test quest offer ok on day %d: text quest %d on planet %d of star %d (the human is at star %d)',
+      [Sequence, Quest.QuestNumber, Target.Id, Target.CurrentStar.Id, Human.CurrentStar.Id]));
+end;
+
 // What host and viewer must agree on about the humans, besides StateFields.
 function HumanFields: string;
 var
@@ -837,8 +895,11 @@ begin
     Seeded := GetEnvironmentVariable('SR_COOP_PROBE_SEED') <> '';
     NewGameHumans := StrToIntDef(GetEnvironmentVariable('SR_COOP_PROBE_PLAYERS'), 0);
     BusyMode := not Seeded and (NewGameHumans >= 3) and (GetEnvironmentVariable('SR_COOP_PROBE_BUSY') = '1');
+    QuestMode := not Seeded and not BusyMode and (NewGameHumans >= 2) and (GetEnvironmentVariable('SR_COOP_PROBE_QUEST') = '1');
     if BusyMode then
       Days := 25
+    else if QuestMode then
+      Days := 20
     else
       Days := 5;
     if Seeded then
@@ -908,6 +969,8 @@ begin
             CheckDeferredStar(Sequence);
           if BusyMode then
             CheckBusyHumans(Sequence)
+          else if QuestMode then
+            CheckTestQuestOffer(Sequence)
           else
             CheckSavedHumanOrder(Sequence);
         end;
@@ -915,7 +978,7 @@ begin
         // after the comparison, so it does not steer the second human.
         // Not in busy mode: the jumping human's saves are also played in the UI, where the
         // follow target would turn into an order at its End Turn.
-        if not Seeded and not BusyMode then
+        if not Seeded and not BusyMode and not QuestMode then
           OrderedHuman.FollowTarget := GetPlayer;
         SaveManagerReturnScreenId := CurrentScreenId;
         Started := GetTickCount64;
@@ -967,7 +1030,7 @@ begin
         until False;
         if Trim(Observer.Text) <> State then
           raise Exception.Create('Viewer state differs on ' + Path);
-        if not Seeded and not BusyMode then
+        if not Seeded and not BusyMode and not QuestMode then
           OrderedHuman.FollowTarget := nil;
       end
       else
@@ -981,6 +1044,8 @@ begin
   finally
     Observer.Free;
   end;
+  if QuestMode and (Role = 'host') and (QuestOfferDay = 0) then
+    raise Exception.Create('The second human never got to its government');
   if BusyMode and (Role = 'host') and (JumpArrivedDay = 0) then
     raise Exception.Create('The jumping human did not arrive');
   if Days = 5 then

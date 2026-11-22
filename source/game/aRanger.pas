@@ -4901,7 +4901,10 @@ var
   Buffer: TCBufEC;
   Found: Boolean;
   ShipTypes, FromFactions, ToFactions: WideString;
+  Forced: Boolean;
 begin
+  // Co-op test aid: --coop-test-quests forces a text quest like ForcedPlanetQuestId, any number.
+  Forced := (ForcedPlanetQuestId >= 0) or CoopTestQuests;
   Result := False;
   ResponseText := '';
   for I := 0 to Quests.Count - 1 do
@@ -4933,9 +4936,9 @@ begin
     Exit;
   end;
   Interval := 10;
-  if not ((FractionalQuotient(CurrentPlanet.GenerationSeed, Galaxy.CurrentTurn + 100) >= 1.5) and (ForcedPlanetQuestId < 0)) then
+  if not ((FractionalQuotient(CurrentPlanet.GenerationSeed, Galaxy.CurrentTurn + 100) >= 1.5) and not Forced) then
   begin
-    if not HasQuestOfType(qtSendLetter) and (ForcedPlanetQuestId < 0) then
+    if not HasQuestOfType(qtSendLetter) and not Forced then
       if FractionalQuotient(CurrentPlanet.GenerationSeed, (Galaxy.CurrentTurn + 111) div Interval)
           < PlanetGovernmentMarket[CurrentPlanet.Government].QuestOfferProbabilities[qtSendLetter] then
       begin
@@ -5025,7 +5028,7 @@ begin
             end;
         until Attempts > 20;
       end;
-    if not HasQuestOfType(qtKillShip) and (Galaxy.CurrentTurn > 665) and (ForcedPlanetQuestId < 0) then
+    if not HasQuestOfType(qtKillShip) and (Galaxy.CurrentTurn > 665) and not Forced then
       if FractionalQuotient(CurrentPlanet.GenerationSeed, (Galaxy.CurrentTurn + 222) div Interval)
           < PlanetGovernmentMarket[CurrentPlanet.Government].QuestOfferProbabilities[qtKillShip] then
         for I := Min(20, Galaxy.Stars.Count - 1) downto 1 do
@@ -5184,10 +5187,10 @@ begin
             end;
         end;
     FirstStar := 10;
-    if ForcedPlanetQuestId >= 0 then
+    if Forced then
       FirstStar := 0;
     if not HasQuestOfType(qtPlanetQuest) then
-      if (ForcedPlanetQuestId >= 0)
+      if Forced
           or (FractionalQuotient(CurrentPlanet.GenerationSeed, (Galaxy.CurrentTurn + 333) div Interval)
               < PlanetGovernmentMarket[CurrentPlanet.Government].QuestOfferProbabilities[qtPlanetQuest]) then
         for I := FirstStar to Galaxy.Stars.Count - 1 do
@@ -5224,7 +5227,7 @@ begin
                     end;
                     // Rejected quests share the TextQuest cleanup below.
                     repeat
-                      if ForcedPlanetQuestId < 0 then
+                      if not Forced then
                       begin
                         if not ((((CurrentPlanet.RaceId = oiMaloc) and (qrMaloc in TextQuest.IssuerRaces))
                                 or ((CurrentPlanet.RaceId = oiPeleng) and (qrPeleng in TextQuest.IssuerRaces))
@@ -5283,6 +5286,15 @@ begin
                             );
                       Quest.RewardMoney := Quest.RewardMoney + Round(Quest.RewardMoney * GetEffectiveSkillLevel(psCharisma) * 0.1);
                       Quest.RewardMoney := RoundAndTruncateToHundreds(Quest.RewardMoney);
+                      // Co-op test aid: the quest swaps planets with the government's own one, so it
+                      // can be played right there (the set of quests in the galaxy stays the same).
+                      if CoopTestQuests and (Planet <> CurrentPlanet) then
+                      begin
+                        QuestNumber := CurrentPlanet.TextQuestId;
+                        CurrentPlanet.TextQuestId := Planet.TextQuestId;
+                        Planet.TextQuestId := QuestNumber;
+                        Planet := CurrentPlanet;
+                      end;
                       Quest.ObjectiveTarget := Planet;
                       Quest.QuestNumber := Planet.TextQuestId;
                       Result := True;
@@ -5294,7 +5306,7 @@ begin
                   end;
             end;
         end;
-    if not HasQuestOfType(qtDefendSystem) and (ForcedPlanetQuestId < 0) and (CurrentStar.ShipTypeCounts[stKling] = 0) then
+    if not HasQuestOfType(qtDefendSystem) and not Forced and (CurrentStar.ShipTypeCounts[stKling] = 0) then
       if FractionalQuotient(CurrentPlanet.GenerationSeed, (Galaxy.CurrentTurn + 444) div Interval)
           < PlanetGovernmentMarket[CurrentPlanet.Government].QuestOfferProbabilities[qtDefendSystem] then
         for I := 0 to CurrentStar.Ships.Count - 1 do
@@ -5362,7 +5374,7 @@ begin
             end;
           end;
         end;
-    if not HasQuestOfType(qtDefendShip) and (ForcedPlanetQuestId < 0) then
+    if not HasQuestOfType(qtDefendShip) and not Forced then
       if FractionalQuotient(CurrentPlanet.GenerationSeed, (Galaxy.CurrentTurn + 555) div Interval)
           < PlanetGovernmentMarket[CurrentPlanet.Government].QuestOfferProbabilities[qtDefendShip] then
         for I := 0 to Min(20, Galaxy.Stars.Count - 1) do

@@ -522,6 +522,11 @@ begin
       end
       else
         LogGameMessage(gllInfo, 'startup', Format('New games start with %d human players', [CoopNewGamePlayers]));
+    end
+    else if ParamStr(ArgumentIndex) = '--coop-test-quests' then
+    begin
+      CoopTestQuests := True;
+      LogGameMessage(gllInfo, 'startup', 'Test aid: governments offer only text quests');
     end;
   Randomize;
   Attempt := 0;
