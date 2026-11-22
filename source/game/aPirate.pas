@@ -1508,10 +1508,7 @@ begin
           and ((Item.ItemType <> t_Minerals) or not IsRecentlyDroppedItem(Item))
           and ((Item.ScriptItem = nil) or (TScriptItem(Item.ScriptItem).Name = ''))
           and not CanCargoHookHandleItem(Item, Self) then
-        if (GetPlayer.CurrentStar <> CurrentStar)
-            or (GetRelationLevelToShip(GetPlayer) <= rlBad)
-            or (PointDistance(GetPlayer.Position, Item.Position) >= 600)
-            or ((NextRandomUnitFloat(RandomState) <= 0.2) and (PointDistance(GetPlayer.Position, Item.Position) >= 200)) then
+        if NoHumanWantsItem(Item, False, 600, 0.2) then
           if CanSafelyDetonateItem(Item) then
             for J := 1 to WeaponCount do
             begin
@@ -1532,7 +1529,7 @@ end;
 procedure TPirate.SelectEnemyShipInStar;
 var
   I: Integer;
-  Ship, PreviousEnemy: TShip;
+  Ship, PreviousEnemy, DefendShip: TShip;
   Chance, BestChance, Distance, BestDistance: Double;
   PriorityTargetFound: Boolean;
 begin
@@ -1540,18 +1537,23 @@ begin
       and ((EnemyShip = nil) or (EnemyShip.CurrentStar <> CurrentStar) or ((EnemyShip.ConsecutiveDockedDays > 3) and (PirateType <> 0)))
       and (UsableWeaponCount <> 0) then
   begin
-    if GetPlayer.QuestTargetDefendShip <> nil then
-      if (PirateType = 0)
-          and (GetPlayer.QuestTargetDefendShip.CurrentStar = CurrentStar)
-          and (GetPlayer.QuestTargetDefendShip <> Self)
-          and GetPlayer.QuestTargetDefendShip.InNormalSpace
-          and (GetPlayer.QuestTargetDefendShip <> TruceShip)
-          and (GetPlayer.QuestTargetDefendShip.ScriptShip = nil) then
-      begin
-        EnemyShip := GetPlayer.QuestTargetDefendShip;
-        AssignWeaponTargetsInStar;
-        Exit;
-      end;
+    // Co-op: the ship any human must defend (the first one found), not only the active one's.
+    for I := 0 to HumanPlayerCount - 1 do
+    begin
+      DefendShip := HumanPlayerAt(I).QuestTargetDefendShip;
+      if DefendShip <> nil then
+        if (PirateType = 0)
+            and (DefendShip.CurrentStar = CurrentStar)
+            and (DefendShip <> Self)
+            and DefendShip.InNormalSpace
+            and (DefendShip <> TruceShip)
+            and (DefendShip.ScriptShip = nil) then
+        begin
+          EnemyShip := DefendShip;
+          AssignWeaponTargetsInStar;
+          Exit;
+        end;
+    end;
     PriorityTargetFound := False;
     if PirateType = 0 then
     begin
@@ -1568,9 +1570,9 @@ begin
             or not Ship.InNormalSpace
             or (TruceShip = Ship)
             or (Ship.TruceShip = Self)
-            or ((GetPlayer = Ship) and (GetPlayer.TruceShip = Self))
+            or (IsHumanPlayer(Ship) and (Ship.TruceShip = Self))
             or (Ship.LiberationGroup <> nil)
-            or (GetPlayer.QuestTargetKillShip = Ship)
+            or IsHumanKillTarget(Ship)
             or ((Ship.TypeId in [rstRangerCenter..rstCustomStation])
                 and ((OwnerId <> oiPirate) or (CurrentStar.Battle = 0) or (Ship.CurrentStanding in [ssNeutral..ssPirateMilitary])))
             or (Ship.TypeId = stTranclucator) then
@@ -1599,7 +1601,7 @@ begin
             if (NextRandomIntRange(0, 30, RandomState) + 60 < RelationToShip(Ship)) and not Ship.AbductedByPirateClan then
               Continue;
             Chance := ChanceToWin(Ship);
-            if GetPlayer = Ship then
+            if IsHumanPlayer(Ship) then
             begin
               if (Galaxy.CurrentTurn
                       < 100 / GalaxyDifficultyTuning[Galaxy.DifficultyLevels[7]].GoodsEventDurationFactor + GalaxyWarmupTurns)
@@ -1608,7 +1610,7 @@ begin
                 Continue;
               Chance := Chance * GalaxyDifficultyTuning[Galaxy.DifficultyLevels[7]].GoodsEventDurationFactor;
             end
-            else if GetPlayer.QuestTargetDefendShip = Ship then
+            else if IsHumanDefendTarget(Ship) then
               Chance := Chance * 5;
             if (Chance < 0.3) and (StrengthInAverageRanger < 0.7) then
               Continue;
@@ -1618,13 +1620,13 @@ begin
               Continue;
             if (Chance < 3.5) and (Ship.TypeId = stPirate) then
               Continue;
-            if not IsTargetStillPursuable(Ship) and (GetPlayer <> Ship) and (GetPlayer.QuestTargetDefendShip <> Ship) then
+            if not IsTargetStillPursuable(Ship) and not IsHumanPlayer(Ship) and not IsHumanDefendTarget(Ship) then
               Continue;
             if Chance > BestChance then
             begin
               EnemyShip := Ship;
               BestChance := Chance;
-              if GetPlayer = EnemyShip then
+              if IsHumanPlayer(EnemyShip) then
                 Break;
             end;
           end;
@@ -1697,7 +1699,7 @@ begin
         and ((RelationToShip(Ship) < RelationGoodMin) or (NextRandomIntRange(1, 100, RandomState) <= Aggression + 33))
         and ((RelationToShip(Ship) < RelationNormalMin) or (NextRandomIntRange(1, 100, RandomState) <= Aggression + 66))
         and ((RelationToShip(Ship) < RelationBadMin) or (NextRandomIntRange(1, 100, RandomState) <= Aggression + 100))
-        and ((not (Ship is TPirate) and (GetPlayer <> Ship) and ((Ship.OwnerId <> oiPirate) or not (Ship is TNormalShip)))
+        and ((not (Ship is TPirate) and not IsHumanPlayer(Ship) and ((Ship.OwnerId <> oiPirate) or not (Ship is TNormalShip)))
             or (((Ship.OwnerId <> oiPirate) or (Ship.PilotRace <> PilotRace) or (NextRandomIntRange(1, 100, RandomState) <= 50))
                 and (((Ship as TNormalShip).PirateRank <= Ord(PirateRank)) or (NextRandomIntRange(1, 100, RandomState) <= 70))
                 and (((Ship as TNormalShip).PirateRank <= Integer(PirateRank) + 1) or (NextRandomIntRange(1, 100, RandomState) <= 70))

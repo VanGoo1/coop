@@ -201,3 +201,11 @@ belongs with phase 5.
   references, `IsHumanPlayer` at 137. Still "shows to the player": 134, mostly the film
   camera (23, PlayerStar work), achievements (27, stay local to the machine), score screen
   (8) and talk/screen state; they are not messages and need their own decision.
+- 2026-11-22, `each` group, combat (RESEARCH.md section 4, "combat `each` group"): target
+  choice, chameleon and camouflage, truce, pirate rules, junk, boss day logic, `ApplyDamage`
+  and the destruction quests now hold for every human. `GetPlayer` in the four files: 866
+  (`aShip` 362, `aGalaxy` 304, `aRanger` 114, `aNormalShip` 86); outside them `aPirate`
+  65 -> 45, `aKling` 35 -> 14, `aWarrior` 33 -> 12, `aTransport` 44 -> 33. Next in `each`:
+  the `Notify*` radar messages (one "humans who can see this" helper), the daily bookkeeping
+  (`ProcessBankDebtAndDeposits`, `CompleteDay`, `TStar.NextDay`) and "not in the player's
+  star".

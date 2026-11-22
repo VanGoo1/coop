@@ -191,6 +191,35 @@ const
   DominatorZeroSpeedError =
       #$D0#$9A#$D0#$BB#$D0#$B8#$D0#$BD#$D0#$B3#$20#$D0#$B2#$D1#$8B#$D0#$BF#$D1#$83#$D1#$81#$D1#$82#$D0#$B8#$D0#$BB#$D1#$81#$D1#$8F#$20#$D1#$81#$D0#$BE#$20#$D1#$81#$D0#$BA#$D0#$BE#$D1#$80#$D0#$BE#$D1#$81#$D1#$82#$D1#$8C#$D1#$8E#$20#$30;
 
+// Co-op: some human is inside the star space of Star (the original "not
+// (GetPlayer.IsOutsideStarSpace or (GetPlayer.CurrentStar <> Star))").
+function IsHumanInsideStarSpace(Star: TObject): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to HumanPlayerCount - 1 do
+    if not HumanPlayerAt(I).IsOutsideStarSpace and (HumanPlayerAt(I).CurrentStar = Star) then
+    begin
+      Result := True;
+      Exit;
+    end;
+  Result := False;
+end;
+
+// Co-op: some human is in Star or ordered to fly there.
+function IsHumanInOrBoundForStar(Star: TObject): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to HumanPlayerCount - 1 do
+    if (HumanPlayerAt(I).CurrentStar = Star) or (HumanPlayerAt(I).OrderTarget = Star) then
+    begin
+      Result := True;
+      Exit;
+    end;
+  Result := False;
+end;
+
 destructor TKling.Destroy;
 var
   I: Integer;
@@ -937,7 +966,7 @@ begin
       RefuelAtLocation;
       RefreshDerivedStats(True);
     end
-    else if GetPlayer.CurrentStar <> CurrentStar then
+    else if not IsHumanInStar(CurrentStar) then
     begin
       Stage := 2;
       RepairBrokenEquipmentAtLocation;
@@ -968,7 +997,7 @@ begin
         end;
         Stage := 7;
         AssignWeaponTargetsInStar;
-        if not RetreatIfHullCritical and (GetPlayer.CurrentStar = CurrentStar) then
+        if not RetreatIfHullCritical and IsHumanInStar(CurrentStar) then
         begin
           SelectEnemyShipInStar;
           EngageEnemyShip;
@@ -994,7 +1023,7 @@ begin
   try
     RepairBrokenEquipmentAtLocation;
     RefuelAtLocation;
-    if GetPlayer.CurrentStar <> CurrentStar then
+    if not IsHumanInStar(CurrentStar) then
       GetHull.HullPoints := Max(GetHull.HullPoints, GetHull.Weight div 2);
     Stage := 1;
     SelectKellerMission;
@@ -1004,7 +1033,7 @@ begin
       CoordinateSeriesInvasions(dsKeller);
       if (Galaxy.CountFactionStars(sfDominators) < 2)
           and (GetPlayer <> nil)
-          and (GetPlayer.IsOutsideStarSpace or (GetPlayer.CurrentStar <> CurrentStar)) then
+          and not IsHumanInsideStarSpace(CurrentStar) then
         IntervalBonus := 30
       else
         IntervalBonus := 1;
@@ -1012,7 +1041,7 @@ begin
           or (Galaxy.CurrentTurn mod Galaxy.ScaleIntByTechLevel(5, IntervalBonus + 30) = 0)
           or (GetHull.HullPoints < 1300)
           or ((GetPlayer <> nil)
-              and ((GetPlayer.CurrentStar = CurrentStar) or (GetPlayer.OrderTarget = CurrentStar))
+              and IsHumanInOrBoundForStar(CurrentStar)
               and (Galaxy.TechLevel < 7)
               and (Galaxy.GetFactionControlPercent(sfCoalition) < 70)) then
       begin
@@ -1048,7 +1077,7 @@ begin
   try
     RepairBrokenEquipmentAtLocation;
     RefuelAtLocation;
-    if GetPlayer.CurrentStar <> CurrentStar then
+    if not IsHumanInStar(CurrentStar) then
       GetHull.HullPoints := Max(GetHull.HullPoints, GetHull.Weight div 4);
     if InNormalSpace then
     begin
@@ -1064,7 +1093,7 @@ begin
         Stage := 2;
         if Galaxy.TerronWeaponLockTurn = 0 then
           AssignWeaponTargetsInStar;
-        if GetPlayer.CurrentStar = CurrentStar then
+        if IsHumanInStar(CurrentStar) then
           SelectEnemyShipInStar;
       end;
     end;
@@ -1082,21 +1111,29 @@ var
   Ship: TShip;
   I: Integer;
   Count: Cardinal;
-  PlayerIsBertor: Boolean;
+  // Co-op: the humans disguised as a Bertor that fool this ship, in human order. The
+  // original had one candidate here, the player; with one human this is the same.
+  Bertors: array of TShip;
+  Human: TPlayer;
 begin
   Result := nil;
-  Count := 0;
-  PlayerIsBertor :=
-      (GetPlayer.CurrentStar = CurrentStar)
-          and GetPlayer.InNormalSpace
-          and IsPlayerCamouflageEffective(GetPlayer)
-          and GetPlayer.ChameleonActive
-          and (GetPlayer.ChameleonVisualType in [ktBertor]);
-  if PlayerIsBertor then
+  SetLength(Bertors, 0);
+  for I := 0 to HumanPlayerCount - 1 do
   begin
-    Result := GetPlayer;
-    Inc(Count);
+    Human := HumanPlayerAt(I);
+    if (Human.CurrentStar = CurrentStar)
+        and Human.InNormalSpace
+        and IsPlayerCamouflageEffective(Human)
+        and Human.ChameleonActive
+        and (Human.ChameleonVisualType in [ktBertor]) then
+    begin
+      SetLength(Bertors, Length(Bertors) + 1);
+      Bertors[High(Bertors)] := Human;
+    end;
   end;
+  if Length(Bertors) = 1 then
+    Result := Bertors[0];
+  Count := Length(Bertors);
   for I := 0 to CurrentStar.Ships.Count - 1 do
   begin
     Ship := CurrentStar.Ships[I];
@@ -1120,11 +1157,11 @@ begin
   if Count > 1 then
   begin
     Count := (Seed + CurrentStar.GenerationSeed) mod Count;
-    if PlayerIsBertor then
+    for I := 0 to High(Bertors) do
     begin
       if Count = 0 then
       begin
-        Result := GetPlayer;
+        Result := Bertors[I];
         Exit;
       end;
       Dec(Count);
@@ -2099,7 +2136,7 @@ begin
           end;
       end;
   end;
-  if GetPlayer.CurrentStar = CurrentStar then
+  if IsHumanInStar(CurrentStar) then
     for I := 0 to CurrentStar.Asteroids.Count - 1 do
     begin
       Asteroid := CurrentStar.Asteroids[I];
@@ -2124,29 +2161,28 @@ end;
 
 procedure TKling.DetectAttackingPlayer(Attacker: TShip);
 begin
-  if (GetPlayer = Attacker)
+  if IsHumanPlayer(Attacker)
       and (Attacker.CurrentStar = CurrentStar)
       and not TPlayer(Attacker).ChameleonDetected[DominatorSeries]
-      and (GetPlayer.ChameleonLogic[DominatorSeries] < 2)
+      and (TPlayer(Attacker).ChameleonLogic[DominatorSeries] < 2)
       and not HasIndependentScriptFaction then
   begin
     TPlayer(Attacker).ChameleonDetected[DominatorSeries] := True;
     if TPlayer(Attacker).ChameleonActive and (TPlayer(Attacker).ChameleonSeries = DominatorSeries) then
-      AddOrUpdatePlayerBubble(pmGalaxyNews, Galaxy.CurrentTurn, LocalizedText('ShipInfo.AddInfo.Chameleon.Detect'), '');
+      AddOrUpdatePlayerBubbleFor(Attacker, pmGalaxyNews, Galaxy.CurrentTurn, LocalizedText('ShipInfo.AddInfo.Chameleon.Detect'), '');
   end;
 end;
 
 function TKling.IsPlayerCamouflageEffective(Ship: TShip): Boolean;
 begin
   Result := False;
-  if (GetPlayer <> nil)
-      and (GetPlayer = Ship)
+  if IsHumanPlayer(Ship)
       and not HasIndependentScriptFaction
       and not Ship.IsOutsideStarSpace
-      and (not TPlayer(Ship).ChameleonDetected[DominatorSeries] or (GetPlayer.ChameleonLogic[DominatorSeries] >= 2)) then
+      and (not TPlayer(Ship).ChameleonDetected[DominatorSeries] or (TPlayer(Ship).ChameleonLogic[DominatorSeries] >= 2)) then
   begin
     if (not TPlayer(Ship).ChameleonActive or (TPlayer(Ship).ChameleonSeries <> DominatorSeries))
-        and (GetPlayer.ChameleonLogic[DominatorSeries] = 0) then
+        and (TPlayer(Ship).ChameleonLogic[DominatorSeries] = 0) then
       TPlayer(Ship).ChameleonDetected[DominatorSeries] := True
     else
       Result := True;

@@ -286,6 +286,22 @@ procedure SetActivePlayer(Player: TPlayer);
 // original asks "GetPlayer = Ship", unless the code really means the local player only.
 function IsHumanPlayer(Ship: TObject): Boolean;
 
+// Co-op: the human rangers of the current galaxy in join order, the active one included
+// (Galaxy.HumanPlayers). Loop over them where the original reads GetPlayer to mean "the
+// human" in world logic: with one human the loop visits exactly GetPlayer.
+function HumanPlayerCount: Integer;
+function HumanPlayerAt(Index: Integer): TPlayer;
+
+// Co-op: some human has Ship as the target of a "defend this ship" / "kill this ship" quest
+// (TPlayer.QuestTargetDefendShip / QuestTargetKillShip).
+function IsHumanDefendTarget(Ship: TObject): Boolean;
+function IsHumanKillTarget(Ship: TObject): Boolean;
+
+// Co-op: some human's CurrentStar is Star (the original "GetPlayer.CurrentStar = Star");
+// ...InNormalSpace also asks TShip.InNormalSpace of that human.
+function IsHumanInStar(Star: TObject): Boolean;
+function IsHumanInNormalSpaceOfStar(Star: TObject): Boolean;
+
 implementation
 
 uses
@@ -358,6 +374,80 @@ begin
   // The active player first: with one human this is exactly the original "GetPlayer = Ship",
   // also while a save loads (the global Galaxy is nil until LoadFromBuffer finishes).
   Result := (Ship <> nil) and ((Ship = CurrentPlayer) or ((Galaxy <> nil) and Galaxy.IsHuman(Ship)));
+end;
+
+function HumanPlayerCount: Integer;
+begin
+  // SetPlayer registers the active player in Galaxy.HumanPlayers; without a galaxy (or its
+  // list) only the active player is known.
+  if (Galaxy <> nil) and (Galaxy.HumanPlayers <> nil) and (Galaxy.HumanPlayers.Count > 0) then
+    Result := Galaxy.HumanPlayers.Count
+  else if CurrentPlayer <> nil then
+    Result := 1
+  else
+    Result := 0;
+end;
+
+function HumanPlayerAt(Index: Integer): TPlayer;
+begin
+  if (Galaxy <> nil) and (Galaxy.HumanPlayers <> nil) and (Galaxy.HumanPlayers.Count > 0) then
+    Result := TPlayer(Galaxy.HumanPlayers[Index])
+  else
+    Result := CurrentPlayer;
+end;
+
+function IsHumanDefendTarget(Ship: TObject): Boolean;
+var
+  I: Integer;
+begin
+  if Ship <> nil then
+    for I := 0 to HumanPlayerCount - 1 do
+      if HumanPlayerAt(I).QuestTargetDefendShip = Ship then
+      begin
+        Result := True;
+        Exit;
+      end;
+  Result := False;
+end;
+
+function IsHumanKillTarget(Ship: TObject): Boolean;
+var
+  I: Integer;
+begin
+  if Ship <> nil then
+    for I := 0 to HumanPlayerCount - 1 do
+      if HumanPlayerAt(I).QuestTargetKillShip = Ship then
+      begin
+        Result := True;
+        Exit;
+      end;
+  Result := False;
+end;
+
+function IsHumanInStar(Star: TObject): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to HumanPlayerCount - 1 do
+    if HumanPlayerAt(I).CurrentStar = Star then
+    begin
+      Result := True;
+      Exit;
+    end;
+  Result := False;
+end;
+
+function IsHumanInNormalSpaceOfStar(Star: TObject): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to HumanPlayerCount - 1 do
+    if (HumanPlayerAt(I).CurrentStar = Star) and HumanPlayerAt(I).InNormalSpace then
+    begin
+      Result := True;
+      Exit;
+    end;
+  Result := False;
 end;
 
 constructor TPlayer.Create;

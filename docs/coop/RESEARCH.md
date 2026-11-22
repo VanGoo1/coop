@@ -275,6 +275,50 @@ Measured run directories:
   fingerprint now includes the active player's bubbles (2326 bytes in that run): HEAD versus
   this work, seed 123456789, all 5 days identical. `run-game -Load` of a probe save:
   no warnings or errors, but it opened on the ruins screen, so the bubble bar was not shown.
+- p1-logic, combat `each` group (2026-11-22). AI target selection already walks every ship of
+  the star and judges it by relation, chance to win and so on, so it attacks any human like
+  any ranger; what was tied to the active player were the special cases around "the player".
+  Now they hold for every human (helpers in `aPlayer`: `HumanPlayerCount`/`HumanPlayerAt`
+  over `Galaxy.HumanPlayers`, `IsHumanDefendTarget`, `IsHumanKillTarget`, `IsHumanInStar`,
+  `IsHumanInNormalSpaceOfStar`; with one human each visits exactly `GetPlayer`):
+  - Chameleon: `TShip.IsHumanChameleonEffectiveAgainstSelf(Human)` (the old function asks it
+    for GetPlayer); rangers, transports, warriors and flagships target every human in the
+    system whose chameleon fools them. Klings: camouflage (`IsPlayerCamouflageEffective`),
+    detection (`DetectAttackingPlayer`, bubble to that human) and the Bertor leader choice
+    (every disguised human is a candidate, in human order) use that human's own
+    `ChameleonLogic`/`ChameleonDetected`.
+  - Truce: a ranger or pirate does not shoot a human that has a truce with it.
+  - Pirates: the protection for the player early in the game and the difficulty factor, the
+    "stop at the player" break, the pursuit exemption and the incidental-enemy rule apply to
+    every human; pirates and pirate rangers go for any human's defend-ship quest target and
+    leave any human's kill-ship target alone.
+  - Junk the AI would blow up (`TShip.NoHumanWantsItem`, pirates 600/0.2, warriors and
+    transports 800/0.1): kept while any human could want it; one random draw per human in
+    human order, as the original made for the player.
+  - Asteroid shooting (klings, warriors, transports) and the Blazer, Keller and Terron day
+    logic (heal when no human is there, engage only with a human there, Keller's jump
+    interval) ask "a human in this system". A boss cannot die while no human is in its
+    system (`ApplyDamage`: in normal space there; `ApplyExplosionDamage`: in the star).
+  - `ApplyDamage`: kling camouflage for a human attacker or target, health effects of a
+    human attacker, script-ship `Hit` from a human, its partner or tranclucator, the
+    `PlayerTranclucatorKillsShip` event for its owner, explosion god mode. Micromodule loot is
+    scaled to the human who made the kill, else to the active player.
+  - Quest targets, a real hot-seat bug: `TRanger.RefreshPlayerQuestTargets` refreshed
+    `QuestTargetKillShip/DefendShip/DefendStar` only for the active player, so another
+    human's could stay on a ship whose quest had ended. It now runs for every human.
+    `ProcessShipDestructionQuests` (always called on GetPlayer, walks every ranger's quests)
+    used Self for the relations, status bubble, archive and target refresh of each quest; for
+    a human's quest that is now that human (`PublishQuestStatus` also posts to its owner's
+    bubbles). AI rangers' quests keep the original behaviour, Self included.
+  - Not in this pass: a non-active human's death (no `PlayerDeath`, the ship is removed like an
+    AI's; the rescue capsule is phase 5), extortion, truce and ransom talks with a non-active
+    human (they are answered as for an AI ranger: `param` group, needs the remote UI), the
+    script flag `HitPlayer` (phase 6), the `Notify*` radar messages and
+    `NotifyCompanionDeath`, and the Dominator invasion and rank scaling to the player.
+  - Verified: fixed seed 123456789, HEAD versus this work, all 5 days identical (save sizes
+    differ by a few bytes from run to run anyway: 504117-504122 for this seed). Joined mode,
+    2 and 4 players, busy (3) and quest (2) modes pass. Not yet seen in play: AI and pirates
+    attacking the non-active human, which is what `p1-ai` asks for.
 - Save format 168 (p1-save, 2026-11-21; decision in DECISIONS.md). Every ship object,
   including every `TPlayer`, is already saved inside its star (tag 255 = `TPlayer`), and
   ships in hyperspace are listed by id (`ShipsInTransit`), so all humans' ships, money,

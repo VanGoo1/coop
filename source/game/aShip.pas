@@ -317,6 +317,12 @@ type
     function HasPlayerChameleonCharges: Boolean;
     function SelectChameleonVisualType: TKlingType;
     function IsPlayerChameleonEffectiveAgainstSelf: Boolean;
+    // Co-op: the same for any human (a TPlayer); the function above asks it for GetPlayer.
+    function IsHumanChameleonEffectiveAgainstSelf(Human: TShip): Boolean;
+    // Co-op: the AI may blow up junk Item only when no human could want it: for every human
+    // the original player test (elsewhere, [not in normal space,] hostile, FarDistance away,
+    // or with NearChance at least 200 away), in human order with the same random draws.
+    function NoHumanWantsItem(Item: TObject; NormalSpaceOnly: Boolean; FarDistance, NearChance: Double): Boolean;
     procedure RefreshGraphic;
     procedure CreateNormalGraphic;
     procedure CreateDominatorGraphic;
@@ -3052,18 +3058,44 @@ end;
 
 function TShip.IsPlayerChameleonEffectiveAgainstSelf: Boolean;
 begin
-  if not GetPlayer.ChameleonActive or (GetPlayer = Self) then
+  Result := IsHumanChameleonEffectiveAgainstSelf(GetPlayer);
+end;
+
+function TShip.NoHumanWantsItem(Item: TObject; NormalSpaceOnly: Boolean; FarDistance, NearChance: Double): Boolean;
+var
+  I: Integer;
+  Human: TPlayer;
+begin
+  for I := 0 to HumanPlayerCount - 1 do
+  begin
+    Human := HumanPlayerAt(I);
+    if not ((Human.CurrentStar <> CurrentStar)
+        or (NormalSpaceOnly and not Human.InNormalSpace)
+        or (GetRelationLevelToShip(Human) <= rlBad)
+        or (PointDistance(Human.Position, TItem(Item).Position) >= FarDistance)
+        or ((NextRandomUnitFloat(RandomState) <= NearChance) and (PointDistance(Human.Position, TItem(Item).Position) >= 200))) then
+    begin
+      Result := False;
+      Exit;
+    end;
+  end;
+  Result := True;
+end;
+
+function TShip.IsHumanChameleonEffectiveAgainstSelf(Human: TShip): Boolean;
+begin
+  if not Human.ChameleonActive or (Human = Self) then
   begin
     Result := False;
     Exit;
   end;
   Result :=
       (TypeId <> stPirate)
-          and (GetPlayer <> PartnerShip)
+          and (Human <> PartnerShip)
           and not ((ScriptShip <> nil)
               and (TScriptShip(ScriptShip).Script.ScriptFileName = 'Script.PC_fem_rangers')
               and (TScriptShip(ScriptShip).GetGroup.Name = 'GroupFem'));
-  Result := GetPlayer.ScriptItemsAct(satOnChameleonConfusion, Self, nil, Ord(Result)) <> 0;
+  Result := Human.ScriptItemsAct(satOnChameleonConfusion, Self, nil, Ord(Result)) <> 0;
   Result := ScriptItemsAct(satOnChameleonConfusion, nil, nil, Ord(Result)) <> 0;
 end;
 
@@ -3981,6 +4013,7 @@ var
   Effect: TEFilmObj;
   SceneObject: TObjectSE;
   StatusStrength: Single;
+  LootHuman: TPlayer;
 begin
   Attacker := nil;
   if Source <> nil then
@@ -4012,7 +4045,7 @@ begin
     Result := 0;
     Exit;
   end;
-  if (HitRange <> -1) and (TypeId = stKling) and (GetPlayer = Attacker) and (Self as TKling).IsPlayerCamouflageEffective(Attacker) then
+  if (HitRange <> -1) and (TypeId = stKling) and IsHumanPlayer(Attacker) and (Self as TKling).IsPlayerCamouflageEffective(Attacker) then
   begin
     Result := 0;
     Exit;
@@ -4020,7 +4053,7 @@ begin
   if (HitRange <> -1)
       and (Attacker <> nil)
       and (Attacker.TypeId = stKling)
-      and (GetPlayer = Self)
+      and IsHumanPlayer(Self)
       and (Attacker as TKling).IsPlayerCamouflageEffective(Self) then
   begin
     Result := 0;
@@ -4033,9 +4066,9 @@ begin
     if (GetPlayer = Self) and (Attacker.ScriptShip <> nil) then
       TScriptShip(Attacker.ScriptShip).HitPlayer := True;
     if ScriptShip <> nil then
-      if (GetPlayer = Attacker)
-          or (GetPlayer = Attacker.PartnerShip)
-          or ((Attacker is TTranclucator) and ((Attacker as TTranclucator).OwnerShip = GetPlayer)) then
+      if IsHumanPlayer(Attacker)
+          or IsHumanPlayer(Attacker.PartnerShip)
+          or ((Attacker is TTranclucator) and IsHumanPlayer((Attacker as TTranclucator).OwnerShip)) then
         TScriptShip(ScriptShip).Hit := True;
   end;
   DamageValue := Damage;
@@ -4070,7 +4103,7 @@ begin
     for J := 1 to CountActiveArtefacts(t_ArtMissileDef) do
       DamageValue :=
           DamageValue / (1 + NextRandomFloatRange(0.1, 0.4, RandomState) * (Ord(CanBoostArtefact(t_ArtMissileDef, nil, False)) + 1));
-  if (Attacker <> nil) and (GetPlayer = Attacker) then
+  if (Attacker <> nil) and IsHumanPlayer(Attacker) then
   begin
     if Attacker.IsHealthEffectActive(heBitterPelenosia)
         or Attacker.IsHealthEffectActive(heWhirlwindConcussion)
@@ -4111,7 +4144,8 @@ begin
   begin
     if (Self as TKling).KlingType = ktBoss then
     begin
-      if (GetPlayer.CurrentStar <> CurrentStar) or not GetPlayer.InNormalSpace then
+      // Co-op: a boss can only be killed while a human is in its system.
+      if not IsHumanInNormalSpaceOfStar(CurrentStar) then
       begin
         if DaysSincePlayerSeen > 20 then
           DamageValue := DamageValue * 0.5;
@@ -4163,9 +4197,9 @@ begin
           and (TTranclucator(Attacker).OwnerShip.TypeId = stRanger) then
       begin
         ((Attacker as TTranclucator).OwnerShip as TRanger).ApplyAttackReputationChanges(Self, 1);
-        if (Attacker as TTranclucator).OwnerShip = GetPlayer then
+        if IsHumanPlayer((Attacker as TTranclucator).OwnerShip) then
         begin
-          Event := AddGalaxyEvent('PlayerTranclucatorKillsShip');
+          Event := AddGalaxyEvent('PlayerTranclucatorKillsShip', nil, (Attacker as TTranclucator).OwnerShip);
           Event.AddData(Ord(TypeId));
           Event.AddData(CurrentStar.Id);
           Event.AddData(Id);
@@ -4199,6 +4233,12 @@ begin
     else
       ScriptItemsAct(satOnDeath, nil, nil, 0);
     DropGuaranteedDeathDropItems;
+    // Co-op: the micromodule loot below is scaled to the human who made the kill, otherwise
+    // to the active player as in the original.
+    if IsHumanPlayer(Attacker) then
+      LootHuman := TPlayer(Attacker)
+    else
+      LootHuman := GetPlayer;
     GetHull.HullPoints := 0;
     if (GetPlayer = PartnerShip) or ((Self is TTranclucator) and ((Self as TTranclucator).OwnerShip = GetPlayer)) then
       NotifyCompanionDeath;
@@ -4251,8 +4291,8 @@ begin
       begin
         Module := TMicroModule.Create;
         MinimumPriority := Round(RemapClamped(WealthInBestRanger, 0.5, 2, 10, 0));
-        Inc(MinimumPriority, Round(RemapClamped(GetPlayer.PlaceInRating, 1, Galaxy.Rangers.Count, 0, 10)));
-        Inc(MinimumPriority, Round(RemapClamped(Ord(GetPlayer.PirateRank), 0, 7, 10, 0)));
+        Inc(MinimumPriority, Round(RemapClamped(LootHuman.PlaceInRating, 1, Galaxy.Rangers.Count, 0, 10)));
+        Inc(MinimumPriority, Round(RemapClamped(Ord(LootHuman.PirateRank), 0, 7, 10, 0)));
         Inc(MinimumPriority, Galaxy.ScaleIntByTechLevel(20, 0));
         Inc(MinimumPriority, SeededRandomIntRange(-10, 10, Id + Trunc(Integer(Galaxy.GenerationSeed))));
         MinimumPriority := Max(1, Min(MinimumPriority, 100));
@@ -4285,8 +4325,8 @@ begin
         begin
           Module := TMicroModule.Create;
           MinimumPriority := Round(RemapClamped(WealthInBestRanger, 0.5, 2, 10, 0));
-          Inc(MinimumPriority, Round(RemapClamped(GetPlayer.PlaceInRating, 1, Galaxy.Rangers.Count, 0, 10)));
-          Inc(MinimumPriority, Round(RemapClamped(Ord(GetPlayer.Rank), 0, 7, 10, 0)));
+          Inc(MinimumPriority, Round(RemapClamped(LootHuman.PlaceInRating, 1, Galaxy.Rangers.Count, 0, 10)));
+          Inc(MinimumPriority, Round(RemapClamped(Ord(LootHuman.Rank), 0, 7, 10, 0)));
           Inc(MinimumPriority, Galaxy.ScaleIntByTechLevel(20, 0));
           Inc(MinimumPriority, SeededRandomIntRange(-10, 10, Id + Trunc(Integer(Galaxy.GenerationSeed))));
           MinimumPriority := Max(1, Min(MinimumPriority, 100));
@@ -5231,7 +5271,7 @@ begin
       Ship := Star.Ships[I];
       if Ship.InNormalSpace
           and not Ship.IsHullDestroyed
-          and ((GetPlayer <> Ship) or ((Galaxy.GodModEnabled <> 1) and (Galaxy.SpecialSimulationMode = 0))) then
+          and (not IsHumanPlayer(Ship) or ((Galaxy.GodModEnabled <> 1) and (Galaxy.SpecialSimulationMode = 0))) then
       begin
         DistanceSquared := PointDistanceSquared(Ship.Position, Target.Position);
         if ItemExplosionRadiusSquared >= DistanceSquared then
@@ -5502,7 +5542,7 @@ begin
     if (GetHull.HullPoints <= Damage)
         and (Self is TKling)
         and ((Self as TKling).KlingType = ktBoss)
-        and ((KellerShip = Self) or ((GetPlayer <> nil) and (GetPlayer.CurrentStar <> CurrentStar))) then
+        and ((KellerShip = Self) or ((GetPlayer <> nil) and not IsHumanInStar(CurrentStar))) then
       GetHull.HullPoints := Damage + 1;
     if (GetHull.HullPoints <= Damage) and (GetPlayer <> nil) then
     begin

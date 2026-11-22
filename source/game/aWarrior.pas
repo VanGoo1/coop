@@ -1061,6 +1061,7 @@ var
   SameRacePlanet: Boolean;
   Stage: Integer;
   IgnoreRanger: Boolean;
+  Human: TPlayer;
 begin
   Stage := 0;
   if WarriorType = wtFlagship then
@@ -1197,7 +1198,7 @@ begin
           end;
       end;
       Stage := 5;
-      if GetPlayer.CurrentStar = CurrentStar then
+      if IsHumanInStar(CurrentStar) then
         for I := 0 to CurrentStar.Asteroids.Count - 1 do
         begin
           Asteroid := CurrentStar.Asteroids[I];
@@ -1225,10 +1226,7 @@ begin
           Item := CurrentStar.Items[I];
           if ((Item.ItemType = t_Minerals) or (Item.OwnerId = oiDominator))
               and ((Item.ScriptItem = nil) or (TScriptItem(Item.ScriptItem).Name = '')) then
-            if (GetPlayer.CurrentStar <> CurrentStar)
-                or (GetRelationLevelToShip(GetPlayer) <= rlBad)
-                or (PointDistance(GetPlayer.Position, Item.Position) >= 800)
-                or ((NextRandomUnitFloat(RandomState) <= 0.1) and (PointDistance(GetPlayer.Position, Item.Position) >= 200)) then
+            if NoHumanWantsItem(Item, False, 800, 0.1) then
               if CanSafelyDetonateItem(Item) then
                 for J := 1 to WeaponCount do
                 begin
@@ -1245,24 +1243,28 @@ begin
                 end;
         end;
       Stage := 7;
-      if (GetPlayer <> nil)
-          and (GetPlayer.CurrentStar = CurrentStar)
-          and GetPlayer.InNormalSpace
-          and IsPlayerChameleonEffectiveAgainstSelf then
-        for J := 1 to WeaponCount do
-        begin
-          Weapon := Weapons[J];
-          if (not (Weapon.GetWeaponInfo.ShotType in MissileShotTypes) or (Weapon.Ammo <> 0))
-              and (Weapon.Target = nil)
-              and IsEquipmentUsable(Weapon) then
-            if PointDistanceSquared(Position, GetPlayer.Position) <= Sqr(GetWeaponRange(Weapon)) then
-            begin
-              Weapon.Target := GetPlayer;
-              Inc(Assigned);
-              if Assigned = WeaponCount then
-                Exit;
-            end;
-        end;
+      // Co-op: every human in this system whose chameleon fools this ship.
+      for I := 0 to HumanPlayerCount - 1 do
+      begin
+        Human := HumanPlayerAt(I);
+        if (Human.CurrentStar = CurrentStar)
+            and Human.InNormalSpace
+            and IsHumanChameleonEffectiveAgainstSelf(Human) then
+          for J := 1 to WeaponCount do
+          begin
+            Weapon := Weapons[J];
+            if (not (Weapon.GetWeaponInfo.ShotType in MissileShotTypes) or (Weapon.Ammo <> 0))
+                and (Weapon.Target = nil)
+                and IsEquipmentUsable(Weapon) then
+              if PointDistanceSquared(Position, Human.Position) <= Sqr(GetWeaponRange(Weapon)) then
+              begin
+                Weapon.Target := Human;
+                Inc(Assigned);
+                if Assigned = WeaponCount then
+                  Exit;
+              end;
+          end;
+      end;
     except
       on E: Exception do
       begin
@@ -1285,6 +1287,7 @@ var
   SameRacePlanet: Boolean;
   Stage: Integer;
   IgnoreRanger: Boolean;
+  Human: TPlayer;
 
   procedure ScoreTarget(Ship: TShip);
   var
@@ -1372,7 +1375,7 @@ begin
         end;
     end;
     Stage := 5;
-    if GetPlayer.CurrentStar = CurrentStar then
+    if IsHumanInStar(CurrentStar) then
       for I := 0 to CurrentStar.Asteroids.Count - 1 do
       begin
         Asteroid := CurrentStar.Asteroids[I];
@@ -1401,10 +1404,7 @@ begin
         if ((Item.ItemType = t_Minerals) or (Item.OwnerId = oiDominator))
             and ((Item.ScriptItem = nil) or (TScriptItem(Item.ScriptItem).Name = ''))
             and not AcceptPickupItem(Item) then
-          if (GetPlayer.CurrentStar <> CurrentStar)
-              or (GetRelationLevelToShip(GetPlayer) <= rlBad)
-              or (PointDistance(GetPlayer.Position, Item.Position) >= 800)
-              or ((NextRandomUnitFloat(RandomState) <= 0.1) and (PointDistance(GetPlayer.Position, Item.Position) >= 200)) then
+          if NoHumanWantsItem(Item, False, 800, 0.1) then
             if CanSafelyDetonateItem(Item) then
               for J := 1 to WeaponCount do
               begin
@@ -1423,24 +1423,28 @@ begin
               end;
       end;
     Stage := 7;
-    if (GetPlayer <> nil)
-        and (GetPlayer.CurrentStar = CurrentStar)
-        and GetPlayer.InNormalSpace
-        and IsPlayerChameleonEffectiveAgainstSelf then
-      for J := 1 to WeaponCount do
-      begin
-        Weapon := Weapons[J];
-        if (not (Weapon.GetWeaponInfo.ShotType in [wstTorpedo..wstRocket]) or (Weapon.Ammo <> 0))
-            and (Weapon.Target = nil)
-            and IsEquipmentUsable(Weapon) then
-          if PointDistanceSquared(Position, GetPlayer.Position) <= Sqr(GetWeaponRange(Weapon)) then
-          begin
-            Weapon.Target := GetPlayer;
-            Inc(Assigned);
-            if Assigned = WeaponCount then
-              Exit;
-          end;
-      end;
+    // Co-op: every human in this system whose chameleon fools this flagship.
+    for I := 0 to HumanPlayerCount - 1 do
+    begin
+      Human := HumanPlayerAt(I);
+      if (Human.CurrentStar = CurrentStar)
+          and Human.InNormalSpace
+          and IsHumanChameleonEffectiveAgainstSelf(Human) then
+        for J := 1 to WeaponCount do
+        begin
+          Weapon := Weapons[J];
+          if (not (Weapon.GetWeaponInfo.ShotType in [wstTorpedo..wstRocket]) or (Weapon.Ammo <> 0))
+              and (Weapon.Target = nil)
+              and IsEquipmentUsable(Weapon) then
+            if PointDistanceSquared(Position, Human.Position) <= Sqr(GetWeaponRange(Weapon)) then
+            begin
+              Weapon.Target := Human;
+              Inc(Assigned);
+              if Assigned = WeaponCount then
+                Exit;
+            end;
+        end;
+    end;
   except
     on E: Exception do
     begin
@@ -1554,7 +1558,7 @@ begin
             if ChanceToWin(Ship) > 1 then
               Exit;
           end
-          else if (LiberationGroup = nil) or ((GetPlayer = Ship) and (Ship.CurrentStanding = ssPirateActive)) then
+          else if (LiberationGroup = nil) or (IsHumanPlayer(Ship) and (Ship.CurrentStanding = ssPirateActive)) then
           begin
             Chance := ChanceToWin(Ship);
             TravelTime := PointDistance(Position, Ship.Position) / (Speed + 1) + 0.1;

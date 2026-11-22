@@ -840,6 +840,7 @@ const
 var
   I, J, Assigned: Integer;
   Ship: TShip;
+  Human: TPlayer;
   Weapon: TWeapon;
   Item: TItem;
   Asteroid: TAsteroid;
@@ -905,7 +906,7 @@ begin
           end;
       end;
   end;
-  if GetPlayer.CurrentStar = CurrentStar then
+  if IsHumanInStar(CurrentStar) then
     for I := 0 to CurrentStar.Asteroids.Count - 1 do
     begin
       Asteroid := CurrentStar.Asteroids[I];
@@ -933,11 +934,7 @@ begin
       if ((Item.ScriptItem = nil) or (TScriptItem(Item.ScriptItem).Name = ''))
           and ((Item.ItemType = t_Minerals) or (2 * Galaxy.GetAIJunkToleranceLevel <= CurrentStar.Items.Count))
           and ((Item.ItemType = t_Minerals) or (Item.OwnerId = oiDominator)) then
-        if (GetPlayer.CurrentStar <> CurrentStar)
-            or not GetPlayer.InNormalSpace
-            or (GetRelationLevelToShip(GetPlayer) <= rlBad)
-            or (PointDistance(GetPlayer.Position, Item.Position) >= 800)
-            or ((NextRandomUnitFloat(RandomState) <= 0.1) and (PointDistance(GetPlayer.Position, Item.Position) >= 200)) then
+        if NoHumanWantsItem(Item, True, 800, 0.1) then
           if CanSafelyDetonateItem(Item) and not IsRecentlyDroppedItem(Item) then
             for J := 1 to WeaponCount do
             begin
@@ -953,23 +950,27 @@ begin
                 end;
             end;
     end;
-  if GetPlayer <> nil then
-    if GetPlayer.CurrentStar = CurrentStar then
-      if GetPlayer.InNormalSpace and IsPlayerChameleonEffectiveAgainstSelf then
+  // Co-op: every human in this system whose chameleon fools this ship.
+  for I := 0 to HumanPlayerCount - 1 do
+  begin
+    Human := HumanPlayerAt(I);
+    if Human.CurrentStar = CurrentStar then
+      if Human.InNormalSpace and IsHumanChameleonEffectiveAgainstSelf(Human) then
         for J := 1 to WeaponCount do
         begin
           Weapon := Weapons[J];
           if (not (Weapon.GetWeaponInfo^.ShotType in MissileShotTypes) or (Weapon.Ammo <> 0))
               and (Weapon.Target = nil)
               and IsEquipmentUsable(Weapon) then
-            if PointDistanceSquared(Position, GetPlayer.Position) <= Sqr(GetWeaponRange(Weapon)) then
+            if PointDistanceSquared(Position, Human.Position) <= Sqr(GetWeaponRange(Weapon)) then
             begin
-              Weapon.Target := GetPlayer;
+              Weapon.Target := Human;
               Inc(Assigned);
               if Assigned = WeaponCount then
                 Exit;
             end;
         end;
+  end;
 end;
 
 procedure TTransport.SelectEnemyShipInStar;

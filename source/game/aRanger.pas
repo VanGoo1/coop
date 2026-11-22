@@ -2950,6 +2950,7 @@ procedure TRanger.AssignWeaponTargetsInStar;
 var
   I, J, AssignedCount: Integer;
   Ship: TShip;
+  Human: TPlayer;
   Weapon: TWeapon;
   Asteroid: TAsteroid;
   Distance: Single;
@@ -3008,7 +3009,7 @@ begin
         and ((RelationToShip(Ship) < RelationBadMin) or (Ship = EnemyShip) or (Ship.EnemyShip = Self))
         and (Ship.LiberationGroup = nil)
         and (TruceShip <> Ship)
-        and ((GetPlayer <> Ship) or (GetPlayer.TruceShip <> Self)) then
+        and (not IsHumanPlayer(Ship) or (Ship.TruceShip <> Self)) then
     begin
       { Native can replace an existing weapon target in this pass. }
       for J := 1 to WeaponCount do
@@ -3073,25 +3074,30 @@ begin
         end;
       end;
     end;
-  if (GetPlayer <> nil)
-      and (GetPlayer.CurrentStar = CurrentStar)
-      and GetPlayer.InNormalSpace
-      and GetPlayer.ChameleonActive
-      and IsPlayerChameleonEffectiveAgainstSelf then
+  // Co-op: every human in this system whose chameleon fools this ranger, not only the
+  // active one.
+  for I := 0 to HumanPlayerCount - 1 do
   begin
-    for J := 1 to WeaponCount do
+    Human := HumanPlayerAt(I);
+    if (Human.CurrentStar = CurrentStar)
+        and Human.InNormalSpace
+        and Human.ChameleonActive
+        and IsHumanChameleonEffectiveAgainstSelf(Human) then
     begin
-      Weapon := Weapons[J];
-      if ((not (Weapon.GetWeaponInfo.ShotType in [wstTorpedo, wstMissile, wstRocket])) or (Weapon.Ammo <> 0))
-          and (Weapon.Target = nil)
-          and IsEquipmentUsable(Weapon) then
-        if PointDistanceSquared(Position, GetPlayer.Position) <= Sqr(GetWeaponRange(Weapon)) then
-        begin
-          Weapon.Target := GetPlayer;
-          Inc(AssignedCount);
-          if WeaponCount = AssignedCount then
-            Exit;
-        end;
+      for J := 1 to WeaponCount do
+      begin
+        Weapon := Weapons[J];
+        if ((not (Weapon.GetWeaponInfo.ShotType in [wstTorpedo, wstMissile, wstRocket])) or (Weapon.Ammo <> 0))
+            and (Weapon.Target = nil)
+            and IsEquipmentUsable(Weapon) then
+          if PointDistanceSquared(Position, Human.Position) <= Sqr(GetWeaponRange(Weapon)) then
+          begin
+            Weapon.Target := Human;
+            Inc(AssignedCount);
+            if WeaponCount = AssignedCount then
+              Exit;
+          end;
+      end;
     end;
   end;
 end;
@@ -3099,7 +3105,7 @@ end;
 procedure TRanger.SelectEnemyShipInStar;
 var
   I: Integer;
-  Ship, PreviousEnemy: TShip;
+  Ship, PreviousEnemy, DefendShip: TShip;
   Chance, BestChance: Double;
   HasPriorityTarget: Boolean;
 begin
@@ -3115,17 +3121,22 @@ begin
     EnemyShip := PartnerShip.EnemyShip;
     Exit;
   end;
+  // Co-op: a pirate ranger goes for the ship any human must defend (the first one found).
   if PreferredCareer = rcPirate then
-    if (GetPlayer.QuestTargetDefendShip <> nil)
-        and (GetPlayer.QuestTargetDefendShip.CurrentStar = CurrentStar)
-        and (GetPlayer.QuestTargetDefendShip <> Self)
-        and GetPlayer.QuestTargetDefendShip.InNormalSpace
-        and (GetPlayer.QuestTargetDefendShip <> TruceShip)
-        and (GetPlayer.QuestTargetDefendShip.ScriptShip = nil) then
+    for I := 0 to HumanPlayerCount - 1 do
     begin
-      EnemyShip := GetPlayer.QuestTargetDefendShip;
-      AssignWeaponTargetsInStar;
-      Exit;
+      DefendShip := HumanPlayerAt(I).QuestTargetDefendShip;
+      if (DefendShip <> nil)
+          and (DefendShip.CurrentStar = CurrentStar)
+          and (DefendShip <> Self)
+          and DefendShip.InNormalSpace
+          and (DefendShip <> TruceShip)
+          and (DefendShip.ScriptShip = nil) then
+      begin
+        EnemyShip := DefendShip;
+        AssignWeaponTargetsInStar;
+        Exit;
+      end;
     end;
   PreviousEnemy := EnemyShip;
   EnemyShip := nil;
@@ -5676,7 +5687,14 @@ procedure TRanger.PublishQuestStatus(Quest: PQuest; Outcome: Integer);
 var
   Text: WideString;
   Message: TMessagePlayer;
+  Recipient: TObject;
 begin
+  // Co-op: a human's quest status goes to that human's bubbles; for an AI ranger (the
+  // original calls this on the player for other rangers' quests too) to the active player's.
+  if IsHumanPlayer(Self) then
+    Recipient := Self
+  else
+    Recipient := nil;
   Text := '';
   if Outcome = 0 then
   begin
@@ -5715,7 +5733,8 @@ begin
     if Quest.Planet <> nil then
     begin
       Message :=
-          AddOrUpdatePlayerBubble(
+          AddOrUpdatePlayerBubbleFor(
+              Recipient,
               pmQuestActive,
               Galaxy.CurrentTurn,
               Text,
@@ -5733,7 +5752,8 @@ begin
   else if Outcome > 0 then
   begin
     if Quest.Planet <> nil then
-      AddOrUpdatePlayerBubble(
+      AddOrUpdatePlayerBubbleFor(
+          Recipient,
           pmQuestSucceeded,
           Galaxy.CurrentTurn,
           Text,
@@ -5741,7 +5761,8 @@ begin
       );
   end
   else if Quest.Planet <> nil then
-    AddOrUpdatePlayerBubble(
+    AddOrUpdatePlayerBubbleFor(
+        Recipient,
         pmQuestCancelled,
         Galaxy.CurrentTurn,
         Text,
@@ -5752,13 +5773,21 @@ end;
 procedure TRanger.ProcessShipDestructionQuests(Ship: TShip);
 var
   I, J: Integer;
-  Ranger: TRanger;
+  Ranger, Owner: TRanger;
   Quest: PQuest;
   Text: WideString;
 begin
   for I := 0 to Galaxy.Rangers.Count - 1 do
   begin
     Ranger := Galaxy.Rangers[I];
+    // Co-op: the original runs this on the player and uses Self for the quest's relations,
+    // status bubble, archive and targets even while it walks another ranger's quests. For a
+    // human's quests that must be that human (with one human it is Self); AI rangers' quests
+    // keep the original behaviour.
+    if IsHumanPlayer(Ranger) then
+      Owner := Ranger
+    else
+      Owner := Self;
     for J := Ranger.Quests.Count - 1 downto 0 do
     begin
       Quest := PQuest(Ranger.Quests[J]);
@@ -5769,17 +5798,17 @@ begin
           and (Quest.QuestType = qtDefendSystem)
           and ((Quest.ObjectiveTarget as TStar) = Ship.CurrentStar) then
       begin
-        if (Quest.Planet <> nil) and (Quest.Planet.GetRelationLevelToShip(Self) > rlBad) then
+        if (Quest.Planet <> nil) and (Quest.Planet.GetRelationLevelToShip(Owner) > rlBad) then
           Quest.Planet.SetRelationLevelToRanger(Ranger, rlBad);
         { Native assumes Planet is present after the guarded update above. }
-        if (Quest.Planet.OwnerId = oiPirate) and (MainPiratePlanet <> nil) and (MainPiratePlanet.GetRelationLevelToShip(Self) > rlBad) then
+        if (Quest.Planet.OwnerId = oiPirate) and (MainPiratePlanet <> nil) and (MainPiratePlanet.GetRelationLevelToShip(Owner) > rlBad) then
         begin
-          if MainPiratePlanet.GetRelationLevelToShip(Self) = rlNormal then
-            MainPiratePlanet.SetRelationLevelToRanger(Self, rlBad);
-          if MainPiratePlanet.GetRelationLevelToShip(Self) = rlGood then
-            MainPiratePlanet.SetRelationLevelToRanger(Self, rlNormal);
-          if MainPiratePlanet.GetRelationLevelToShip(Self) >= rlExcellent then
-            MainPiratePlanet.SetRelationLevelToRanger(Self, rlGood);
+          if MainPiratePlanet.GetRelationLevelToShip(Owner) = rlNormal then
+            MainPiratePlanet.SetRelationLevelToRanger(Owner, rlBad);
+          if MainPiratePlanet.GetRelationLevelToShip(Owner) = rlGood then
+            MainPiratePlanet.SetRelationLevelToRanger(Owner, rlNormal);
+          if MainPiratePlanet.GetRelationLevelToShip(Owner) >= rlExcellent then
+            MainPiratePlanet.SetRelationLevelToRanger(Owner, rlGood);
         end;
         if IsHumanPlayer(Ranger) then
         begin
@@ -5791,27 +5820,27 @@ begin
           AddOrUpdatePlayerBubbleFor(Ranger, pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
         end;
         { The original calls these on Self, even while iterating another ranger's quests. }
-        PublishQuestStatus(Quest, -1);
-        ArchiveQuest(J);
+        Owner.PublishQuestStatus(Quest, -1);
+        Owner.ArchiveQuest(J);
       end;
       { Native continues reading Quest after that archive; retain the original ordering. }
       if (Ship.TypeId in [stRanger..stPirate]) and (Quest.QuestType = qtDefendShip) and (Ship = Quest.ObjectiveTarget) then
       begin
         if not Quest.Successful then
         begin
-          if (Quest.Planet <> nil) and (Quest.Planet.GetRelationLevelToShip(Self) > rlBad) then
+          if (Quest.Planet <> nil) and (Quest.Planet.GetRelationLevelToShip(Owner) > rlBad) then
             Quest.Planet.SetRelationLevelToRanger(Ranger, rlBad);
           { Native assumes Planet is present after the guarded update above. }
           if (Quest.Planet.OwnerId = oiPirate)
               and (MainPiratePlanet <> nil)
-              and (MainPiratePlanet.GetRelationLevelToShip(Self) > rlBad) then
+              and (MainPiratePlanet.GetRelationLevelToShip(Owner) > rlBad) then
           begin
-            if MainPiratePlanet.GetRelationLevelToShip(Self) = rlNormal then
-              MainPiratePlanet.SetRelationLevelToRanger(Self, rlBad);
-            if MainPiratePlanet.GetRelationLevelToShip(Self) = rlGood then
-              MainPiratePlanet.SetRelationLevelToRanger(Self, rlNormal);
-            if MainPiratePlanet.GetRelationLevelToShip(Self) >= rlExcellent then
-              MainPiratePlanet.SetRelationLevelToRanger(Self, rlGood);
+            if MainPiratePlanet.GetRelationLevelToShip(Owner) = rlNormal then
+              MainPiratePlanet.SetRelationLevelToRanger(Owner, rlBad);
+            if MainPiratePlanet.GetRelationLevelToShip(Owner) = rlGood then
+              MainPiratePlanet.SetRelationLevelToRanger(Owner, rlNormal);
+            if MainPiratePlanet.GetRelationLevelToShip(Owner) >= rlExcellent then
+              MainPiratePlanet.SetRelationLevelToRanger(Owner, rlGood);
           end;
           if IsHumanPlayer(Ranger) then
           begin
@@ -5822,14 +5851,17 @@ begin
             ReplaceTextToken(Text, '<Star>', Ship.CurrentStar.Name, TextHighlightColorTag);
             AddOrUpdatePlayerBubbleFor(Ranger, pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
           end;
-          PublishQuestStatus(Quest, -1);
-          ArchiveQuest(J);
+          Owner.PublishQuestStatus(Quest, -1);
+          Owner.ArchiveQuest(J);
         end
         else
         begin
-          Quest.SpecialCompletionText := GetPlayer.BuildQuestText(Quest^, qtkProtectedShipLost);
+          if IsHumanPlayer(Ranger) then
+            Quest.SpecialCompletionText := TPlayer(Ranger).BuildQuestText(Quest^, qtkProtectedShipLost)
+          else
+            Quest.SpecialCompletionText := GetPlayer.BuildQuestText(Quest^, qtkProtectedShipLost);
           Quest.ObjectiveTarget := nil;
-          RefreshPlayerQuestTargets;
+          Owner.RefreshPlayerQuestTargets;
         end;
       end;
     end;
@@ -5847,10 +5879,10 @@ begin
           AddOrUpdatePlayerBubbleFor(Ranger, pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
         end;
         Quest.Successful := True;
-        PublishQuestStatus(Quest, 0);
+        Owner.PublishQuestStatus(Quest, 0);
         Quest.ObjectiveTarget := nil;
         Ship.DestroyQueued := True;
-        RefreshPlayerQuestTargets;
+        Owner.RefreshPlayerQuestTargets;
       end;
     end;
   end;
@@ -5908,9 +5940,11 @@ var
   Quest: PQuest;
   Player: TPlayer;
 begin
-  if GetPlayer <> Self then
+  // Co-op: every human keeps its own quest targets (the AI reads them for each human), so
+  // not only the active one.
+  if not IsHumanPlayer(Self) then
     Exit;
-  Player := GetPlayer;
+  Player := TPlayer(Self);
   Player.QuestTargetKillShip := nil;
   Player.QuestTargetDefendShip := nil;
   Player.QuestTargetDefendStar := nil;
