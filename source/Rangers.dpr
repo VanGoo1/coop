@@ -32,6 +32,7 @@ uses
 {$IFDEF MSWINDOWS}
   Windows,
   CoopSaveProbe,
+  CoopAutotest,
 {$ENDIF}
   GameEvents,
   Classes,
@@ -660,6 +661,7 @@ begin
           if ScreenUsesCompositeLoadAssets(PostLoadScreenId) then
             ScreenLoadMode := 3;
 {$IFDEF MSWINDOWS}
+          StartCoopAutotest;
           if CoopSaveProbeRequested then
             RunCoopSaveProbe
           else

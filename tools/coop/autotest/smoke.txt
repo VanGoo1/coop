@@ -1,0 +1,6 @@
+# Smoke test of the autotest driver: the main menu shows, its controls are listed.
+waitfor screen=mainmenu timeout=120
+waitfor idle
+shot mainmenu
+dumpui
+end

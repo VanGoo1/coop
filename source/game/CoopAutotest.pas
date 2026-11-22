@@ -1,0 +1,1282 @@
+unit CoopAutotest;
+
+{$I GameOptions.inc}
+
+// Co-op autotest driver: plays a text script against the real UI, with no real mouse,
+// keyboard or window focus (GameWindow's autotest input). Started by
+// --coop-autotest=<script>; tools/coop/autotest.ps1 runs it in a hidden window.
+//
+// One command per line, '#' starts a comment. Human numbers are 1-based in join order.
+//   pause <ms>                     delay after every input command (default 400)
+//   wait <ms>
+//   waitfor <condition> [timeout=<s>]   default timeout 60 s
+//   key <name>                     SPACE ENTER ESC TAB BACK LEFT RIGHT UP DOWN HOME END
+//                                  PGUP PGDN DEL INS F1..F12 A..Z 0..9
+//   type <text>                    characters, for edit boxes
+//   click <x> <y> | click <control>   left click; rclick the same with the right button
+//   move <x> <y>
+//   answers                        log the answers of the open dialogue
+//   answer <n|first|last|text>     click an answer: number (1-based, all answers), the first
+//                                  or last enabled one, or the first enabled one containing
+//                                  the text; alternatives: "Отказаться|first" ("" for spaces)
+//   answeruntil <answer> <condition>   answer (up to 40 times) until the condition holds
+//   clickuntil <x> <y> <condition>   click there (up to 40 times) until the condition holds,
+//                                  e.g. the first answer of a dialogue until it can be closed
+//   shot <name>                    <user dir>\Autotest\<name>.png
+//   dumpui                         log the visible named controls of the top screen
+//   set <var> <value>              e.g. set m1 money 1
+//   assert <condition>
+//   cheat money <human> <amount>   set the money
+//   cheat exp <human> <amount>     add experience
+//   endturns <condition> [timeout=<s>]   until the condition holds (default 600 s): confirm
+//                                  a message box with ENTER, leave a talk with its last
+//                                  answer, else press "end turn"; e.g. endturns docked 1 == 1
+//   planets                        log the planets of the active human's star
+//   land <n|name>                  order the active human to land there (as a click on the
+//                                  planet in the star map does)
+//   log <text>
+//   end                            exit code 0; a failed command exits with 3
+// Conditions: idle, dialog, nodialog, screen=<name|id>, screen!=<name|id>, control=<name>, or
+// <value> <op> <value> with op one of == != < > <= >=; "a && b" needs both, "a || b" either
+// (|| binds looser, no brackets). A value is a number, $<var>, a global
+// (day, human, humans, screen) or a human's field: money, cargo (free space), items,
+// exp, rank, place, messages, events (galaxy events about it), quests, journal (records),
+// news, star, docked, debt,
+// or label:<control>, the number a label on the screen shows.
+
+interface
+
+function CoopAutotestRequested: Boolean;
+procedure StartCoopAutotest;
+
+implementation
+
+uses
+  Classes, SysUtils, Types, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
+  GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aGalaxy, aGalaxyEvent, aGalaxyStruct, aPlanet, aPlayer, aShip, ThreadCalc, fStarMap, fTalk;
+
+const
+  ResultRunning = -1;
+  ResultPassed = 0;
+  ResultFailed = 3;
+  ResultUnfinished = 4;
+
+type
+  TMicroKind = (mkMove, mkButton, mkKey, mkChar);
+
+  TMicroStep = record
+    Kind: TMicroKind;
+    X, Y: Integer;
+    Code: Cardinal;   // message for mkButton, key for mkKey, character for mkChar
+    Down: Boolean;
+    Delay: Integer;   // ms after this step
+  end;
+
+var
+  Started: Boolean;
+  ScriptName: string;
+  Script: TStringList;
+  LineIndex: Integer;
+  NextTime: QWord;
+  Micro: array of TMicroStep;
+  MicroIndex: Integer;
+  StepPause: Integer = 400;
+  Waiting: Boolean;
+  WaitCondition: string;
+  WaitDeadline: QWord;
+  Vars: TStringList;
+  Outcome: Integer = ResultRunning;
+  InTick: Boolean;
+  FinishTime: QWord;
+  LastSignature: string;
+  SignatureSince: QWord;
+  LastLoggedScreen: Integer = -1;
+  LastLoggedDialog: Boolean;
+  ShotCount: Integer;
+  // "click <control>" waits for the control first; then this click runs.
+  ClickAfterWait: string;
+  ClickAfterWaitRight: Boolean;
+  // clickuntil: the point, the condition and the clicks left.
+  RepeatPoint: TPoint;
+  RepeatAnswer: string;   // answeruntil: the answer to pick, else clickuntil's point
+  RepeatCondition: string;
+  RepeatLeft: Integer;
+  // endturns: the condition, its deadline and the turns ended so far.
+  TurnsActive: Boolean;
+  TurnsCondition: string;
+  TurnsDeadline: QWord;
+  TurnsEnded: Integer;
+
+function OptionValue(const Name: string): string;
+var
+  I: Integer;
+begin
+  for I := 1 to ParamCount do
+    if Copy(ParamStr(I), 1, Length(Name) + 1) = Name + '=' then
+      Exit(Copy(ParamStr(I), Length(Name) + 2, MaxInt));
+  Result := '';
+end;
+
+function CoopAutotestRequested: Boolean;
+begin
+  Result := OptionValue('--coop-autotest') <> '';
+end;
+
+// Script text is UTF-8.
+procedure TestLog(const Text: string); overload;
+begin
+  LogGameMessage(gllInfo, 'autotest', UTF8Decode(Text));
+end;
+
+procedure TestLogW(const Text: UnicodeString);
+begin
+  LogGameMessage(gllInfo, 'autotest', Text);
+end;
+
+// --- the screen ---------------------------------------------------------------------------
+
+function TopLoop: TMessageLoopGI;
+var
+  Screen: TObject;
+begin
+  Result := nil;
+  Screen := RegisteredScreens[CurrentScreenId];
+  if not (Screen is TMessageLoopGI) then
+    Exit;
+  Result := TMessageLoopGI(Screen);
+  while Result.ChildLoop <> nil do
+    Result := Result.ChildLoop;
+end;
+
+function DialogOpen: Boolean;
+var
+  Screen: TObject;
+begin
+  Screen := RegisteredScreens[CurrentScreenId];
+  Result := (Screen is TMessageLoopGI) and (TMessageLoopGI(Screen).ChildLoop <> nil);
+end;
+
+function ShownOnScreen(Control: TObjectGI): Boolean;
+begin
+  Result := True;
+  while Control <> nil do
+  begin
+    if not Control.Active then
+      Exit(False);
+    Control := Control.Parent;
+  end;
+end;
+
+function FindShown(Control: TObjectGI; const Name: WideString): TObjectGI;
+var
+  Child: TObjectGI;
+begin
+  Result := nil;
+  if (Control = nil) or not Control.Active then
+    Exit;
+  if Control.ControlName = Name then
+    Exit(Control);
+  Child := Control.FirstChild;
+  while Child <> nil do
+  begin
+    Result := FindShown(Child, Name);
+    if Result <> nil then
+      Exit;
+    Child := Child.NextSibling;
+  end;
+end;
+
+function UnderPanelMain(Control: TObjectGI): Boolean;
+begin
+  Result := False;
+  while Control <> nil do
+  begin
+    if Control.ControlName = 'PanelMain' then
+      Exit(True);
+    Control := Control.Parent;
+  end;
+end;
+
+function FindControl(const Name: string): TObjectGI;
+var
+  Loop: TMessageLoopGI;
+begin
+  Result := nil;
+  Loop := TopLoop;
+  if Loop <> nil then
+    Result := FindShown(Loop.RootUiObject, WideString(Name));
+  if (Result <> nil) and not ShownOnScreen(Result) then
+    Result := nil;
+  // The bottom panel moves into the top dialog's tree, but a click on it only closes the
+  // dialog: while one is open, its buttons are not there.
+  if (Result <> nil) and DialogOpen and UnderPanelMain(Result) then
+    Result := nil;
+  // A disabled button (the intro's arrow while the galaxy is generated) does not count.
+  if (Result is TGraphButtonGI) and TGraphButtonGI(Result).Disabled then
+    Result := nil;
+end;
+
+function ControlCenter(Control: TObjectGI): TPoint;
+var
+  Bounds: TRect;
+begin
+  Control.UpdateHitTestBounds;
+  Bounds := Control.HitTestBounds;
+  Result := Control.LogicalToScreenPoint(
+      Types.Point((Bounds.Left + Bounds.Right) div 2, (Bounds.Top + Bounds.Bottom) div 2));
+end;
+
+procedure DumpControls(Control: TObjectGI; Depth: Integer);
+var
+  Child: TObjectGI;
+  Center: TPoint;
+  Extra: string;
+begin
+  if (Control = nil) or not Control.Active then
+    Exit;
+  if Control.ControlName <> '' then
+  begin
+    Center := ControlCenter(Control);
+    Extra := '';
+    if (Control is TGraphButtonGI) and TGraphButtonGI(Control).Disabled then
+      Extra := ' disabled';
+    TestLog(Format('%s%s (%s) at %d,%d size %dx%d%s', [StringOfChar(' ', Depth * 2), string(Control.ControlName),
+        Control.ClassName, Center.X, Center.Y, Control.ClientSize.X, Control.ClientSize.Y, Extra]));
+  end;
+  Child := Control.FirstChild;
+  while Child <> nil do
+  begin
+    DumpControls(Child, Depth + 1);
+    Child := Child.NextSibling;
+  end;
+end;
+
+type
+  TScreenName = record
+    Name: string;
+    Id: TGameScreenId;
+  end;
+
+const
+  ScreenNames: array[0..29] of TScreenName = (
+      (Name: 'none'; Id: screenNone), (Name: 'mainmenu'; Id: screenMainMenu),
+      (Name: 'intro'; Id: screenIntroduction), (Name: 'hangar'; Id: screenHangar),
+      (Name: 'planet'; Id: screenPlanet), (Name: 'planetno'; Id: screenPlanetNO),
+      (Name: 'quest'; Id: screenPlanetQuest), (Name: 'equipmentshop'; Id: screenEquipmentShop),
+      (Name: 'ship'; Id: screenShip), (Name: 'talk'; Id: screenTalk),
+      (Name: 'scanner'; Id: screenScanner), (Name: 'government'; Id: screenGovernment),
+      (Name: 'starmap'; Id: screenStarMap), (Name: 'film'; Id: screenFilm),
+      (Name: 'galaxy'; Id: screenGalaxy), (Name: 'jump'; Id: screenJump),
+      (Name: 'ruinstalk'; Id: screenRuinsTalk), (Name: 'arcade'; Id: screenArcadeBattle),
+      (Name: 'load'; Id: screenLoad), (Name: 'gamemenu'; Id: screenGameMenu),
+      (Name: 'settings'; Id: screenSettings), (Name: 'gameend'; Id: screenGameEnd),
+      (Name: 'info'; Id: screenInfo), (Name: 'rewards'; Id: screenRewards),
+      (Name: 'newgame'; Id: screenNewGame), (Name: 'goodsshop'; Id: screenGoodsShop),
+      (Name: 'rating'; Id: screenRating), (Name: 'selectface'; Id: screenSelectFace),
+      (Name: 'journal'; Id: screenJournal), (Name: 'gameload'; Id: screenGameLoad)
+  );
+
+function ScreenName(Id: Integer): string;
+var
+  I: Integer;
+begin
+  for I := Low(ScreenNames) to High(ScreenNames) do
+    if Ord(ScreenNames[I].Id) = Id then
+      Exit(ScreenNames[I].Name);
+  Result := IntToStr(Id);
+end;
+
+function ScreenIdOf(const Name: string): Integer;
+var
+  I: Integer;
+begin
+  for I := Low(ScreenNames) to High(ScreenNames) do
+    if SameText(ScreenNames[I].Name, Name) then
+      Exit(Ord(ScreenNames[I].Id));
+  Result := StrToInt(Name);
+end;
+
+// The game waits for the player: no day is being computed, the star map (if open) takes
+// orders, not a loading screen, and nothing visible changed for a second.
+function GameIdle: Boolean;
+var
+  StarMap: TObject;
+  Signature: string;
+  Active: Integer;
+begin
+  Result := False;
+  if IsTurnCalculationRunning then
+    Exit;
+  if CurrentScreenId in [screenNone, screenLoad, screenFilm, screenJump, screenGameLoad] then
+    Exit;
+  if CurrentScreenId = screenStarMap then
+  begin
+    StarMap := RegisteredScreens[screenStarMap];
+    if (StarMap is TfStarMap) and (TfStarMap(StarMap).Mode <> smmOrders) and not DialogOpen then
+      Exit;
+  end;
+  Active := 0;
+  if (Galaxy <> nil) and (GetPlayer <> nil) then
+    Active := Galaxy.HumanPlayers.IndexOf(GetPlayer) + 1;
+  Signature := Format('%d/%d/%d/%d', [Ord(CurrentScreenId), Active, Ord(DialogOpen), PtrInt(TopLoop)]);
+  if Galaxy <> nil then
+    Signature := Signature + '/' + IntToStr(Galaxy.CurrentTurn);
+  if Signature <> LastSignature then
+  begin
+    LastSignature := Signature;
+    SignatureSince := GetTickCount64;
+    Exit;
+  end;
+  Result := GetTickCount64 - SignatureSince >= 1000;
+end;
+
+// --- values ---------------------------------------------------------------------------------
+
+function HumanAt(const Text: string): TPlayer;
+var
+  Index: Integer;
+begin
+  if Galaxy = nil then
+    raise Exception.Create('no galaxy');
+  Index := StrToInt(Text);
+  if (Index < 1) or (Index > Galaxy.HumanPlayers.Count) then
+    raise Exception.CreateFmt('no human %d', [Index]);
+  Result := TPlayer(Galaxy.HumanPlayers[Index - 1]);
+end;
+
+function EventsAbout(Human: TPlayer): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to Galaxy.GalaxyEvents.Count - 1 do
+    if TGalaxyEvent(Galaxy.GalaxyEvents[I]).PlayerId = Human.Id then
+      Inc(Result);
+end;
+
+function HumanField(const Field: string; Human: TPlayer): Int64;
+begin
+  if Field = 'money' then
+    Result := Human.Money
+  else if Field = 'cargo' then
+    Result := Human.GetCargoFreeSpace
+  else if Field = 'items' then
+    Result := Human.Inventory.Count
+  else if Field = 'exp' then
+    Result := Human.TotalExperience
+  else if Field = 'rank' then
+    Result := Human.Rank
+  else if Field = 'place' then
+    Result := Human.PlaceInRating
+  else if Field = 'messages' then
+    Result := CountPersistentPlayerMessagesFor(Human)
+  else if Field = 'events' then
+    Result := EventsAbout(Human)
+  else if Field = 'quests' then
+    Result := Human.Quests.Count
+  else if Field = 'journal' then
+    Result := Human.JournalRecords.Count
+  else if Field = 'news' then
+    Result := Human.NewsEntries.Count
+  else if Field = 'star' then
+  begin
+    Result := 0;
+    if Human.CurrentStar <> nil then
+      Result := Human.CurrentStar.Id;
+  end
+  else if Field = 'docked' then
+    Result := Ord(not Human.InNormalSpace)
+  else if Field = 'debt' then
+    Result := Human.TimeDebt
+  else
+    raise Exception.CreateFmt('unknown field "%s"', [Field]);
+end;
+
+function IsHumanField(const Field: string): Boolean;
+begin
+  Result := (Field = 'money') or (Field = 'cargo') or (Field = 'items') or (Field = 'exp') or (Field = 'rank')
+      or (Field = 'place') or (Field = 'messages') or (Field = 'events') or (Field = 'quests')
+      or (Field = 'journal') or (Field = 'news') or (Field = 'star') or (Field = 'docked') or (Field = 'debt');
+end;
+
+// Reads one value from Words starting at Index (a human field takes two words).
+// The digits of a label on the screen (tags skipped), e.g. label:PM_Money.
+function LabelNumber(const Name: string): Int64;
+var
+  Control: TObjectGI;
+  Text: UnicodeString;
+  Digits: string;
+  I: Integer;
+  InTag: Boolean;
+begin
+  Control := FindControl(Name);
+  if not (Control is TLabelGI) then
+    raise Exception.CreateFmt('no label %s on the screen', [Name]);
+  Text := TLabelGI(Control).GetText;
+  Digits := '';
+  InTag := False;
+  for I := 1 to Length(Text) do
+    if Text[I] = '<' then
+      InTag := True
+    else if Text[I] = '>' then
+      InTag := False
+    else if not InTag and (Text[I] >= '0') and (Text[I] <= '9') then
+      Digits := Digits + Char(Ord(Text[I]));
+  if Digits = '' then
+    raise Exception.CreateFmt('label %s has no number', [Name]);
+  Result := StrToInt64(Digits);
+end;
+
+// --- the active human's star -------------------------------------------------------------
+
+function StarPlanet(const Which: string): TPlanet;
+var
+  Star: TStar;
+  I: Integer;
+begin
+  Result := nil;
+  Star := GetPlayer.CurrentStar;
+  if Star = nil then
+    Exit;
+  I := StrToIntDef(Which, 0);
+  if (I >= 1) and (I <= Star.Planets.Count) then
+    Exit(TPlanet(Star.Planets[I - 1]));
+  for I := 0 to Star.Planets.Count - 1 do
+    if WideSameText(TPlanet(Star.Planets[I]).Name, UTF8Decode(Which)) then
+      Exit(TPlanet(Star.Planets[I]));
+end;
+
+procedure LogPlanets;
+var
+  Star: TStar;
+  I: Integer;
+  Planet: TPlanet;
+begin
+  Star := GetPlayer.CurrentStar;
+  if Star = nil then
+  begin
+    TestLog('  not in a star');
+    Exit;
+  end;
+  TestLogW('  planets of ' + Star.Name + ':');
+  for I := 0 to Star.Planets.Count - 1 do
+  begin
+    Planet := TPlanet(Star.Planets[I]);
+    TestLogW(UnicodeString(Format('  %d. ', [I + 1])) + Planet.Name
+        + UnicodeString(Format(' (owner %d)', [Ord(Planet.OwnerId)])));
+  end;
+end;
+
+function ReadValue(Words: TStrings; var Index: Integer): Int64;
+var
+  Word: string;
+begin
+  if Index >= Words.Count then
+    raise Exception.Create('value expected');
+  Word := LowerCase(Words[Index]);
+  Inc(Index);
+  if (Word <> '') and (Word[1] = '$') then
+  begin
+    if Vars.IndexOfName(Copy(Word, 2, MaxInt)) < 0 then
+      raise Exception.CreateFmt('unknown variable %s', [Word]);
+    Exit(StrToInt64(Vars.Values[Copy(Word, 2, MaxInt)]));
+  end;
+  if (Word <> '') and (Word[1] in ['-', '0'..'9']) then
+    Exit(StrToInt64(Word));
+  if Word = 'day' then
+    Exit(Galaxy.CurrentTurn);
+  if Word = 'human' then
+    Exit(Galaxy.HumanPlayers.IndexOf(GetPlayer) + 1);
+  if Word = 'humans' then
+    Exit(Galaxy.HumanPlayers.Count);
+  if Word = 'screen' then
+    Exit(Ord(CurrentScreenId));
+  if Copy(Word, 1, 6) = 'label:' then
+    Exit(LabelNumber(Copy(Words[Index - 1], 7, MaxInt)));
+  if IsHumanField(Word) then
+  begin
+    if Index >= Words.Count then
+      raise Exception.CreateFmt('%s: human number expected', [Word]);
+    Result := HumanField(Word, HumanAt(Words[Index]));
+    Inc(Index);
+    Exit;
+  end;
+  raise Exception.CreateFmt('unknown value "%s"', [Word]);
+end;
+
+function Describe(Words: TStrings; From: Integer): string;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := From to Words.Count - 1 do
+    Result := Result + Words[I] + ' ';
+  Result := Trim(Result);
+end;
+
+function Evaluate(const Condition: string; out Detail: string): Boolean;
+var
+  Words: TStringList;
+  Index: Integer;
+  Left, Right: Int64;
+  Op, Head: string;
+begin
+  Detail := '';
+  Index := Pos(' || ', Condition);
+  if Index > 0 then
+  begin
+    if Evaluate(Copy(Condition, 1, Index - 1), Detail) then
+      Exit(True);
+    Exit(Evaluate(Copy(Condition, Index + 4, MaxInt), Detail));
+  end;
+  Index := Pos(' && ', Condition);
+  if Index > 0 then
+  begin
+    if not Evaluate(Copy(Condition, 1, Index - 1), Detail) then
+      Exit(False);
+    Exit(Evaluate(Copy(Condition, Index + 4, MaxInt), Detail));
+  end;
+  Words := TStringList.Create;
+  try
+    Words.Delimiter := ' ';
+    Words.StrictDelimiter := False;
+    Words.DelimitedText := Condition;
+    if Words.Count = 0 then
+      raise Exception.Create('empty condition');
+    Head := LowerCase(Words[0]);
+    if Head = 'idle' then
+      Exit(GameIdle);
+    if Head = 'dialog' then
+      Exit(DialogOpen);
+    if Head = 'nodialog' then
+      Exit(not DialogOpen);
+    if Copy(Head, 1, 8) = 'screen!=' then
+    begin
+      Detail := 'screen is ' + ScreenName(Ord(CurrentScreenId));
+      Exit(Ord(CurrentScreenId) <> ScreenIdOf(Copy(Head, 9, MaxInt)));
+    end;
+    if Copy(Head, 1, 7) = 'screen=' then
+    begin
+      Detail := 'screen is ' + ScreenName(Ord(CurrentScreenId));
+      Exit(Ord(CurrentScreenId) = ScreenIdOf(Copy(Head, 8, MaxInt)));
+    end;
+    if Copy(Head, 1, 8) = 'control=' then
+      Exit(FindControl(Copy(Words[0], 9, MaxInt)) <> nil);
+    Index := 0;
+    Left := ReadValue(Words, Index);
+    if Index >= Words.Count then
+      raise Exception.Create('operator expected');
+    Op := Words[Index];
+    Inc(Index);
+    Right := ReadValue(Words, Index);
+    Detail := Format('%d %s %d', [Left, Op, Right]);
+    if Op = '==' then
+      Result := Left = Right
+    else if Op = '!=' then
+      Result := Left <> Right
+    else if Op = '<' then
+      Result := Left < Right
+    else if Op = '>' then
+      Result := Left > Right
+    else if Op = '<=' then
+      Result := Left <= Right
+    else if Op = '>=' then
+      Result := Left >= Right
+    else
+      raise Exception.CreateFmt('unknown operator %s', [Op]);
+  finally
+    Words.Free;
+  end;
+end;
+
+// --- input ----------------------------------------------------------------------------------
+
+procedure AddMicro(Kind: TMicroKind; X, Y: Integer; Code: Cardinal; Down: Boolean; Delay: Integer);
+begin
+  SetLength(Micro, Length(Micro) + 1);
+  Micro[High(Micro)].Kind := Kind;
+  Micro[High(Micro)].X := X;
+  Micro[High(Micro)].Y := Y;
+  Micro[High(Micro)].Code := Code;
+  Micro[High(Micro)].Down := Down;
+  Micro[High(Micro)].Delay := Delay;
+end;
+
+var
+  PointerPos: TPoint;
+  PointerButtons: Cardinal;
+
+procedure RunMicro(const Step: TMicroStep);
+var
+  Keys: Cardinal;
+begin
+  case Step.Kind of
+    mkMove:
+    begin
+      PointerPos := Types.Point(Step.X, Step.Y);
+      SetGameAutotestMouse(PointerPos.X, PointerPos.Y, PointerButtons);
+      PostGameMessage(WM_MOUSEMOVE, 0, PackGamePoint(PointerPos.X, PointerPos.Y));
+    end;
+    mkButton:
+    begin
+      if (Step.Code = WM_LBUTTONDOWN) or (Step.Code = WM_LBUTTONUP) then
+      begin
+        if Step.Down then
+          PointerButtons := PointerButtons or 1
+        else
+          PointerButtons := PointerButtons and not Cardinal(1);
+      end
+      else if Step.Down then
+        PointerButtons := PointerButtons or 4
+      else
+        PointerButtons := PointerButtons and not Cardinal(4);
+      SetGameAutotestMouse(PointerPos.X, PointerPos.Y, PointerButtons);
+      Keys := 0;
+      if PointerButtons and 1 <> 0 then
+        Keys := Keys or MK_LBUTTON;
+      if PointerButtons and 4 <> 0 then
+        Keys := Keys or MK_RBUTTON;
+      PostGameMessage(Step.Code, Keys, PackGamePoint(PointerPos.X, PointerPos.Y));
+    end;
+    mkKey:
+    begin
+      SetGameAutotestKey(Step.Code, Step.Down);
+      if Step.Down then
+        PostGameMessage(WM_KEYDOWN, Step.Code, 1)
+      else
+        PostGameMessage(WM_KEYUP, Step.Code, 1);
+    end;
+    mkChar:
+      PostGameMessage(WM_CHAR, Step.Code, 1);
+  end;
+end;
+
+function KeyCode(const Name: string): Cardinal;
+var
+  Upper: string;
+begin
+  Upper := UpperCase(Name);
+  if Upper = 'SPACE' then Exit(VK_SPACE);
+  if (Upper = 'ENTER') or (Upper = 'RETURN') then Exit(VK_RETURN);
+  if (Upper = 'ESC') or (Upper = 'ESCAPE') then Exit(VK_ESCAPE);
+  if Upper = 'TAB' then Exit(VK_TAB);
+  if Upper = 'BACK' then Exit(VK_BACK);
+  if Upper = 'LEFT' then Exit(VK_LEFT);
+  if Upper = 'RIGHT' then Exit(VK_RIGHT);
+  if Upper = 'UP' then Exit(VK_UP);
+  if Upper = 'DOWN' then Exit(VK_DOWN);
+  if Upper = 'HOME' then Exit(VK_HOME);
+  if Upper = 'END' then Exit(VK_END);
+  if Upper = 'PGUP' then Exit(VK_PRIOR);
+  if Upper = 'PGDN' then Exit(VK_NEXT);
+  if Upper = 'DEL' then Exit(VK_DELETE);
+  if Upper = 'INS' then Exit(VK_INSERT);
+  if (Length(Upper) >= 2) and (Upper[1] = 'F') and (StrToIntDef(Copy(Upper, 2, 2), 0) in [1..12]) then
+    Exit(VK_F1 + Cardinal(StrToInt(Copy(Upper, 2, 2)) - 1));
+  if (Length(Upper) = 1) and (Upper[1] in ['A'..'Z', '0'..'9']) then
+    Exit(Ord(Upper[1]));
+  raise Exception.CreateFmt('unknown key "%s"', [Name]);
+end;
+
+procedure QueueClick(X, Y: Integer; Right: Boolean);
+var
+  DownMessage: Cardinal;
+begin
+  DownMessage := WM_LBUTTONDOWN;
+  if Right then
+    DownMessage := WM_RBUTTONDOWN;
+  AddMicro(mkMove, X, Y, 0, False, 120);
+  AddMicro(mkButton, X, Y, DownMessage, True, 90);
+  AddMicro(mkButton, X, Y, DownMessage + 1, False, StepPause);
+end;
+
+// --- dialogue answers -------------------------------------------------------------------
+
+procedure CollectAnswers(Control: TObjectGI; Rows: TList);
+var
+  Child: TObjectGI;
+begin
+  if (Control = nil) or not Control.Active then
+    Exit;
+  if (Control.UserValue <> 0) and Assigned(Control.LeftButtonDownCallback)
+      and (TObject(Control.UserValue) is TfTalkA) then
+  begin
+    Rows.Add(Control);
+    Exit;
+  end;
+  Child := Control.FirstChild;
+  while Child <> nil do
+  begin
+    CollectAnswers(Child, Rows);
+    Child := Child.NextSibling;
+  end;
+end;
+
+// The answer's text without the UI's <...> tags.
+function AnswerText(Row: TObjectGI): UnicodeString;
+var
+  Child: TObjectGI;
+  Raw: UnicodeString;
+  I: Integer;
+  InTag: Boolean;
+begin
+  Result := '';
+  Raw := '';
+  Child := Row.FirstChild;
+  while Child <> nil do
+  begin
+    if Child is TLabelGI then
+    begin
+      Raw := TLabelGI(Child).GetText;
+      Break;
+    end;
+    Child := Child.NextSibling;
+  end;
+  InTag := False;
+  for I := 1 to Length(Raw) do
+    if Raw[I] = '<' then
+      InTag := True
+    else if Raw[I] = '>' then
+      InTag := False
+    else if not InTag then
+      Result := Result + Raw[I];
+end;
+
+function AnswerEnabled(Row: TObjectGI): Boolean;
+var
+  Choice: TfTalkA;
+begin
+  Choice := TfTalkA(Row.UserValue);
+  Result := Assigned(Choice.Callback) or Assigned(Choice.FallbackCallback);
+end;
+
+// The answer rows of the open dialogue (the "TalkPA" panel), top to bottom.
+function DialogueAnswers: TList;
+begin
+  Result := TList.Create;
+  CollectAnswers(FindControl('TalkPA'), Result);
+end;
+
+function PickOneAnswer(const Which: string; out Description: string): TObjectGI;
+var
+  Rows: TList;
+  I, Number: Integer;
+  Row: TObjectGI;
+begin
+  Result := nil;
+  Description := '';
+  Rows := DialogueAnswers;
+  try
+    Number := StrToIntDef(Which, 0);
+    if Number > 0 then
+    begin
+      if Number <= Rows.Count then
+        Result := TObjectGI(Rows[Number - 1]);
+    end
+    else if SameText(Which, 'first') then
+    begin
+      for I := 0 to Rows.Count - 1 do
+        if AnswerEnabled(TObjectGI(Rows[I])) then
+          Exit(TObjectGI(Rows[I]));
+    end
+    else if SameText(Which, 'last') then
+    begin
+      for I := Rows.Count - 1 downto 0 do
+        if AnswerEnabled(TObjectGI(Rows[I])) then
+          Exit(TObjectGI(Rows[I]));
+    end
+    else
+      for I := 0 to Rows.Count - 1 do
+      begin
+        Row := TObjectGI(Rows[I]);
+        if AnswerEnabled(Row) and (Pos(WideLowerCase(UTF8Decode(Which)), WideLowerCase(AnswerText(Row))) > 0) then
+          Exit(Row);
+      end;
+    Description := Format('%d answers', [Rows.Count]);
+  finally
+    Rows.Free;
+  end;
+end;
+
+// Which may list alternatives separated by '|': the first one found wins.
+function PickAnswer(const Which: string; out Description: string): TObjectGI;
+var
+  Rest, Part: string;
+  Bar: Integer;
+begin
+  Rest := Which;
+  repeat
+    Bar := Pos('|', Rest);
+    if Bar > 0 then
+    begin
+      Part := Copy(Rest, 1, Bar - 1);
+      Rest := Copy(Rest, Bar + 1, MaxInt);
+    end
+    else
+    begin
+      Part := Rest;
+      Rest := '';
+    end;
+    Result := PickOneAnswer(Part, Description);
+  until (Result <> nil) or (Rest = '');
+end;
+
+procedure LogAnswers;
+var
+  Rows: TList;
+  I: Integer;
+  Mark: string;
+begin
+  Rows := DialogueAnswers;
+  try
+    TestLog(Format('  %d answers:', [Rows.Count]));
+    for I := 0 to Rows.Count - 1 do
+    begin
+      Mark := '';
+      if not AnswerEnabled(TObjectGI(Rows[I])) then
+        Mark := ' (disabled)';
+      TestLogW(UnicodeString(Format('  %d. ', [I + 1])) + AnswerText(TObjectGI(Rows[I])) + UnicodeString(Mark));
+    end;
+  finally
+    Rows.Free;
+  end;
+end;
+
+// Scrolls the answers panel so that the whole row is inside it.
+procedure ScrollIntoView(Row: TObjectGI);
+var
+  Panel: TObjectGI;
+  Bar: TObjectGI;
+  PanelBounds, RowBounds: TRect;
+  Delta: Integer;
+begin
+  Panel := FindControl('TalkPA');
+  if not (Panel is TPanelScrollBarGI) then
+    Exit;
+  Bar := TPanelScrollBarGI(Panel).VerticalScrollBar;
+  if Bar = nil then
+    Exit;
+  Panel.UpdateHitTestBounds;
+  Row.UpdateHitTestBounds;
+  PanelBounds := Panel.HitTestBounds;
+  RowBounds := Row.HitTestBounds;
+  Delta := 0;
+  if RowBounds.Bottom > PanelBounds.Bottom then
+    Delta := RowBounds.Bottom - PanelBounds.Bottom + 2
+  else if RowBounds.Top < PanelBounds.Top then
+    Delta := RowBounds.Top - PanelBounds.Top - 2;
+  if Delta = 0 then
+    Exit;
+  TScrollBarGI(Bar).SetPosition(TScrollBarGI(Bar).Position + Delta);
+  Panel.UpdateSubtreeHitBounds;
+  TestLog(Format('  scrolled the answers by %d', [Delta]));
+end;
+
+// Clicks the chosen answer; False if there is none.
+function ClickAnswer(const Which: string): Boolean;
+var
+  Row: TObjectGI;
+  Center: TPoint;
+  Description: string;
+begin
+  Row := PickAnswer(Which, Description);
+  Result := Row <> nil;
+  if not Result then
+    Exit;
+  ScrollIntoView(Row);
+  Center := ControlCenter(Row);
+  TestLogW('  answer "' + AnswerText(Row) + UnicodeString(Format('" at %d,%d', [Center.X, Center.Y])));
+  QueueClick(Center.X, Center.Y, False);
+end;
+
+// --- running --------------------------------------------------------------------------------
+
+procedure TakeShot(const Name: string);
+var
+  Loop: TMessageLoopGI;
+  Dir: string;
+begin
+  Loop := TopLoop;
+  if Loop = nil then
+  begin
+    TestLog('shot ' + Name + ': no screen');
+    Exit;
+  end;
+  Dir := string(GetGameUserDirectory) + 'Autotest\';
+  ForceDirectories(Dir);
+  Inc(ShotCount);
+  Loop.CaptureScreenshotTo(AnsiString(Format('%s%.2d-%s.png', [Dir, ShotCount, Name])));
+  TestLog(Format('shot %.2d-%s (screen %s)', [ShotCount, Name, ScreenName(Ord(CurrentScreenId))]));
+end;
+
+procedure Finish(Code: Integer; const Text: string);
+begin
+  if Outcome <> ResultRunning then
+    Exit;
+  if Code = ResultPassed then
+    TestLog('PASSED: ' + Text)
+  else
+  begin
+    LogGameMessage(gllError, 'autotest', UnicodeString(Format('FAILED at line %d: %s', [LineIndex, Text])));
+    try
+      TakeShot('failure');
+    except
+    end;
+  end;
+  Outcome := Code;
+  FinishTime := GetTickCount64;
+  ExitScreenLoop := True;
+  PostGameMessage(WM_CLOSE, 0, 0);
+end;
+
+procedure RunCommand(const Line: string);
+var
+  Words: TStringList;
+  Command, Text, Detail: string;
+  Control: TObjectGI;
+  Center: TPoint;
+  Index, I: Integer;
+  Value: Int64;
+  Timeout: Integer;
+begin
+  Words := TStringList.Create;
+  try
+    Words.Delimiter := ' ';
+    Words.StrictDelimiter := False;
+    Words.DelimitedText := Line;
+    if Words.Count = 0 then
+      Exit;
+    Command := LowerCase(Words[0]);
+    Text := Trim(Copy(Trim(Line), Length(Words[0]) + 1, MaxInt));
+    TestLog(Format('line %d: %s', [LineIndex, Trim(Line)]));
+    if Command = 'pause' then
+      StepPause := StrToInt(Words[1])
+    else if Command = 'wait' then
+      NextTime := GetTickCount64 + QWord(StrToInt(Words[1]))
+    else if Command = 'waitfor' then
+    begin
+      Timeout := 60;
+      if (Words.Count > 2) and (Copy(LowerCase(Words[Words.Count - 1]), 1, 8) = 'timeout=') then
+      begin
+        Timeout := StrToInt(Copy(Words[Words.Count - 1], 9, MaxInt));
+        Words.Delete(Words.Count - 1);
+      end;
+      WaitCondition := Describe(Words, 1);
+      WaitDeadline := GetTickCount64 + QWord(Timeout) * 1000;
+      Waiting := True;
+      LastSignature := '';
+    end
+    else if Command = 'key' then
+    begin
+      AddMicro(mkKey, 0, 0, KeyCode(Words[1]), True, 80);
+      AddMicro(mkKey, 0, 0, KeyCode(Words[1]), False, StepPause);
+    end
+    else if Command = 'type' then
+    begin
+      for I := 1 to Length(Text) do
+        AddMicro(mkChar, 0, 0, Ord(Text[I]), False, 40);
+      NextTime := GetTickCount64 + QWord(StepPause);
+    end
+    else if (Command = 'click') or (Command = 'rclick') then
+    begin
+      if (Words.Count >= 3) and (StrToIntDef(Words[1], -1) >= 0) then
+        QueueClick(StrToInt(Words[1]), StrToInt(Words[2]), Command = 'rclick')
+      else
+      begin
+        // Wait for the control to be shown and enabled, then click its centre.
+        Timeout := 60;
+        if (Words.Count > 2) and (Copy(LowerCase(Words[2]), 1, 8) = 'timeout=') then
+          Timeout := StrToInt(Copy(Words[2], 9, MaxInt));
+        WaitCondition := 'control=' + Words[1];
+        WaitDeadline := GetTickCount64 + QWord(Timeout) * 1000;
+        Waiting := True;
+        ClickAfterWait := Words[1];
+        ClickAfterWaitRight := Command = 'rclick';
+      end;
+    end
+    else if Command = 'clickuntil' then
+    begin
+      RepeatPoint := Types.Point(StrToInt(Words[1]), StrToInt(Words[2]));
+      RepeatAnswer := '';
+      RepeatCondition := Describe(Words, 3);
+      RepeatLeft := 40;
+    end
+    else if Command = 'answeruntil' then
+    begin
+      RepeatAnswer := Words[1];
+      RepeatCondition := Describe(Words, 2);
+      RepeatLeft := 40;
+    end
+    else if Command = 'answers' then
+      LogAnswers
+    else if Command = 'answer' then
+    begin
+      if not ClickAnswer(Text) then
+      begin
+        LogAnswers;
+        raise Exception.CreateFmt('no answer "%s"', [Text]);
+      end;
+    end
+    else if Command = 'move' then
+      AddMicro(mkMove, StrToInt(Words[1]), StrToInt(Words[2]), 0, False, StepPause)
+    else if Command = 'shot' then
+      TakeShot(Words[1])
+    else if Command = 'dumpui' then
+    begin
+      TestLog('controls of screen ' + ScreenName(Ord(CurrentScreenId)) + ':');
+      if TopLoop <> nil then
+        DumpControls(TopLoop.RootUiObject, 0);
+    end
+    else if Command = 'set' then
+    begin
+      Index := 2;
+      Value := ReadValue(Words, Index);
+      Vars.Values[LowerCase(Words[1])] := IntToStr(Value);
+      TestLog(Format('  $%s = %d', [LowerCase(Words[1]), Value]));
+    end
+    else if Command = 'assert' then
+    begin
+      if not Evaluate(Text, Detail) then
+        Finish(ResultFailed, 'assert ' + Text + ' (' + Detail + ')')
+      else
+        TestLog('  ok ' + Detail);
+    end
+    else if Command = 'cheat' then
+    begin
+      if LowerCase(Words[1]) = 'money' then
+        HumanAt(Words[2]).SetMoney(StrToInt(Words[3]))
+      else if LowerCase(Words[1]) = 'exp' then
+        // As a battle or a delivered cargo gives it; the rating places follow on the next day.
+        HumanAt(Words[2]).GainExperience(StrToInt(Words[3]), esUnscaled)
+      else
+        raise Exception.CreateFmt('unknown cheat %s', [Words[1]]);
+    end
+    else if Command = 'endturns' then
+    begin
+      Timeout := 600;
+      if (Words.Count > 2) and (Copy(LowerCase(Words[Words.Count - 1]), 1, 8) = 'timeout=') then
+      begin
+        Timeout := StrToInt(Copy(Words[Words.Count - 1], 9, MaxInt));
+        Words.Delete(Words.Count - 1);
+      end;
+      TurnsCondition := Describe(Words, 1);
+      TurnsDeadline := GetTickCount64 + QWord(Timeout) * 1000;
+      TurnsEnded := 0;
+      TurnsActive := True;
+      LastSignature := '';
+    end
+    else if Command = 'planets' then
+      LogPlanets
+    else if Command = 'land' then
+    begin
+      // The order a click on the planet in the star map gives (TfStarMap).
+      if StarPlanet(Text) = nil then
+      begin
+        LogPlanets;
+        raise Exception.CreateFmt('no planet %s', [Text]);
+      end;
+      GetPlayer.OrderLanding(StarPlanet(Text), False);
+      TestLogW('  landing on ' + StarPlanet(Text).Name);
+    end
+    else if Command = 'log' then
+      TestLog('  ' + Text)
+    else if Command = 'end' then
+      Finish(ResultPassed, ScriptName)
+    else
+      raise Exception.CreateFmt('unknown command "%s"', [Command]);
+  finally
+    Words.Free;
+  end;
+end;
+
+procedure LogScreenChanges;
+var
+  Dialog: Boolean;
+begin
+  Dialog := DialogOpen;
+  if (Ord(CurrentScreenId) <> LastLoggedScreen) or (Dialog <> LastLoggedDialog) then
+  begin
+    LastLoggedScreen := Ord(CurrentScreenId);
+    LastLoggedDialog := Dialog;
+    if Dialog then
+      TestLog('screen ' + ScreenName(LastLoggedScreen) + ' with a dialog')
+    else
+      TestLog('screen ' + ScreenName(LastLoggedScreen));
+  end;
+end;
+
+procedure Tick;
+var
+  Now: QWord;
+  Line, Detail: string;
+  Position: Integer;
+  Center: TPoint;
+begin
+  if InTick then
+    Exit;
+  InTick := True;
+  try
+    Now := GetTickCount64;
+    if Outcome <> ResultRunning then
+    begin
+      // The game should be closing; do not let a stuck screen keep the test alive.
+      if Now - FinishTime > 30000 then
+      begin
+        LogGameMessage(gllError, 'autotest', 'the game did not close; halting');
+        Halt(Outcome);
+      end;
+      Exit;
+    end;
+    try
+      LogScreenChanges;
+      if Now < NextTime then
+        Exit;
+      if MicroIndex < Length(Micro) then
+      begin
+        RunMicro(Micro[MicroIndex]);
+        NextTime := Now + QWord(Micro[MicroIndex].Delay);
+        Inc(MicroIndex);
+        if MicroIndex = Length(Micro) then
+        begin
+          SetLength(Micro, 0);
+          MicroIndex := 0;
+        end;
+        Exit;
+      end;
+      if TurnsActive then
+      begin
+        if Evaluate(TurnsCondition, Detail) then
+        begin
+          TurnsActive := False;
+          TestLog(Format('  reached after %d turns: %s', [TurnsEnded, TurnsCondition]));
+          NextTime := Now + 100;
+        end
+        else if Now > TurnsDeadline then
+          Finish(ResultFailed, Format('%d turns without %s (%s)', [TurnsEnded, TurnsCondition, Detail]))
+        else if not GameIdle then
+          NextTime := Now + 100
+        else
+        begin
+          NextTime := Now + 1200;
+          LastSignature := '';
+          if DialogOpen then
+          begin
+            TestLog('  ENTER on the message box');
+            AddMicro(mkKey, 0, 0, VK_RETURN, True, 80);
+            AddMicro(mkKey, 0, 0, VK_RETURN, False, StepPause);
+          end
+          else if (CurrentScreenId = screenTalk) and ClickAnswer('last') then
+          else if FindControl('PM_EndTurn') <> nil then
+          begin
+            Inc(TurnsEnded);
+            TestLog(Format('  end turn (human %d, day %d)',
+                [Galaxy.HumanPlayers.IndexOf(GetPlayer) + 1, Galaxy.CurrentTurn]));
+            Center := ControlCenter(FindControl('PM_EndTurn'));
+            QueueClick(Center.X, Center.Y, False);
+          end
+          else
+            Finish(ResultFailed, 'endturns: no message box, talk or end-turn button on screen '
+                + ScreenName(Ord(CurrentScreenId)));
+        end;
+        Exit;
+      end;
+      if RepeatLeft > 0 then
+      begin
+        if Evaluate(RepeatCondition, Detail) then
+        begin
+          RepeatLeft := 0;
+          TestLog('  reached: ' + RepeatCondition);
+          NextTime := Now + 100;
+        end
+        else
+        begin
+          Dec(RepeatLeft);
+          if RepeatLeft = 0 then
+            Finish(ResultFailed, 'clicked 40 times without ' + RepeatCondition + ' (' + Detail + ')')
+          else
+          begin
+            if RepeatAnswer = '' then
+              QueueClick(RepeatPoint.X, RepeatPoint.Y, False)
+            else if not ClickAnswer(RepeatAnswer) then
+              TestLog('  no answer ' + RepeatAnswer + ' yet');
+            NextTime := Now + 900;
+          end;
+        end;
+        Exit;
+      end;
+      if Waiting then
+      begin
+        if Evaluate(WaitCondition, Detail) then
+        begin
+          Waiting := False;
+          NextTime := Now + 100;
+          if ClickAfterWait <> '' then
+          begin
+            Center := ControlCenter(FindControl(ClickAfterWait));
+            TestLog(Format('  %s at %d,%d', [ClickAfterWait, Center.X, Center.Y]));
+            QueueClick(Center.X, Center.Y, ClickAfterWaitRight);
+            ClickAfterWait := '';
+          end
+          else
+            TestLog('  reached: ' + WaitCondition);
+        end
+        else if Now > WaitDeadline then
+          Finish(ResultFailed, 'timed out waiting for ' + WaitCondition + ' (' + Detail + ')')
+        else
+          NextTime := Now + 50;
+        Exit;
+      end;
+      while LineIndex < Script.Count do
+      begin
+        Line := Script[LineIndex];
+        Inc(LineIndex);
+        Position := Pos('#', Line);
+        if Position > 0 then
+          Line := Copy(Line, 1, Position - 1);
+        if Trim(Line) = '' then
+          Continue;
+        RunCommand(Line);
+        Exit;
+      end;
+      Finish(ResultFailed, 'the script ended without "end"');
+    except
+      on E: Exception do
+        Finish(ResultFailed, E.Message);
+    end;
+  finally
+    InTick := False;
+  end;
+end;
+
+procedure StartCoopAutotest;
+begin
+  if Started or not CoopAutotestRequested then
+    Exit;
+  Started := True;
+  ScriptName := OptionValue('--coop-autotest');
+  Script := TStringList.Create;
+  Script.LoadFromFile(ScriptName);
+  Vars := TStringList.Create;
+  EnableGameAutotestInput;
+  // Off-screen start; the first move puts the pointer where the script wants it.
+  PointerPos := Types.Point(-100, -100);
+  SetGameAutotestMouse(PointerPos.X, PointerPos.Y, 0);
+  NextTime := GetTickCount64 + 1000;
+  GameAutotestTick := Tick;
+  TestLog(Format('script %s, %d lines', [ScriptName, Script.Count]));
+end;
+
+initialization
+
+finalization
+  if Started then
+  begin
+    if Outcome = ResultRunning then
+    begin
+      LogGameMessage(gllError, 'autotest', 'the game closed before the script ended');
+      ExitCode := ResultUnfinished;
+    end
+    else
+      ExitCode := Outcome;
+  end;
+end.

@@ -152,6 +152,52 @@ Measured run directories:
 - `20261121-145133-save-probe-4cd6caqo` (seed 1110600663)
 - `20261121-145142-save-probe-t2hvrgzg` (seed 1678451424)
 
+### Autotest driver (2026-11-22)
+
+`--coop-autotest=<script>` (`source/game/CoopAutotest.pas`) plays a text script against the
+real UI. `tools/coop/autotest.ps1 -Script <file> [-GameArgs ...] [-Load ...] [-Visible]`
+runs it with its own profile in the run folder, by default with SDL's dummy video and audio
+drivers and the software renderer: no window appears and the user's mouse and keyboard are
+never read. Screenshots go to `<run>\shots`; exit code 0 passed, 3 failed (with a
+`failure` shot), 4 the game closed early, 5 timeout. The command list is the unit's header.
+Scripts are in `tools/coop/autotest/` (UTF-8).
+
+- Input. With the driver on, `GameWindow` drops real keyboard, mouse, touch and
+  focus/enter/leave window events, reports the window as focused and the pointer as the
+  driver's, and returns the driver's keys and buttons from `GameKeyState`/`GameMouseState`.
+  The driver posts `WM_*` messages with `PostGameMessage`, so they take the normal path
+  (`GR_WinMessage` → `MainWindowProc` → the screens). It runs from a hook at the top of
+  `GR_WinMessage` (`GameAutotestTick`), which every UI loop pumps, including modal dialogs.
+- Without a focus event the game never gets `WM_ACTIVATEAPP(1)`, `RuntimeActive` stays
+  False and the loading screen stops at 0%. `EnableGameAutotestInput` queues the
+  activation itself.
+- Screenshots work headless: `CaptureScreenshotTo` takes the software renderer's
+  `ScreenRenderBuffer`.
+- Controls are found by `ControlName` in the top loop's tree, shown (every ancestor
+  `Active`) and, for `TGraphButtonGI`, not `Disabled`. Named clicks wait for that, which
+  covers the intro's arrow, disabled while the galaxy is generated.
+- The bottom panel `PanelMain` (`PM_*`) is moved into the topmost loop, so it is also in a
+  modal dialog's tree, but a click on it only closes the dialog. The driver ignores it while
+  a dialog is open.
+- Dialogue answers are rows under `TalkPA` whose `UserValue` is a `TfTalkA`; an answer with
+  neither callback is shown grey and does nothing. Rows below the panel must be scrolled in
+  (`VerticalScrollBar.SetPosition`) before a click reaches them.
+- Names learned: main menu `New`; new game `Ok`; intro arrow `Ok`; station `PR_Goods`,
+  `PR_Shop`, `PR_Hangar`, `PR_Gov`, `PR_Info`; planet `PP_*`; hangar `ButTakeOff`; market
+  rows `Tov0..7` (the station) and `Tov10..17` (the hold), buy box `Ok`/`Max`; journal
+  `TextRecord`, `AddRecord`, `ButNews`, `ButJournal`, `ButFormClose`; main panel
+  `PM_EndTurn`, `PM_Money`, `PM_FreeSpace`. `PM_Quest` and key R open the ranger rating
+  (`ButClose`), F1 the journal (`TfJournal`: the player's notes `JournalRecords` and news
+  `NewsEntries`, not quests). The journal reopens on the tab used last, for every human.
+- Hot-seat facts seen by the driver: taking off ends the turn like the end-turn button; the
+  human who ends the round's last turn sees the day computed and starts the next round
+  (rounds go 1-2, 2-1, 1-2, ...); after a hand-over the new human lands on the screen of
+  its own location (`CoopHotSeat.PlayerScreen`).
+- An AI ranger may have 0 experience and the "Магнат" character, like the player; such a
+  row in the rating is not a leftover human (checked in single player).
+- `separate.txt` is the p1-separate check: two humans, purchases at the ranger center,
+  experience for one, the rating, journal notes, the panel values after each hand-over.
+
 ## 4. The FPC port: what matters for co-op
 
 - Same game logic as the decompilation, ported to FPC with an SDL2 platform layer

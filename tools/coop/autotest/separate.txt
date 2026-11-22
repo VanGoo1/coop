@@ -1,0 +1,138 @@
+# p1-separate: in hot-seat each human keeps its own money, cargo, rating, messages and journal,
+# and the panel always shows the active human's own values.
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/separate.txt -GameArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+click Ok                                   # the intro's arrow, once the galaxy is made
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+assert human == 1
+set g1 messages 1
+set m2 money 2
+set c2 cargo 2
+set g2 messages 2
+set q2 quests 2
+set j1 journal 1
+set j2 journal 2
+set n2 news 2
+set v2 events 2
+set x2 exp 2
+
+# --- human 1 buys goods at the ranger center -------------------------------------------------
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+set m1 money 1
+set c1 cargo 1
+click PR_Goods
+waitfor idle
+click Tov0
+waitfor dialog
+click Ok
+waitfor nodialog
+waitfor idle
+shot h1-bought
+assert money 1 < $m1
+assert cargo 1 < $c1
+assert label:PM_Money == money 1
+assert label:PM_FreeSpace == cargo 1
+assert money 2 == $m2
+assert cargo 2 == $c2
+set m1 money 1
+set c1 cargo 1
+# experience for human 1 only (as a won fight would give)
+cheat exp 1 5000
+set x1 exp 1
+assert exp 2 == $x2
+
+# --- human 2: its own panel, its own purchase ------------------------------------------------
+click PM_EndTurn
+waitfor human == 2 timeout=120
+waitfor dialog
+shot handover-to-2
+key ENTER
+waitfor nodialog
+waitfor idle
+shot h2-start
+assert label:PM_Money == $m2
+assert label:PM_FreeSpace == $c2
+click PR_Goods
+waitfor idle
+click Tov1
+waitfor dialog
+click Ok
+waitfor nodialog
+waitfor idle
+shot h2-bought
+assert money 2 < $m2
+assert cargo 2 < $c2
+assert label:PM_Money == money 2
+assert money 1 == $m1
+assert cargo 1 == $c1
+assert exp 2 == $x2
+set m2 money 2
+set c2 cargo 2
+
+# --- the day: both humans' rating, own rating screens ----------------------------------------
+set d day
+endturns day > $d && human == 2 && nodialog && idle
+assert place 1 < place 2
+key R
+waitfor dialog
+shot h2-rating
+click ButClose
+waitfor nodialog
+endturns human == 1 && nodialog && idle
+assert money 1 == $m1
+assert cargo 1 == $c1
+assert label:PM_Money == $m1
+key R
+waitfor dialog
+shot h1-rating
+click ButClose
+waitfor nodialog
+
+# --- the journal: human 1 writes a note, human 2 does not see it ----------------------------
+key F1
+waitfor dialog
+waitfor idle
+click TextRecord
+type coop note of human 1
+click AddRecord
+wait 500
+assert journal 1 > $j1
+assert journal 2 == $j2
+shot h1-journal
+click ButNews
+wait 800
+shot h1-news
+click ButFormClose
+waitfor nodialog
+waitfor idle
+set n1 news 1
+set g1 messages 1
+shot h1-messages
+endturns human == 2 && nodialog && idle
+assert journal 2 == $j2
+assert journal 1 > $j1
+assert label:PM_Money == $m2
+key F1
+waitfor dialog
+waitfor idle
+shot h2-news                               # the journal remembers the last tab: news
+click ButJournal
+wait 800
+shot h2-journal
+click ButFormClose
+waitfor nodialog
+waitfor idle
+shot h2-messages
+log news: human 1 $n1, human 2 now; messages: human 1 $g1
+set n2 news 2
+set g2 messages 2
+end

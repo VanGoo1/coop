@@ -337,6 +337,8 @@ type
     procedure ErasePreviousFrame;
     procedure PrepareFrameDraw;
     procedure CaptureScreenshot;
+    // Co-op autotest: the current frame into FileName (.png), as CaptureScreenshot.
+    procedure CaptureScreenshotTo(const FileName: AnsiString);
     procedure RequestClose(ResultCode: Integer);
     procedure SetHelpCallback(Callback: TObjectHelpEventGI);
     function GetByName(const Name: WideString): TObjectGI;
@@ -2955,6 +2957,33 @@ begin
     finally
       Buffer.Free;
     end;
+  end;
+end;
+
+procedure TMessageLoopGI.CaptureScreenshotTo(const FileName: AnsiString);
+var
+  Buffer: TGraphBufGR;
+begin
+  DrawQueuedUpdateRects;
+  Buffer := TGraphBufGR.Create(False);
+  try
+    if HardwareRenderingEnabled then
+      Buffer.LoadFromScreen(0, True)
+    else
+    begin
+      Buffer.AllocateRgbaTight(GameScreenWidth, GameScreenHeight);
+      Ex_OKGF_Convert565toBGRA(
+          ScreenRenderBuffer.GetPixels,
+          ScreenRenderBuffer.PitchBytes,
+          Buffer.GetPixels,
+          Buffer.PitchBytes,
+          Buffer.Width,
+          Buffer.Height
+      );
+    end;
+    Buffer.SavePng(FileName);
+  finally
+    Buffer.Free;
   end;
 end;
 

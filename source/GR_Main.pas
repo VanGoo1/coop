@@ -141,6 +141,10 @@ var
 
   RuntimeActive: Boolean;
 
+  // Co-op autotest (CoopAutotest.pas): called on the UI thread on every turn of the message
+  // pump, nested modal loops included, before the queued messages are dispatched.
+  GameAutotestTick: procedure = nil;
+
   VSyncEnabled: Boolean;
 
   PathGrowEnabled: Boolean;
@@ -5125,6 +5129,8 @@ begin
           PostMouseMoveMessage;
         end;
       Stage := 4;
+      if Assigned(GameAutotestTick) then
+        GameAutotestTick;
       while PollGameMessage(Msg) do
       begin
         Stage := 5;

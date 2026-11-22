@@ -85,6 +85,16 @@ function GameMessagesPending: Boolean;
 procedure CancelGamePointerInput;
 procedure SetGameArcadeControls(Flags: Integer);
 
+// Co-op autotest (--coop-autotest, CoopAutotest.pas): once enabled, the game ignores the
+// real keyboard, mouse, touch and window focus. The test driver posts messages with
+// PostGameMessage and sets the pointer position (logical coordinates), the mouse buttons
+// (SDL masks: 1 left, 4 right) and the keys that read as held. The window counts as
+// focused, so the game runs the same in a hidden or minimised window.
+procedure EnableGameAutotestInput;
+function GameAutotestInputEnabled: Boolean;
+procedure SetGameAutotestMouse(X, Y: Integer; Buttons: Cardinal);
+procedure SetGameAutotestKey(Key: Integer; Down: Boolean);
+
 var
   // Read by settings; apply changes through ConfigureGameUi at a tree rebuild.
   GameUiMode: TGameUiMode = gumAutomatic;
@@ -152,6 +162,10 @@ var
   HasPendingActivation: Boolean;
   PendingActivation: Cardinal;
   ArcadeControls: Cardinal;
+  AutotestInput: Boolean;
+  AutotestMouse: TPoint;
+  AutotestButtons: Cardinal;
+  AutotestKeys: array[0..255] of Boolean;
 
 {$IFDEF ANDROID}
 var
@@ -179,7 +193,44 @@ end;
 
 function GameMouseState(X, Y: PInteger): Cardinal;
 begin
+  if AutotestInput then
+  begin
+    if X <> nil then
+      X^ := AutotestMouse.X;
+    if Y <> nil then
+      Y^ := AutotestMouse.Y;
+    Exit(AutotestButtons);
+  end;
   Result := CombinedMouseState(SDL_GetMouseState(X, Y));
+end;
+
+procedure EnableGameAutotestInput;
+begin
+  AutotestInput := True;
+  AutotestMouse := Types.Point(0, 0);
+  AutotestButtons := 0;
+  FillChar(AutotestKeys, SizeOf(AutotestKeys), 0);
+  // The game runs its frames only after it was activated once (RuntimeActive); the real
+  // focus events are ignored from now on.
+  HasPendingActivation := True;
+  PendingActivation := 1;
+end;
+
+function GameAutotestInputEnabled: Boolean;
+begin
+  Result := AutotestInput;
+end;
+
+procedure SetGameAutotestMouse(X, Y: Integer; Buttons: Cardinal);
+begin
+  AutotestMouse := Types.Point(X, Y);
+  AutotestButtons := Buttons;
+end;
+
+procedure SetGameAutotestKey(Key: Integer; Down: Boolean);
+begin
+  if (Key >= Low(AutotestKeys)) and (Key <= High(AutotestKeys)) then
+    AutotestKeys[Key] := Down;
 end;
 
 procedure SetGameArcadeControls(Flags: Integer);
@@ -1039,6 +1090,16 @@ begin
       Continue;
     end;
 {$ENDIF}
+    if AutotestInput then
+      case Event.Kind of
+        SDL_KEYDOWN, SDL_KEYUP, SDL_TEXTINPUT, SDL_TEXTEDITING, SDL_MOUSEMOTION, SDL_MOUSEBUTTONDOWN,
+        SDL_MOUSEBUTTONUP, SDL_MOUSEWHEEL, SDL_FINGERDOWN, SDL_FINGERMOTION, SDL_FINGERUP:
+          Continue;
+        SDL_WINDOWEVENT:
+          // Enter, leave, focus gained and lost: the driver's pointer and focus stay.
+          if Event.Window.Event in [10, 11, 12, 13] then
+            Continue;
+      end;
     if (Event.Kind = SDL_USEREVENT) and (Event.User.Code = $53524143) then
     begin
       if AppInBackground
@@ -1330,6 +1391,8 @@ end;
 
 function GameWindowFocused: Boolean;
 begin
+  if AutotestInput then
+    Exit(True);
   Result := (GameSDLWindow <> nil) and not AppInBackground and (SDL_GetWindowFlags(GameSDLWindow) and SDL_WINDOW_INPUT_FOCUS <> 0);
 end;
 
@@ -1342,6 +1405,22 @@ var
   Count, Index, Mask: Integer;
 begin
   Result := 0;
+  if AutotestInput then
+  begin
+    if Key in [1, 2, 4] then
+    begin
+      Mask := 1;
+      if Key = 2 then
+        Mask := 4
+      else if Key = 4 then
+        Mask := 2;
+      if AutotestButtons and Cardinal(Mask) <> 0 then
+        Result := -32768;
+    end
+    else if (Key >= Low(AutotestKeys)) and (Key <= High(AutotestKeys)) and AutotestKeys[Key] then
+      Result := -32768;
+    Exit;
+  end;
   if AppInBackground then
     Exit;
   if Key in [1, 2, 4] then
@@ -1383,6 +1462,11 @@ procedure GetGameMouse(out Point: TPoint);
 var
   X, Y, WindowX, WindowY: Integer;
 begin
+  if AutotestInput then
+  begin
+    Point := AutotestMouse;
+    Exit;
+  end;
   if TouchMouseActive then
   begin
     Point := TouchMouse;
@@ -1417,6 +1501,8 @@ end;
 
 function GameMouseInWindow: Boolean;
 begin
+  if AutotestInput then
+    Exit(True);
   Result := GameWindowFocused and (TouchMouseActive or (SDL_GetMouseFocus = GameSDLWindow));
 end;
 
@@ -1424,6 +1510,9 @@ function GamePointerAllowsEdgeScroll: Boolean;
 begin
   // Android uses explicit panning, including when a mouse is connected.
   // Elsewhere, a released finger must not act as a parked desktop cursor.
+  // The autotest pointer stays where the last click was; it must not scroll the map.
+  if AutotestInput then
+    Exit(False);
   Result := not GameWindowIsMobile and GamePointerCursorVisible and not TouchMouseActive;
 end;
 
@@ -1434,6 +1523,11 @@ var
   Presentation: TGamePresentation;
   Point: TPoint;
 begin
+  if AutotestInput then
+  begin
+    AutotestMouse := Types.Point(X, Y);
+    Exit;
+  end;
   if TouchMouseActive then
   begin
     TouchMouse := Types.Point(X, Y);
