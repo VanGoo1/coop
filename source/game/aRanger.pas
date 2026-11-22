@@ -5289,9 +5289,7 @@ begin
                       Quest.RewardMoney := RoundAndTruncateToHundreds(Quest.RewardMoney);
                       // Co-op test aid: the quest swaps planets with the nearest other planet of this
                       // star with a coalition government, a short flight away (the set of quests in the
-                      // galaxy stays the same).
-                      // Not the government's own planet: a quest that needs no item is turned in
-                      // there as soon as it is taken (TryTurnInQuest, qtPlanetQuest).
+                      // galaxy stays the same), as in normal play the quest is on another planet.
                       if CoopTestQuests then
                       begin
                         QuestPlanet := nil;

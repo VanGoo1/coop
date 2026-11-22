@@ -508,11 +508,12 @@ Measured run directories:
   for one quest number. `CoopTestQuests` (`aGalaxy.pas`) enables the same for any number
   and then swaps `TextQuestId` between the planet found and the nearest other coalition
   planet of the current star (the nearest text quest is usually several jumps away; the set
-  of quests stays the same). Not the government's own planet: `TryTurnInQuest` turns a
-  `qtPlanetQuest` in on `Quest.Planet` (the issuing planet) when it is `Successful` or its
-  delivery item is consumed, and a quest without an item (`ItemForPlanetQuest` = None)
-  counts as delivered, so a quest moved there was paid out the moment it was taken
-  (playtest 2026-11-22). Off, the function is unchanged.
+  of quests stays the same). Off, the function is unchanged. (A first version used the
+  government's own planet. In that playtest a quest was paid out at once; it was the
+  start-script quest, not the text quest. `TryTurnInQuest` pays a `qtPlanetQuest` on
+  `Quest.Planet`, the issuing planet, only when `Successful` or its delivery item is
+  consumed: the "no item" branch compares with 'None', while `Lang.dat` has lowercase
+  `none` (`PlanetQuest.ItemForPlanetQuest`), so it never fires.)
   Probe `SR_COOP_PROBE_QUEST=1` (2+ players, 20 days): the second human lands on its home
   planet (3-11 days) and gets a text quest on another planet of its star; 4 runs passed. The run of the quest
   itself (`fPlanet` prompt, `TfPlanetQuest`, `AdvanceDays`) is left to a manual playtest:
@@ -526,7 +527,9 @@ Measured run directories:
   requested the next human's screen. UI check: a probe save, hand-over from `TfPlanet` to
   a human in a station hangar, no error.
 - Text quest playtest with time debt (2026-11-22, run `20261122-134415-game`, 2 humans,
-  `--coop-test-quests`): human 1 took the offer on day 308, flew to the neighbouring planet
+  `--coop-test-quests`): human 1 declined the start-script quest, its money rose from
+  5750 to 13430 during that government visit (not explained; no text quest was paid),
+  took the offer on day 308, flew to the neighbouring planet
   on day 312 and played the quest on day 313; its 4 days became time debt 4 while the
   galaxy stayed on day 313. Human 1 then ended the turn on the planet, human 2 played days
   313-317 alone (one End Turn per day; debt 3, 2, 1, 0 logged for days 314-317) and the
