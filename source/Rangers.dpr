@@ -527,6 +527,11 @@ begin
     begin
       CoopTestQuests := True;
       LogGameMessage(gllInfo, 'startup', 'Test aid: governments offer only text quests');
+    end
+    else if ParamStr(ArgumentIndex) = '--coop-test-battles' then
+    begin
+      CoopTestBattles := True;
+      LogGameMessage(gllInfo, 'startup', 'Test aid: governments offer a planetary battle on every visit');
     end;
   Randomize;
   Attempt := 0;

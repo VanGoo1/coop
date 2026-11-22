@@ -3152,8 +3152,12 @@ begin
     if Self.IsOnPlanet
         and ((Galaxy.BlazerSeriesResolvedTurn <= 0)
             or (Galaxy.KellerSeriesResolvedTurn <= 0)
-            or (Galaxy.TerronSeriesResolvedTurn <= 0)) then
-      if LastPlanetBattleTurn <= Galaxy.CurrentTurn - RemapClamped(High(PlanetBattleHistory), 0, High(RobotMapDefinitions), 130, 360) then
+            or (Galaxy.TerronSeriesResolvedTurn <= 0)
+            or CoopTestBattles) then
+      // Co-op test aid --coop-test-battles (CoopTestBattles): no pause between battles, and
+      // the race, career and Dominator-war conditions below are skipped.
+      if (LastPlanetBattleTurn <= Galaxy.CurrentTurn - RemapClamped(High(PlanetBattleHistory), 0, High(RobotMapDefinitions), 130, 360))
+          or CoopTestBattles then
       begin
         for I := 0 to High(RobotMapDefinitions) do
           RobotMapDefinitions[I].PlayerPlayCount := 0;
@@ -3167,12 +3171,15 @@ begin
         Count := 0;
         for I := 0 to High(RobotMapDefinitions) do
         begin
-          if (RobotMapDefinitions[I].PlanetRace <> []) and not (CurrentPlanet.RaceId in RobotMapDefinitions[I].PlanetRace) then
-            Continue;
-          if (RobotMapDefinitions[I].PlayerRace <> []) and not (PilotRace in RobotMapDefinitions[I].PlayerRace) then
-            Continue;
-          if (RobotMapDefinitions[I].PlayerStatus <> []) and not (GetDominantCareer in RobotMapDefinitions[I].PlayerStatus) then
-            Continue;
+          if not CoopTestBattles then
+          begin
+            if (RobotMapDefinitions[I].PlanetRace <> []) and not (CurrentPlanet.RaceId in RobotMapDefinitions[I].PlanetRace) then
+              Continue;
+            if (RobotMapDefinitions[I].PlayerRace <> []) and not (PilotRace in RobotMapDefinitions[I].PlayerRace) then
+              Continue;
+            if (RobotMapDefinitions[I].PlayerStatus <> []) and not (GetDominantCareer in RobotMapDefinitions[I].PlayerStatus) then
+              Continue;
+          end;
           if High(PlanetBattleHistory) = -1 then
           begin
             if (RobotMapDefinitions[I].MinWins <> 0) or (RobotMapDefinitions[I].MaxWins <> 0) then
@@ -3184,7 +3191,8 @@ begin
             if not (((RobotMapDefinitions[I].MinWins <= MapIndex) or (RobotMapDefinitions[I].MinWins = 0))
                 and ((RobotMapDefinitions[I].MaxWins >= MapIndex) or (RobotMapDefinitions[I].MaxWins = 0))) then
               Continue;
-            if RobotMapDefinitions[I].AfterLiberation then
+            if CoopTestBattles then
+            else if RobotMapDefinitions[I].AfterLiberation then
             begin
               if not ((Galaxy.CurrentTurn - Self.CurrentStar.LastLiberationRewardsTurn <= 40)
                   and (Self.CurrentStar.LastLiberationRewardsTurn <= Self.CurrentStar.LastDominatorPresenceTurn)) then

@@ -518,6 +518,18 @@ Measured run directories:
   planet (3-11 days) and gets a text quest on another planet of its star; 4 runs passed. The run of the quest
   itself (`fPlanet` prompt, `TfPlanetQuest`, `AdvanceDays`) is left to a manual playtest:
   `run-game.ps1 -Interactive -GameArgs '--coop-players=2','--coop-test-quests'`.
+- Test aid `--coop-test-battles` (2026-11-22): the government asks
+  `TPlayer.SelectPlanetBattleMap` (`aPlayer.pas`) before any quest (`TfGov.RequestQuest`).
+  It offers a battle only while a robot series is unresolved, `LastPlanetBattleTurn` is
+  130-360 days back, and a map fits the planet race, the ranger's race and career and,
+  after the first battle, the Dominator war in the system (30-120 days since Dominators were
+  there, or a recent liberation). `CoopTestBattles` (`aGalaxy.pas`) skips all of that except
+  the map's win counts, repeat limit and the Terron/demo maps, so the first offer is
+  `Training.cmap` (map 18). Probe `SR_COOP_PROBE_QUEST=1` checks it too (4 runs passed).
+  In the port `FRun` still returns victory at once (`RobotInterface` = nil, checklist
+  p5-robots), so a playtest covers the government flow around the battle: the memory
+  snapshot before `FRun` and `RestoreGameFromMemorySnapshot` after it, which keep the
+  active human because the save stores `GetPlayer.Id` (`TGalaxy.SaveToBuffer`).
 - End Turn on a docked screen (2026-11-22 playtest crash): the screens' `EndTurnClicked`
   (`fPlanet`, `fPlanetNO`, `fGov`, `fHangar`, `fInfo`, `fRuinsTalk`, both shops) call
   `MainPanel.EndTurnClicked` and then refresh themselves for `GetPlayer`. After a hot-seat

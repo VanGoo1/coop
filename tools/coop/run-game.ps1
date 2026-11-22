@@ -8,6 +8,7 @@ Smoke test: start the port with the test game copy, screenshot, close, keep the 
 ./tools/coop/run-game.ps1 -Load path\to\file.sav   # open that save instead of the main menu
 ./tools/coop/run-game.ps1 -Interactive -GameArgs '--coop-players=2'   # hot-seat: new games with 2 rangers
 ./tools/coop/run-game.ps1 -Language english   # English instead of Russian
+./tools/coop/run-game.ps1 -Interactive -GameArgs '--coop-players=2','--coop-test-battles'   # battle offers
 #>
 param([int]$WaitSeconds = 30, [switch]$Release, [switch]$Interactive, [switch]$KeepUserDir, [string]$Load,
       [string[]]$GameArgs = @(), [string]$Language = 'russian')

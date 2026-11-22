@@ -818,6 +818,11 @@ var
   // government offer a text quest, on the nearest planet that has one, as the original's
   // ForcedPlanetQuestId does for one quest number. For playtests only.
   CoopTestQuests: Boolean = False;
+  // Co-op test aid: --coop-test-battles makes TPlayer.SelectPlanetBattleMap offer a planetary
+  // battle on any visit to a government: no pause since the last battle, no condition on the
+  // planet's race, the ranger's race or career, or the Dominator war in the system. For
+  // playtests only.
+  CoopTestBattles: Boolean = False;
 
   PlayerStar: TStar;
 

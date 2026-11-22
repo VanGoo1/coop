@@ -806,6 +806,7 @@ var
   Text: WideString;
   Offered: Boolean;
   Target: TPlanet;
+  MapId: Integer;
 begin
   Human := TPlayer(Galaxy.HumanPlayers[1]);
   if QuestOfferDay > 0 then
@@ -847,6 +848,17 @@ begin
     raise Exception.CreateFmt('Text quest %d offered for planet %d, which has quest %d',
         [Quest.QuestNumber, Target.Id, Target.TextQuestId]);
   QuestOfferDay := Sequence;
+  // Test aid --coop-test-battles: the same government offers a planetary battle.
+  CoopTestBattles := True;
+  try
+    MapId := Human.SelectPlanetBattleMap;
+  finally
+    CoopTestBattles := False;
+  end;
+  if MapId < 0 then
+    raise Exception.Create('No planetary battle offered with --coop-test-battles');
+  LogGameMessage(gllInfo, 'probe', Format('Test battle offer ok on day %d: map %d (%s) on planet %d',
+      [Sequence, MapId, UTF8Encode(RobotMapDefinitions[FindRobotMapById(MapId)].Map), Human.CurrentPlanet.Id]));
   LogGameMessage(gllInfo, 'probe', Format('Test quest offer ok on day %d: text quest %d on planet %d of star %d (the human is at star %d)',
       [Sequence, Quest.QuestNumber, Target.Id, Target.CurrentStar.Id, Human.CurrentStar.Id]));
 end;
