@@ -2642,8 +2642,13 @@ begin
     begin
       Inc(GetPlayer.TimeDebt);
       GetPlayer.TimeDebtFresh := True;
+      LogGameMessage(gllInfo, 'hotseat', WideFormat('Quest day %d of %s becomes time debt %d on day %d',
+          [PlanetQuestScreen.DaysElapsed, GetPlayer.Name, GetPlayer.TimeDebt, Galaxy.CurrentTurn]));
       Continue;
     end;
+    if (GetPlayer <> nil) and (Galaxy.HumanPlayers.Count > 1) then
+      LogGameMessage(gllInfo, 'hotseat', WideFormat('Quest day %d of %s runs in the galaxy on day %d: no other human can act',
+          [PlanetQuestScreen.DaysElapsed, GetPlayer.Name, Galaxy.CurrentTurn]));
     WaitForTurnCalculation;
     PruneExpiredPersistentPlayerMessages;
     CalculatePlayerStarTurnAndWait;

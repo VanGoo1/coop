@@ -6,8 +6,10 @@ Smoke test: start the port with the test game copy, screenshot, close, keep the 
 ./tools/coop/run-game.ps1                 # debug build, 30 s, auto-close
 ./tools/coop/run-game.ps1 -Interactive    # play yourself; log is collected after you quit
 ./tools/coop/run-game.ps1 -Load path\to\file.sav   # open that save instead of the main menu
+./tools/coop/run-game.ps1 -Interactive -GameArgs '--coop-players=2'   # hot-seat: new games with 2 rangers
 #>
-param([int]$WaitSeconds = 30, [switch]$Release, [switch]$Interactive, [switch]$KeepUserDir, [string]$Load)
+param([int]$WaitSeconds = 30, [switch]$Release, [switch]$Interactive, [switch]$KeepUserDir, [string]$Load,
+      [string[]]$GameArgs = @())
 . "$PSScriptRoot\common.ps1"
 $flavor = if ($Release) { 'release' } else { 'debug' }
 $exe = Join-Path $Coop ".local\win64-x86_64\$flavor\bin\Rangers.exe"
@@ -15,12 +17,13 @@ if (-not (Test-Path $exe)) { throw "Not built: $exe (python tools/build.py$(if (
 $run = New-RunDirectory 'game'
 $userBefore = Test-Path $UserDir
 
-$gameArgs = @("`"--game-dir=$Game`"")
+$argList = @("`"--game-dir=$Game`"")
 if ($Load) {
     if (-not (Test-Path $Load)) { throw "No save file: $Load" }
-    $gameArgs += "`"--load=$((Resolve-Path $Load).Path)`""
+    $argList += "`"--load=$((Resolve-Path $Load).Path)`""
 }
-$p = Start-Process -FilePath $exe -ArgumentList $gameArgs -WorkingDirectory (Split-Path $exe) -PassThru
+$argList += $GameArgs
+$p = Start-Process -FilePath $exe -ArgumentList $argList -WorkingDirectory (Split-Path $exe) -PassThru
 if ($Interactive) {
     $p.WaitForExit()
 } else {

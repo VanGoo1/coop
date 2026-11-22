@@ -610,9 +610,13 @@ begin
         Break;
       if HotSeatTurnPasses then
       begin
+        LogGameMessage(gllInfo, 'hotseat', WideFormat('%s sits out the turn (time debt %d) and hands it over',
+            [GetPlayer.Name, GetPlayer.TimeDebt]));
         HotSeatPassTurn;
         Exit;
       end;
+      LogGameMessage(gllInfo, 'hotseat', WideFormat('%s sits out day %d (time debt %d), nobody else can act',
+          [GetPlayer.Name, Galaxy.CurrentTurn, GetPlayer.TimeDebt]));
       if (GetPlayer.CurrentPlanet <> nil) and (GetPlayer.CurrentPlanet.OwnerId = oiDominator) then
         Break;
     until False;

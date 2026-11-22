@@ -2970,7 +2970,11 @@ begin
   // quest ends the turn by itself; EndTurnClicked hands it over (the film went on by itself
   // if nobody could take it, ShouldContinuePlayerTravel).
   if Galaxy.HotSeatActiveWaits and HotSeatTurnPasses and (DeferredEndTurnTimer = nil) then
+  begin
+    LogGameMessage(gllInfo, 'hotseat', WideFormat('%s cannot act on the star map (time debt %d), ends the turn by itself',
+        [GetPlayer.Name, GetPlayer.TimeDebt]));
     DeferredEndTurnTimer := ScheduleCallbackTimer(200, 200, DeferredEndTurn);
+  end;
   if GameEndReason = gerTerronConversion then
   begin
     RequestedScreenId := screenGameEnd;

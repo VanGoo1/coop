@@ -3588,7 +3588,11 @@ begin
     if Human.TimeDebtFresh then
       Human.TimeDebtFresh := False
     else if Human.TimeDebt > 0 then
+    begin
       Dec(Human.TimeDebt);
+      LogGameMessage(gllInfo, 'hotseat', WideFormat('%s sat out day %d, time debt left %d',
+          [Human.Name, CurrentTurn, Human.TimeDebt]));
+    end;
   end;
 end;
 
