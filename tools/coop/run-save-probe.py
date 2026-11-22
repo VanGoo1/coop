@@ -1,4 +1,9 @@
-"""Run the Win64 save spectator experiment against the workspace test copy."""
+"""Run the Win64 save spectator experiment against the workspace test copy.
+
+Modes (environment): SR_COOP_PROBE_SEED=<n> plays one human with a fixed seed, for comparing
+with the unmodified game; SR_COOP_PROBE_PLAYERS=<2..4> starts a new game with that many
+humans (checklist p1-hotseat, step C); neither: a second human joins after the new game.
+"""
 
 import csv
 import os
@@ -42,6 +47,9 @@ def main():
                 raise TimeoutError(f"See logs in {run}")
             time.sleep(0.1)
         measurements = {}
+        seeded = bool(os.environ.get("SR_COOP_PROBE_SEED"))
+        players = 0 if seeded else int(os.environ.get("SR_COOP_PROBE_PLAYERS") or 0)
+        joined = not seeded and players <= 1
         for role, p in processes.items():
             log = (run / role / "rangers-fpc.log").read_text(encoding="utf-8-sig", errors="replace")
             if p.returncode or "Completed five consecutive days" not in log:
@@ -49,23 +57,25 @@ def main():
             if role == "host" and "Protected state is not masked" not in log:
                 raise RuntimeError(f"Protected state check missing. See {run / role}")
             # Human player list (checklist p1-index): after the new game and every day.
-            if log.count("Human players ok after") != (7 if role == "host" and not os.environ.get("SR_COOP_PROBE_SEED") else 6 if role == "host" else 5):
+            if log.count("Human players ok after") != (7 if role == "host" and joined else 6 if role == "host" else 5):
                 raise RuntimeError(f"Human player checks missing. See {run / role}")
             # Active player switch with two humans (checklist p1-local).
-            if role == "host" and "Player switch ok" not in log and not os.environ.get("SR_COOP_PROBE_SEED"):
+            if role == "host" and "Player switch ok" not in log and joined:
                 raise RuntimeError(f"Player switch check missing. See {run / role}")
             # Two humans saved and loaded every day (checklist p1-save).
-            if log.count("Saved human ok after") != (0 if os.environ.get("SR_COOP_PROBE_SEED") else 6 if role == "host" else 5):
+            if log.count("Saved human ok after") != (0 if not joined else 6 if role == "host" else 5):
                 raise RuntimeError(f"Saved human checks missing. See {run / role}")
             # The other human's star waits for its orders (checklist p1-hotseat).
-            seeded = bool(os.environ.get("SR_COOP_PROBE_SEED"))
-            if role == "host" and log.count("Deferred star ok") != (0 if seeded else 5):
+            if role == "host" and log.count("Deferred star ok") != (5 if joined else 0):
                 raise RuntimeError(f"Deferred star checks missing. See {run / role}")
             # Every star runs one day per day, prepared once (also single player).
             if role == "host" and log.count("Star days ok") != 5:
                 raise RuntimeError(f"Star day checks missing. See {run / role}")
             if role == "host" and log.count("Hot-seat round ok") != (0 if seeded else 5):
                 raise RuntimeError(f"Hot-seat round checks missing. See {run / role}")
+            # A new game with several humans (checklist p1-hotseat, step C).
+            if role == "host" and log.count("New game humans ok") != (1 if players > 1 else 0):
+                raise RuntimeError(f"New game human check missing. See {run / role}")
             rows = re.findall(rf"{role},(\d+),(\d+),([0-9,-]+)", log)
             if [int(seq) for seq, _, _ in rows] != list(range(1, 6)):
                 raise ValueError(f"Incomplete {role} measurements")

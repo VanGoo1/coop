@@ -138,3 +138,11 @@ language data, with a Russian and an English version, and are merged into the lo
 language data after `Lang.dat` and the mods. The game data stays untouched and every
 platform build gets them without packaging extra files. They follow the original's style
 and terms.
+
+## 2026-11-22: Extra humans of a new game take AI rangers' places
+
+Until the lobby (phase 3), `--coop-players=N` creates the other humans right after the
+first one, before the planets buy AI rangers, and they copy the first one's choices. The
+galaxy keeps the original number of rangers, so the race for ratings and the strength of
+the Coalition stay as balanced as in single player; with 4 humans there are 3 fewer AI
+rangers. Revisit if playtests want a fuller galaxy (then create the humans after stage 13).

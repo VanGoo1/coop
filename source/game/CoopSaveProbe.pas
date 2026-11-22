@@ -338,6 +338,62 @@ end;
 // The star where the second human joins: it ran the join day before the join.
 var
   JoinStar: TObject = nil;
+  // SR_COOP_PROBE_PLAYERS=N (checklist p1-hotseat, step C): the new game starts with N
+  // humans instead of the second one joining later.
+  NewGameHumans: Integer = 0;
+
+// The human that gets a move order and must fly it without any AI help.
+function OrderedHuman: TPlayer;
+begin
+  if NewGameHumans > 1 then
+    Result := TPlayer(Galaxy.HumanPlayers[1])
+  else
+    Result := SavedHuman;
+end;
+
+// Checklist p1-hotseat, step C: every human of the new game starts like the first one, with
+// its own ship, equipment and storage.
+procedure CheckNewGameHumans;
+var
+  I, J: Integer;
+  First, Human: TPlayer;
+  Name: WideString;
+begin
+  First := GetPlayer;
+  if Galaxy.HumanPlayers.Count <> NewGameHumans then
+    raise Exception.CreateFmt('The new game has %d humans, expected %d', [Galaxy.HumanPlayers.Count, NewGameHumans]);
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+  begin
+    Human := TPlayer(Galaxy.HumanPlayers[I]);
+    if I = 0 then
+      Name := 'CoopProbe'
+    else
+      Name := 'CoopProbe ' + IntToStr(I + 1);
+    if (I = 0) <> (Human = First) then
+      raise Exception.Create('The first human is not the active one');
+    if Human.Name <> Name then
+      raise Exception.CreateFmt('Human %d is called %s', [I + 1, string(Human.Name)]);
+    if (Human.CurrentStar <> First.CurrentStar) or (Human.HomePlanet <> First.HomePlanet)
+        or (Human.DockedTo <> First.DockedTo) or (Human.CurrentPlanet <> First.CurrentPlanet)
+        or (Human.OwnerId <> First.OwnerId) then
+      raise Exception.CreateFmt('Human %d does not start where the first one does', [I + 1]);
+    if (Human.PreferredCareer <> First.PreferredCareer) or (Human.Money <> First.Money)
+        or (Human.BaseSkills[psAccuracy] < 1) or (Human.BaseSkills[psTrading] < 1) then
+      raise Exception.CreateFmt('Human %d: career %d, money %d, skills %d/%d; the first one: career %d, money %d',
+          [I + 1, Ord(Human.PreferredCareer), Human.Money, Human.BaseSkills[psAccuracy], Human.BaseSkills[psTrading],
+           Ord(First.PreferredCareer), First.Money]);
+    if (Human.StorageEntries.Count <> 2) or (Human.Inventory.Count <> First.Inventory.Count) or (Human.Inventory.Count = 0) then
+      raise Exception.CreateFmt('Human %d: %d stored and %d equipped items, the first one %d equipped',
+          [I + 1, Human.StorageEntries.Count, Human.Inventory.Count, First.Inventory.Count]);
+    if Human <> First then
+      for J := 0 to Human.Inventory.Count - 1 do
+        if First.Inventory.IndexOf(Human.Inventory[J]) >= 0 then
+          raise Exception.CreateFmt('Human %d shares equipment with the first one', [I + 1]);
+    LogGameMessage(gllInfo, 'probe', Format('New game human %d: %s, ship %d, money %d, %d items, %d messages',
+        [I + 1, string(Human.Name), Human.Id, Human.Money, Human.Inventory.Count, CountPersistentPlayerMessagesFor(Human)]));
+  end;
+  LogGameMessage(gllInfo, 'probe', Format('New game humans ok: %d of %d rangers', [NewGameHumans, Galaxy.Rangers.Count]));
+end;
 
 procedure JoinSavedHuman;
 var
@@ -389,7 +445,7 @@ var
   Second: TPlayer;
   Distance: Double;
 begin
-  Second := SavedHuman;
+  Second := OrderedHuman;
   if not SavedHumanGoalSet then
   begin
     if Second.InNormalSpace and (Second.Order = soNone) then
@@ -593,8 +649,9 @@ begin
   for I := 0 to Galaxy.HumanPlayers.Count - 1 do
   begin
     Player := TPlayer(Galaxy.HumanPlayers[I]);
-    Result := Result + Format('; %d %d %d %d %d %d', [Player.Id, Player.Money, Player.TurnsSinceLastRequest,
-        Player.TurnsSinceLastShipMessage, Player.OldQuests.Count, CountPersistentPlayerMessagesFor(Player)]);
+    Result := Result + Format('; %d %d %d %d %d %d, cargo free %d, %d items', [Player.Id, Player.Money, Player.TurnsSinceLastRequest,
+        Player.TurnsSinceLastShipMessage, Player.OldQuests.Count, CountPersistentPlayerMessagesFor(Player),
+        Player.GetCargoFreeSpace, Player.Inventory.Count]);
     if Player.FollowTarget <> nil then
       Result := Result + Format(' follows %d', [Player.FollowTarget.Id]);
   end;
@@ -621,15 +678,27 @@ begin
     CoopForcedGenerationSeed := StrToIntDef(GetEnvironmentVariable('SR_COOP_PROBE_SEED'), 0);
     // The fixed-seed run compares with the unmodified game, so it keeps one human.
     Seeded := GetEnvironmentVariable('SR_COOP_PROBE_SEED') <> '';
+    NewGameHumans := StrToIntDef(GetEnvironmentVariable('SR_COOP_PROBE_PLAYERS'), 0);
     if Seeded then
       Humans := 1
+    else if NewGameHumans > 1 then
+      Humans := NewGameHumans
     else
       Humans := 2;
     if Role = 'host' then
     begin
+      if NewGameHumans > 1 then
+        CoopNewGamePlayers := NewGameHumans;
       GenerateCampaign;
-      CheckHumanPlayers('new game');
-      if not Seeded then
+      if NewGameHumans > 1 then
+      begin
+        CheckHumanPlayers('new game', Humans);
+        CheckNewGameHumans;
+        OrderedHuman.OrderTakeoff;
+      end
+      else
+        CheckHumanPlayers('new game');
+      if not Seeded and (NewGameHumans <= 1) then
       begin
         CheckPlayerSwitch;
         CheckHumanPlayers('player switch');
@@ -660,13 +729,21 @@ begin
         CheckStarDays(Sequence);
         if not Seeded then
         begin
-          CheckDeferredStar(Sequence);
+          if NewGameHumans > 1 then
+          begin
+            // All humans share the first one's star: nothing waits outside the player star.
+            if Galaxy.DeferredHumanStars.Count <> 0 then
+              raise Exception.CreateFmt('Day %d: %d deferred stars with every human in the player star',
+                  [Sequence, Galaxy.DeferredHumanStars.Count]);
+          end
+          else
+            CheckDeferredStar(Sequence);
           CheckSavedHumanOrder(Sequence);
         end;
         // The follow target only has to survive the save: set it for the save and clear it
         // after the comparison, so it does not steer the second human.
         if not Seeded then
-          SavedHuman.FollowTarget := GetPlayer;
+          OrderedHuman.FollowTarget := GetPlayer;
         SaveManagerReturnScreenId := CurrentScreenId;
         Started := GetTickCount64;
         if not SaveGameToFile(Path, 'Co-op spectator probe') then
@@ -690,11 +767,12 @@ begin
       if Role = 'host' then
         LogGameMessage(gllInfo, 'probe', Format('fingerprint,%d,%.8x', [Sequence, GalaxyFingerprint]));
       CheckHumanPlayers(Role + ' day ' + IntToStr(Sequence), Humans);
-      if not Seeded then
+      if not Seeded and (NewGameHumans <= 1) then
         CheckSavedHuman(Role + ' day ' + IntToStr(Sequence));
       State := StateFields;
       LogGameMessage(gllInfo, 'probe', Format('%s,%d,%d,%s', [Role, Sequence, Elapsed, State]));
       State := State + ' | ' + HumanFields;
+      LogGameMessage(gllInfo, 'probe', Role + ' humans: ' + HumanFields);
       if Role = 'host' then
       begin
         WaitForFile(Ack);
@@ -717,7 +795,7 @@ begin
         if Trim(Observer.Text) <> State then
           raise Exception.Create('Viewer state differs on ' + Path);
         if not Seeded then
-          SavedHuman.FollowTarget := nil;
+          OrderedHuman.FollowTarget := nil;
       end
       else
       begin

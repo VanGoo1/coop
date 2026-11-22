@@ -5,7 +5,7 @@ rediscovered. Each item says how it was established. The plan, phases and checkl
 live on the plan page (https://claude.ai/artifact/NcD24KQJktizgNW5Sd7YWo); decisions and
 their reasons are in [DECISIONS.md](DECISIONS.md).
 
-Last updated: 2026-11-21.
+Last updated: 2026-11-22.
 
 ## 1. Workspace
 
@@ -376,6 +376,47 @@ Measured run directories:
     that human's star map centred on its ship with its money; its End Turn computes the
     day with the film; its next End Turn hands back to the first human at the station.
     No warnings or errors in the log.
+- New game with several humans (p1-hotseat, step C, 2026-11-22):
+  - `--coop-players=N` (`Rangers.dpr`, 1..`MaxHumanPlayers` = 4, anything else logs a warning
+    and keeps 1) sets `CoopNewGamePlayers` (`aGalaxy.pas`); every new game of that session
+    starts with N humans. No option: the new game is exactly the original's.
+  - `TThreadCreateNewGame.Execute` (`fGameSettings.pas`): at stage 7, after the first player,
+    humans 2..N are created the same way (`RollCareer`, `InitializePlayerAtPlanet` at the home
+    planet, `RollCareer` again: the original rolls the career twice because the initialise
+    resets it), added with `Galaxy.AddHuman`, relation 100 to the home planet, named
+    "<first name> 2" and so on. They copy the first one's race, preset, portrait, skills and
+    starting items; choosing per player is the lobby's (phase 3). Stage 15 (AI rangers'
+    "unseen progression") skips every human, not only `Rangers[0]`. Stage 18 (dock at the
+    ranger center, starting skills, two items into the station storage, `ApplyCharacterPreset`,
+    storage bubbles) runs for each human in `HumanPlayers` order, the first one first, so for
+    one human the RNG order is unchanged. Hulls differ by up to 30 (the preset rolls the hull
+    from the ranger's own `RandomState`); money is the same (`SeededRandomFloatRange` of the
+    generation seed).
+  - The extra humans are created before stage 13, where planets buy AI rangers while
+    `Rangers.Count < 1.2 * coalition stars`, so they take AI rangers' places (decision in
+    DECISIONS.md).
+  - Still only for the first human: `RunGlobalScriptsForContext` and the scripts' start
+    messages (the probe's first human has 1-3 bubbles, the others 1: their storage bubble),
+    the tutorial (phase 6, `p6-owner`), `LastLoadedPlayerName`.
+  - Probe: `SR_COOP_PROBE_PLAYERS=N` (2..4) generates the campaign with N humans instead of
+    the later join: all start at the first one's ranger center with their own ship, money,
+    equipment (no shared objects) and 2 stored items; human 2 takes off and flies a move
+    order; no star is deferred (all humans share the player star); 5 hot-seat days with
+    saves, the viewer agrees on every human's money and free cargo (`HumanFields`).
+    Verified with N = 2, 3, 4 and 10 more runs with 3: the docked humans' money and cargo
+    never change. Fixed seed 123456789 against the step B baseline: all 5 days identical.
+  - UI (`ui-steps.ps1 -GameArgs '--coop-players=2'`, no `-Load`: main menu, New Game, start,
+    intro): both rangers at the ranger center; End Turn shows "Ход рейнджера <name> 2.", the
+    second one's station screen with its own free cargo; its End Turn computes the day; the
+    next End Turn hands back to the first. No warnings or errors. The hand-over log line now
+    lists every human's money and free cargo, with Cyrillic names (`WideFormat`; `Format`
+    turned them into `?`).
+  - Unexplained, seen twice: in the first two UI runs (seeds 1588761424 and 952684294) the
+    panel showed free cargo 125 and 165 and money 5760 on day 1 for the two rangers, and 155,
+    135 and 5890 on day 2. A difference of 40 is more than the hull roll allows, and nothing
+    was done between the days. Not reproduced in 5 later UI runs (with and without the new
+    log line) and 14 probe runs. Those runs had no per-human log; if it shows up again,
+    the hand-over line says which ranger changed.
 - Inventory of `PlayerStar` (2026-11-21): [PLAYERSTAR.md](PLAYERSTAR.md), 129 references
   in 18 files. The player's star is not a separate simulation: every star runs the same
   `TStar.NextDay(RecordFilm)`. The player's star gets 200 movement steps per day instead

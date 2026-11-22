@@ -806,6 +806,10 @@ var
   // instead of Randomize, so two runs generate and simulate the same campaign.
   CoopForcedGenerationSeed: Integer = 0;
 
+  // Co-op (checklist p1-hotseat, step C): the number of humans a new game starts with,
+  // 1..MaxHumanPlayers, from --coop-players=N. The others copy the first one's choices.
+  CoopNewGamePlayers: Integer = 1;
+
   PlayerStar: TStar;
 
   WingmenPendingLeadershipPenalty: TList;
@@ -3595,14 +3599,22 @@ end;
 // when the new player's star still has to prepare its day.
 function TGalaxy.HotSeatHandOver: Boolean;
 var
-  Next: TPlayer;
+  Next, Human: TPlayer;
+  Humans: UnicodeString;
+  I: Integer;
 begin
   if not HotSeatTurnPasses then
     raise Exception.Create('Hot-seat: no turn to hand over');
   Next := TPlayer(HotSeatNextHuman);
   Inc(HotSeatPassed);
-  LogGameMessage(gllInfo, 'hotseat', Format('Turn of %s (%d of %d) on day %d',
-      [Next.Name, HotSeatPassed + 1, HumanPlayers.Count, CurrentTurn]));
+  Humans := '';
+  for I := 0 to HumanPlayers.Count - 1 do
+  begin
+    Human := TPlayer(HumanPlayers[I]);
+    Humans := Humans + WideFormat('; %s: money %d, cargo free %d', [Human.Name, Human.Money, Human.GetCargoFreeSpace]);
+  end;
+  LogGameMessage(gllInfo, 'hotseat', WideFormat('Turn of %s (%d of %d) on day %d',
+      [Next.Name, HotSeatPassed + 1, HumanPlayers.Count, CurrentTurn]) + Humans);
   SetActivePlayer(Next);
   Result := HandOverPlayerStar(Next.CurrentStar);
 end;

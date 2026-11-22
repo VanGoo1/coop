@@ -1,17 +1,21 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-Drive the game UI from a save: windowed 1024x768, own profile, keys and clicks, a screenshot
+Drive the game UI from a save or the main menu: windowed 1024x768, own profile, keys and clicks, a screenshot
 after every step (checklist p1-hotseat).
 .DESCRIPTION
 Each -Keys entry is either SendKeys text (' ' is Space, '{ENTER}') or click:X,Y in the
 coordinates of the screenshots (the window rectangle, title bar included). Screenshots and
 the profile with rangers-fpc.log go to a new run folder. Documents\SpaceRangersHD is not used.
+Without -Load the game opens the main menu. -GameArgs passes more options to the game.
 .EXAMPLE
 # A two-human probe save: End Turn at the station, OK on the hand-over message, ...
 ./tools/coop/ui-steps.ps1 -Load day-5.sav -StartWait 40 -Keys 'click:975,768','click:520,463' -Pause 14
+.EXAMPLE
+# A new game with two humans (checklist p1-hotseat, step C), from the main menu.
+./tools/coop/ui-steps.ps1 -GameArgs '--coop-players=2' -Keys 'click:512,300'
 #>
-param([Parameter(Mandatory)][string]$Load, [string[]]$Keys = @(), [int]$Pause = 6, [int]$StartWait = 15)
+param([string]$Load = '', [string[]]$Keys = @(), [int]$Pause = 6, [int]$StartWait = 15, [string[]]$GameArgs = @())
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
 Add-Type -AssemblyName System.Windows.Forms
@@ -51,7 +55,9 @@ function Save-Shot([System.Diagnostics.Process]$p, [string]$name) {
     $g.Dispose(); $bmp.Dispose()
 }
 
-$p = Start-Process $exe -ArgumentList "`"--game-dir=$Game`"", "`"--user-dir=$profileDir`"", "`"--load=$((Resolve-Path $Load).Path)`"", '--language=russian' -WorkingDirectory (Split-Path $exe) -PassThru
+$gameArguments = @("`"--game-dir=$Game`"", "`"--user-dir=$profileDir`"", '--language=russian') + $GameArgs
+if ($Load) { $gameArguments += "`"--load=$((Resolve-Path $Load).Path)`"" }
+$p = Start-Process $exe -ArgumentList $gameArguments -WorkingDirectory (Split-Path $exe) -PassThru
 try {
     Start-Sleep -Seconds $StartWait
     Save-Shot $p '00-loaded'

@@ -103,6 +103,9 @@ const
   // 167 is the original game's format; such saves still load.
   CoopSaveVersion = 168;
 
+  // Co-op: the most human players one galaxy takes (DECISIONS.md, "Up to 4 players").
+  MaxHumanPlayers = 4;
+
 var
 
   IntegrityDataBegin: Cardinal = 0;

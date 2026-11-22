@@ -509,7 +509,20 @@ begin
       SetGameDirectory(UTF8Decode(Copy(ParamStr(ArgumentIndex), 12, MaxInt)))
     else if Copy(ParamStr(ArgumentIndex), 1, 7) = '--load=' then
       // Resolved now, before the game changes the working directory.
-      StartupSaveFile := ExpandFileName(Copy(ParamStr(ArgumentIndex), 8, MaxInt));
+      StartupSaveFile := ExpandFileName(Copy(ParamStr(ArgumentIndex), 8, MaxInt))
+    else if Copy(ParamStr(ArgumentIndex), 1, 15) = '--coop-players=' then
+    begin
+      // Co-op (checklist p1-hotseat, step C): new games start with this many humans.
+      CoopNewGamePlayers := StrToIntDef(Copy(ParamStr(ArgumentIndex), 16, MaxInt), 0);
+      if (CoopNewGamePlayers < 1) or (CoopNewGamePlayers > MaxHumanPlayers) then
+      begin
+        LogGameMessage(gllWarning, 'startup', Format('--coop-players takes 1 to %d; using 1: %s',
+            [MaxHumanPlayers, ParamStr(ArgumentIndex)]));
+        CoopNewGamePlayers := 1;
+      end
+      else
+        LogGameMessage(gllInfo, 'startup', Format('New games start with %d human players', [CoopNewGamePlayers]));
+    end;
   Randomize;
   Attempt := 0;
   repeat

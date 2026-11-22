@@ -102,6 +102,49 @@ var
   DifficultyText: UnicodeString;
   StartedAt: QWord;
 
+  // The career a character preset gives; the new game rolls it before and after
+  // InitializePlayerAtPlanet, which resets it.
+  procedure RollCareer(Human: TPlayer);
+  begin
+    case CharacterPreset of
+      1:
+      begin
+        Human.PreferredCareer := rcWarrior;
+        Human.CareerStatus[rcWarrior] := NextRandomIntRange(70, 90, Galaxy.RandomState);
+        Human.CareerStatus[rcPirate] := (100 - Human.CareerStatus[rcWarrior]) div NextRandomIntRange(2, 3, Galaxy.RandomState);
+        Human.CareerStatus[rcTrader] := 100 - Human.CareerStatus[rcWarrior] - Human.CareerStatus[rcPirate];
+      end;
+      2:
+      begin
+        Human.PreferredCareer := rcWarrior;
+        Human.CareerStatus[rcWarrior] := NextRandomIntRange(60, 70, Galaxy.RandomState);
+        Human.CareerStatus[rcPirate] := (100 - Human.CareerStatus[rcWarrior]) div NextRandomIntRange(3, 4, Galaxy.RandomState);
+        Human.CareerStatus[rcTrader] := 100 - Human.CareerStatus[rcWarrior] - Human.CareerStatus[rcPirate];
+      end;
+      3:
+      begin
+        Human.PreferredCareer := rcTrader;
+        Human.CareerStatus[rcTrader] := NextRandomIntRange(70, 90, Galaxy.RandomState);
+        Human.CareerStatus[rcPirate] := (100 - Human.CareerStatus[rcTrader]) div NextRandomIntRange(2, 3, Galaxy.RandomState);
+        Human.CareerStatus[rcWarrior] := 100 - Human.CareerStatus[rcTrader] - Human.CareerStatus[rcPirate];
+      end;
+      4:
+      begin
+        Human.PreferredCareer := rcPirate;
+        Human.CareerStatus[rcPirate] := NextRandomIntRange(60, 70, Galaxy.RandomState);
+        Human.CareerStatus[rcTrader] := (100 - Human.CareerStatus[rcPirate]) div NextRandomIntRange(2, 3, Galaxy.RandomState);
+        Human.CareerStatus[rcWarrior] := 100 - Human.CareerStatus[rcPirate] - Human.CareerStatus[rcTrader];
+      end;
+      5:
+      begin
+        Human.PreferredCareer := rcPirate;
+        Human.CareerStatus[rcPirate] := NextRandomIntRange(70, 90, Galaxy.RandomState);
+        Human.CareerStatus[rcTrader] := (100 - Human.CareerStatus[rcPirate]) div NextRandomIntRange(2, 3, Galaxy.RandomState);
+        Human.CareerStatus[rcWarrior] := 100 - Human.CareerStatus[rcPirate] - Human.CareerStatus[rcTrader];
+      end;
+    end;
+  end;
+
 begin
   Stage := 0;
   StartedAt := GetTickCount64;
@@ -446,85 +489,27 @@ begin
     Player.PortraitFaceId := CaptainPortraitIndex;
     Planet := HomePlanet;
     PlayerStar := Planet.CurrentStar;
-    case CharacterPreset of
-      1:
-      begin
-        Player.PreferredCareer := rcWarrior;
-        Player.CareerStatus[rcWarrior] := NextRandomIntRange(70, 90, Galaxy.RandomState);
-        Player.CareerStatus[rcPirate] := (100 - Player.CareerStatus[rcWarrior]) div NextRandomIntRange(2, 3, Galaxy.RandomState);
-        Player.CareerStatus[rcTrader] := 100 - Player.CareerStatus[rcWarrior] - Player.CareerStatus[rcPirate];
-      end;
-      2:
-      begin
-        Player.PreferredCareer := rcWarrior;
-        Player.CareerStatus[rcWarrior] := NextRandomIntRange(60, 70, Galaxy.RandomState);
-        Player.CareerStatus[rcPirate] := (100 - Player.CareerStatus[rcWarrior]) div NextRandomIntRange(3, 4, Galaxy.RandomState);
-        Player.CareerStatus[rcTrader] := 100 - Player.CareerStatus[rcWarrior] - Player.CareerStatus[rcPirate];
-      end;
-      3:
-      begin
-        Player.PreferredCareer := rcTrader;
-        Player.CareerStatus[rcTrader] := NextRandomIntRange(70, 90, Galaxy.RandomState);
-        Player.CareerStatus[rcPirate] := (100 - Player.CareerStatus[rcTrader]) div NextRandomIntRange(2, 3, Galaxy.RandomState);
-        Player.CareerStatus[rcWarrior] := 100 - Player.CareerStatus[rcTrader] - Player.CareerStatus[rcPirate];
-      end;
-      4:
-      begin
-        Player.PreferredCareer := rcPirate;
-        Player.CareerStatus[rcPirate] := NextRandomIntRange(60, 70, Galaxy.RandomState);
-        Player.CareerStatus[rcTrader] := (100 - Player.CareerStatus[rcPirate]) div NextRandomIntRange(2, 3, Galaxy.RandomState);
-        Player.CareerStatus[rcWarrior] := 100 - Player.CareerStatus[rcPirate] - Player.CareerStatus[rcTrader];
-      end;
-      5:
-      begin
-        Player.PreferredCareer := rcPirate;
-        Player.CareerStatus[rcPirate] := NextRandomIntRange(70, 90, Galaxy.RandomState);
-        Player.CareerStatus[rcTrader] := (100 - Player.CareerStatus[rcPirate]) div NextRandomIntRange(2, 3, Galaxy.RandomState);
-        Player.CareerStatus[rcWarrior] := 100 - Player.CareerStatus[rcPirate] - Player.CareerStatus[rcTrader];
-      end;
-    end;
+    RollCareer(Player);
     Player.InitializePlayerAtPlanet(Planet, GalaxyDifficultyTuning[Galaxy.DifficultyLevels[1]].StartingPlayerMoney, CharacterPreset);
-    case CharacterPreset of
-      1:
-      begin
-        Player.PreferredCareer := rcWarrior;
-        Player.CareerStatus[rcWarrior] := NextRandomIntRange(70, 90, Galaxy.RandomState);
-        Player.CareerStatus[rcPirate] := (100 - Player.CareerStatus[rcWarrior]) div NextRandomIntRange(2, 3, Galaxy.RandomState);
-        Player.CareerStatus[rcTrader] := 100 - Player.CareerStatus[rcWarrior] - Player.CareerStatus[rcPirate];
-      end;
-      2:
-      begin
-        Player.PreferredCareer := rcWarrior;
-        Player.CareerStatus[rcWarrior] := NextRandomIntRange(60, 70, Galaxy.RandomState);
-        Player.CareerStatus[rcPirate] := (100 - Player.CareerStatus[rcWarrior]) div NextRandomIntRange(3, 4, Galaxy.RandomState);
-        Player.CareerStatus[rcTrader] := 100 - Player.CareerStatus[rcWarrior] - Player.CareerStatus[rcPirate];
-      end;
-      3:
-      begin
-        Player.PreferredCareer := rcTrader;
-        Player.CareerStatus[rcTrader] := NextRandomIntRange(70, 90, Galaxy.RandomState);
-        Player.CareerStatus[rcPirate] := (100 - Player.CareerStatus[rcTrader]) div NextRandomIntRange(2, 3, Galaxy.RandomState);
-        Player.CareerStatus[rcWarrior] := 100 - Player.CareerStatus[rcTrader] - Player.CareerStatus[rcPirate];
-      end;
-      4:
-      begin
-        Player.PreferredCareer := rcPirate;
-        Player.CareerStatus[rcPirate] := NextRandomIntRange(60, 70, Galaxy.RandomState);
-        Player.CareerStatus[rcTrader] := (100 - Player.CareerStatus[rcPirate]) div NextRandomIntRange(2, 3, Galaxy.RandomState);
-        Player.CareerStatus[rcWarrior] := 100 - Player.CareerStatus[rcPirate] - Player.CareerStatus[rcTrader];
-      end;
-      5:
-      begin
-        Player.PreferredCareer := rcPirate;
-        Player.CareerStatus[rcPirate] := NextRandomIntRange(70, 90, Galaxy.RandomState);
-        Player.CareerStatus[rcTrader] := (100 - Player.CareerStatus[rcPirate]) div NextRandomIntRange(2, 3, Galaxy.RandomState);
-        Player.CareerStatus[rcWarrior] := 100 - Player.CareerStatus[rcPirate] - Player.CareerStatus[rcTrader];
-      end;
-    end;
+    RollCareer(Player);
     SetPlayer(Player, Galaxy);
     GetPlayer.HomePlanet.ChangeRelationToRanger(GetPlayer, 100);
     GetPlayer.Name := PlayerName;
     LastLoadedPlayerName := PlayerName;
+    // Co-op (checklist p1-hotseat, step C): the other humans copy the first one's race,
+    // preset and portrait and start at the same planet. They take places of AI rangers,
+    // whose number below counts every ranger. Choosing per player is the lobby's (phase 3).
+    for K := 2 to CoopNewGamePlayers do
+    begin
+      Player := TPlayer.Create;
+      Player.PortraitFaceId := CaptainPortraitIndex;
+      RollCareer(Player);
+      Player.InitializePlayerAtPlanet(HomePlanet, GalaxyDifficultyTuning[Galaxy.DifficultyLevels[1]].StartingPlayerMoney, CharacterPreset);
+      RollCareer(Player);
+      Galaxy.AddHuman(Player);
+      Player.HomePlanet.ChangeRelationToRanger(Player, 100);
+      Player.Name := PlayerName + ' ' + IntToStr(K);
+    end;
     Stage := 8;
     if IsStopRequested then
       Exit;
@@ -685,9 +670,12 @@ begin
     Stage := 15;
     if IsStopRequested then
       Exit;
+    // Rangers[0] is the first human. Co-op: the other humans have no AI past either.
     for I := 1 to Galaxy.Rangers.Count - 1 do
     begin
       Ranger := Galaxy.Rangers[I];
+      if IsHumanPlayer(Ranger) then
+        Continue;
       for N := 1 to Round(RemapClamped(NextRandomIntRange(0, 1000, Ranger.RandomState), 0, 1000, 5, 50)) do
         Ranger.SimulateUnseenProgression;
     end;
@@ -719,138 +707,144 @@ begin
     Stage := 18;
     if IsStopRequested then
       Exit;
-    GetPlayer.CurrentPlanet := nil;
-    GetPlayer.DockedTo := nil;
-    for I := 0 to GetPlayer.CurrentStar.Ships.Count - 1 do
-    begin
-      Ship := GetPlayer.CurrentStar.Ships[I];
-      if Ship.TypeId = rstRangerCenter then
-      begin
-        GetPlayer.DockedTo := Ship;
-        Break;
-      end;
-    end;
-    if GetPlayer.DockedTo = nil then
-    begin
-      LogGameMessage(
-          gllWarning,
-          'game',
-          'New game has no ranger center in the starting star; choosing a planet; seed=' + IntToStr(Integer(Galaxy.GenerationSeed))
-      );
-      if GetPlayer.CurrentStar.ControlFaction <> sfDominators then
-        for I := 0 to GetPlayer.CurrentStar.Planets.Count - 1 do
-          if TPlanet(GetPlayer.CurrentStar.Planets[I]).OwnerId <> oiUninhabited then
-          begin
-            GetPlayer.CurrentPlanet := GetPlayer.CurrentStar.Planets[I];
-            Break;
-          end;
-      if GetPlayer.CurrentPlanet = nil then
-        for I := 0 to GetPlayer.CurrentStar.Planets.Count - 1 do
-          if TPlanet(GetPlayer.CurrentStar.Planets[I]).OwnerId = oiUninhabited then
-          begin
-            GetPlayer.CurrentPlanet := GetPlayer.CurrentStar.Planets[I];
-            Break;
-          end;
-      if GetPlayer.CurrentPlanet = nil then
-        GetPlayer.CurrentPlanet := GetPlayer.CurrentStar.Planets[0];
-    end;
     Galaxy.IronWill := NewGameGenerationThread.IronWill;
-    for I := 0 to 1 do
-      Inc(GetPlayer.BaseSkills[StartingSkills[I]]);
-    for I := 0 to 1 do
+    // Co-op (checklist p1-hotseat, step C): every human starts the same way, the first
+    // one first, as in the original.
+    for K := 0 to Galaxy.HumanPlayers.Count - 1 do
     begin
-      case StartingItemTypes[I] of
-        43:
+      Player := TPlayer(Galaxy.HumanPlayers[K]);
+      Player.CurrentPlanet := nil;
+      Player.DockedTo := nil;
+      for I := 0 to Player.CurrentStar.Ships.Count - 1 do
+      begin
+        Ship := Player.CurrentStar.Ships[I];
+        if Ship.TypeId = rstRangerCenter then
         begin
-          Item := TFuelTanks.Create;
-          (Item as TFuelTanks).Init(Round(FuelTanksBaseSize * EquipmentSizeFactors[4]), 2, GetPlayer.OwnerId);
+          Player.DockedTo := Ship;
+          Break;
         end;
-        44:
-        begin
-          Item := TEngine.Create;
-          (Item as TEngine).Init(Round(EngineBaseSize * EquipmentSizeFactors[3]), 2, GetPlayer.OwnerId);
-        end;
-        45:
-        begin
+      end;
+      if Player.DockedTo = nil then
+      begin
+        LogGameMessage(
+            gllWarning,
+            'game',
+            'New game has no ranger center in the starting star; choosing a planet; seed=' + IntToStr(Integer(Galaxy.GenerationSeed))
+        );
+        if Player.CurrentStar.ControlFaction <> sfDominators then
+          for I := 0 to Player.CurrentStar.Planets.Count - 1 do
+            if TPlanet(Player.CurrentStar.Planets[I]).OwnerId <> oiUninhabited then
+            begin
+              Player.CurrentPlanet := Player.CurrentStar.Planets[I];
+              Break;
+            end;
+        if Player.CurrentPlanet = nil then
+          for I := 0 to Player.CurrentStar.Planets.Count - 1 do
+            if TPlanet(Player.CurrentStar.Planets[I]).OwnerId = oiUninhabited then
+            begin
+              Player.CurrentPlanet := Player.CurrentStar.Planets[I];
+              Break;
+            end;
+        if Player.CurrentPlanet = nil then
+          Player.CurrentPlanet := Player.CurrentStar.Planets[0];
+      end;
+      for I := 0 to 1 do
+        Inc(Player.BaseSkills[StartingSkills[I]]);
+      for I := 0 to 1 do
+      begin
+        case StartingItemTypes[I] of
+          43:
+          begin
+            Item := TFuelTanks.Create;
+            (Item as TFuelTanks).Init(Round(FuelTanksBaseSize * EquipmentSizeFactors[4]), 2, Player.OwnerId);
+          end;
+          44:
+          begin
+            Item := TEngine.Create;
+            (Item as TEngine).Init(Round(EngineBaseSize * EquipmentSizeFactors[3]), 2, Player.OwnerId);
+          end;
+          45:
+          begin
+            Item := TRadar.Create;
+            (Item as TRadar).Init(Round(RadarBaseSize * EquipmentSizeFactors[3]), 2, Player.OwnerId);
+          end;
+          46:
+          begin
+            Item := TScaner.Create;
+            (Item as TScaner).Init(Round(ScannerBaseSize * EquipmentSizeFactors[4]), 2, Player.OwnerId);
+          end;
+          47:
+          begin
+            Item := TRepairRobot.Create;
+            (Item as TRepairRobot).Init(Round(RepairRobotBaseSize * EquipmentSizeFactors[3]), 2, Player.OwnerId);
+          end;
+          48:
+          begin
+            Item := TCargoHook.Create;
+            (Item as TCargoHook).Init(Round(CargoHookBaseSize * EquipmentSizeFactors[3]), 2, Player.OwnerId);
+          end;
+          49:
+          begin
+            Item := TDefGenerator.Create;
+            (Item as TDefGenerator).Init(Round(DefGeneratorBaseSize * EquipmentSizeFactors[3]), 2, Player.OwnerId);
+          end;
+          50:
+          begin
+            Item := TWeapon.Create;
+            (Item as TWeapon)
+                .Init(t_IndustrialLaser, Round(WeaponInfos[t_IndustrialLaser].AverageSize * EquipmentSizeFactors[4]), 3, Player.OwnerId);
+          end;
+          51:
+          begin
+            Item := TWeapon.Create;
+            (Item as TWeapon)
+                .Init(
+                    t_FragmentationCannon,
+                    Round(WeaponInfos[t_FragmentationCannon].AverageSize * EquipmentSizeFactors[3]),
+                    2,
+                    Player.OwnerId);
+          end;
+          52:
+          begin
+            Item := TWeapon.Create;
+            (Item as TWeapon).Init(t_Flux, Round(WeaponInfos[t_Flux].AverageSize * EquipmentSizeFactors[2]), 2, Player.OwnerId);
+          end;
+          53:
+          begin
+            Item := TWeapon.Create;
+            (Item as TWeapon)
+                .Init(t_MissileLauncher, Round(WeaponInfos[t_MissileLauncher].AverageSize * EquipmentSizeFactors[3]), 1, Player.OwnerId);
+          end;
+          54:
+          begin
+            Item := TWeapon.Create;
+            (Item as TWeapon).Init(t_Treton, Round(WeaponInfos[t_Treton].AverageSize * EquipmentSizeFactors[4]), 1, Player.OwnerId);
+          end;
+        else
           Item := TRadar.Create;
-          (Item as TRadar).Init(Round(RadarBaseSize * EquipmentSizeFactors[3]), 2, GetPlayer.OwnerId);
+          (Item as TRadar).Init(Round(RadarBaseSize * EquipmentSizeFactors[4]), 2, Player.OwnerId);
         end;
-        46:
-        begin
-          Item := TScaner.Create;
-          (Item as TScaner).Init(Round(ScannerBaseSize * EquipmentSizeFactors[4]), 2, GetPlayer.OwnerId);
+        case Galaxy.DifficultyLevels[7] of
+          0: Item.Improve(ikMajor);
+          1: Item.Improve(ikMedium);
+          2: Item.Improve(ikMinor);
         end;
-        47:
-        begin
-          Item := TRepairRobot.Create;
-          (Item as TRepairRobot).Init(Round(RepairRobotBaseSize * EquipmentSizeFactors[3]), 2, GetPlayer.OwnerId);
-        end;
-        48:
-        begin
-          Item := TCargoHook.Create;
-          (Item as TCargoHook).Init(Round(CargoHookBaseSize * EquipmentSizeFactors[3]), 2, GetPlayer.OwnerId);
-        end;
-        49:
-        begin
-          Item := TDefGenerator.Create;
-          (Item as TDefGenerator).Init(Round(DefGeneratorBaseSize * EquipmentSizeFactors[3]), 2, GetPlayer.OwnerId);
-        end;
-        50:
-        begin
-          Item := TWeapon.Create;
-          (Item as TWeapon)
-              .Init(t_IndustrialLaser, Round(WeaponInfos[t_IndustrialLaser].AverageSize * EquipmentSizeFactors[4]), 3, GetPlayer.OwnerId);
-        end;
-        51:
-        begin
-          Item := TWeapon.Create;
-          (Item as TWeapon)
-              .Init(
-                  t_FragmentationCannon,
-                  Round(WeaponInfos[t_FragmentationCannon].AverageSize * EquipmentSizeFactors[3]),
-                  2,
-                  GetPlayer.OwnerId);
-        end;
-        52:
-        begin
-          Item := TWeapon.Create;
-          (Item as TWeapon).Init(t_Flux, Round(WeaponInfos[t_Flux].AverageSize * EquipmentSizeFactors[2]), 2, GetPlayer.OwnerId);
-        end;
-        53:
-        begin
-          Item := TWeapon.Create;
-          (Item as TWeapon)
-              .Init(t_MissileLauncher, Round(WeaponInfos[t_MissileLauncher].AverageSize * EquipmentSizeFactors[3]), 1, GetPlayer.OwnerId);
-        end;
-        54:
-        begin
-          Item := TWeapon.Create;
-          (Item as TWeapon).Init(t_Treton, Round(WeaponInfos[t_Treton].AverageSize * EquipmentSizeFactors[4]), 1, GetPlayer.OwnerId);
-        end;
-      else
-        Item := TRadar.Create;
-        (Item as TRadar).Init(Round(RadarBaseSize * EquipmentSizeFactors[4]), 2, GetPlayer.OwnerId);
+        GetMem(Entry, SizeOf(Entry^));
+        Player.StorageEntries.Add(Entry);
+        if Player.DockedTo <> nil then
+          Entry.LocationOwner := Player.DockedTo
+        else
+          Entry.LocationOwner := Player.CurrentPlanet;
+        Entry.Item := Item;
+        Entry.SlotIndex := 0;
       end;
-      case Galaxy.DifficultyLevels[7] of
-        0: Item.Improve(ikMajor);
-        1: Item.Improve(ikMedium);
-        2: Item.Improve(ikMinor);
-      end;
-      GetMem(Entry, SizeOf(Entry^));
-      GetPlayer.StorageEntries.Add(Entry);
-      if GetPlayer.DockedTo <> nil then
-        Entry.LocationOwner := GetPlayer.DockedTo
-      else
-        Entry.LocationOwner := GetPlayer.CurrentPlanet;
-      Entry.Item := Item;
-      Entry.SlotIndex := 0;
+      Stage := 19;
+      if IsStopRequested then
+        Exit;
+      // Native code passes the last planet visited by the population loop above.
+      Player.ApplyCharacterPreset(Planet, GalaxyDifficultyTuning[Galaxy.DifficultyLevels[1]].StartingPlayerMoney, CharacterPreset);
+      Player.RefreshStorageBubbles;
     end;
-    Stage := 19;
-    if IsStopRequested then
-      Exit;
-    // Native code passes the last planet visited by the population loop above.
-    GetPlayer.ApplyCharacterPreset(Planet, GalaxyDifficultyTuning[Galaxy.DifficultyLevels[1]].StartingPlayerMoney, CharacterPreset);
-    GetPlayer.RefreshStorageBubbles;
     RunGlobalScriptsForContext(GetPlayer.CurrentStar, 0);
     NewGameGenerationStage := 8;
     LogGameMessage(
