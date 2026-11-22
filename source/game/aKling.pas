@@ -1057,7 +1057,9 @@ begin
       else
       begin
         Stage := 1;
-        CoordinateSeriesInvasions(dsTerron);
+        // Co-op test aid --coop-test-terron: the Terron is next to the start, so no invasions.
+        if not CoopTestTerron then
+          CoordinateSeriesInvasions(dsTerron);
         OrderMove(MakePointF(0, 0), False);
         Stage := 2;
         if Galaxy.TerronWeaponLockTurn = 0 then

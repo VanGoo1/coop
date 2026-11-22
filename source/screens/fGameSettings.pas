@@ -101,6 +101,8 @@ var
   FailureContext: string;
   DifficultyText: UnicodeString;
   StartedAt: QWord;
+  Hole: THole;
+  Angle, Radius: Single;
 
   // The career a character preset gives; the new game rolls it before and after
   // InitializePlayerAtPlanet, which resets it.
@@ -528,8 +530,20 @@ begin
         Inc(I)
       else
       begin
+        // Co-op test aid --coop-test-terron: the nearest star instead. The loop still takes
+        // the same index, so the Blazer and the Keller keep their stars.
+        if CoopTestTerron then
+          Star := GetPlayer.CurrentStar.StarDistances[1].Star;
         TerronShip := TKling.Create;
         TerronShip.InitTerron(Star);
+        if CoopTestTerron then
+        begin
+          // The turn counter is still 0 here; the game only tests these for non-zero.
+          Galaxy.TerronLandingLockTurn := Max(Galaxy.CurrentTurn, 1);
+          Galaxy.TerronWeaponLockTurn := Max(Galaxy.CurrentTurn, 1);
+          LogGameMessage(gllInfo, 'test', Format('Terron at star %d (start star %d), open for landing',
+              [Star.Id, GetPlayer.CurrentStar.Id]));
+        end;
         PieceCreatorTargetStarId := Star.Id;
         Inc(I);
         Break;
@@ -844,6 +858,30 @@ begin
       // Native code passes the last planet visited by the population loop above.
       Player.ApplyCharacterPreset(Planet, GalaxyDifficultyTuning[Galaxy.DifficultyLevels[1]].StartingPlayerMoney, CharacterPreset);
       Player.RefreshStorageBubbles;
+    end;
+    // Co-op test aid --coop-test-hole: a black hole like the random ones (type 1, an arcade
+    // battle inside), placed as the HOLE cheat does: outwards from the home planet, past the
+    // safe radius. It leads to the nearest other star that is not the --coop-test-terron one.
+    if CoopTestHole then
+    begin
+      Hole := THole.Create;
+      Hole.InitializeGraphic('');
+      Hole.HoleType := 1;
+      Hole.CreatedTurn := Galaxy.CurrentTurn;
+      Hole.ArcadeMapName := '';
+      Hole.Star1 := GetPlayer.CurrentStar;
+      Hole.Star2 := GetPlayer.CurrentStar.StarDistances[1].Star;
+      if (TerronShip <> nil) and (TerronShip.CurrentStar = Hole.Star2) then
+        Hole.Star2 := GetPlayer.CurrentStar.StarDistances[2].Star;
+      Center := GetPlayer.HomePlanet.GetPosition;
+      Angle := ArcTan2(Center.X, -Center.Y);
+      Radius := Max(Hole.Star1.SafeRadius + 100, Sqrt(PointDistanceSquared(Center, MakePointF(0, 0))) + 200);
+      Hole.Position1 := MakePointF(Sin(Angle) * Radius, -Cos(Angle) * Radius);
+      Radius := Hole.Star2.MapDiameter * 0.5 * 0.8;
+      Hole.Position2 := MakePointF(0, -Radius);
+      Galaxy.Holes.Add(Hole);
+      LogGameMessage(gllInfo, 'test', Format('Black hole from star %d at (%d, %d) to star %d',
+          [Hole.Star1.Id, Round(Hole.Position1.X), Round(Hole.Position1.Y), Hole.Star2.Id]));
     end;
     RunGlobalScriptsForContext(GetPlayer.CurrentStar, 0);
     NewGameGenerationStage := 8;

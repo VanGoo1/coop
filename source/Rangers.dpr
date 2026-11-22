@@ -532,6 +532,16 @@ begin
     begin
       CoopTestBattles := True;
       LogGameMessage(gllInfo, 'startup', 'Test aid: governments offer a planetary battle on every visit');
+    end
+    else if ParamStr(ArgumentIndex) = '--coop-test-terron' then
+    begin
+      CoopTestTerron := True;
+      LogGameMessage(gllInfo, 'startup', 'Test aid: new games put a landable Terron in the star nearest to the start');
+    end
+    else if ParamStr(ArgumentIndex) = '--coop-test-hole' then
+    begin
+      CoopTestHole := True;
+      LogGameMessage(gllInfo, 'startup', 'Test aid: new games open a black hole from the start star to the nearest star');
     end;
   Randomize;
   Attempt := 0;

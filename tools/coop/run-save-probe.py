@@ -5,7 +5,8 @@ with the unmodified game; SR_COOP_PROBE_PLAYERS=<2..4> starts a new game with th
 humans (checklist p1-hotseat, step C), and with SR_COOP_PROBE_BUSY=1 (3 or more players) the
 second one jumps to another star and the third sits out quest days for 25 days (step D);
 SR_COOP_PROBE_QUEST=1 (2 or more players, 20 days) lands the second one on its home planet and
-checks the --coop-test-quests and --coop-test-battles offers; neither: a second human joins after the new game.
+checks the --coop-test-quests and --coop-test-battles offers, and generates with
+--coop-test-terron and --coop-test-hole and checks them; neither: a second human joins after the new game.
 """
 
 import csv
@@ -90,6 +91,8 @@ def main():
                 raise RuntimeError(f"Test quest offer check missing. See {run / role}")
             if role == "host" and log.count("Test battle offer ok") != (1 if quest else 0):
                 raise RuntimeError(f"Test battle offer check missing. See {run / role}")
+            if role == "host" and log.count("Test Terron and hole ok") != (2 if quest else 0):
+                raise RuntimeError(f"Test Terron and hole check missing. See {run / role}")
             rows = re.findall(rf"{role},(\d+),(\d+),([0-9,-]+)", log)
             if [int(seq) for seq, _, _ in rows] != list(range(1, days + 1)):
                 raise ValueError(f"Incomplete {role} measurements")

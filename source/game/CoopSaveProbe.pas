@@ -11,7 +11,7 @@ implementation
 
 uses
   Classes, SysUtils, Math, GameSystem, GameDiagnostics, GR_Main, Globals, GlobalsV,
-  CrcUnit, EC_Buf, aCalc, aConst, aGalaxy, aGalaxyEvent, aGalaxyStruct, aPlanet, aPlayer, aRanger, aSaveLoad, aShip, aMyFunction, EC_Struct, ThreadCalc, fGameSettings, fIntroduction;
+  CrcUnit, EC_Buf, aCalc, aConst, aGalaxy, aGalaxyEvent, aGalaxyStruct, aPlanet, aPlayer, aRanger, aSaveLoad, aShip, aKling, aMyFunction, EC_Struct, ThreadCalc, fGameSettings, fIntroduction;
 
 function CoopSaveProbeRequested: Boolean;
 var
@@ -863,6 +863,40 @@ begin
       [Sequence, Quest.QuestNumber, Target.Id, Target.CurrentStar.Id, Human.CurrentStar.Id]));
 end;
 
+// Test aids --coop-test-terron and --coop-test-hole (on in quest mode): the Terron is in the
+// star nearest to the start and open for landing, a type 1 hole leads from the start star to
+// another star, and both are still there after the days.
+procedure CheckTestTerronAndHole(const When: string);
+var
+  Start: TStar;
+  Hole: THole;
+  I, Found: Integer;
+begin
+  Start := GetPlayer.HomePlanet.CurrentStar;
+  if TerronShip = nil then
+    raise Exception.Create('No Terron ' + When);
+  if TerronShip.CurrentStar <> Start.StarDistances[1].Star then
+    raise Exception.CreateFmt('Terron in star %d, not the nearest %d %s',
+        [TerronShip.CurrentStar.Id, Start.StarDistances[1].Star.Id, When]);
+  if (Galaxy.TerronLandingLockTurn <= 0) or (Galaxy.TerronWeaponLockTurn <= 0) then
+    raise Exception.Create('Terron not open for landing ' + When);
+  Found := 0;
+  for I := 0 to Galaxy.Holes.Count - 1 do
+  begin
+    Hole := Galaxy.Holes[I];
+    if (Hole.HoleType = 1) and (Hole.Star1 = Start) then
+    begin
+      if (Hole.Star2 = Start) or (Hole.Star2 = TerronShip.CurrentStar) then
+        raise Exception.CreateFmt('The test hole leads to star %d %s', [Hole.Star2.Id, When]);
+      Inc(Found);
+    end;
+  end;
+  if Found <> 1 then
+    raise Exception.CreateFmt('%d test holes in the start star %s', [Found, When]);
+  LogGameMessage(gllInfo, 'probe', Format('Test Terron and hole ok %s: Terron in star %d, start star %d (%s)',
+      [When, TerronShip.CurrentStar.Id, Start.Id, Start.Name]));
+end;
+
 // What host and viewer must agree on about the humans, besides StateFields.
 function HumanFields: string;
 var
@@ -925,7 +959,11 @@ begin
     begin
       if NewGameHumans > 1 then
         CoopNewGamePlayers := NewGameHumans;
+      CoopTestTerron := QuestMode;
+      CoopTestHole := QuestMode;
       GenerateCampaign;
+      if QuestMode then
+        CheckTestTerronAndHole('in the new game');
       if NewGameHumans > 1 then
       begin
         CheckHumanPlayers('new game', Humans);
@@ -1059,6 +1097,8 @@ begin
   end;
   if QuestMode and (Role = 'host') and (QuestOfferDay = 0) then
     raise Exception.Create('The second human never got to its government');
+  if QuestMode and (Role = 'host') then
+    CheckTestTerronAndHole(Format('after %d days', [Days]));
   if BusyMode and (Role = 'host') and (JumpArrivedDay = 0) then
     raise Exception.Create('The jumping human did not arrive');
   if Days = 5 then

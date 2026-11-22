@@ -548,6 +548,29 @@ Measured run directories:
   turn came back to human 1 on day 318. That matches single play: after a 4-day quest the
   next own day is 318 (in hot-seat the window right after the quest is on day 313, not 317).
   No crash on End Turn from the planet screen.
+- Test aids `--coop-test-terron` and `--coop-test-hole` (2026-11-22), for the Terron battle
+  and black-hole hand-overs. New games only (`fGameSettings.pas`, galaxy generation):
+  - The Terron (`TerronShip`, a `TKling` boss) normally starts in a star far from the start
+    (`SpecialStar.StarDistances`). Landing on it is allowed only once the story script calls
+    `TerronLandingLock` (`Galaxy.TerronLandingLockTurn`, tested for non-zero in `fStarMap`);
+    the player docks with it and the film's end starts the Terron battle (`PlanetBattleState`
+    1). `CoopTestTerron` takes `StarDistances[1]` of the start star instead (the loop index is
+    unchanged, so the Blazer and the Keller keep their stars) and sets the landing and weapon
+    locks (`TerronWeaponLockTurn` stops `AssignWeaponTargetsInStar`) to 1, as the turn
+    counter is still 0 there (a first version set `CurrentTurn` and the probe caught it), and
+    `TKling.TerronNextDayLogic` skips `CoordinateSeriesInvasions` so the series does not
+    invade the start. `InitTerron` still renames that star and turns its coalition planets
+    into Maloc ones, as for the original Terron star.
+  - `CoopTestHole` adds after the warm-up turns a type 1 hole (as the random ones, empty
+    `ArcadeMapName`, closes after 200 days) from the start star to the nearest star that is
+    not the Terron's, placed like the `HOLE` cheat: outwards from the home planet past
+    `SafeRadius`. `TStar.OpenSpaceScene` shows the holes of `Galaxy.Holes`, so one made
+    before the scene exists is drawn.
+  - Probe `SR_COOP_PROBE_QUEST=1` now generates with both and checks them right after the new
+    game and after 20 days (3 runs passed). Fixed seed 123456789 with both off: all 5 days
+    identical to the baseline; busy and joined modes pass. UI: a new game with both flags
+    logs the Terron and hole stars and plays the first hand-overs; the flight itself is left
+    to a playtest.
 - Government battle playtest (2026-11-22, run `20261122-151018-game`, 2 humans,
   `--coop-test-battles`, days 301-321): 5 battles, each with its `AutoSave.sav` before
   `FRun` (`StartPlanetBattle*`). Human 1 fought twice on day 309 as the human who starts

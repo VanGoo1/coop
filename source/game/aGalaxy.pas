@@ -824,6 +824,17 @@ var
   // playtests only.
   CoopTestBattles: Boolean = False;
 
+  // Co-op test aid: --coop-test-terron puts the Terron in the star nearest to the start,
+  // already open for landing (as the story script does with TerronLandingLock), not firing
+  // and not sending invasions, so the Terron planetary battle can be played on the first days.
+  // For playtests only.
+  CoopTestTerron: Boolean = False;
+
+  // Co-op test aid: --coop-test-hole opens a black hole (type 1, as the random ones) at the
+  // start, from the start star to the nearest other star (the next one when --coop-test-terron
+  // took it). For playtests only.
+  CoopTestHole: Boolean = False;
+
   PlayerStar: TStar;
 
   WingmenPendingLeadershipPenalty: TList;
