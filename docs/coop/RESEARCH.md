@@ -417,6 +417,70 @@ Measured run directories:
     was done between the days. Not reproduced in 5 later UI runs (with and without the new
     log line) and 14 probe runs. Those runs had no per-human log; if it shows up again,
     the hand-over line says which ranger changed.
+- Humans who cannot act: hyperspace, arcade, text quests, planetary battles (p1-hotseat,
+  step D, 2026-11-22):
+  - `TGalaxy.IsHumanBusy`: the human's ship is `InHyperspace` (a jump or a black hole) or it
+    has `TPlayer.TimeDebt > 0`. `HotSeatNextHuman` skips busy humans among the ones still to
+    go in the round and returns nil if none can act; `HotSeatTurnPasses` is True only when
+    such a human exists; `HotSeatHandOver` counts the skipped ones as having ended the turn.
+    A busy human therefore never gets the turn.
+  - A busy human that is not active needs nothing: its star is deferred like any other
+    human's, `TShip.PrepareTurnMovement` counts the hyperspace days and lands it for every
+    ship (not AI-only), and `TStar.NextDay` rebuilds its movement path each day. When it
+    lands it gets the turn on the star map of the new star (`HandOverPlayerStar`).
+  - The active human jumps: the film ends with `InHyperspace` and goes to `fJump`. Its
+    `AdvanceTravel` first makes the new star the player star and queues the galaxy half
+    (it is not queued during the film when the player is in hyperspace). At
+    `tcpGalaxyFinished`, if `HotSeatTurnPasses`, it calls `HotSeatPassTurn` before the player
+    star runs the next day; otherwise it goes on as in single player (days pass while no
+    other human can act). The galaxy half skips `GetPlayer.CurrentStar`, not `PlayerStar`:
+    a computation between the transfer to the new star and the `PlayerStar` switch would
+    leave the new star without its day and run the old one as deferred. Only fJump's order
+    is safe; the probe copies it.
+  - Black hole: after the arcade battle `TfAB.FinishCampaignTransition` loops days like
+    fJump; at `tcpGalaxyFinished` with `HotSeatTurnPasses` it now requests `screenJump`
+    instead, and fJump hands over.
+  - Known gap: a human who enters a jump or a hole while not active (its star has no film)
+    never sees the arcade battle of a hole or the old-hyperspace arcade; it flies through
+    like an AI ranger. Same for a multi-jump `QueuedTravelTarget` route of a non-active human,
+    which does not continue by itself.
+  - Text quests: `TTextQuestPlayerInterface.AdvanceDays` (`fPlanetQuest.pas`) computes the
+    quest's days in the galaxy only while no other human can act
+    (`TGalaxy.HotSeatOtherCanAct`). Otherwise each day becomes `Inc(TimeDebt)` and
+    `TimeDebtFresh := True` (DECISIONS.md, time debt). `TGalaxy.PayTimeDebts`, called in
+    `ProcessPlayerStarTurn` right after the round counter is reset, clears `TimeDebtFresh`
+    (the day the quest was played) or takes one day off the debt. A quest of D days thus
+    skips the human in the next D rounds, as many days as the galaxy would have run.
+  - The human who just played the quest ends its own turn. When it starts the next round
+    while still in debt (`HotSeatActiveWaits`), the station or planet End Turn
+    (`TfPanelMain`) hands the turn over, or computes the next day if nobody can act, until
+    the debt is paid. On the star map (it took off after the quest) `StartOrderMode` starts
+    `DeferredEndTurn`, and `ShouldContinuePlayerTravel` keeps the film running while nobody
+    can take the turn.
+  - Planetary battles: the government battle passes no day. The Terron battle starts at the
+    end of a film, i.e. in the turn of the human who starts the round; its aftermath in
+    `TfStarMap.OnOpen` (`PlanetBattleState` 2, 3, 4) gives the takeoff order and now hands
+    over if `HotSeatTurnPasses`, instead of computing the day.
+  - Save: after `HotSeatPassed`, each human's `TimeDebt` (DWord) and `TimeDebtFresh`
+    (Boolean) in `HumanPlayers` order. A file save ends with the galaxy data, so 168 saves
+    written before this load (`TBufEC.IsAtEnd`; checked with a step C probe save). The
+    memory snapshot always writes it.
+  - Probe: `SR_COOP_PROBE_PLAYERS=3` (or 4) with `SR_COOP_PROBE_BUSY=1`, 25 days. Human 2 takes
+    off and jumps to the nearest star in fuel range; human 3 starts with a 3-day debt. Every
+    day: no busy human gets the turn, a round has one hand-over per human who can act (plus
+    one when the human starting the round is busy), every star of another human is
+    deferred, every star runs one day a day (one less when it starts waiting for a human,
+    one more when it stops), the debt goes 3, 2, 1, 0, the jumper keeps its order and
+    arrives (on day 6 to 17: the flight to the edge of the system takes most of it), and
+    the viewer agrees on every human's star, hyperspace and debt. 10 runs passed, 5 of them
+    with the jumper as the active human. Joined mode, N = 2, 3, 4 also pass; fixed seed
+    123456789: all 5 days identical to the baseline.
+  - UI with the probe's saves: day 11 (the jumper's End Turn is the last of the round):
+    film, `fJump`, "Ход рейнджера CoopProbe 3." over the hyperspace screen, then the third
+    and the first human; the next round skips the jumper ("1 busy skipped"). Day 14: the
+    jumper gets its turn at the new star; its End Turn plays the film there. No warnings.
+    Not yet played: a real text quest with other humans, an active human in debt, the
+    Terron battle (the port has no planetary battle yet), a black hole.
 - Inventory of `PlayerStar` (2026-11-21): [PLAYERSTAR.md](PLAYERSTAR.md), 129 references
   in 18 files. The player's star is not a separate simulation: every star runs the same
   `TStar.NextDay(RecordFilm)`. The player's star gets 200 movement steps per day instead

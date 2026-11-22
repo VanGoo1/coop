@@ -158,6 +158,12 @@ type
     TurnsSinceLastRequest: Cardinal;     // was TurnsSinceLastRequestToPlayer
     TurnsSinceLastShipMessage: Cardinal; // was TurnsSinceLastShipMessage
     DialogueRequestCount: Byte;          // was PlayerDialogueRequestCount
+    // Co-op hot-seat (checklist p1-hotseat, step D): days of text quests this human played
+    // while another human could act. The galaxy does not run them during the quest; the
+    // human sits them out afterwards, one per day, starting after the day of the quest
+    // (TimeDebtFresh). Saved for every human in the co-op block.
+    TimeDebt: Integer;
+    TimeDebtFresh: Boolean;
     procedure ClearOldQuests;
     procedure SaveToBuffer(Buffer: TBufEC); override;
     procedure LoadFromBuffer(Buffer: TBufEC; Galaxy: TGalaxy); override;

@@ -839,6 +839,15 @@ begin
     Galaxy.TerronLandingLockTurn := 0;
     PlanetBattleState := 0;
     GetPlayer.OrderTakeoff;
+    // Co-op hot-seat (checklist p1-hotseat, step D): the battle took the turn of the human
+    // who starts the new round; the takeoff is its order, and the next human gives its own.
+    if HotSeatTurnPasses then
+    begin
+      HotSeatPassTurn(False);
+      ReleaseAllTextureSurfaces;
+      RequestClose(1);
+      Exit;
+    end;
     FilmCameraFollow := True;
     PlayerStar.RefreshSpaceObjectPositions;
     if (GetPlayer <> nil) and GetPlayer.IsHealthEffectActive(heHolyFanaticism) then
@@ -891,6 +900,15 @@ begin
     if TerronShip <> nil then
       TerronShip.DestroyQueued := True;
     GetPlayer.OrderTakeoff;
+    // Co-op hot-seat (checklist p1-hotseat, step D): the battle took the turn of the human
+    // who starts the new round; the takeoff is its order, and the next human gives its own.
+    if HotSeatTurnPasses then
+    begin
+      HotSeatPassTurn(False);
+      ReleaseAllTextureSurfaces;
+      RequestClose(1);
+      Exit;
+    end;
     FilmCameraFollow := True;
     PlayerStar.RefreshSpaceObjectPositions;
     if (GetPlayer <> nil) and GetPlayer.IsHealthEffectActive(heHolyFanaticism) then
@@ -2948,6 +2966,11 @@ begin
   end;
   (GetByName('PM_EndTurn') as TGraphButtonGI).SetHovered(False);
   PostMouseMoveMessage;
+  // Co-op hot-seat (checklist p1-hotseat, step D): a human who sits out the days of a text
+  // quest ends the turn by itself; EndTurnClicked hands it over (the film went on by itself
+  // if nobody could take it, ShouldContinuePlayerTravel).
+  if Galaxy.HotSeatActiveWaits and HotSeatTurnPasses and (DeferredEndTurnTimer = nil) then
+    DeferredEndTurnTimer := ScheduleCallbackTimer(200, 200, DeferredEndTurn);
   if GameEndReason = gerTerronConversion then
   begin
     RequestedScreenId := screenGameEnd;

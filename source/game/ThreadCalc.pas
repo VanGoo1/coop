@@ -122,6 +122,7 @@ begin
     Galaxy.RunDeferredHumanStars(PlayerStar);
     // The day is computed: a new hot-seat round starts with the active player.
     Galaxy.HotSeatPassed := 0;
+    Galaxy.PayTimeDebts;
     Stage := 2;
     if Galaxy.StasisModEnabled <> 1 then
       Galaxy.CompleteDay(RecordFilm);

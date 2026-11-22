@@ -2,7 +2,9 @@
 
 Modes (environment): SR_COOP_PROBE_SEED=<n> plays one human with a fixed seed, for comparing
 with the unmodified game; SR_COOP_PROBE_PLAYERS=<2..4> starts a new game with that many
-humans (checklist p1-hotseat, step C); neither: a second human joins after the new game.
+humans (checklist p1-hotseat, step C), and with SR_COOP_PROBE_BUSY=1 (3 or more players) the
+second one jumps to another star and the third sits out quest days for 25 days (step D);
+neither: a second human joins after the new game.
 """
 
 import csv
@@ -38,7 +40,9 @@ def main():
             processes[role] = subprocess.Popen(
                 [binary, f"--game-dir={game}", f"--user-dir={profile}", "--coop-save-probe"],
                 cwd=binary.parent, env=env, startupinfo=startup)
-        deadline = time.monotonic() + 180
+        busy = os.environ.get("SR_COOP_PROBE_BUSY") == "1" and int(os.environ.get("SR_COOP_PROBE_PLAYERS") or 0) >= 3
+        days = 25 if busy else 5
+        deadline = time.monotonic() + (480 if busy else 180)
         while any(p.poll() is None for p in processes.values()):
             for role, p in processes.items():
                 if p.poll() not in (None, 0):
@@ -52,12 +56,13 @@ def main():
         joined = not seeded and players <= 1
         for role, p in processes.items():
             log = (run / role / "rangers-fpc.log").read_text(encoding="utf-8-sig", errors="replace")
-            if p.returncode or "Completed five consecutive days" not in log:
+            done = f"Completed {days} consecutive days" if busy else "Completed five consecutive days"
+            if p.returncode or done not in log:
                 raise RuntimeError(f"Incomplete {role} run. See {run / role}")
             if role == "host" and "Protected state is not masked" not in log:
                 raise RuntimeError(f"Protected state check missing. See {run / role}")
             # Human player list (checklist p1-index): after the new game and every day.
-            if log.count("Human players ok after") != (7 if role == "host" and joined else 6 if role == "host" else 5):
+            if log.count("Human players ok after") != (7 if role == "host" and joined else days + 1 if role == "host" else days):
                 raise RuntimeError(f"Human player checks missing. See {run / role}")
             # Active player switch with two humans (checklist p1-local).
             if role == "host" and "Player switch ok" not in log and joined:
@@ -69,15 +74,18 @@ def main():
             if role == "host" and log.count("Deferred star ok") != (5 if joined else 0):
                 raise RuntimeError(f"Deferred star checks missing. See {run / role}")
             # Every star runs one day per day, prepared once (also single player).
-            if role == "host" and log.count("Star days ok") != 5:
+            if role == "host" and log.count("Star days ok") != days:
                 raise RuntimeError(f"Star day checks missing. See {run / role}")
-            if role == "host" and log.count("Hot-seat round ok") != (0 if seeded else 5):
+            if role == "host" and log.count("Hot-seat round ok") != (0 if seeded else days):
                 raise RuntimeError(f"Hot-seat round checks missing. See {run / role}")
             # A new game with several humans (checklist p1-hotseat, step C).
             if role == "host" and log.count("New game humans ok") != (1 if players > 1 else 0):
                 raise RuntimeError(f"New game human check missing. See {run / role}")
+            # Humans who cannot act are skipped by the round (checklist p1-hotseat, step D).
+            if role == "host" and log.count("Busy humans ok") != (days if busy else 0):
+                raise RuntimeError(f"Busy human checks missing. See {run / role}")
             rows = re.findall(rf"{role},(\d+),(\d+),([0-9,-]+)", log)
-            if [int(seq) for seq, _, _ in rows] != list(range(1, 6)):
+            if [int(seq) for seq, _, _ in rows] != list(range(1, days + 1)):
                 raise ValueError(f"Incomplete {role} measurements")
             measurements[role] = rows
         with (run / "results.csv").open("w", newline="", encoding="utf-8") as f:

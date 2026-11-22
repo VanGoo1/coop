@@ -146,3 +146,13 @@ first one, before the planets buy AI rangers, and they copy the first one's choi
 galaxy keeps the original number of rangers, so the race for ratings and the strength of
 the Coalition stay as balanced as in single player; with 4 humans there are 3 fewer AI
 rangers. Revisit if playtests want a fuller galaxy (then create the humans after stage 13).
+
+## 2026-11-22: Hot-seat: busy humans are skipped, quest days become a time debt
+
+Until the network phases, minigames are not "parked" on another machine: on one computer a
+human in hyperspace or a black hole is skipped by the round (it flies on by itself), and the
+days of a text quest are not run while another human could act. They become that human's
+time debt instead, and it sits out as many rounds afterwards. This is the time-debt rule of
+2026-11-21 applied to hot-seat; it keeps the other humans from losing days to someone's
+quest. When nobody else can act, days pass as in single player. Revisit with playtests,
+and when the network phase parks minigames for real.

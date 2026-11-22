@@ -591,17 +591,31 @@ begin
     TryAutoTurnSave;
     SoundManager.PlaySound('Sound.Turn');
     PruneExpiredPersistentPlayerMessages;
-    CalculatePlayerStarTurnAndWait;
-    if ExitScreenLoop then
-      Exit;
-    if GetPlayer <> nil then
-    begin
-      Inc(Galaxy.CurrentTurn);
-      RefreshEndTurnButton;
-      StartDateAnimation(10);
-      Dec(Galaxy.CurrentTurn);
-      CalculateGalaxyTurnAndWait;
-    end;
+    repeat
+      CalculatePlayerStarTurnAndWait;
+      if ExitScreenLoop then
+        Exit;
+      if GetPlayer <> nil then
+      begin
+        Inc(Galaxy.CurrentTurn);
+        RefreshEndTurnButton;
+        StartDateAnimation(10);
+        Dec(Galaxy.CurrentTurn);
+        CalculateGalaxyTurnAndWait;
+      end;
+      // Co-op hot-seat (checklist p1-hotseat, step D): the human who starts the new round
+      // sits out the days of a text quest. Another human takes the turn, or, when nobody
+      // can act, the days pass by themselves.
+      if (GetPlayer = nil) or not Galaxy.HotSeatActiveWaits then
+        Break;
+      if HotSeatTurnPasses then
+      begin
+        HotSeatPassTurn;
+        Exit;
+      end;
+      if (GetPlayer.CurrentPlanet <> nil) and (GetPlayer.CurrentPlanet.OwnerId = oiDominator) then
+        Break;
+    until False;
   end;
   if (GetPlayer = nil) or ((GetPlayer.CurrentPlanet <> nil) and (GetPlayer.CurrentPlanet.OwnerId = oiDominator)) then
   begin

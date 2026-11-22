@@ -7,7 +7,8 @@ unit CoopHotSeat;
 // that one starts the next round (it has just seen the film of its star). The screens
 // that end a turn ask HotSeatTurnPasses first; when it is True they do only the player's
 // own end-of-turn work and call HotSeatPassTurn instead of computing the day.
-// Not covered yet (p1-hotseat step D): hyperspace jumps, arcade battles, planetary battles.
+// Humans who cannot act (hyperspace, days of a text quest: TGalaxy.IsHumanBusy) are skipped
+// by the round; the hyperspace screen (fJump) hands the turn over while its human flies.
 
 interface
 

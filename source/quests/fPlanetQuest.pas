@@ -2636,6 +2636,14 @@ begin
     // The native standalone path stops after one increment, even when Days is greater than one.
     if StandaloneQuestMode then
       Break;
+    // Co-op hot-seat (checklist p1-hotseat, step D): while another human can give orders,
+    // the galaxy does not run the quest's days; this human sits them out afterwards.
+    if (GetPlayer <> nil) and Galaxy.HotSeatOtherCanAct then
+    begin
+      Inc(GetPlayer.TimeDebt);
+      GetPlayer.TimeDebtFresh := True;
+      Continue;
+    end;
     WaitForTurnCalculation;
     PruneExpiredPersistentPlayerMessages;
     CalculatePlayerStarTurnAndWait;

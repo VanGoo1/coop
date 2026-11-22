@@ -60,6 +60,7 @@ uses
   aItem,
   ThreadCalc,
   aCalc,
+  CoopHotSeat,
   fLoad,
   fStarMap,
   fRuinsTalk;
@@ -223,6 +224,19 @@ begin
     Exit;
   if TurnCalculationPhase = tcpGalaxyFinished then
   begin
+    // Co-op hot-seat (checklist p1-hotseat, step D): the active human is in hyperspace and
+    // cannot act; before its star runs the next day, another human who can act gets the
+    // turn. The ship flies on by itself, its star waiting with the others' (deferred).
+    if HotSeatTurnPasses then
+    begin
+      if TransitionTimer <> nil then
+      begin
+        CancelCallbackTimer(TransitionTimer);
+        TransitionTimer := nil;
+      end;
+      HotSeatPassTurn;
+      Exit;
+    end;
     QueuePlayerStarTurnCalculation;
     Exit;
   end;

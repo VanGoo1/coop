@@ -3524,7 +3524,14 @@ begin
       CampaignTransitionStarted := True
     else if not IsTurnCalculationRunningUI and not (TurnCalculationPhase in [tcpGalaxyRunning, tcpPlayerStarRunning]) then
     begin
-      if TurnCalculationPhase = tcpGalaxyFinished then
+      if (TurnCalculationPhase = tcpGalaxyFinished) and Galaxy.HotSeatTurnPasses then
+      begin
+        // Co-op hot-seat (checklist p1-hotseat, step D): the human flies on through the
+        // hole by itself; the hyperspace screen hands the turn to another human (fJump).
+        RequestedScreenId := screenJump;
+        CampaignTransitionStarted := True;
+      end
+      else if TurnCalculationPhase = tcpGalaxyFinished then
         QueuePlayerStarTurnCalculation
       else if ((GetPlayer.Order <> soJump) and (GetPlayer.Order <> soJumpHole))
           or ((GetPlayer.Order = soJumpHole) and (GetPlayer.OrderStateData = HoleExitOrderState)) then

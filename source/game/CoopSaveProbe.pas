@@ -10,7 +10,7 @@ procedure RunCoopSaveProbe;
 implementation
 
 uses
-  Classes, SysUtils, GameSystem, GameDiagnostics, GR_Main, Globals, GlobalsV,
+  Classes, SysUtils, Math, GameSystem, GameDiagnostics, GR_Main, Globals, GlobalsV,
   CrcUnit, EC_Buf, aCalc, aConst, aGalaxy, aGalaxyEvent, aGalaxyStruct, aPlanet, aPlayer, aRanger, aSaveLoad, aShip, aMyFunction, EC_Struct, ThreadCalc, fGameSettings, fIntroduction;
 
 function CoopSaveProbeRequested: Boolean;
@@ -341,6 +341,18 @@ var
   // SR_COOP_PROBE_PLAYERS=N (checklist p1-hotseat, step C): the new game starts with N
   // humans instead of the second one joining later.
   NewGameHumans: Integer = 0;
+  // SR_COOP_PROBE_BUSY=1 with 3 or more new-game humans (checklist p1-hotseat, step D): the
+  // second human jumps to the nearest star, the third sits out 3 days of a text quest, and
+  // the round must skip them while they cannot act.
+  BusyMode: Boolean = False;
+  JumpTarget: TStar = nil;
+  JumpArrivedDay: Integer = 0;
+  ExpectedDebt: Integer = 0;
+  // Hand-overs of the next round already made when the previous day's round turned back to
+  // the first human (PlayHotSeatDay).
+  CarriedHandOvers: Integer = 0;
+  // The human who starts that round cannot act (it has just jumped): it hands over too.
+  CarriedStarterBusy: Boolean = False;
 
 // The human that gets a move order and must fly it without any AI help.
 function OrderedHuman: TPlayer;
@@ -544,6 +556,7 @@ end;
 // Counters are not saved: host only.
 var
   StarDaysBefore: array of Cardinal;
+  StarBehindBefore: array of Integer;
   StarAheadBase: array of Int64;
 
 function PreparedDayWaits(Star: TStar): Boolean;
@@ -554,6 +567,13 @@ end;
 function StarAhead(Star: TStar): Int64;
 begin
   Result := Int64(Star.CoopDaysPrepared) - Int64(Star.CoopDaysSimulated) - Ord(PreparedDayWaits(Star));
+end;
+
+// After the galaxy half, the player star and the stars waiting for other humans have not
+// run the new day yet: one day behind the rest.
+function StarBehind(Star: TStar): Integer;
+begin
+  Result := Ord((Star = PlayerStar) or (Galaxy.DeferredHumanStars.IndexOf(Star) >= 0));
 end;
 
 procedure RememberStarDays;
@@ -567,8 +587,12 @@ begin
       StarAheadBase[I] := StarAhead(TStar(Galaxy.Stars[I]));
   end;
   SetLength(StarDaysBefore, Galaxy.Stars.Count);
+  SetLength(StarBehindBefore, Galaxy.Stars.Count);
   for I := 0 to Galaxy.Stars.Count - 1 do
+  begin
     StarDaysBefore[I] := TStar(Galaxy.Stars[I]).CoopDaysSimulated;
+    StarBehindBefore[I] := StarBehind(TStar(Galaxy.Stars[I]));
+  end;
 end;
 
 procedure CheckStarDays(Sequence: Integer);
@@ -581,10 +605,9 @@ begin
   for I := 0 to Galaxy.Stars.Count - 1 do
   begin
     Star := TStar(Galaxy.Stars[I]);
-    if (Sequence = 1) and (Star = JoinStar) then
-      Expected := 0
-    else
-      Expected := 1;
+    // One day a day; a star that starts waiting for a human (it joined, or jumped there)
+    // runs one less, and one that stops waiting runs the day it owed as well.
+    Expected := 1 + StarBehindBefore[I] - StarBehind(Star);
     if Star.CoopDaysSimulated - StarDaysBefore[I] <> Expected then
       raise Exception.CreateFmt('Day %d: star %d ran %d days, expected %d',
           [Sequence, Star.Id, Star.CoopDaysSimulated - StarDaysBefore[I], Expected]);
@@ -597,10 +620,16 @@ begin
   LogGameMessage(gllInfo, 'probe', Format('Star days ok on day %d: %d stars', [Sequence, Galaxy.Stars.Count]));
 end;
 
-// What the screens do (CoopHotSeat.HotSeatPassTurn) without the screens.
+// What the screens do (CoopHotSeat.HotSeatPassTurn) without the screens. A human who
+// cannot act must never get the turn.
 procedure HandOverTurn;
+var
+  NeedsPreparation: Boolean;
 begin
-  if Galaxy.HotSeatHandOver then
+  NeedsPreparation := Galaxy.HotSeatHandOver;
+  if Galaxy.IsHumanBusy(GetPlayer) then
+    raise Exception.CreateFmt('A busy human got the turn: %d', [GetPlayer.Id]);
+  if NeedsPreparation then
   begin
     StartPlayerStarPreparation;
     WaitForTurnCalculation;
@@ -612,29 +641,155 @@ end;
 // film), and the turn goes round until the first human is active again for the save.
 procedure PlayHotSeatDay(Sequence: Integer);
 var
-  HandOvers: Integer;
+  HandOvers, I, Free: Integer;
   First: TObject;
+  Jumped: Boolean;
+  OldStar: TStar;
 begin
   First := Galaxy.HumanPlayers[0];
-  HandOvers := 0;
+  HandOvers := CarriedHandOvers;
+  Free := 0;
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+    if not Galaxy.IsHumanBusy(Galaxy.HumanPlayers[I]) then
+      Inc(Free);
   while Galaxy.HotSeatTurnPasses do
   begin
     HandOverTurn;
     Inc(HandOvers);
   end;
+  // Every human who can act gets the turn once a round (the first human never is busy).
+  if HandOvers <> Free - 1 + Ord(CarriedStarterBusy) then
+    raise Exception.CreateFmt('Day %d: %d hand-overs for %d humans who can act', [Sequence, HandOvers, Free]);
+  HandOvers := 0;
   CalculatePlayerStarTurnAndWait;
+  // As fJump.AdvanceTravel when the active human has just jumped: its new star becomes the
+  // player star before the galaxy half, the film is over and nothing is prepared; the
+  // hand-over below is the one fJump makes at tcpGalaxyFinished.
+  Jumped := GetPlayer.InHyperspace;
+  if Jumped and (GetPlayer.CurrentStar <> PlayerStar) then
+  begin
+    LogGameMessage(gllInfo, 'probe', Format('Day %d: the active human %d is in hyperspace to star %d',
+        [Sequence, GetPlayer.Id, GetPlayer.CurrentStar.Id]));
+    OldStar := PlayerStar;
+    PlayerStar := GetPlayer.CurrentStar;
+    PlayerStar.RebuildShipMovementPaths;
+    OldStar.RebuildShipMovementPaths;
+  end;
   CalculateGalaxyTurnAndWait;
   if Galaxy.HotSeatPassed <> 0 then
     raise Exception.CreateFmt('Day %d: the round did not restart', [Sequence]);
-  StartPlayerStarPreparation;
-  WaitForTurnCalculation;
+  if not Jumped then
+  begin
+    StartPlayerStarPreparation;
+    WaitForTurnCalculation;
+  end;
+  CarriedStarterBusy := Galaxy.IsHumanBusy(GetPlayer);
   while GetPlayer <> First do
   begin
     HandOverTurn;
     Inc(HandOvers);
   end;
-  LogGameMessage(gllInfo, 'probe', Format('Hot-seat round ok on day %d: %d hand-overs, %d of %d humans passed',
-      [Sequence, HandOvers, Galaxy.HotSeatPassed, Galaxy.HumanPlayers.Count]));
+  CarriedHandOvers := HandOvers;
+  LogGameMessage(gllInfo, 'probe', Format('Hot-seat round ok on day %d: %d humans could act, %d hand-overs of the next round, %d of %d humans passed',
+      [Sequence, Free, HandOvers, Galaxy.HotSeatPassed, Galaxy.HumanPlayers.Count]));
+end;
+
+// Checklist p1-hotseat, step D: every star with a human other than the active one waits
+// for the day after the galaxy half (also a star a human has just jumped to).
+procedure CheckHumanStarsDeferred(Sequence: Integer);
+var
+  I, Expected: Integer;
+  Stars: TList;
+  Star: TObject;
+begin
+  Stars := TList.Create;
+  try
+    for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+    begin
+      Star := TPlayer(Galaxy.HumanPlayers[I]).CurrentStar;
+      if (Star <> PlayerStar) and (Stars.IndexOf(Star) < 0) then
+        Stars.Add(Star);
+    end;
+    Expected := Stars.Count;
+    for I := 0 to Stars.Count - 1 do
+      if Galaxy.DeferredHumanStars.IndexOf(Stars[I]) < 0 then
+        raise Exception.CreateFmt('Day %d: star %d of a human does not wait for the day', [Sequence, TStar(Stars[I]).Id]);
+  finally
+    Stars.Free;
+  end;
+  if Galaxy.DeferredHumanStars.Count <> Expected then
+    raise Exception.CreateFmt('Day %d: %d deferred stars, %d stars of other humans',
+        [Sequence, Galaxy.DeferredHumanStars.Count, Expected]);
+end;
+
+// The nearest star the human can reach with its fuel.
+function NearestReachableStar(Human: TPlayer): TStar;
+var
+  I: Integer;
+  Star: TStar;
+  Best, Distance: Double;
+begin
+  Result := nil;
+  Best := 0;
+  for I := 0 to Galaxy.Stars.Count - 1 do
+  begin
+    Star := TStar(Galaxy.Stars[I]);
+    if Star = Human.CurrentStar then
+      Continue;
+    Distance := PointDistance(Star.Position, Human.CurrentStar.Position);
+    if (Distance <= Human.GetFuelLimitedJumpRange) and ((Result = nil) or (Distance < Best)) then
+    begin
+      Result := Star;
+      Best := Distance;
+    end;
+  end;
+  if Result = nil then
+    raise Exception.Create('No star in jump range of the jumping human');
+end;
+
+// The second human takes off, jumps to the nearest star and arrives there by itself while
+// the others play; the third one's time debt goes down one per day after the quest day.
+procedure CheckBusyHumans(Sequence: Integer);
+var
+  Jumper, Debtor: TPlayer;
+begin
+  Jumper := TPlayer(Galaxy.HumanPlayers[1]);
+  Debtor := TPlayer(Galaxy.HumanPlayers[2]);
+  if (JumpTarget = nil) and not (Jumper.InNormalSpace and (Jumper.Order = soNone)) then
+  begin
+    if Sequence >= 2 then
+      raise Exception.CreateFmt('Day %d: the jumping human did not take off (order %d)', [Sequence, Ord(Jumper.Order)]);
+  end
+  else if JumpTarget = nil then
+  begin
+    JumpTarget := NearestReachableStar(Jumper);
+    Jumper.OrderJump(JumpTarget, True);
+    if Jumper.Order <> soJump then
+      raise Exception.Create('The jumping human did not take the jump order');
+    LogGameMessage(gllInfo, 'probe', Format('Day %d: human %d jumps from star %d to star %d, %d days of hyperspace',
+        [Sequence, Jumper.Id, Jumper.CurrentStar.Id, JumpTarget.Id, Jumper.OrderStateData]));
+  end
+  else if JumpArrivedDay = 0 then
+  begin
+    if not Jumper.InHyperspace and (Jumper.CurrentStar = JumpTarget) then
+    begin
+      JumpArrivedDay := Sequence;
+      LogGameMessage(gllInfo, 'probe', Format('Day %d: human %d arrived at star %d, order %d',
+          [Sequence, Jumper.Id, JumpTarget.Id, Ord(Jumper.Order)]));
+    end
+    else if Jumper.Order <> soJump then
+      raise Exception.CreateFmt('Day %d: the jumping human lost its order (order %d, star %d)',
+          [Sequence, Ord(Jumper.Order), Jumper.CurrentStar.Id]);
+  end
+  else if Jumper.CurrentStar <> JumpTarget then
+    raise Exception.CreateFmt('Day %d: the human left star %d after the jump', [Sequence, JumpTarget.Id]);
+  if Sequence > 1 then
+    ExpectedDebt := Max(0, ExpectedDebt - 1);
+  if (Debtor.TimeDebt <> ExpectedDebt) or Debtor.TimeDebtFresh then
+    raise Exception.CreateFmt('Day %d: time debt %d (fresh %s), expected %d',
+        [Sequence, Debtor.TimeDebt, BoolToStr(Debtor.TimeDebtFresh, True), ExpectedDebt]);
+  LogGameMessage(gllInfo, 'probe', Format('Busy humans ok on day %d: jumper in hyperspace %s at star %d, time debt %d',
+      [Sequence, BoolToStr(Jumper.InHyperspace, True), Jumper.CurrentStar.Id, Debtor.TimeDebt]));
 end;
 
 // What host and viewer must agree on about the humans, besides StateFields.
@@ -652,6 +807,8 @@ begin
     Result := Result + Format('; %d %d %d %d %d %d, cargo free %d, %d items', [Player.Id, Player.Money, Player.TurnsSinceLastRequest,
         Player.TurnsSinceLastShipMessage, Player.OldQuests.Count, CountPersistentPlayerMessagesFor(Player),
         Player.GetCargoFreeSpace, Player.Inventory.Count]);
+    Result := Result + Format(', star %d, hyperspace %s, debt %d %s', [Player.CurrentStar.Id,
+        BoolToStr(Player.InHyperspace, True), Player.TimeDebt, BoolToStr(Player.TimeDebtFresh, True)]);
     if Player.FollowTarget <> nil then
       Result := Result + Format(' follows %d', [Player.FollowTarget.Id]);
   end;
@@ -663,7 +820,7 @@ var
   Seeded: Boolean;
   Humans: Integer;
   Observer: TStringList;
-  Sequence, PreviousTurn, Attempt: Integer;
+  Sequence, PreviousTurn, Attempt, Days: Integer;
   Started, Elapsed: QWord;
 begin
   Directory := GetEnvironmentVariable('SR_COOP_PROBE_DIR');
@@ -679,6 +836,11 @@ begin
     // The fixed-seed run compares with the unmodified game, so it keeps one human.
     Seeded := GetEnvironmentVariable('SR_COOP_PROBE_SEED') <> '';
     NewGameHumans := StrToIntDef(GetEnvironmentVariable('SR_COOP_PROBE_PLAYERS'), 0);
+    BusyMode := not Seeded and (NewGameHumans >= 3) and (GetEnvironmentVariable('SR_COOP_PROBE_BUSY') = '1');
+    if BusyMode then
+      Days := 25
+    else
+      Days := 5;
     if Seeded then
       Humans := 1
     else if NewGameHumans > 1 then
@@ -695,6 +857,14 @@ begin
         CheckHumanPlayers('new game', Humans);
         CheckNewGameHumans;
         OrderedHuman.OrderTakeoff;
+        if BusyMode then
+        begin
+          // As TTextQuestPlayerInterface.AdvanceDays leaves it after a 3-day quest played
+          // while others could act.
+          ExpectedDebt := 3;
+          TPlayer(Galaxy.HumanPlayers[2]).TimeDebt := ExpectedDebt;
+          TPlayer(Galaxy.HumanPlayers[2]).TimeDebtFresh := True;
+        end;
       end
       else
         CheckHumanPlayers('new game');
@@ -708,7 +878,10 @@ begin
       CheckProtectedStateNotMasked;
     end;
     PreviousTurn := -1;
-    for Sequence := 1 to 5 do
+    // A human who joined after the galaxy half has ended this day's turn already.
+    if Role = 'host' then
+      CarriedHandOvers := Galaxy.HotSeatPassed;
+    for Sequence := 1 to Days do
     begin
       Path := Directory + 'day-' + IntToStr(Sequence) + '.sav';
       Ack := Path + '.ack';
@@ -730,19 +903,19 @@ begin
         if not Seeded then
         begin
           if NewGameHumans > 1 then
-          begin
-            // All humans share the first one's star: nothing waits outside the player star.
-            if Galaxy.DeferredHumanStars.Count <> 0 then
-              raise Exception.CreateFmt('Day %d: %d deferred stars with every human in the player star',
-                  [Sequence, Galaxy.DeferredHumanStars.Count]);
-          end
+            CheckHumanStarsDeferred(Sequence)
           else
             CheckDeferredStar(Sequence);
-          CheckSavedHumanOrder(Sequence);
+          if BusyMode then
+            CheckBusyHumans(Sequence)
+          else
+            CheckSavedHumanOrder(Sequence);
         end;
         // The follow target only has to survive the save: set it for the save and clear it
         // after the comparison, so it does not steer the second human.
-        if not Seeded then
+        // Not in busy mode: the jumping human's saves are also played in the UI, where the
+        // follow target would turn into an order at its End Turn.
+        if not Seeded and not BusyMode then
           OrderedHuman.FollowTarget := GetPlayer;
         SaveManagerReturnScreenId := CurrentScreenId;
         Started := GetTickCount64;
@@ -794,7 +967,7 @@ begin
         until False;
         if Trim(Observer.Text) <> State then
           raise Exception.Create('Viewer state differs on ' + Path);
-        if not Seeded then
+        if not Seeded and not BusyMode then
           OrderedHuman.FollowTarget := nil;
       end
       else
@@ -808,7 +981,12 @@ begin
   finally
     Observer.Free;
   end;
-  LogGameMessage(gllInfo, 'probe', 'Completed five consecutive days');
+  if BusyMode and (Role = 'host') and (JumpArrivedDay = 0) then
+    raise Exception.Create('The jumping human did not arrive');
+  if Days = 5 then
+    LogGameMessage(gllInfo, 'probe', 'Completed five consecutive days')
+  else
+    LogGameMessage(gllInfo, 'probe', Format('Completed %d consecutive days', [Days]));
   RequestedScreenId := screenNone;
   PostLoadScreenId := screenNone;
 end;

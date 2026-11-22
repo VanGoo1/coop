@@ -364,8 +364,12 @@ type
     function HasOtherHuman(Star: TObject): Boolean;
     procedure RunDeferredHumanStars(SkipStar: TObject);
     function HasHuman(Star: TObject): Boolean;
+    function IsHumanBusy(Human: TObject): Boolean;
+    function HotSeatOtherCanAct: Boolean;
+    function HotSeatActiveWaits: Boolean;
+    procedure PayTimeDebts;
     function HotSeatTurnPasses: Boolean;
-    function HotSeatNextHuman: TObject;
+    function HotSeatNextHuman(out Skipped: Integer): TObject;
     function HandOverPlayerStar(NewStar: TObject): Boolean;
     function HotSeatHandOver: Boolean;
     procedure LoadHumanPlayers(Buffer: TBufEC);
@@ -3480,6 +3484,14 @@ begin
     Buffer.AddBoolean(PreparedDeferredStars.IndexOf(DeferredHumanStars[I]) >= 0);
   end;
   Buffer.AddWideChar(WideChar(HotSeatPassed));
+  // Checklist p1-hotseat, step D. Saves of the first 168 layout end before this; a file save
+  // ends with the galaxy data, so the loader can tell (the memory snapshot always has it).
+  for I := 0 to HumanPlayers.Count - 1 do
+  begin
+    Player := TPlayer(HumanPlayers[I]);
+    Buffer.AddDWord(Player.TimeDebt);
+    Buffer.AddBoolean(Player.TimeDebtFresh);
+  end;
 end;
 
 function TGalaxy.HasOtherHuman(Star: TObject): Boolean;
@@ -3534,21 +3546,80 @@ begin
   Result := False;
 end;
 
-// True when the active human ends the turn without ending the day: others of the round
-// still have to give their orders.
-function TGalaxy.HotSeatTurnPasses: Boolean;
+// Co-op hot-seat (checklist p1-hotseat, step D): a human who cannot give orders now is
+// "auto-ready": its ship is in hyperspace (it flies on by itself, like any ranger's), or it
+// sits out the days of a text quest (TPlayer.TimeDebt). The round skips it.
+function TGalaxy.IsHumanBusy(Human: TObject): Boolean;
 begin
-  Result := (HumanPlayers.Count > 1) and (HotSeatPassed < HumanPlayers.Count - 1);
+  Result := (Human <> nil) and ((TPlayer(Human).InHyperspace) or (TPlayer(Human).TimeDebt > 0));
 end;
 
-function TGalaxy.HotSeatNextHuman: TObject;
+// Another human could give orders (this round or later): days must not pass over it.
+function TGalaxy.HotSeatOtherCanAct: Boolean;
 var
-  Index: Integer;
+  I: Integer;
 begin
+  for I := 0 to HumanPlayers.Count - 1 do
+    if (HumanPlayers[I] <> Pointer(GetPlayer)) and not IsHumanBusy(HumanPlayers[I]) then
+    begin
+      Result := True;
+      Exit;
+    end;
+  Result := False;
+end;
+
+// The active human cannot give orders: it hands the turn over, or the days pass by
+// themselves when no other human can act either.
+function TGalaxy.HotSeatActiveWaits: Boolean;
+begin
+  Result := (HumanPlayers.Count > 1) and IsHumanBusy(GetPlayer);
+end;
+
+// The day is computed: every human sitting out quest days has one less, except for the
+// day it played the quest in.
+procedure TGalaxy.PayTimeDebts;
+var
+  I: Integer;
+  Human: TPlayer;
+begin
+  for I := 0 to HumanPlayers.Count - 1 do
+  begin
+    Human := TPlayer(HumanPlayers[I]);
+    if Human.TimeDebtFresh then
+      Human.TimeDebtFresh := False
+    else if Human.TimeDebt > 0 then
+      Dec(Human.TimeDebt);
+  end;
+end;
+
+// True when the active human ends the turn without ending the day: another human of the
+// round, after it in HumanPlayers order, still has to give orders. Busy humans do not.
+function TGalaxy.HotSeatTurnPasses: Boolean;
+var
+  Skipped: Integer;
+begin
+  Result := (HumanPlayers.Count > 1) and (HotSeatNextHuman(Skipped) <> nil);
+end;
+
+// The next human of the round who can give orders, nil if none; Skipped counts the busy
+// humans passed over on the way (they count as having ended the turn).
+function TGalaxy.HotSeatNextHuman(out Skipped: Integer): TObject;
+var
+  Index, Step: Integer;
+begin
+  Result := nil;
+  Skipped := 0;
   Index := HumanPlayers.IndexOf(GetPlayer);
   if Index < 0 then
     raise Exception.Create('Hot-seat: the active player is not a human of the galaxy');
-  Result := TObject(HumanPlayers[(Index + 1) mod HumanPlayers.Count]);
+  for Step := 1 to HumanPlayers.Count - 1 - HotSeatPassed do
+  begin
+    Result := TObject(HumanPlayers[(Index + Step) mod HumanPlayers.Count]);
+    if not IsHumanBusy(Result) then
+      Exit;
+    Inc(Skipped);
+  end;
+  Result := nil;
 end;
 
 // The player's star becomes NewStar. The old one, prepared or not, waits for the day in
@@ -3601,20 +3672,24 @@ function TGalaxy.HotSeatHandOver: Boolean;
 var
   Next, Human: TPlayer;
   Humans: UnicodeString;
-  I: Integer;
+  I, Skipped: Integer;
 begin
-  if not HotSeatTurnPasses then
+  Next := TPlayer(HotSeatNextHuman(Skipped));
+  if Next = nil then
     raise Exception.Create('Hot-seat: no turn to hand over');
-  Next := TPlayer(HotSeatNextHuman);
-  Inc(HotSeatPassed);
+  Inc(HotSeatPassed, Skipped + 1);
   Humans := '';
   for I := 0 to HumanPlayers.Count - 1 do
   begin
     Human := TPlayer(HumanPlayers[I]);
     Humans := Humans + WideFormat('; %s: money %d, cargo free %d', [Human.Name, Human.Money, Human.GetCargoFreeSpace]);
+    if Human.InHyperspace then
+      Humans := Humans + ', in hyperspace';
+    if Human.TimeDebt > 0 then
+      Humans := Humans + WideFormat(', time debt %d', [Human.TimeDebt]);
   end;
-  LogGameMessage(gllInfo, 'hotseat', WideFormat('Turn of %s (%d of %d) on day %d',
-      [Next.Name, HotSeatPassed + 1, HumanPlayers.Count, CurrentTurn]) + Humans);
+  LogGameMessage(gllInfo, 'hotseat', WideFormat('Turn of %s (%d of %d, %d busy skipped) on day %d',
+      [Next.Name, HotSeatPassed + 1, HumanPlayers.Count, Skipped, CurrentTurn]) + Humans);
   SetActivePlayer(Next);
   Result := HandOverPlayerStar(Next.CurrentStar);
 end;
@@ -3667,6 +3742,15 @@ begin
   HotSeatPassed := Buffer.GetWord;
   if HotSeatPassed >= HumanPlayers.Count then
     raise EAbort.Create('Err in human players load: hot-seat round');
+  if not Buffer.IsAtEnd then
+    for I := 0 to HumanPlayers.Count - 1 do
+    begin
+      Player := TPlayer(HumanPlayers[I]);
+      Player.TimeDebt := Buffer.GetInt32;
+      Player.TimeDebtFresh := Buffer.GetBoolean;
+      if (Player.TimeDebt < 0) or (Player.TimeDebt > 100000) then
+        raise EAbort.Create('Err in human players load: time debt');
+    end;
 end;
 
 function TGalaxy.IdToShip(Id: Cardinal; RaiseIfMissing: Boolean): TObject;
@@ -6717,10 +6801,11 @@ begin
     Exit;
   end;
   // Co-op hot-seat: every day waits for the orders of all humans, so a long flight does
-  // not go on by itself (scripted scenes above still keep the film running).
+  // not go on by itself (scripted scenes above still keep the film running). Days go on by
+  // themselves only while the active human cannot act and no other human can take over.
   if Galaxy.HumanPlayers.Count > 1 then
   begin
-    Result := False;
+    Result := Galaxy.HotSeatActiveWaits and not Galaxy.HotSeatTurnPasses;
     Exit;
   end;
   if not HasShownPlayerTip(18) and (GetPlayer.Order = soJumpHole) then
