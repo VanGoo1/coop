@@ -217,3 +217,7 @@ belongs with phase 5.
   `each`: `TStar.NextDay` (31), `TRanger.SimulateUnseenProgression` and the other AI scaled
   to the player (needs a decision: best, average or sum of the humans), "not in the player's
   star"; then the `param` group.
+- 2026-11-22, AI kept up with the best human per axis and the Dominators' early grace for
+  every human (decision in DECISIONS.md). Four files: 662 (`aShip` 251, `aGalaxy` 223, `aRanger`
+  102, `aNormalShip` 86); `aPirate` 38, `aKling` 5, `aWarrior` 8, `aTransport` 29. Next:
+  `TStar.NextDay`, "not in the player's star", then `param`.

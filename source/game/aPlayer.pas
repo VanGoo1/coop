@@ -302,6 +302,18 @@ function IsHumanKillTarget(Ship: TObject): Boolean;
 function IsHumanInStar(Star: TObject): Boolean;
 function IsHumanInNormalSpaceOfStar(Star: TObject): Boolean;
 
+// Co-op: what the AI keeps up with, the best human on each axis (DECISIONS.md, "the AI keeps
+// up with the best human per axis"); with one human, exactly GetPlayer's values. With no
+// human: 0, the last place, rank 0 and nil.
+function BestHumanWealthInBestRanger: Single;
+function BestHumanStrengthInBestRanger: Single;
+function BestHumanPlaceInRating: Integer;
+function HighestHumanRank: TShipRank;
+function HighestHumanPirateRank: TShipRank;
+function StrongestHuman: TPlayer;
+// Co-op: Star is the home star of some human (TPlayer.HomePlanet).
+function IsHumanHomeStar(Star: TObject): Boolean;
+
 // Co-op test aid --coop-test-pirates: log that Pirate chose Human as its target / hit Human
 // (once per pirate, human and day), and count it when Human was not the active player.
 procedure CoopTestPiratePicked(Pirate, Human: TObject; Chance: Double);
@@ -452,6 +464,82 @@ var
 begin
   for I := 0 to HumanPlayerCount - 1 do
     if (HumanPlayerAt(I).CurrentStar = Star) and HumanPlayerAt(I).InNormalSpace then
+    begin
+      Result := True;
+      Exit;
+    end;
+  Result := False;
+end;
+
+function BestHumanWealthInBestRanger: Single;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to HumanPlayerCount - 1 do
+    if (I = 0) or (HumanPlayerAt(I).WealthInBestRanger > Result) then
+      Result := HumanPlayerAt(I).WealthInBestRanger;
+end;
+
+function BestHumanStrengthInBestRanger: Single;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to HumanPlayerCount - 1 do
+    if (I = 0) or (HumanPlayerAt(I).StrengthInBestRanger > Result) then
+      Result := HumanPlayerAt(I).StrengthInBestRanger;
+end;
+
+function BestHumanPlaceInRating: Integer;
+var
+  I: Integer;
+begin
+  if Galaxy <> nil then
+    Result := Galaxy.Rangers.Count
+  else
+    Result := 0;
+  for I := 0 to HumanPlayerCount - 1 do
+    if (I = 0) or (HumanPlayerAt(I).PlaceInRating < Result) then
+      Result := HumanPlayerAt(I).PlaceInRating;
+end;
+
+function HighestHumanRank: TShipRank;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to HumanPlayerCount - 1 do
+    if HumanPlayerAt(I).Rank > Result then
+      Result := HumanPlayerAt(I).Rank;
+end;
+
+function HighestHumanPirateRank: TShipRank;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to HumanPlayerCount - 1 do
+    if HumanPlayerAt(I).PirateRank > Result then
+      Result := HumanPlayerAt(I).PirateRank;
+end;
+
+function StrongestHuman: TPlayer;
+var
+  I: Integer;
+begin
+  Result := nil;
+  for I := 0 to HumanPlayerCount - 1 do
+    if (Result = nil) or (HumanPlayerAt(I).Strength > Result.Strength) then
+      Result := HumanPlayerAt(I);
+end;
+
+function IsHumanHomeStar(Star: TObject): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to HumanPlayerCount - 1 do
+    if (HumanPlayerAt(I).HomePlanet <> nil) and (HumanPlayerAt(I).HomePlanet.CurrentStar = Star) then
     begin
       Result := True;
       Exit;

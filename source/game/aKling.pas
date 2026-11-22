@@ -191,6 +191,51 @@ const
   DominatorZeroSpeedError =
       #$D0#$9A#$D0#$BB#$D0#$B8#$D0#$BD#$D0#$B3#$20#$D0#$B2#$D1#$8B#$D0#$BF#$D1#$83#$D1#$81#$D1#$82#$D0#$B8#$D0#$BB#$D1#$81#$D1#$8F#$20#$D1#$81#$D0#$BE#$20#$D1#$81#$D0#$BA#$D0#$BE#$D1#$80#$D0#$BE#$D1#$81#$D1#$82#$D1#$8C#$D1#$8E#$20#$30;
 
+// Co-op: during the warm-up the Dominators keep away from every human's star (the original:
+// from the player's), DECISIONS.md "the AI keeps up with the best human per axis".
+function FarFromHumansInWarmup(Target: TStar): Boolean;
+var
+  I: Integer;
+  Human: TPlayer;
+begin
+  Result := True;
+  for I := 0 to HumanPlayerCount - 1 do
+  begin
+    Human := HumanPlayerAt(I);
+    if (Human.CurrentStar = Target)
+        or ((Human.CurrentStar <> nil)
+            and not (PointDistanceSquared(Target.Position, Human.CurrentStar.Position)
+                >= Sqr((1 - Galaxy.CurrentTurn / GalaxyWarmupTurns) * 70 + 35))) then
+    begin
+      Result := False;
+      Exit;
+    end;
+  end;
+end;
+
+// Co-op: the artefact analyzer's news go to every human who carries one.
+function HumanWithAnalyzerExists: Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to HumanPlayerCount - 1 do
+    if HumanPlayerAt(I).CountActiveArtefacts(t_ArtefactAnalyzer) > 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+  Result := False;
+end;
+
+procedure PostAnalyzerNews(const Text: WideString);
+var
+  I: Integer;
+begin
+  for I := 0 to HumanPlayerCount - 1 do
+    if HumanPlayerAt(I).CountActiveArtefacts(t_ArtefactAnalyzer) > 0 then
+      AddOrUpdatePlayerBubbleFor(HumanPlayerAt(I), pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
+end;
+
 // Co-op: some human is inside the star space of Star (the original "not
 // (GetPlayer.IsOutsideStarSpace or (GetPlayer.CurrentStar <> Star))").
 function IsHumanInsideStarSpace(Star: TObject): Boolean;
@@ -1316,9 +1361,7 @@ begin
         and ((BlazerShip = nil) or (BlazerShip.CurrentStar <> Star))
         and ((TerronShip = nil) or (TerronShip.CurrentStar <> Star))
         and ((Star.ControlFaction <> sfDominators) or (Star.Battle <> 0)) then
-      if (Galaxy.CurrentTurn > GalaxyWarmupTurns)
-          or (PointDistanceSquared(Star.Position, GetPlayer.CurrentStar.Position)
-              >= Sqr((1 - Galaxy.CurrentTurn / GalaxyWarmupTurns) * 70 + 35)) then
+      if (Galaxy.CurrentTurn > GalaxyWarmupTurns) or FarFromHumansInWarmup(Star) then
         if ((Star.Battle = 0) or (Star.DominatorSeries <> dsKeller) or (Star.ShipTypeCounts[stKling] <= 6))
             and not IsStarProtectedByScript(Star) then
         begin
@@ -1335,7 +1378,7 @@ begin
             Score := Round(2 * Score);
           Score := Round(Score * RemapClamped(Star.CountShipsByTypeMask(CoalitionShipMask), 1, 10, 2, 10));
           Score := Round(Score * NextRandomFloatRange(1, 3, RandomState));
-          if (GetPlayer.HomePlanet.CurrentStar = Star)
+          if IsHumanHomeStar(Star)
               and (Galaxy.CurrentTurn < Galaxy.InterpolateDifficulty(-1, 1.2, 1, 0.7, 0.5) * 800 + GalaxyWarmupTurns) then
             Score := MaxInt - 1;
           if Score < BestScore then
@@ -1405,7 +1448,7 @@ begin
       if Galaxy.KellerTargetStar <> nil then
       begin
         Galaxy.KellerMissionState := 1;
-        if (GetPlayer <> nil) and (GetPlayer.CountActiveArtefacts(t_ArtefactAnalyzer) > 0) then
+        if HumanWithAnalyzerExists then
         begin
           Text :=
               FormatText1(
@@ -1415,7 +1458,7 @@ begin
                   Galaxy.KellerTargetStar.Name
               );
           if Text <> '' then
-            AddOrUpdatePlayerBubble(pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
+            PostAnalyzerNews(Text);
         end;
       end;
     end;
@@ -1751,15 +1794,15 @@ var
       end;
     end;
     if (Action = 6) and (Sent > 0) and (TargetStar.ControlFaction <> sfDominators) and (TargetStar.Status.CustomFaction = '') then
-      if (GetPlayer <> nil) and (GetPlayer.CountActiveArtefacts(t_ArtefactAnalyzer) > 0) then
+      if HumanWithAnalyzerExists then
       begin
         Text := FormatText1(LocalizedText('Artefacts.ArtAnalyzer.AttackDomik'), TextHighlightColorTag, '<Star>', TargetStar.Name);
         if Text <> '' then
-          AddOrUpdatePlayerBubble(pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
+          PostAnalyzerNews(Text);
       end;
   end;
 begin
-  if GetPlayer = nil then
+  if HumanPlayerCount = 0 then
     Exit;
   ControlPercent := Galaxy.GetFactionControlPercent(sfDominators);
   BaseChance := Round(Galaxy.ScaleDifficultyExponentially(Galaxy.GetDominatorAggressionLevel, 10, 2));
@@ -1810,10 +1853,7 @@ begin
             NearbyIndex := IncrementWrapped(NearbyIndex, 1, NearbyRange);
             Dec(Attempts);
             if (TargetStar.Constellation.Id <> 20) and (TargetStar <> Origin) and not IsStarProtectedByScript(TargetStar) then
-              if (Galaxy.CurrentTurn > GalaxyWarmupTurns)
-                  or ((GetPlayer.CurrentStar <> TargetStar)
-                      and (PointDistanceSquared(TargetStar.Position, GetPlayer.CurrentStar.Position)
-                          >= Sqr((1 - Galaxy.CurrentTurn / GalaxyWarmupTurns) * 70 + 35))) then
+              if (Galaxy.CurrentTurn > GalaxyWarmupTurns) or FarFromHumansInWarmup(TargetStar) then
                 if (BlazerShip = nil) or (Galaxy.BlazerLandingPlanetId = 0) or (BlazerShip.CurrentStar <> TargetStar) then
                 begin
                   TargetCount := TargetStar.CountDominatorForces(Series, False, False, TargetStrength);

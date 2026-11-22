@@ -190,9 +190,9 @@ begin
     CargoGoods[Good].Count := 0;
     CargoGoods[Good].TotalCost := 0;
   end;
-  if GetPlayer <> nil then
+  if HumanPlayerCount > 0 then
   begin
-    Rank := NextRandomIntRange(0, GetPlayer.Rank, RandomState);
+    Rank := NextRandomIntRange(0, HighestHumanRank, RandomState);
     if Rank > 3 then
       Rank := 3;
     AddRankPoints(NextRandomIntRange(0, CoalitionRankPointThresholds[Rank] div 2, RandomState));
@@ -620,11 +620,11 @@ procedure TTransport.ProcessUnseenProgression;
 var
   Award: Byte;
 begin
-  if (DaysSincePlayerSeen >= 60) and (GetPlayer <> nil) then
+  if (DaysSincePlayerSeen >= 60) and (HumanPlayerCount > 0) then
   begin
     if NextRandomUnitFloat(RandomState) < 0.06 then
       GainExperience(SeededRandomIntRange(100, 500, Seed + Cardinal(Galaxy.CurrentTurn div 59) + 789), esUnscaled);
-    if (GetPlayer.Rank > Rank) and (NextRandomUnitFloat(RandomState) < 0.03) and (Rank < 4) then
+    if (HighestHumanRank > Rank) and (NextRandomUnitFloat(RandomState) < 0.03) and (Rank < 4) then
     begin
       AddRankPoints(NextRandomIntRange(10, 20, RandomState));
       TryPromoteRank;

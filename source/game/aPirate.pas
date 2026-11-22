@@ -213,9 +213,9 @@ begin
   SelectUniqueName(ModShipNameConfig);
   if Length(GetName) = 0 then
     SelectUniqueName(LanguageDataConfig.GetBlock('ShipName'));
-  if GetPlayer <> nil then
+  if HumanPlayerCount > 0 then
   begin
-    Rank := NextRandomIntRange(0, GetPlayer.Rank, RandomState);
+    Rank := NextRandomIntRange(0, HighestHumanRank, RandomState);
     if Rank > 3 then
       Rank := 3;
     AddRankPoints(NextRandomIntRange(0, CoalitionRankPointThresholds[Rank] div 2, RandomState));
@@ -223,7 +223,7 @@ begin
       GainExperience(Round(RemapClamped(Ord(Rank), 0, 3, TotalSkillTrainingCost div 8, TotalSkillTrainingCost div 2)), esUnscaled);
     if OwnerId = oiPirate then
     begin
-      PirateRank := NextRandomIntRange(0, GetPlayer.PirateRank, RandomState);
+      PirateRank := NextRandomIntRange(0, HighestHumanPirateRank, RandomState);
       if PirateRank > 3 then
         PirateRank := 3;
       AddPirateRankPoints(NextRandomIntRange(0, PirateRankPointThresholds[PirateRank] div 2, RandomState));
@@ -990,7 +990,7 @@ var
   Award: Byte;
   ProgressFactor, StrengthFactor: Double;
 begin
-  if (DaysSincePlayerSeen >= 60) and (GetPlayer <> nil) then
+  if (DaysSincePlayerSeen >= 60) and (HumanPlayerCount > 0) then
     if (OwnerId = oiPirate) and (PirateType <> 0) then
     begin
       ProgressFactor := Ord(Galaxy.DifficultyLevels[0]) * 0.2 + 0.6;
@@ -1009,7 +1009,7 @@ begin
         GenerateExtraWeapon;
       if 0.05 * ProgressFactor > NextRandomUnitFloat(RandomState) then
         GainExperience(SeededRandomIntRange(100, 500, RandomState), esUnscaled);
-      if (GetPlayer.PirateRank > PirateRank) and (NextRandomUnitFloat(RandomState) < 0.01) and (PirateRank < 4) then
+      if (HighestHumanPirateRank > PirateRank) and (NextRandomUnitFloat(RandomState) < 0.01) and (PirateRank < 4) then
       begin
         // Native adds Coalition rank points before attempting a pirate promotion.
         AddRankPoints(NextRandomIntRange(16, 32, RandomState));
@@ -1038,14 +1038,14 @@ begin
       if NextRandomUnitFloat(RandomState) < 0.2 then
         GainExperience(NextRandomIntRange(250, 1000, RandomState), esUnscaled);
       if (OwnerId = oiPirate)
-          and (GetPlayer.PirateRank > PirateRank)
+          and (HighestHumanPirateRank > PirateRank)
           and (NextRandomUnitFloat(RandomState) < 0.01)
           and (PirateRank < 4) then
       begin
         AddRankPoints(NextRandomIntRange(16, 32, RandomState));
         TryPromotePirateRank;
       end;
-      if (GetPlayer.Rank > Rank) and (NextRandomUnitFloat(RandomState) < 0.1) and (Rank < 4) then
+      if (HighestHumanRank > Rank) and (NextRandomUnitFloat(RandomState) < 0.1) and (Rank < 4) then
       begin
         AddRankPoints(NextRandomIntRange(10, 20, RandomState));
         TryPromoteRank;

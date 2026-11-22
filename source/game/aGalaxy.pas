@@ -11119,8 +11119,9 @@ begin
       end;
     if (ShipCount >= 1) and (Galaxy.GetFactionControlPercent(sfCoalition) <= EmergencyControlPercent) then
     begin
-      if GetPlayer <> nil then
-        GroupStrength := GetPlayer.Strength * 2 + GroupStrength;
+      // Co-op: the strongest human, as the original counted the player (DECISIONS.md).
+      if StrongestHuman <> nil then
+        GroupStrength := StrongestHuman.Strength * 2 + GroupStrength;
       if (10 * GroupStrength >= NextRandomIntRange(3, 10, Self.RandomState) * EnemyStrength)
           or (NextRandomIntRange(0, 700, Self.RandomState) = 0) then
       begin
@@ -11454,20 +11455,21 @@ var
   Bubble: TMessagePlayer;
   Contested: Boolean;
   CoalitionStrength, PirateStrength: Single;
-  PirateHuman: Boolean;
+  AllHumansPirates: Boolean;
   Human: TPlayer;
   Key: WideString;
 begin
-  // Co-op: a pirate human away from the main pirate planet's star (the original: the player).
-  PirateHuman := False;
+  // Co-op, "shared war" (DECISIONS.md): the coalition is defeated only when every human is on
+  // the pirate side, away from the main pirate planet's star (the original: the player).
+  AllHumansPirates := HumanPlayerCount > 0;
   for I := 0 to HumanPlayerCount - 1 do
   begin
     Human := HumanPlayerAt(I);
-    if (Human.OwnerId = oiPirate)
-        and ((MainPiratePlanet = nil) or (Human.CurrentStar <> MainPiratePlanet.CurrentStar)) then
-      PirateHuman := True;
+    if (Human.OwnerId <> oiPirate)
+        or ((MainPiratePlanet <> nil) and (Human.CurrentStar = MainPiratePlanet.CurrentStar)) then
+      AllHumansPirates := False;
   end;
-  if PirateHuman
+  if AllHumansPirates
       and (CountFactionStars(sfCoalition) <= 0)
       and (PirateWinType <> 3)
       and (CoalitionDefeatedTurn = 0) then

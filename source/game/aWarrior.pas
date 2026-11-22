@@ -185,9 +185,9 @@ begin
     Name :=
         Config.GetParamValue(NextRandomIntRange(LastNameIndex, FirstNameIndex, RandomState)) + ' ' + '-' + IntToStr(Id mod 100 + 1) + '-';
   end;
-  if GetPlayer <> nil then
+  if HumanPlayerCount > 0 then
   begin
-    Rank := NextRandomIntRange(0, Min(5, GetPlayer.Rank + 2), RandomState);
+    Rank := NextRandomIntRange(0, Min(5, HighestHumanRank + 2), RandomState);
     if Rank > 5 then
       Rank := 5;
     if WarriorType = wtFlagship then
@@ -925,11 +925,11 @@ procedure TWarrior.ProcessUnseenProgression;
 var
   Award: Byte;
 begin
-  if (DaysSincePlayerSeen >= 60) and (GetPlayer <> nil) then
+  if (DaysSincePlayerSeen >= 60) and (HumanPlayerCount > 0) then
   begin
     if NextRandomUnitFloat(RandomState) < 0.05 then
       GainExperience(SeededRandomIntRange(100, 500, RandomState), esUnscaled);
-    if (GetPlayer.Rank > Rank)
+    if (HighestHumanRank > Rank)
         and (NextRandomUnitFloat(RandomState) < 0.01)
         and ((Rank < 4) or ((WarriorType = wtFlagship) and (Rank < 6))) then
     begin

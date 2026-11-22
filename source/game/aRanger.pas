@@ -774,7 +774,7 @@ begin
           TrainSkillsAutomatically;
         end;
         rstMilitaryBase:
-          if (Rank < 6) or ((GetPlayer <> nil) and (GetPlayer.Rank >= 7)) then
+          if (Rank < 6) or ((HumanPlayerCount > 0) and (HighestHumanRank >= 7)) then
             TryPromoteRank;
       end;
       if not IsHumanPlayer(Self) then
@@ -1202,14 +1202,14 @@ var
 begin
   if DaysSincePlayerSeen < 50 * GalaxyDifficultyTuning[Galaxy.DifficultyLevels[7]].QuestTimeAndExperienceFactor then
     Exit;
-  if GetPlayer = nil then
+  if HumanPlayerCount = 0 then
     Exit;
   if not Galaxy.HasUnresolvedDominatorSeries([dsBlazer, dsKeller, dsTerron]) then
     Exit;
   if NextRandomUnitFloat(RandomState) < 0.05 then
     TryPromoteRank;
   if (Money < 50000) and (NextRandomUnitFloat(RandomState) < 0.6) and (NextRandomFloatRange(0, 1, RandomState) > WealthInBestRanger) then
-    case Round(GetPlayer.WealthInBestRanger * 100) of
+    case Round(BestHumanWealthInBestRanger * 100) of
       0..20: SetMoney(Money + Galaxy.ComputeScaledAverageMoney(oiHuman));
       21..40: SetMoney(Money + Galaxy.ComputeScaledAverageMoney(oiHuman));
       41..60: SetMoney(Money + Galaxy.ComputeScaledAverageMoney(oiHuman));
@@ -1228,8 +1228,8 @@ begin
     GenerateExtraWeapon;
   if ((CurrentStar.ShipTypeCounts[stKling] > 0) and (NextRandomUnitFloat(RandomState) < 0.2))
       or ((CurrentStar.ShipTypeCounts[stKling] > 0)
-          and (GetPlayer <> nil)
-          and (GetPlayer.PlaceInRating < Galaxy.Rangers.Count div 3)
+          and (HumanPlayerCount > 0)
+          and (BestHumanPlaceInRating < Galaxy.Rangers.Count div 3)
           and (NextRandomUnitFloat(RandomState) < 0.5))
       or ((Galaxy.CurrentTurn < GalaxyWarmupTurns)
           and ((NextRandomUnitFloat(RandomState) < 0.4) or ((Integer(Seed) mod 5 = 0) and (NextRandomUnitFloat(RandomState) < 0.8)))) then
@@ -1273,13 +1273,13 @@ begin
       AddPirateCareerActivity(1);
   end;
   if (NextRandomUnitFloat(RandomState) < 0.09)
-      or ((GetPlayer <> nil)
-          and (GetPlayer.PlaceInRating < Galaxy.Rangers.Count div 3)
-          and ((GetPlayer.PlaceInRating < PlaceInRating) or (NextRandomUnitFloat(RandomState) < 0.4))
+      or ((HumanPlayerCount > 0)
+          and (BestHumanPlaceInRating < Galaxy.Rangers.Count div 3)
+          and ((BestHumanPlaceInRating < PlaceInRating) or (NextRandomUnitFloat(RandomState) < 0.4))
           and (NextRandomUnitFloat(RandomState) < 0.3))
       or ((Galaxy.CurrentTurn < GalaxyWarmupTurns) and (NextRandomUnitFloat(RandomState) < 0.3)) then
   begin
-    case Round(RemapClamped(GetPlayer.PlaceInRating, 1, Galaxy.Rangers.Count, 0, 100)) of
+    case Round(RemapClamped(BestHumanPlaceInRating, 1, Galaxy.Rangers.Count, 0, 100)) of
       0..20: GainExperience(NextRandomIntRange(100, 1000, RandomState), esUnscaled);
       21..40: GainExperience(NextRandomIntRange(100, 500, RandomState), esUnscaled);
       41..60: GainExperience(NextRandomIntRange(100, 500, RandomState), esUnscaled);
@@ -1289,7 +1289,7 @@ begin
     if CurrentStar.ShipTypeCounts[stKling] > 0 then
       GainExperience(NextRandomIntRange(100, 500, RandomState), esUnscaled);
   end;
-  if (Rank < 5) and (GetPlayer.Rank > Byte(Rank + 1)) and (NextRandomUnitFloat(RandomState) < 0.05) then
+  if (Rank < 5) and (HighestHumanRank > Byte(Rank + 1)) and (NextRandomUnitFloat(RandomState) < 0.05) then
   begin
     AddRankPoints(NextRandomIntRange(2, 20, RandomState));
     Inc(TotalShipKillCount);
@@ -1339,7 +1339,7 @@ begin
     if (Galaxy.TechLevel > 3)
         and (NextRandomUnitFloat(RandomState) < 0.1)
         and ((Galaxy.TechLevel > 5) or (NextRandomUnitFloat(RandomState) < 0.2))
-        and (((GetPlayer.StrengthInBestRanger > 0.9) and (StrengthInBestRanger < 0.7)) or (StrengthInBestRanger < 0.3)) then
+        and (((BestHumanStrengthInBestRanger > 0.9) and (StrengthInBestRanger < 0.7)) or (StrengthInBestRanger < 0.3)) then
       GenerateExtraWeapon;
   end;
 end;

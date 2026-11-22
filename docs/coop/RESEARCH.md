@@ -375,6 +375,35 @@ Measured run directories:
     code fails it (the radio asked the docked active human, the bank counted only that one).
     Passed with 2, 3 and 4 humans; joined, busy (3), quest (2) and pirates (2) modes pass. UI:
     a 2-human probe save loads and hands the turn over, no warnings or errors.
+- Victory and keeping up with the humans (2026-11-22, decisions in DECISIONS.md "Team and
+  side" and "No hidden scaling"). Facts behind them:
+  - The original already separates the pirate career (`rcPirate`, robbing), the pirate clan
+    (`TPlayer.PirateClanReal`, joined at a ranger center) and the side (`OwnerId = oiPirate`,
+    changed at a pirate base; back to the coalition while `CoalitionDefeatedTurn = 0`).
+  - Endings (`fGameEnd`): `GameEndReason` above 4 is a pirate victory (`FormGameEnd.WinPirate<n>`),
+    4 the Terron conversion, 2 death; the Dominator victory goes through the scripts and the
+    ranger center. The score (`fScore`) is experience x difficulty percent / years^1.3.
+  - Enemies are not scaled to the player: Dominators follow the 8 difficulty settings
+    (`DifficultyLevels`, e.g. [2] the Dominator research material) and the tech level, which
+    `RefreshTechLevel` takes from the coalition and pirate planets' inventions. The player is
+    read for AI rangers' catch-up (`TRanger.SimulateUnseenProgression`, `NextDayLogic`,
+    `ImproveRandomEquipment`, `GenerateExtraWeapon`, the warriors', pirates' and transports'
+    day logic and starting ranks), for the coalition's liberation group (player strength x 2,
+    `TryCreateLiberationGroup`) and for the Dominators' early grace (`TKling.FindKellerAttackTarget`:
+    not the player's home star before about 800 days scaled by difficulty; warm-up distance from
+    the player's star there and in `CoordinateSeriesInvasions`).
+  - Done: `aPlayer` helpers `BestHumanWealthInBestRanger`, `BestHumanStrengthInBestRanger`,
+    `BestHumanPlaceInRating`, `HighestHumanRank`, `HighestHumanPirateRank`, `StrongestHuman`,
+    `IsHumanHomeStar` replace the player in all those places; `aKling` keeps every human's star
+    clear in the warm-up and posts the analyzer news to every human with an analyzer. The pirate
+    victory (`ProcessCoalitionDefeat`) needs every human on the pirate side, none of them in the
+    main pirate planet's star. Still on the active player: the order in which
+    `FindKellerAttackTarget` walks the stars (`GetPlayer.CurrentStar.StarDistances`), and the
+    rank tests of talk texts and the military base shop (`param`).
+  - Verified: fixed seed, all 5 days identical to HEAD (run `20261122-180416`); the probe's
+    N-player check (`CheckBestHuman`) sets extreme values on two humans and finds each axis'
+    best whichever is active; all probe modes pass. The pirate victory itself is not exercised
+    (it needs a galaxy without coalition systems).
 - Save format 168 (p1-save, 2026-11-21; decision in DECISIONS.md). Every ship object,
   including every `TPlayer`, is already saved inside its star (tag 255 = `TPlayer`), and
   ships in hyperspace are listed by id (`ShipsInTransit`), so all humans' ships, money,
@@ -922,7 +951,3 @@ TurretsDestroyed, BuildingsDestroyed. All six are the **player side's** counters
 - Two processes with separate profiles work on one PC (section 3). Two visible,
   simultaneously usable game windows still need a desktop test (`p0-window`).
 - Linux/macOS battles: Wine or automatic victory (`rh-nonwin`).
-- Pirate victory in co-op (`TGalaxy.ProcessCoalitionDefeat`): the original ends the war for a
-  pirate player once the coalition holds no system. With several humans it now fires for any
-  pirate human; whether coalition humans in that galaxy share it, lose, or the rule needs every
-  human to be a pirate is a design question for the user.

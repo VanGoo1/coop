@@ -10331,8 +10331,8 @@ begin
   end;
   if Best <> nil then
     if (Galaxy.TechLevel > 6)
-        and (GetPlayer <> nil)
-        and (GetPlayer.StrengthInBestRanger > 0.6)
+        and (HumanPlayerCount > 0)
+        and (BestHumanStrengthInBestRanger > 0.6)
         and ((StrengthInBestRanger < 0.5) or (NextRandomUnitFloat(RandomState) < 0.4)) then
       Best.Improve(ikMajor)
     else
@@ -10457,8 +10457,8 @@ begin
   Inventory.Add(Weapon);
   if NextRandomUnitFloat(RandomState) < 0.5 then
     if (Galaxy.TechLevel > 6)
-        and (GetPlayer <> nil)
-        and (GetPlayer.StrengthInBestRanger > 0.6)
+        and (HumanPlayerCount > 0)
+        and (BestHumanStrengthInBestRanger > 0.6)
         and ((StrengthInBestRanger < 0.5) or (NextRandomUnitFloat(RandomState) < 0.4)) then
       Weapon.Improve(ikMajor)
     else

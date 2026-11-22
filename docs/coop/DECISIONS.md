@@ -171,3 +171,45 @@ Achievements belong to the machine's profile, not to a ranger. Daily events that
 (`CREDITOR`, `ARCHEOLOGY`) count only when the human concerned is the
 active one; galaxy-wide ones (the Dominator series) unlock as before. In the network phase
 the host has to send them to the owner's machine.
+
+## 2026-11-22: Team and side are different things; two game modes
+
+A team is who you play with: chosen in the lobby, fixed for the game (the teams of the PvP
+decision). A side is coalition or pirates: personal, and it changes in the game as in the
+original. Only the side at the end of the war decides how the war ended for a ranger. The
+pirate career (robbing) and the pirate clan membership (`PirateClanReal`) are not a side:
+a clan member who never changed sides is a coalition ranger, e.g. a spy.
+
+- "Shared war" (default, all humans in one team): defeating the Dominators wins the game
+  for everyone. The pirate victory (the coalition holds no system) happens only when every
+  human is on the pirate side: while one human ranger fights for the coalition, it is not
+  defeated. A human on the pirate side in this team counts as a spy and wins with the team.
+- "Teams" (with the lobby and PvP, later): the end of the war gives a score bonus to the
+  rangers on the winning side; the score decides the winner of the contest. So a team with
+  mixed sides needs no extra rule and no new endings.
+
+No new end-of-game conditions (economic, rating): each would need its own ending texts in
+two languages and its own balance, and would break the shared war. Instead the final
+screen shows every human's score (the original formula: experience x difficulty / years
+^1.3) and nominations such as best trader or most liberated systems.
+
+## 2026-11-22: No hidden scaling of enemies; the AI keeps up with the best human per axis
+
+The original does not scale enemies to the player's strength: the Dominators follow the
+difficulty settings and the galaxy's tech level, which grows with the planets' inventions.
+Scaling them by the number of players would make the war harder for two traders who do not
+fight, so the difficulty stays the host's choice in the lobby (the original 8 settings, with
+a recommendation for 3-4 players). Everyone in one galaxy has the same difficulty factor in
+the score, so the comparison stays fair.
+
+Where the original reads the player to keep the AI competitive:
+- AI rangers' catch-up uses the best human on each axis separately: money from the richest
+  human, equipment from the strongest, experience and rank from the best place in the
+  rating and the highest rank. A trader pushes the AI's wealth, a fighter its weapons, and
+  nobody pays for another's style of play. Pirate, transport and warrior captains' ranks
+  follow the highest human rank.
+- The coalition counts the strongest human twice when it decides to send a liberation group,
+  as it counted the player; the sum of four humans would make it reckless.
+- The Dominators' early grace (no attack on the player's home star, keeping away from the
+  player during the warm-up) covers every human.
+Revisit after playtests with 3-4 players.

@@ -953,6 +953,61 @@ var
   BookkeepingDay: Integer = 0;
   BookkeepingDeposit: Integer = 0;
 
+// DECISIONS.md "the AI keeps up with the best human per axis": each axis takes the best of the
+// humans, whichever is active. The values are put back afterwards.
+procedure CheckBestHuman(First, Second: TPlayer);
+var
+  Wealth, Strength: array[0..1] of Single;
+  Place, Rank, PirateRank: array[0..1] of Integer;
+  Power: array[0..1] of Single;
+  Humans: array[0..1] of TPlayer;
+  I: Integer;
+begin
+  Humans[0] := First;
+  Humans[1] := Second;
+  for I := 0 to 1 do
+  begin
+    Wealth[I] := Humans[I].WealthInBestRanger;
+    Strength[I] := Humans[I].StrengthInBestRanger;
+    Place[I] := Humans[I].PlaceInRating;
+    Rank[I] := Humans[I].Rank;
+    PirateRank[I] := Humans[I].PirateRank;
+    Power[I] := Humans[I].Strength;
+  end;
+  try
+    // The non-active human is best on money, place and rank, the active one on strength; the
+    // values are beyond anything the game produces, so other humans cannot be better.
+    First.WealthInBestRanger := 0.1;
+    Second.WealthInBestRanger := 5;
+    First.StrengthInBestRanger := 5;
+    Second.StrengthInBestRanger := 0.2;
+    First.PlaceInRating := 20;
+    Second.PlaceInRating := 0;
+    First.Rank := 1;
+    Second.Rank := 7;
+    First.PirateRank := 0;
+    Second.PirateRank := 7;
+    First.Strength := 100;
+    Second.Strength := 1e9;
+    if (BestHumanWealthInBestRanger <> 5) or (BestHumanStrengthInBestRanger <> 5)
+        or (BestHumanPlaceInRating <> 0) or (HighestHumanRank <> 7) or (HighestHumanPirateRank <> 7)
+        or (StrongestHuman <> Second) or not IsHumanHomeStar(Second.HomePlanet.CurrentStar) then
+      raise Exception.CreateFmt('Best human: wealth %.2f, strength %.2f, place %d, rank %d, pirate rank %d',
+          [BestHumanWealthInBestRanger, BestHumanStrengthInBestRanger, BestHumanPlaceInRating,
+           HighestHumanRank, HighestHumanPirateRank]);
+  finally
+    for I := 0 to 1 do
+    begin
+      Humans[I].WealthInBestRanger := Wealth[I];
+      Humans[I].StrengthInBestRanger := Strength[I];
+      Humans[I].PlaceInRating := Place[I];
+      Humans[I].Rank := Rank[I];
+      Humans[I].PirateRank := PirateRank[I];
+      Humans[I].Strength := Power[I];
+    end;
+  end;
+end;
+
 procedure CheckBookkeeping(Sequence: Integer);
 var
   First, Second: TPlayer;
@@ -1017,6 +1072,7 @@ begin
         [Sequence, Second.DebtAmount, Second.DebtDefaultCount, Second.DebtDueTurn, Second.DepositDayCount,
          CountPersistentPlayerMessagesFor(Second) - SecondCount, First.DebtDefaultCount, First.DepositDayCount, FirstDays,
          CountPersistentPlayerMessagesFor(First) - FirstCount]);
+  CheckBestHuman(First, Second);
   LogGameMessage(gllInfo, 'probe', Format('Day %d: radio and bank ok for the non-active human %d (speaker %d, debt %d)',
       [Sequence, Second.Id, Speaker.Id, Second.DebtAmount]));
   Second.DebtAmount := 0;
