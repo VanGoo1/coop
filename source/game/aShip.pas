@@ -354,7 +354,8 @@ type
     function EstimateOrderTravelTurns: Integer;
     function EstimateTravelTurnsToObject(Target: TObject): Integer;
     function EstimateTravelTurnsToPlanet(Planet: TPlanet): Integer;
-    procedure NotifyCompanionDeath;
+    function CompanionHuman: TShip;
+    procedure NotifyCompanionDeath(Human: TShip);
     function ApplyDamage(
         Source: TObject;
         Damage: Integer;
@@ -3966,7 +3967,18 @@ begin
   Result := Round(PointDistance(Planet.GetPosition, Position) / (Speed + 1)) + 1;
 end;
 
-procedure TShip.NotifyCompanionDeath;
+// The human whose wingman or tranclucator this ship is (the original asked only about the player).
+function TShip.CompanionHuman: TShip;
+begin
+  if IsHumanPlayer(PartnerShip) then
+    Result := PartnerShip
+  else if (Self is TTranclucator) and IsHumanPlayer(TTranclucator(Self).OwnerShip) then
+    Result := TTranclucator(Self).OwnerShip
+  else
+    Result := nil;
+end;
+
+procedure TShip.NotifyCompanionDeath(Human: TShip);
 var
   Text: WideString;
 begin
@@ -3979,12 +3991,12 @@ begin
   else
     Exit;
   if Self is TTranclucator then
-    GetPlayer.RefreshStorageBubbles;
+    TPlayer(Human).RefreshStorageBubbles;
   ReplaceTextToken(Text, '<Star>', CurrentStar.Name, TextHighlightColorTag);
   ReplaceTextToken(Text, '<Date>', Galaxy.FormatTurnDate(-1), TextHighlightColorTag);
   ReplaceTextToken(Text, '<Name>', GetName, TextHighlightColorTag);
   ReplaceTextToken(Text, '<FullName>', GetFullName(' '), TextHighlightColorTag);
-  AddOrUpdatePlayerBubble(pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
+  AddOrUpdatePlayerBubbleFor(Human, pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
 end;
 
 function TShip.ApplyDamage(
@@ -4242,8 +4254,8 @@ begin
     else
       LootHuman := GetPlayer;
     GetHull.HullPoints := 0;
-    if (GetPlayer = PartnerShip) or ((Self is TTranclucator) and ((Self as TTranclucator).OwnerShip = GetPlayer)) then
-      NotifyCompanionDeath;
+    if CompanionHuman <> nil then
+      NotifyCompanionDeath(CompanionHuman);
     CurrentStar.UpdateControlFaction;
     GetPlayer.ProcessShipDestructionQuests(Self);
     if (NextRandomUnitFloat(RandomState) < 0.5) and not HasScriptStateText then
@@ -5452,8 +5464,8 @@ begin
       begin
         ScriptItemsAct(satOnDeath, nil, Asteroid, 0);
         GetHull.HullPoints := 0;
-        if (GetPlayer = PartnerShip) or ((Self is TTranclucator) and ((Self as TTranclucator).OwnerShip = GetPlayer)) then
-          NotifyCompanionDeath;
+        if CompanionHuman <> nil then
+          NotifyCompanionDeath(CompanionHuman);
         GetPlayer.ProcessShipDestructionQuests(Self);
       end
       else
@@ -5557,8 +5569,8 @@ begin
         if SourceShip is TRanger then
           TRanger(SourceShip).ApplyAttackReputationChanges(Self, 1);
       end;
-      if (GetPlayer = PartnerShip) or ((Self is TTranclucator) and ((Self as TTranclucator).OwnerShip = GetPlayer)) then
-        NotifyCompanionDeath;
+      if CompanionHuman <> nil then
+        NotifyCompanionDeath(CompanionHuman);
       if GetPlayer = Self then
       begin
         ScoreScreen.RecordPlayerResult(False);
@@ -5612,8 +5624,8 @@ begin
           Inc(GetPlayer.AchievementStats.EnemiesDestroyedByStarHeat);
           TrySetAchievementProgress('FRY', GetPlayer.AchievementStats.EnemiesDestroyedByStarHeat);
         end;
-      if (GetPlayer = PartnerShip) or ((Self is TTranclucator) and ((Self as TTranclucator).OwnerShip = GetPlayer)) then
-        NotifyCompanionDeath;
+      if CompanionHuman <> nil then
+        NotifyCompanionDeath(CompanionHuman);
       if GetPlayer = Self then
       begin
         ScoreScreen.RecordPlayerResult(False);
@@ -14422,323 +14434,248 @@ begin
     Result := TalkResponse;
 end;
 
-procedure TShip.NotifyMoneyDemand(OtherShip: TShip; Response: WideString; Amount: Integer);
+// Radio exchanges between two ships are heard by every human in their star, in normal space,
+// with either ship inside its radar range (the original asked this of the player only).
+function HumanHearsRadio(Human, Speaker, Other: TShip): Boolean;
 var
-  Header, Request: WideString;
   RadarSquared: Integer;
 begin
-  if (GetPlayer.CurrentStar <> CurrentStar) or not GetPlayer.InNormalSpace then
+  Result := False;
+  if (Human.CurrentStar <> Speaker.CurrentStar) or not Human.InNormalSpace then
     Exit;
-  RadarSquared := Sqr(GetPlayer.GetRadarRange);
-  if not ((RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))
-      or (RadarSquared >= PointDistanceSquared(OtherShip.Position, GetPlayer.Position))) then
-    Exit;
-  Header :=
-      TextHighlightColorTag
-          + GetFullName(' ')
-          + EndColorTag
-          + LookupTalkText('Talk.To')
-          + TextHighlightColorTag
-          + OtherShip.GetFullName(' ')
-          + EndColorTag;
-  Request := '- ' + ReplaceColoredToken(LookupTalkText('Talk.Money.Send'), '<Money>', IntToStr(Amount), TextHighlightColorTag);
-  Response := '- ' + Response;
-  with AddOrUpdatePlayerBubble(pmRadio, Galaxy.CurrentTurn, Header + #13#10 + Request + #13#10 + Response, '') do
+  RadarSquared := Sqr(Human.GetRadarRange);
+  Result := (RadarSquared >= PointDistanceSquared(Speaker.Position, Human.Position))
+      or (RadarSquared >= PointDistanceSquared(Other.Position, Human.Position));
+end;
+
+procedure PostRadioBubble(Human: TShip; const Text: WideString; First, Second, Third: TShip);
+begin
+  with AddOrUpdatePlayerBubbleFor(Human, pmRadio, Galaxy.CurrentTurn, Text, '') do
   begin
-    Targets[0].ShipId := Self.Id;
-    Targets[1].ShipId := OtherShip.Id;
+    Targets[0].ShipId := First.Id;
+    Targets[1].ShipId := Second.Id;
+    if Third <> nil then
+      Targets[2].ShipId := Third.Id;
+  end;
+end;
+
+function RadioHeader(Speaker, Other: TShip): WideString;
+begin
+  Result :=
+      TextHighlightColorTag
+          + Speaker.GetFullName(' ')
+          + EndColorTag
+          + Speaker.LookupTalkText('Talk.To')
+          + TextHighlightColorTag
+          + Other.GetFullName(' ')
+          + EndColorTag;
+end;
+
+// The radio bubble about a wingman leaving Leader, for one human who hears it. When that human
+// is the leader it is addressed to it (the active one gets ShowPlayerDialogue instead).
+procedure PostPartnerRadio(Human, Wingman, Leader: TShip; const RequestPath, ResponsePath: WideString);
+var
+  Request, Response: WideString;
+begin
+  if not HumanHearsRadio(Human, Wingman, Leader) then
+    Exit;
+  if Wingman.NoTalk or (Leader.NoTalk and (Human <> Leader)) then
+    Exit;
+  Request := #13#10'- ' + Wingman.LookupTalkText(RequestPath);
+  Response := #13#10'- ' + Wingman.LookupTalkText(ResponsePath);
+  if Leader.NoTalk then
+    Response := '';
+  PostRadioBubble(Human, RadioHeader(Wingman, Leader) + Request + Response, Wingman, Leader, nil);
+end;
+
+procedure TShip.NotifyMoneyDemand(OtherShip: TShip; Response: WideString; Amount: Integer);
+var
+  I: Integer;
+  Human: TPlayer;
+  Text: WideString;
+begin
+  Text := '';
+  for I := 0 to HumanPlayerCount - 1 do
+  begin
+    Human := HumanPlayerAt(I);
+    if not HumanHearsRadio(Human, Self, OtherShip) then
+      Continue;
+    if Text = '' then
+      Text := RadioHeader(Self, OtherShip) + #13#10'- ' + ReplaceColoredToken(LookupTalkText('Talk.Money.Send'), '<Money>', IntToStr(Amount), TextHighlightColorTag) + #13#10'- ' + Response;
+    PostRadioBubble(Human, Text, Self, OtherShip, nil);
   end;
 end;
 
 procedure TShip.NotifyCargoDemand(OtherShip: TShip; Response: WideString);
 var
-  Header, Request: WideString;
-  RadarSquared: Integer;
+  I: Integer;
+  Human: TPlayer;
+  Text: WideString;
 begin
-  if (GetPlayer.CurrentStar <> CurrentStar) or not GetPlayer.InNormalSpace then
-    Exit;
-  RadarSquared := Sqr(GetPlayer.GetRadarRange);
-  if not ((RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))
-      or (RadarSquared >= PointDistanceSquared(OtherShip.Position, GetPlayer.Position))) then
-    Exit;
-  Header :=
-      TextHighlightColorTag
-          + GetFullName(' ')
-          + EndColorTag
-          + LookupTalkText('Talk.To')
-          + TextHighlightColorTag
-          + OtherShip.GetFullName(' ')
-          + EndColorTag;
-  Request := '- ' + WrapTextInColor(LookupTalkText('Talk.Goods.Send'), '');
-  Response := '- ' + Response;
-  with AddOrUpdatePlayerBubble(pmRadio, Galaxy.CurrentTurn, Header + #13#10 + Request + #13#10 + Response, '') do
+  Text := '';
+  for I := 0 to HumanPlayerCount - 1 do
   begin
-    Targets[0].ShipId := Self.Id;
-    Targets[1].ShipId := OtherShip.Id;
+    Human := HumanPlayerAt(I);
+    if not HumanHearsRadio(Human, Self, OtherShip) then
+      Continue;
+    if Text = '' then
+      Text := RadioHeader(Self, OtherShip) + #13#10'- ' + WrapTextInColor(LookupTalkText('Talk.Goods.Send'), '') + #13#10'- ' + Response;
+    PostRadioBubble(Human, Text, Self, OtherShip, nil);
   end;
 end;
 
 procedure TShip.NotifyFearCargoDrop(OtherShip: TShip);
 var
-  Header: WideString;
-  RadarSquared: Integer;
+  I: Integer;
+  Human: TPlayer;
   Request: WideString;
 begin
-  if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then
+  for I := 0 to HumanPlayerCount - 1 do
   begin
-    RadarSquared := Sqr(GetPlayer.GetRadarRange);
-    if (RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))
-        or (RadarSquared >= PointDistanceSquared(OtherShip.Position, GetPlayer.Position)) then
+    Human := HumanPlayerAt(I);
+    if not HumanHearsRadio(Human, Self, OtherShip) then
+      Continue;
+    if ((Human <> OtherShip) or not Human.ChameleonActive or not IsHumanChameleonEffectiveAgainstSelf(Human))
+        and not NoTalk
+        and not OtherShip.NoTalk then
     begin
-      if ((GetPlayer <> OtherShip) or not GetPlayer.ChameleonActive or not IsPlayerChameleonEffectiveAgainstSelf)
-          and not NoTalk
-          and not OtherShip.NoTalk then
-      begin
-        Request := LookupVisibleTalkText('Talk.DropGoodsInFear.Drop', OtherShip);
-        ReplaceTextToken(Request, '<ShipBad>', OtherShip.GetName, TextHighlightColorTag);
-        ReplaceTextToken(Request, '<FullShipBad>', OtherShip.GetFullName(' '), TextHighlightColorTag);
-        ReplaceTextToken(Request, '<Star>', CurrentStar.Name, TextHighlightColorTag);
-        Header := TextHighlightColorTag + GetFullName(' ') + EndColorTag + ':';
-        Request := '- ' + Request;
-        with AddOrUpdatePlayerBubble(pmRadio, Galaxy.CurrentTurn, Header + #13#10 + Request, '') do
-        begin
-          Targets[0].ShipId := Self.Id;
-          Targets[1].ShipId := OtherShip.Id;
-        end;
-      end;
+      // LookupVisibleTalkText for a human in this star.
+      Request := LookupTalkText('Talk.DropGoodsInFear.Drop');
+      ReplaceTextToken(Request, '<TalkShip>', OtherShip.GetName, TextHighlightColorTag);
+      ReplaceTextToken(Request, '<ShipBad>', OtherShip.GetName, TextHighlightColorTag);
+      ReplaceTextToken(Request, '<FullShipBad>', OtherShip.GetFullName(' '), TextHighlightColorTag);
+      ReplaceTextToken(Request, '<Star>', CurrentStar.Name, TextHighlightColorTag);
+      PostRadioBubble(Human, TextHighlightColorTag + GetFullName(' ') + EndColorTag + ':' + #13#10'- ' + Request,
+          Self, OtherShip, nil);
     end;
   end;
 end;
 
 procedure TShip.NotifyTruceOffer(OtherShip: TShip; Response: WideString; Amount: Integer);
 var
-  Header, Request: WideString;
-  RadarSquared: Integer;
+  I: Integer;
+  Human: TPlayer;
+  Text: WideString;
 begin
-  if (GetPlayer.CurrentStar <> CurrentStar) or not GetPlayer.InNormalSpace then
-    Exit;
-  RadarSquared := Sqr(GetPlayer.GetRadarRange);
-  if not ((RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))
-      or (RadarSquared >= PointDistanceSquared(OtherShip.Position, GetPlayer.Position))) then
-    Exit;
   if NoTalk or OtherShip.NoTalk then
     Exit;
-  Header :=
-      TextHighlightColorTag
-          + GetFullName(' ')
-          + EndColorTag
-          + LookupTalkText('Talk.To')
-          + TextHighlightColorTag
-          + OtherShip.GetFullName(' ')
-          + EndColorTag;
-  Request :=
-      '- '
-          + ReplaceColoredToken(
-              LookupTalkText('Talk.Truce.' + GetTypeNameKey + 'Send'),
-              '<Money>',
-              IntToStr(Amount),
-              TextHighlightColorTag);
-  Response := '- ' + Response;
-  with AddOrUpdatePlayerBubble(pmRadio, Galaxy.CurrentTurn, Header + #13#10 + Request + #13#10 + Response, '') do
+  Text := '';
+  for I := 0 to HumanPlayerCount - 1 do
   begin
-    Targets[0].ShipId := Self.Id;
-    Targets[1].ShipId := OtherShip.Id;
+    Human := HumanPlayerAt(I);
+    if not HumanHearsRadio(Human, Self, OtherShip) then
+      Continue;
+    if Text = '' then
+      Text := RadioHeader(Self, OtherShip) + #13#10'- ' + ReplaceColoredToken(LookupTalkText('Talk.Truce.' + GetTypeNameKey + 'Send'), '<Money>', IntToStr(Amount), TextHighlightColorTag) + #13#10'- ' + Response;
+    PostRadioBubble(Human, Text, Self, OtherShip, nil);
   end;
 end;
 
 procedure TShip.NotifyAttackRequest(OtherShip: TShip; Response: WideString; Target: TShip);
 var
-  Header, Request: WideString;
-  RadarSquared: Integer;
+  I: Integer;
+  Human: TPlayer;
+  Text: WideString;
 begin
-  if (GetPlayer.CurrentStar <> CurrentStar) or not GetPlayer.InNormalSpace then
-    Exit;
-  RadarSquared := Sqr(GetPlayer.GetRadarRange);
-  if not ((RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))
-      or (RadarSquared >= PointDistanceSquared(OtherShip.Position, GetPlayer.Position))) then
-    Exit;
   if NoTalk or OtherShip.NoTalk then
     Exit;
-  Header :=
-      TextHighlightColorTag
-          + GetFullName(' ')
-          + EndColorTag
-          + LookupTalkText('Talk.To')
-          + TextHighlightColorTag
-          + OtherShip.GetFullName(' ')
-          + EndColorTag;
-  Request :=
-      '- '
-          + ReplaceColoredToken(
-              LookupTalkText('Talk.Attack.' + GetTypeNameKey + 'Send'),
-              '<Target>',
-              Target.GetFullName(' '),
-              TextHighlightColorTag);
-  Response := '- ' + Response;
-  with AddOrUpdatePlayerBubble(pmRadio, Galaxy.CurrentTurn, Header + #13#10 + Request + #13#10 + Response, '') do
+  Text := '';
+  for I := 0 to HumanPlayerCount - 1 do
   begin
-    Targets[0].ShipId := Self.Id;
-    Targets[1].ShipId := OtherShip.Id;
-    Targets[2].ShipId := Target.Id;
+    Human := HumanPlayerAt(I);
+    if not HumanHearsRadio(Human, Self, OtherShip) then
+      Continue;
+    if Text = '' then
+      Text := RadioHeader(Self, OtherShip) + #13#10'- ' + ReplaceColoredToken(LookupTalkText('Talk.Attack.' + GetTypeNameKey + 'Send'), '<Target>', Target.GetFullName(' '), TextHighlightColorTag) + #13#10'- ' + Response;
+    PostRadioBubble(Human, Text, Self, OtherShip, Target);
   end;
 end;
 
 procedure TShip.NotifyPartnershipOffer(OtherShip: TShip; Response: WideString; Amount: Integer);
 var
-  Header, Request: WideString;
-  RadarSquared: Integer;
+  I: Integer;
+  Human: TPlayer;
+  Text: WideString;
 begin
-  if (GetPlayer.CurrentStar <> CurrentStar) or not GetPlayer.InNormalSpace then
-    Exit;
-  RadarSquared := Sqr(GetPlayer.GetRadarRange);
-  if not ((RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))
-      or (RadarSquared >= PointDistanceSquared(OtherShip.Position, GetPlayer.Position))) then
-    Exit;
   if NoTalk or OtherShip.NoTalk then
     Exit;
-  Header :=
-      TextHighlightColorTag
-          + GetFullName(' ')
-          + EndColorTag
-          + LookupTalkText('Talk.To')
-          + TextHighlightColorTag
-          + OtherShip.GetFullName(' ')
-          + EndColorTag;
-  Request := '- ' + FormatText1(LookupTalkText('Talk.Partner.Send'), TextHighlightColorTag, '<Money>', IntToStr(Amount));
-  Response := '- ' + Response;
-  with AddOrUpdatePlayerBubble(pmRadio, Galaxy.CurrentTurn, Header + #13#10 + Request + #13#10 + Response, '') do
+  Text := '';
+  for I := 0 to HumanPlayerCount - 1 do
   begin
-    Targets[0].ShipId := Self.Id;
-    Targets[1].ShipId := OtherShip.Id;
+    Human := HumanPlayerAt(I);
+    if not HumanHearsRadio(Human, Self, OtherShip) then
+      Continue;
+    if Text = '' then
+      Text := RadioHeader(Self, OtherShip) + #13#10'- ' + FormatText1(LookupTalkText('Talk.Partner.Send'), TextHighlightColorTag, '<Money>', IntToStr(Amount)) + #13#10'- ' + Response;
+    PostRadioBubble(Human, Text, Self, OtherShip, nil);
   end;
 end;
 
 procedure TShip.NotifyPartnerBreak(Leader: TShip);
 var
-  Header, Request, Response: WideString;
-  RadarSquared: Integer;
+  I: Integer;
+  Human: TPlayer;
 begin
-  if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then
+  for I := 0 to HumanPlayerCount - 1 do
   begin
-    if (GetPlayer = Leader) and not GetPlayer.AutomaticControl and not Leader.NoTalk then
+    Human := HumanPlayerAt(I);
+    if (Human.CurrentStar <> CurrentStar) or not Human.InNormalSpace then
+      Continue;
+    // The talk screen is the active human's; another leader hears it on the radio.
+    if (Human = Leader) and (Human = GetPlayer) and not Human.AutomaticControl and not Leader.NoTalk then
     begin
       ShowPlayerDialogue(tkPartnerBreak, LookupTalkText('Talk.Partner.MateBreak'), 0);
-      GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
+      Human.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
     end
     else
-    begin
-      RadarSquared := Sqr(GetPlayer.GetRadarRange);
-      if (RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))
-          or (RadarSquared >= PointDistanceSquared(Leader.Position, GetPlayer.Position)) then
-        if not NoTalk and (not Leader.NoTalk or (GetPlayer = Leader)) then
-        begin
-          Header :=
-              TextHighlightColorTag
-                  + GetFullName(' ')
-                  + EndColorTag
-                  + LookupTalkText('Talk.To')
-                  + TextHighlightColorTag
-                  + Leader.GetFullName(' ')
-                  + EndColorTag;
-          Request := #13#10'- ' + LookupTalkText('Talk.Partner.MateBreak');
-          Response := #13#10'- ' + LookupTalkText('Talk.Partner.AnswerLiderBreak');
-          if Leader.NoTalk then
-            Response := '';
-          with AddOrUpdatePlayerBubble(pmRadio, Galaxy.CurrentTurn, Header + Request + Response, '') do
-          begin
-            Targets[0].ShipId := Self.Id;
-            Targets[1].ShipId := Leader.Id;
-          end;
-        end;
-    end;
+      PostPartnerRadio(Human, Self, Leader, 'Talk.Partner.MateBreak', 'Talk.Partner.AnswerLiderBreak');
   end;
 end;
 
 procedure TShip.NotifyPartnershipExpired(Leader: TShip);
 var
-  Header, Request, Response: WideString;
-  RadarSquared: Integer;
+  I: Integer;
+  Human: TPlayer;
+  Path: WideString;
 begin
-  if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then
+  for I := 0 to HumanPlayerCount - 1 do
   begin
-    if (GetPlayer = Leader) and not GetPlayer.AutomaticControl and not Leader.NoTalk then
+    Human := HumanPlayerAt(I);
+    if (Human.CurrentStar <> CurrentStar) or not Human.InNormalSpace then
+      Continue;
+    if (Human <> Leader) or (Human.GetEffectiveSkillLevel(psLeadership) > Human.CountWingmen) then
+      Path := 'Talk.Partner.MateTheEnd'
+    else
+      Path := 'Talk.Partner.MateTheEndLowLeadership';
+    // The talk screen is the active human's; another leader hears it on the radio.
+    if (Human = Leader) and (Human = GetPlayer) and not Human.AutomaticControl and not Leader.NoTalk then
     begin
-      if GetPlayer.GetEffectiveSkillLevel(psLeadership) > GetPlayer.CountWingmen then
-        ShowPlayerDialogue(tkPartnerEnd, LookupTalkText('Talk.Partner.MateTheEnd'), 0)
-      else
-        ShowPlayerDialogue(tkPartnerEnd, LookupTalkText('Talk.Partner.MateTheEndLowLeadership'), 0);
-      GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
+      ShowPlayerDialogue(tkPartnerEnd, LookupTalkText(Path), 0);
+      Human.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
     end
     else
-    begin
-      RadarSquared := Sqr(GetPlayer.GetRadarRange);
-      if (RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))
-          or (RadarSquared >= PointDistanceSquared(Leader.Position, GetPlayer.Position)) then
-        if not NoTalk and (not Leader.NoTalk or (GetPlayer = Leader)) then
-        begin
-          Header :=
-              TextHighlightColorTag
-                  + GetFullName(' ')
-                  + EndColorTag
-                  + LookupTalkText('Talk.To')
-                  + TextHighlightColorTag
-                  + Leader.GetFullName(' ')
-                  + EndColorTag;
-          if (GetPlayer <> Leader) or (GetPlayer.GetEffectiveSkillLevel(psLeadership) > GetPlayer.CountWingmen) then
-            Request := #13#10'- ' + LookupTalkText('Talk.Partner.MateTheEnd')
-          else
-            Request := #13#10'- ' + LookupTalkText('Talk.Partner.MateTheEndLowLeadership');
-          Response := #13#10'- ' + LookupTalkText('Talk.Partner.AnswerLiderTheEnd');
-          if Leader.NoTalk then
-            Response := '';
-          with AddOrUpdatePlayerBubble(pmRadio, Galaxy.CurrentTurn, Header + Request + Response, '') do
-          begin
-            Targets[0].ShipId := Self.Id;
-            Targets[1].ShipId := Leader.Id;
-          end;
-        end;
-    end;
+      PostPartnerRadio(Human, Self, Leader, Path, 'Talk.Partner.AnswerLiderTheEnd');
   end;
 end;
 
 procedure TShip.NotifyPartnerRebellion(Leader: TShip);
 var
-  Header, Request, Response: WideString;
-  RadarSquared: Integer;
+  I: Integer;
+  Human: TPlayer;
 begin
-  if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then
+  for I := 0 to HumanPlayerCount - 1 do
   begin
-    if (GetPlayer = Leader) and not GetPlayer.AutomaticControl and not Leader.NoTalk then
+    Human := HumanPlayerAt(I);
+    if (Human.CurrentStar <> CurrentStar) or not Human.InNormalSpace then
+      Continue;
+    // The talk screen is the active human's; another leader hears it on the radio.
+    if (Human = Leader) and (Human = GetPlayer) and not Human.AutomaticControl and not Leader.NoTalk then
     begin
       ShowPlayerDialogue(tkPartnerRiot, LookupTalkText('Talk.Partner.MateRiot'), 0);
-      GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
+      Human.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
     end
     else
-    begin
-      RadarSquared := Sqr(GetPlayer.GetRadarRange);
-      if (RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))
-          or (RadarSquared >= PointDistanceSquared(Leader.Position, GetPlayer.Position)) then
-        if not NoTalk and (not Leader.NoTalk or (GetPlayer = Leader)) then
-        begin
-          Header :=
-              TextHighlightColorTag
-                  + GetFullName(' ')
-                  + EndColorTag
-                  + LookupTalkText('Talk.To')
-                  + TextHighlightColorTag
-                  + Leader.GetFullName(' ')
-                  + EndColorTag;
-          Request := #13#10'- ' + LookupTalkText('Talk.Partner.MateRiot');
-          Response := #13#10'- ' + LookupTalkText('Talk.Partner.AnswerLiderRiot');
-          if Leader.NoTalk then
-            Response := '';
-          with AddOrUpdatePlayerBubble(pmRadio, Galaxy.CurrentTurn, Header + Request + Response, '') do
-          begin
-            Targets[0].ShipId := Self.Id;
-            Targets[1].ShipId := Leader.Id;
-          end;
-        end;
-    end;
+      PostPartnerRadio(Human, Self, Leader, 'Talk.Partner.MateRiot', 'Talk.Partner.AnswerLiderRiot');
   end;
 end;
 
@@ -14761,171 +14698,90 @@ end;
 
 procedure TShip.NotifyPiratePartnerRelationBreak(Leader: TShip);
 var
-  Header, Request, Response: WideString;
-  RadarSquared: Integer;
+  I: Integer;
+  Human: TPlayer;
 begin
-  if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then
+  for I := 0 to HumanPlayerCount - 1 do
   begin
-    if (GetPlayer = Leader) and not GetPlayer.AutomaticControl and not Leader.NoTalk then
+    Human := HumanPlayerAt(I);
+    if (Human.CurrentStar <> CurrentStar) or not Human.InNormalSpace then
+      Continue;
+    // The talk screen is the active human's; another leader hears it on the radio.
+    if (Human = Leader) and (Human = GetPlayer) and not Human.AutomaticControl and not Leader.NoTalk then
     begin
       ShowPlayerDialogue(tkPartnerBreak, LookupTalkText('Talk.Pirate.MateBreakRelation'), 0);
-      GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
+      Human.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
     end
     else
-    begin
-      RadarSquared := Sqr(GetPlayer.GetRadarRange);
-      if (RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))
-          or (RadarSquared >= PointDistanceSquared(Leader.Position, GetPlayer.Position)) then
-        if not NoTalk and (not Leader.NoTalk or (GetPlayer = Leader)) then
-        begin
-          Header :=
-              TextHighlightColorTag
-                  + GetFullName(' ')
-                  + EndColorTag
-                  + LookupTalkText('Talk.To')
-                  + TextHighlightColorTag
-                  + Leader.GetFullName(' ')
-                  + EndColorTag;
-          Request := #13#10'- ' + LookupTalkText('Talk.Pirate.MateBreakRelation');
-          Response := #13#10'- ' + LookupTalkText('Talk.Pirate.AnswerLiderBreak');
-          if Leader.NoTalk then
-            Response := '';
-          with AddOrUpdatePlayerBubble(pmRadio, Galaxy.CurrentTurn, Header + Request + Response, '') do
-          begin
-            Targets[0].ShipId := Self.Id;
-            Targets[1].ShipId := Leader.Id;
-          end;
-        end;
-    end;
+      PostPartnerRadio(Human, Self, Leader, 'Talk.Pirate.MateBreakRelation', 'Talk.Pirate.AnswerLiderBreak');
   end;
 end;
 
 procedure TShip.NotifyPiratePartnerRatingBreak(Leader: TShip);
 var
-  Header, Request, Response: WideString;
-  RadarSquared: Integer;
+  I: Integer;
+  Human: TPlayer;
 begin
-  if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then
+  for I := 0 to HumanPlayerCount - 1 do
   begin
-    if (GetPlayer = Leader) and not GetPlayer.AutomaticControl and not Leader.NoTalk then
+    Human := HumanPlayerAt(I);
+    if (Human.CurrentStar <> CurrentStar) or not Human.InNormalSpace then
+      Continue;
+    // The talk screen is the active human's; another leader hears it on the radio.
+    if (Human = Leader) and (Human = GetPlayer) and not Human.AutomaticControl and not Leader.NoTalk then
     begin
       ShowPlayerDialogue(tkPartnerBreak, LookupTalkText('Talk.Pirate.MateBreakRating'), 0);
-      GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
+      Human.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
     end
     else
-    begin
-      RadarSquared := Sqr(GetPlayer.GetRadarRange);
-      if (RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))
-          or (RadarSquared >= PointDistanceSquared(Leader.Position, GetPlayer.Position)) then
-        if not NoTalk and (not Leader.NoTalk or (GetPlayer = Leader)) then
-        begin
-          Header :=
-              TextHighlightColorTag
-                  + GetFullName(' ')
-                  + EndColorTag
-                  + LookupTalkText('Talk.To')
-                  + TextHighlightColorTag
-                  + Leader.GetFullName(' ')
-                  + EndColorTag;
-          Request := #13#10'- ' + LookupTalkText('Talk.Pirate.MateBreakRating');
-          Response := #13#10'- ' + LookupTalkText('Talk.Pirate.AnswerLiderBreak');
-          if Leader.NoTalk then
-            Response := '';
-          with AddOrUpdatePlayerBubble(pmRadio, Galaxy.CurrentTurn, Header + Request + Response, '') do
-          begin
-            Targets[0].ShipId := Self.Id;
-            Targets[1].ShipId := Leader.Id;
-          end;
-        end;
-    end;
+      PostPartnerRadio(Human, Self, Leader, 'Talk.Pirate.MateBreakRating', 'Talk.Pirate.AnswerLiderBreak');
   end;
 end;
 
 procedure TShip.NotifyPiratePartnershipExpired(Leader: TShip);
 var
-  Header, Request, Response: WideString;
-  RadarSquared: Integer;
+  I: Integer;
+  Human: TPlayer;
+  Path: WideString;
 begin
-  if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then
+  for I := 0 to HumanPlayerCount - 1 do
   begin
-    if (GetPlayer = Leader) and not GetPlayer.AutomaticControl and not Leader.NoTalk then
+    Human := HumanPlayerAt(I);
+    if (Human.CurrentStar <> CurrentStar) or not Human.InNormalSpace then
+      Continue;
+    if (Human <> Leader) or (Human.GetEffectiveSkillLevel(psLeadership) > Human.CountWingmen) then
+      Path := 'Talk.Pirate.MateTheEnd'
+    else
+      Path := 'Talk.Pirate.MateTheEndLowLeadership';
+    // The talk screen is the active human's; another leader hears it on the radio.
+    if (Human = Leader) and (Human = GetPlayer) and not Human.AutomaticControl and not Leader.NoTalk then
     begin
-      if GetPlayer.GetEffectiveSkillLevel(psLeadership) > GetPlayer.CountWingmen then
-        ShowPlayerDialogue(tkPartnerEnd, LookupTalkText('Talk.Pirate.MateTheEnd'), 0)
-      else
-        ShowPlayerDialogue(tkPartnerEnd, LookupTalkText('Talk.Pirate.MateTheEndLowLeadership'), 0);
-      GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
+      ShowPlayerDialogue(tkPartnerEnd, LookupTalkText(Path), 0);
+      Human.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
     end
     else
-    begin
-      RadarSquared := Sqr(GetPlayer.GetRadarRange);
-      if (RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))
-          or (RadarSquared >= PointDistanceSquared(Leader.Position, GetPlayer.Position)) then
-        if not NoTalk and (not Leader.NoTalk or (GetPlayer = Leader)) then
-        begin
-          Header :=
-              TextHighlightColorTag
-                  + GetFullName(' ')
-                  + EndColorTag
-                  + LookupTalkText('Talk.To')
-                  + TextHighlightColorTag
-                  + Leader.GetFullName(' ')
-                  + EndColorTag;
-          if (GetPlayer <> Leader) or (GetPlayer.GetEffectiveSkillLevel(psLeadership) > GetPlayer.CountWingmen) then
-            Request := #13#10'- ' + LookupTalkText('Talk.Pirate.MateTheEnd')
-          else
-            Request := #13#10'- ' + LookupTalkText('Talk.Pirate.MateTheEndLowLeadership');
-          Response := #13#10'- ' + LookupTalkText('Talk.Pirate.AnswerLiderTheEnd');
-          if Leader.NoTalk then
-            Response := '';
-          with AddOrUpdatePlayerBubble(pmRadio, Galaxy.CurrentTurn, Header + Request + Response, '') do
-          begin
-            Targets[0].ShipId := Self.Id;
-            Targets[1].ShipId := Leader.Id;
-          end;
-        end;
-    end;
+      PostPartnerRadio(Human, Self, Leader, Path, 'Talk.Pirate.AnswerLiderTheEnd');
   end;
 end;
 
 procedure TShip.NotifyPiratePartnerRebellion(Leader: TShip);
 var
-  Header, Request, Response: WideString;
-  RadarSquared: Integer;
+  I: Integer;
+  Human: TPlayer;
 begin
-  if (GetPlayer.CurrentStar = CurrentStar) and GetPlayer.InNormalSpace then
+  for I := 0 to HumanPlayerCount - 1 do
   begin
-    if (GetPlayer = Leader) and not GetPlayer.AutomaticControl and not Leader.NoTalk then
+    Human := HumanPlayerAt(I);
+    if (Human.CurrentStar <> CurrentStar) or not Human.InNormalSpace then
+      Continue;
+    // The talk screen is the active human's; another leader hears it on the radio.
+    if (Human = Leader) and (Human = GetPlayer) and not Human.AutomaticControl and not Leader.NoTalk then
     begin
       ShowPlayerDialogue(tkPartnerRiot, LookupTalkText('Talk.Pirate.MateRiot'), 0);
-      GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
+      Human.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
     end
     else
-    begin
-      RadarSquared := Sqr(GetPlayer.GetRadarRange);
-      if (RadarSquared >= PointDistanceSquared(Position, GetPlayer.Position))
-          or (RadarSquared >= PointDistanceSquared(Leader.Position, GetPlayer.Position)) then
-        if not NoTalk and (not Leader.NoTalk or (GetPlayer = Leader)) then
-        begin
-          Header :=
-              TextHighlightColorTag
-                  + GetFullName(' ')
-                  + EndColorTag
-                  + LookupTalkText('Talk.To')
-                  + TextHighlightColorTag
-                  + Leader.GetFullName(' ')
-                  + EndColorTag;
-          Request := #13#10'- ' + LookupTalkText('Talk.Pirate.MateRiot');
-          Response := #13#10'- ' + LookupTalkText('Talk.Pirate.AnswerLiderRiot');
-          if Leader.NoTalk then
-            Response := '';
-          with AddOrUpdatePlayerBubble(pmRadio, Galaxy.CurrentTurn, Header + Request + Response, '') do
-          begin
-            Targets[0].ShipId := Self.Id;
-            Targets[1].ShipId := Leader.Id;
-          end;
-        end;
-    end;
+      PostPartnerRadio(Human, Self, Leader, 'Talk.Pirate.MateRiot', 'Talk.Pirate.AnswerLiderRiot');
   end;
 end;
 

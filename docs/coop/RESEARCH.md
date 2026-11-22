@@ -319,6 +319,62 @@ Measured run directories:
     differ by a few bytes from run to run anyway: 504117-504122 for this seed). Joined mode,
     2 and 4 players, busy (3) and quest (2) modes pass. Not yet seen in play: AI and pirates
     attacking the non-active human, which is what `p1-ai` asks for.
+- p1-logic, radio messages and daily bookkeeping (2026-11-22). Everything here used to address
+  "the player", and in hot-seat that is whichever human happens to be active when the day is
+  computed (the last one of the round), so another human lost its messages, its bank and its
+  wingmen's penalty, or got someone else's.
+  - Radio (`TShip.Notify*`, 11 routines in `aShip`): unit-level helpers `HumanHearsRadio`
+    (the human is in the speaker's star, in normal space, with either ship inside its radar
+    range), `RadioHeader`, `PostRadioBubble` and `PostPartnerRadio`. Every human who hears
+    gets the bubble in its own box (`AddOrUpdatePlayerBubbleFor`). The text comes from
+    `LookupTalkText`, which picks variants with a seed, not the global RNG, so building it
+    per human changes nothing else. `NotifyFearCargoDrop` inlines `LookupVisibleTalkText` for
+    the listening human and asks that human's chameleon.
+  - A wingman leaving a human leader (`NotifyPartnerBreak/Expired/Rebellion` and the 4
+    pirate ones): the talk screen (`ShowPlayerDialogue`, it blocks the day thread until the
+    UI answers) stays for the active human; another leader gets the same words as a radio
+    bubble addressed to it (`fTalk` offers only answers that change nothing for these kinds).
+    The script hook `satOnShipTalkedWithPlayer` runs only with the talk screen.
+  - Death of a wingman or tranclucator: `TShip.CompanionHuman` (the human whose partner or
+    tranclucator the ship is) gets `NotifyCompanionDeath(Human)` and, for a tranclucator,
+    its storage bubbles refreshed.
+  - Bank, deposit prize, ranger center New Year and satellite exploration (`aGalaxy`):
+    `ProcessBankDebtAndDeposits`, `ProcessRangerCenterNewYearEvent` and
+    `ProcessPlayerSatelliteExploration` loop over the humans in join order and call
+    `ProcessHuman...(Human)`; `TryAwardDepositPrize(Human)`. Their galaxy events carry that
+    human. Two humans can win a deposit prize from the same business center on the same day:
+    the second gets the next most expensive item, because the first one leaves the shop.
+  - `CountExistingSatellites(Human = nil)`: the human's stored and deployed satellites, those
+    in space and in ships' holds, but not in another human's hold. The original counted the
+    whole galaxy against the player's limit, which with several humans would share one limit.
+  - `CompleteDay`: every human's afterburner stops when its engine wears out (the long-travel
+    interrupt only for the active one, the only one whose flight goes on by itself); the hole
+    removal and the random hole spawn run while any human exists, and a new hole never opens
+    in any human's star. The Dominator series news (`TerronWin`, `KellerWin`, `BlazerWin`) go
+    to every human (`AddOrUpdateBubbleForEveryHuman`, `aGalaxy`). Achievements stay as they
+    were (local, active human).
+  - `TGalaxy.NextDay`: equipment cache, artefact analyzer news and the wingmen listed for the
+    leadership penalty for every human. That list is filled only there, from the player's
+    star, so wingmen in another human's star used to miss the penalty (see hot-seat step A).
+  - `ProcessCoalitionDefeat` (the pirate victory): it now fires when any human is a pirate
+    away from the main pirate planet's star, and updates the series news and posts the result
+    to every human. What a pirate victory means for coalition humans in the same galaxy is
+    open (section 6).
+  - Achievements tied to these events (`CREDITOR`, `ARCHEOLOGY`) count only for the active
+    human, as the local machine's; the network phase must send them to the owner's machine.
+  - Not in this pass: `TStar.NextDay` (31 refs), `ShowMessageToPlayer` and the talk texts
+    (`param`), the AI scaled to the player, "not in the player's star", and the `GetPlayer
+    <> nil` gates in `TGalaxy.NextDay` (the active human's death, the capsule of phase 5).
+  - Verified: fixed seed 123456789, HEAD (run `20261122-180416`) versus this work, all 5 days
+    identical. New probe check in the plain N-player mode (`CheckBookkeeping`): on the first
+    day the second human is in space and not active (the others docked), `NotifyMoneyDemand`
+    and `NotifyPartnerBreak` with it give it 2 bubbles and the first human none, without a
+    talk screen (it would hang the probe); a debt due today and a deposit are counted each to
+    its own human (`ProcessBankDebtAndDeposits` called directly); then the first human's
+    deposit counts one day a day for 4 more days, whichever human computes the day. The old
+    code fails it (the radio asked the docked active human, the bank counted only that one).
+    Passed with 2, 3 and 4 humans; joined, busy (3), quest (2) and pirates (2) modes pass. UI:
+    a 2-human probe save loads and hands the turn over, no warnings or errors.
 - Save format 168 (p1-save, 2026-11-21; decision in DECISIONS.md). Every ship object,
   including every `TPlayer`, is already saved inside its star (tag 255 = `TPlayer`), and
   ships in hyperspace are listed by id (`ShipsInTransit`), so all humans' ships, money,
@@ -356,9 +412,9 @@ Measured run directories:
     after `PlayerStar.NextDay`, before `CompleteDay`. They run with
     `PlayerStarDayPrepared = False`, so they prepare their day inline like any galaxy-job
     star, and without a film. Leftovers (a galaxy job whose player-star half never ran)
-    are run at the start of the next `TGalaxy.NextDay` with a warning. Their wingmen miss
-    that day's leadership penalty, as the player's star always did
-    (`ApplyWingmanLeadershipPenalty` runs right after the galaxy star loop).
+    are run at the start of the next `TGalaxy.NextDay` with a warning. Their wingmen got
+    no leadership penalty until the bookkeeping pass of 2026-11-22 (below), which lists the
+    wingmen of every human's star for `ApplyWingmanLeadershipPenalty`.
   - The deferred star ids are saved at the end of the co-op block (Word count, DWord ids),
     because a save falls between the two halves of a day. This changed the unreleased 168
     layout; 168 saves made before it do not load.
@@ -866,3 +922,7 @@ TurretsDestroyed, BuildingsDestroyed. All six are the **player side's** counters
 - Two processes with separate profiles work on one PC (section 3). Two visible,
   simultaneously usable game windows still need a desktop test (`p0-window`).
 - Linux/macOS battles: Wine or automatic victory (`rh-nonwin`).
+- Pirate victory in co-op (`TGalaxy.ProcessCoalitionDefeat`): the original ends the war for a
+  pirate player once the coalition holds no system. With several humans it now fires for any
+  pirate human; whether coalition humans in that galaxy share it, lose, or the rule needs every
+  human to be a pirate is a design question for the user.

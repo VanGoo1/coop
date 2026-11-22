@@ -943,6 +943,88 @@ begin
   end;
 end;
 
+// Checklist p1-logic, radio messages and daily bookkeeping (plain N-player mode): on the first
+// day the second human is in space and not active (the others are docked), a radio exchange
+// with it and a wingman leaving it reach its own messages only, with no talk screen (that
+// would hang the probe), and the bank counts a debt and a deposit for each human on its own.
+// From then on the first human's deposit counts one day a day, whichever human is active when
+// the day is computed.
+var
+  BookkeepingDay: Integer = 0;
+  BookkeepingDeposit: Integer = 0;
+
+procedure CheckBookkeeping(Sequence: Integer);
+var
+  First, Second: TPlayer;
+  Speaker, Ship: TShip;
+  I, FirstCount, SecondCount, FirstDays: Integer;
+begin
+  First := TPlayer(Galaxy.HumanPlayers[0]);
+  Second := OrderedHuman;
+  if BookkeepingDay <> 0 then
+  begin
+    if First.DepositDayCount <> BookkeepingDeposit + Sequence - BookkeepingDay then
+      raise Exception.CreateFmt('Day %d: the first human''s deposit counted %d days, expected %d',
+          [Sequence, First.DepositDayCount, BookkeepingDeposit + Sequence - BookkeepingDay]);
+    LogGameMessage(gllInfo, 'probe', Format('Day %d: deposit days %d', [Sequence, First.DepositDayCount]));
+    Exit;
+  end;
+  if (GetPlayer <> First) or not Second.InNormalSpace then
+  begin
+    if Sequence >= 3 then
+      raise Exception.CreateFmt('Day %d: the second human is not in space', [Sequence]);
+    Exit;
+  end;
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+    if (Galaxy.HumanPlayers[I] <> Pointer(Second)) and TPlayer(Galaxy.HumanPlayers[I]).InNormalSpace then
+      raise Exception.CreateFmt('Day %d: human %d is in space too', [Sequence, I + 1]);
+  Speaker := nil;
+  for I := 0 to Second.CurrentStar.Ships.Count - 1 do
+  begin
+    Ship := TShip(Second.CurrentStar.Ships[I]);
+    if not IsHumanPlayer(Ship) and not Ship.NoTalk and Ship.InNormalSpace then
+    begin
+      Speaker := Ship;
+      Break;
+    end;
+  end;
+  if Speaker = nil then
+    raise Exception.CreateFmt('Day %d: nobody to talk to in the second human''s star', [Sequence]);
+  FirstCount := CountPersistentPlayerMessagesFor(First);
+  SecondCount := CountPersistentPlayerMessagesFor(Second);
+  Speaker.NotifyMoneyDemand(Second, 'coop probe answer', 54321);
+  Speaker.NotifyPartnerBreak(Second);
+  if (CountPersistentPlayerMessagesFor(Second) <> SecondCount + 2) or (CountPersistentPlayerMessagesFor(First) <> FirstCount) then
+    raise Exception.CreateFmt('Day %d: radio messages: the second human got %d, the first %d (expected 2 and 0)',
+        [Sequence, CountPersistentPlayerMessagesFor(Second) - SecondCount, CountPersistentPlayerMessagesFor(First) - FirstCount]);
+  if Galaxy.ShipTypeCounts[rstBusinessCenter] = 0 then
+    raise Exception.Create('The galaxy has no business center');
+  Second.DebtAmount := 1000;
+  Second.DebtDueTurn := Galaxy.CurrentTurn;
+  Second.DebtDefaultCount := 0;
+  First.DepositAmount := 5000;
+  First.DebtAmount := 0;
+  FirstDays := First.DepositDayCount;
+  FirstCount := CountPersistentPlayerMessagesFor(First);
+  SecondCount := CountPersistentPlayerMessagesFor(Second);
+  Galaxy.ProcessBankDebtAndDeposits;
+  if (Second.DebtDefaultCount <> 1) or (Second.DebtAmount <= 1000) or (Second.DebtDueTurn <= Galaxy.CurrentTurn)
+      or (Second.DepositDayCount <> 0) or (CountPersistentPlayerMessagesFor(Second) <> SecondCount + 1)
+      or (First.DebtDefaultCount <> 0) or (First.DepositDayCount <> FirstDays + 1)
+      or (CountPersistentPlayerMessagesFor(First) <> FirstCount) then
+    raise Exception.CreateFmt('Day %d: bank: second debt %d, defaults %d, due %d, deposit days %d, %d new messages; '
+        + 'first defaults %d, deposit days %d (was %d), %d new messages',
+        [Sequence, Second.DebtAmount, Second.DebtDefaultCount, Second.DebtDueTurn, Second.DepositDayCount,
+         CountPersistentPlayerMessagesFor(Second) - SecondCount, First.DebtDefaultCount, First.DepositDayCount, FirstDays,
+         CountPersistentPlayerMessagesFor(First) - FirstCount]);
+  LogGameMessage(gllInfo, 'probe', Format('Day %d: radio and bank ok for the non-active human %d (speaker %d, debt %d)',
+      [Sequence, Second.Id, Speaker.Id, Second.DebtAmount]));
+  Second.DebtAmount := 0;
+  Second.DebtDueTurn := 0;
+  BookkeepingDay := Sequence;
+  BookkeepingDeposit := First.DepositDayCount;
+end;
+
 procedure RunCoopSaveProbe;
 var
   Directory, Role, Path, State, Ack: string;
@@ -1061,7 +1143,11 @@ begin
           else if PiratesMode then
             CheckTestPirates(Sequence)
           else
+          begin
             CheckSavedHumanOrder(Sequence);
+            if NewGameHumans > 1 then
+              CheckBookkeeping(Sequence);
+          end;
         end;
         // The follow target only has to survive the save: set it for the save and clear it
         // after the comparison, so it does not steer the second human.
@@ -1144,6 +1230,9 @@ begin
     else
       LogGameMessage(gllInfo, 'probe', Format('Test pirates ok: a non-active human picked %d times, hit %d times',
           [CoopTestPiratePicksOfInactive, CoopTestPirateHitsOfInactive]));
+  if (Role = 'host') and not Seeded and (NewGameHumans > 1) and not BusyMode and not QuestMode and not PiratesMode
+      and (BookkeepingDay = 0) then
+    raise Exception.Create('The radio and bank check never ran');
   if BusyMode and (Role = 'host') and (JumpArrivedDay = 0) then
     raise Exception.Create('The jumping human did not arrive');
   if Days = 5 then

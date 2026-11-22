@@ -209,3 +209,11 @@ belongs with phase 5.
   the `Notify*` radar messages (one "humans who can see this" helper), the daily bookkeeping
   (`ProcessBankDebtAndDeposits`, `CompleteDay`, `TStar.NextDay`) and "not in the player's
   star".
+- 2026-11-22, `each` group, radio messages and daily bookkeeping (RESEARCH.md section 4):
+  the 11 `Notify*` routines and `NotifyCompanionDeath`, the bank, deposit prize, New Year
+  micromodule, satellite exploration and count, `CompleteDay`, the per-human parts of
+  `TGalaxy.NextDay` and `ProcessCoalitionDefeat` now hold for every human. `GetPlayer` in the
+  four files: 680 (`aShip` 255, `aGalaxy` 225, `aRanger` 114, `aNormalShip` 86). Next in
+  `each`: `TStar.NextDay` (31), `TRanger.SimulateUnseenProgression` and the other AI scaled
+  to the player (needs a decision: best, average or sum of the humans), "not in the player's
+  star"; then the `param` group.

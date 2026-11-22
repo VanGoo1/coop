@@ -156,3 +156,18 @@ time debt instead, and it sits out as many rounds afterwards. This is the time-d
 2026-11-21 applied to hot-seat; it keeps the other humans from losing days to someone's
 quest. When nobody else can act, days pass as in single player. Revisit with playtests,
 and when the network phase parks minigames for real.
+
+## 2026-11-22: Talk screens of the day thread go to the active human; others get the radio
+
+When a wingman leaves its leader, the original opens a talk screen for the player and blocks
+the day computation until it is answered. In hot-seat only the active human has the screen,
+so a leader who is not active gets the same words as a radio message instead. These talks
+offer only answers that change nothing. Revisit in the network phase, where each client has
+its own screen and the host could ask the leader's client.
+
+## 2026-11-22: Achievements count for the active human only
+
+Achievements belong to the machine's profile, not to a ranger. Daily events that award one
+(`CREDITOR`, `ARCHEOLOGY`) count only when the human concerned is the
+active one; galaxy-wide ones (the Dominator series) unlock as before. In the network phase
+the host has to send them to the owner's machine.

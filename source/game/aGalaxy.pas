@@ -459,7 +459,9 @@ type
     function IsDominatorSeriesUnresolved(Series: TDominatorSeries): Boolean;
     function HasUnresolvedDominatorSeries(Series: TDominatorSeriesSet): Boolean;
     procedure ProcessPlayerSatelliteExploration;
-    function CountExistingSatellites: Integer;
+    procedure ProcessHumanSatelliteExploration(Human: TObject);
+    // Co-op: the satellites that count against Human's limit (nil: the active player).
+    function CountExistingSatellites(Human: TObject = nil): Integer;
     function ComputeScaledMiniMoney(Owner: TOwnerId): Integer;
     function ComputeScaledSmallMoney(Owner: TOwnerId): Integer;
     function ComputeScaledAverageMoney(Owner: TOwnerId): Integer;
@@ -487,9 +489,11 @@ type
     function GetDominatorResearchRate(Series: TDominatorSeries): Single;
     function GetDominatorResearchEfficiency(Series: TDominatorSeries): TPercent;
     function FindStationByTypeAndIndex(Index: Integer; StationType: TStationType): Pointer;
-    procedure TryAwardDepositPrize;
+    procedure TryAwardDepositPrize(Human: TObject);
     procedure ProcessBankDebtAndDeposits;
+    procedure ProcessHumanBankDebtAndDeposits(Human: TObject);
     procedure ProcessRangerCenterNewYearEvent;
+    procedure ProcessHumanRangerCenterNewYearEvent(Human: TObject);
     function TryCreateLiberationGroup: Boolean;
     function TryDispatchMilitaryBaseToEnemyStar: Boolean;
     function FindMilitaryBaseInTransit: Pointer;
@@ -933,6 +937,19 @@ uses
   GR_GraphBuf,
   Math,
   SysUtils;
+
+// Co-op: a message for every human, e.g. news of the shared war. With no human known it goes
+// to the active box, as AddOrUpdatePlayerBubble does.
+procedure AddOrUpdateBubbleForEveryHuman(Kind: TPlayerMessageKind; Turn: Integer; const Text, Key: WideString);
+var
+  I: Integer;
+begin
+  if HumanPlayerCount = 0 then
+    AddOrUpdatePlayerBubble(Kind, Turn, Text, Key)
+  else
+    for I := 0 to HumanPlayerCount - 1 do
+      AddOrUpdatePlayerBubbleFor(HumanPlayerAt(I), Kind, Turn, Text, Key);
+end;
 
 constructor TGalaxy.Create;
 var
@@ -2770,6 +2787,7 @@ var
   PreviousTechLevel: Integer;
   Text: WideString;
   Stage: Integer;
+  Human: TPlayer;
 begin
   Stage := 0;
   if GetPlayer <> nil then
@@ -2887,22 +2905,27 @@ begin
       if CurrentTurn mod TurnsPerYear = 0 then
         ComputeGlobalGoodsPriceBands;
       Stage := 11;
-      if GetPlayer <> nil then
-        GetPlayer.RebuildEquipmentCache;
+      for I := 0 to HumanPlayerCount - 1 do
+        HumanPlayerAt(I).RebuildEquipmentCache;
       Stage := 12;
       if (CurrentTurn + Integer(GenerationSeed)) mod 7 = 0 then
         ComputeRangerSpawnQuotas;
       Stage := 17;
-      if GetPlayer <> nil then
-        if GetPlayer.CurrentStar <> nil then
-          for I := GetPlayer.CurrentStar.Ships.Count - 1 downto 0 do
+      // Co-op: the stars of every human are not in the galaxy loop above (the active one's
+      // runs later, the others are deferred), so their wingmen are listed here.
+      for J := 0 to HumanPlayerCount - 1 do
+      begin
+        Human := HumanPlayerAt(J);
+        if Human.CurrentStar <> nil then
+          for I := Human.CurrentStar.Ships.Count - 1 downto 0 do
           begin
-            Ship := TShip(GetPlayer.CurrentStar.Ships[I]);
+            Ship := TShip(Human.CurrentStar.Ships[I]);
             if (Ship.PartnerShip <> nil)
                 and (Ship.PartnershipDaysRemaining > 0)
                 and (WingmenPendingLeadershipPenalty.IndexOf(Ship) < 0) then
               WingmenPendingLeadershipPenalty.Add(Ship);
           end;
+      end;
       Stage := 18;
       ApplyWingmanLeadershipPenalty;
       Stage := 19;
@@ -2910,8 +2933,8 @@ begin
       Stage := 20;
       PreviousTechLevel := TechLevel;
       RefreshTechLevel;
-      if GetPlayer <> nil then
-        if GetPlayer.CountActiveArtefacts(t_ArtefactAnalyzer) > 0 then
+      for I := 0 to HumanPlayerCount - 1 do
+        if HumanPlayerAt(I).CountActiveArtefacts(t_ArtefactAnalyzer) > 0 then
         begin
           Text := '';
           if TechLevel > PreviousTechLevel then
@@ -2919,7 +2942,7 @@ begin
           if TechLevel < PreviousTechLevel then
             Text := LocalizedText('Artefacts.ArtAnalyzer.TechLevelDown');
           if Text <> '' then
-            AddOrUpdatePlayerBubble(pmGalaxyNews, CurrentTurn, Text, '');
+            AddOrUpdatePlayerBubbleFor(HumanPlayerAt(I), pmGalaxyNews, CurrentTurn, Text, '');
         end;
       Stage := 21;
       TryDispatchMilitaryBaseToEnemyStar;
@@ -2950,6 +2973,7 @@ var
   Angle, Radius: Single;
   Star: TStar;
   Missile: TMissile;
+  Human: TPlayer;
 begin
   if Self.SpecialSimulationMode <> 0 then
     Exit;
@@ -2958,17 +2982,22 @@ begin
   Self.ProcessDominatorResearchProgress;
   ProcessBankDebtAndDeposits;
   Self.ProcessRangerCenterNewYearEvent;
-  if (GetPlayer <> nil)
-      and GetPlayer.AfterburnerActive
-      and (GetPlayer.GetEngine <> nil)
-      and (GetPlayer.GetEngine.ConditionPercent <= GlobalsV.AfterburnerStopCondition)
-      and (Self.TechnicModEnabled = 0) then
+  // Co-op: every human's afterburner; only the active one's flight is the film's long travel.
+  for i := 0 to HumanPlayerCount - 1 do
   begin
-    GetPlayer.AfterburnerActive := False;
-    GetPlayer.RefreshDerivedStats(True);
-    PlayerStar.InterruptLongTravel := True;
+    Human := HumanPlayerAt(i);
+    if Human.AfterburnerActive
+        and (Human.GetEngine <> nil)
+        and (Human.GetEngine.ConditionPercent <= GlobalsV.AfterburnerStopCondition)
+        and (Self.TechnicModEnabled = 0) then
+    begin
+      Human.AfterburnerActive := False;
+      Human.RefreshDerivedStats(True);
+      if Human = GetPlayer then
+        PlayerStar.InterruptLongTravel := True;
+    end;
   end;
-  if GetPlayer <> nil then
+  if HumanPlayerCount > 0 then
   begin
     i := 0;
     while i < Self.Holes.Count do
@@ -3014,7 +3043,7 @@ begin
       Inc(i);
     end;
   end;
-  if (GetPlayer <> nil)
+  if (HumanPlayerCount > 0)
       and (NextRandomIntRange(0, aConst.GalaxyDifficultyTuning[Self.DifficultyLevels[6]].RandomHoleSpawnRollMaximum, Self.RandomState) = 0)
       and (Self.Holes.Count <= 2)
       and (Self.CurrentTurn > GalaxyWarmupTurns) then
@@ -3031,7 +3060,7 @@ begin
         Break;
       Hole.Star1 := TStar(Self.Stars[NextRandomIntRange(0, Self.Stars.Count - 1, Self.RandomState)]);
       if (Hole.Star1.Constellation.Id <> 20)
-          and (GetPlayer.CurrentStar <> Hole.Star1)
+          and not IsHumanInStar(Hole.Star1)
           and Hole.Star1.IsConstellationVisible
           and (Hole.Star1.DaysSincePlayerVisit >= 30)
           and (Hole.Star1.ControlFaction <> sfDominators)
@@ -3051,7 +3080,7 @@ begin
         Hole.Star2 := TStar(Self.Stars[NextRandomIntRange(0, Self.Stars.Count - 1, Self.RandomState)]);
         if (Hole.Star1 <> Hole.Star2)
             and (Hole.Star2.Constellation.Id <> 20)
-            and (GetPlayer.CurrentStar <> Hole.Star2)
+            and not IsHumanInStar(Hole.Star2)
             and Hole.Star2.IsConstellationVisible
             and (Hole.Star2.DaysSincePlayerVisit >= 30) then
           Break;
@@ -3116,7 +3145,7 @@ begin
     begin
       Self.DominatorResearch[dsTerron].Progress := 100;
       if Self.CoalitionDefeatedTurn = 0 then
-        AddOrUpdatePlayerBubble(
+        AddOrUpdateBubbleForEveryHuman(
             pmQuestActive,
             Self.TerronSeriesResolvedTurn,
             ReplaceColoredToken(
@@ -3149,7 +3178,7 @@ begin
     begin
       Self.DominatorResearch[dsKeller].Progress := 100;
       if Self.CoalitionDefeatedTurn = 0 then
-        AddOrUpdatePlayerBubble(
+        AddOrUpdateBubbleForEveryHuman(
             pmQuestActive,
             Self.KellerSeriesResolvedTurn,
             ReplaceColoredToken(
@@ -3185,7 +3214,7 @@ begin
     begin
       Self.DominatorResearch[dsBlazer].Progress := 100;
       if Self.CoalitionDefeatedTurn = 0 then
-        AddOrUpdatePlayerBubble(
+        AddOrUpdateBubbleForEveryHuman(
             pmQuestActive,
             Self.BlazerSeriesResolvedTurn,
             ReplaceColoredToken(
@@ -10229,18 +10258,29 @@ end;
 
 procedure TGalaxy.ProcessPlayerSatelliteExploration;
 var
+  I: Integer;
+begin
+  // Co-op: every human, in join order (the original: the player).
+  for I := 0 to HumanPlayerCount - 1 do
+    ProcessHumanSatelliteExploration(HumanPlayerAt(I));
+end;
+
+procedure TGalaxy.ProcessHumanSatelliteExploration(Human: TObject);
+var
+  Player: TPlayer;
   I, Water, Land, Hill: Integer;
   Satellite: TSatellite;
   Wear: Double;
   Changed: Boolean;
   Amount: Integer;
 begin
-  if GetPlayer <> nil then
+  Player := TPlayer(Human);
+  if Player <> nil then
   begin
     Changed := False;
-    for I := 0 to GetPlayer.Satellites.Count - 1 do
+    for I := 0 to Player.Satellites.Count - 1 do
     begin
-      Satellite := GetPlayer.Satellites[I];
+      Satellite := Player.Satellites[I];
       if (Satellite.BrokenFlag = 0) and (Satellite.TargetPlanet <> nil) then
       begin
         with Satellite.TargetPlanet as TPlanet do
@@ -10252,35 +10292,40 @@ begin
           LandExplored := Min(LandTiles, LandExplored + Satellite.LandExplorationRate);
           HillExplored := Min(HillTiles, HillExplored + Satellite.HillExplorationRate);
           Amount := (WaterExplored - Water) + (LandExplored - Land) + (HillExplored - Hill);
-          Inc(GetPlayer.SatelliteTilesExplored, Amount);
-          TryAddAchievementProgress('ARCHEOLOGY', Amount);
+          Inc(Player.SatelliteTilesExplored, Amount);
+          if Player = GetPlayer then
+            TryAddAchievementProgress('ARCHEOLOGY', Amount);
           if (Water < WaterExplored) or (Land < LandExplored) or (Hill < HillExplored) then
           begin
             Wear := 1;
-            if GetPlayer.Satellites.Count > GetPlayer.GetSatelliteLimit then
-              Wear := Wear + (GetPlayer.Satellites.Count - GetPlayer.GetSatelliteLimit) * 1.0;
+            if Player.Satellites.Count > Player.GetSatelliteLimit then
+              Wear := Wear + (Player.Satellites.Count - Player.GetSatelliteLimit) * 1.0;
             Changed := True;
           end
           else
             Wear := 0.1;
-          GetPlayer.ApplyItemDegradation(Satellite, idkUse, NextRandomUnitFloat(RandomState) * Satellite.WearPerTurn * Wear);
+          Player.ApplyItemDegradation(Satellite, idkUse, NextRandomUnitFloat(RandomState) * Satellite.WearPerTurn * Wear);
         end;
       end;
     end;
     if Changed then
-      GetPlayer.RefreshStorageBubbles;
+      Player.RefreshStorageBubbles;
   end;
 end;
 
-function TGalaxy.CountExistingSatellites: Integer;
+function TGalaxy.CountExistingSatellites(Human: TObject): Integer;
 var
+  Player: TPlayer;
   I, J, K: Integer;
   Star: TStar;
   Ship: TShip;
   Item: TItem;
   Stored: TStoredItem;
 begin
-  Result := GetPlayer.CountStoredItemUnits(nil, t_Satellite) + GetPlayer.Satellites.Count;
+  if Human = nil then
+    Human := GetPlayer;
+  Player := TPlayer(Human);
+  Result := Player.CountStoredItemUnits(nil, t_Satellite) + Player.Satellites.Count;
   for I := 0 to Galaxy.Stars.Count - 1 do
   begin
     Star := Galaxy.Stars[I];
@@ -10293,6 +10338,9 @@ begin
     for J := 0 to Star.Ships.Count - 1 do
     begin
       Ship := Star.Ships[J];
+      // Another human's satellites count against its own limit.
+      if (Ship <> Player) and IsHumanPlayer(Ship) then
+        Continue;
       for K := 0 to Ship.Inventory.Count - 1 do
       begin
         Item := Ship.Inventory[K];
@@ -10717,14 +10765,16 @@ begin
     end;
 end;
 
-procedure TGalaxy.TryAwardDepositPrize;
+procedure TGalaxy.TryAwardDepositPrize(Human: TObject);
 var
+  Player: TPlayer;
   Deposit, Chance, Roll: Integer;
   Station: TRuins;
   Item: TItem;
   Text: WideString;
 begin
-  if (GetPlayer.DepositAmount <> 0) and (GetPlayer.DepositDayCount <> 0) and (GetPlayer.DepositDayCount mod TurnsPerYear = 0) then
+  Player := TPlayer(Human);
+  if (Player.DepositAmount <> 0) and (Player.DepositDayCount <> 0) and (Player.DepositDayCount mod TurnsPerYear = 0) then
   begin
     Station :=
         TObject(
@@ -10736,29 +10786,38 @@ begin
     if Station <> nil then
     begin
       Text := PickLocalizedTextVariant('GalaxyNews.BK.DepositPrizeLose', Station.Seed * (Galaxy.CurrentTurn div 10));
-      Chance := 30 + (GetPlayer.DepositDayCount div TurnsPerYear) * 10;
+      Chance := 30 + (Player.DepositDayCount div TurnsPerYear) * 10;
       Roll := SeededRandomIntRange(1, 100, Station.Seed + Galaxy.CurrentTurn div 7);
       if Roll < Chance then
       begin
-        Deposit := GetPlayer.ComputeDepositAccruedValue;
+        Deposit := Player.ComputeDepositAccruedValue;
         Item := Station.FindMostExpensiveShopItem(Round(Deposit * 0.1), Round(Deposit * 1.0));
         if Item <> nil then
         begin
           Station.EquipmentShop.Delete(Station.EquipmentShop.IndexOf(Item));
-          GetPlayer.AddItemToPlayerStorage(Item, Station, -1);
-          GetPlayer.RefreshStorageBubbles;
+          Player.AddItemToPlayerStorage(Item, Station, -1);
+          Player.RefreshStorageBubbles;
           Text := PickLocalizedTextVariant('GalaxyNews.BK.DepositPrizeWin', Station.Seed * (Galaxy.CurrentTurn div 10));
           ReplaceTextToken(Text, '<Item>', Item.GetDisplayName, TextHighlightColorTag);
         end;
       end;
       ReplaceTextToken(Text, '<BKName>', Station.GetFullName(' '), TextHighlightColorTag);
       ReplaceTextToken(Text, '<Star>', Station.CurrentStar.Name, TextHighlightColorTag);
-      AddOrUpdatePlayerBubble(pmGalaxyNews, CurrentTurn, Text, '');
+      AddOrUpdatePlayerBubbleFor(Player, pmGalaxyNews, CurrentTurn, Text, '');
     end;
   end;
 end;
 
 procedure TGalaxy.ProcessBankDebtAndDeposits;
+var
+  I: Integer;
+begin
+  // Co-op: every human, in join order (the original: the player).
+  for I := 0 to HumanPlayerCount - 1 do
+    ProcessHumanBankDebtAndDeposits(HumanPlayerAt(I));
+end;
+
+procedure TGalaxy.ProcessHumanBankDebtAndDeposits(Human: TObject);
 const
   AffectedShipTypes = [htPirate];
   AffectedOwners = [oiMaloc..oiPirate];
@@ -10766,44 +10825,46 @@ var
   News: WideString;
   OldDebt, Penalty: Integer;
   Event: TGalaxyEvent;
+  Player: TPlayer;
 begin
-  if GetPlayer = nil then
+  Player := TPlayer(Human);
+  if Player = nil then
     Exit;
   if Self.ShipTypeCounts[rstBusinessCenter] > 0 then
   begin
-    if (GetPlayer.DepositAmount > 0) and (GetPlayer.DebtAmount = 0) then
+    if (Player.DepositAmount > 0) and (Player.DebtAmount = 0) then
     begin
-      Inc(GetPlayer.DepositDayCount);
-      Self.TryAwardDepositPrize;
+      Inc(Player.DepositDayCount);
+      Self.TryAwardDepositPrize(Player);
     end;
-    if (GetPlayer.DebtAmount > 0) and (GetPlayer.DebtDueTurn <= Galaxy.CurrentTurn) then
+    if (Player.DebtAmount > 0) and (Player.DebtDueTurn <= Galaxy.CurrentTurn) then
     begin
-      Inc(GetPlayer.DebtDefaultCount);
-      if GetPlayer.DebtDefaultCount = 1 then
+      Inc(Player.DebtDefaultCount);
+      if (Player.DebtDefaultCount = 1) and (Player = GetPlayer) then
         TryAddAchievementProgress('CREDITOR', 1);
-      OldDebt := GetPlayer.DebtAmount;
-      Penalty := RoundAndTruncateToTens(Min(GetPlayer.DebtAmount * 0.5 * GetPlayer.DebtDefaultCount, GetPlayer.Wealth div 8));
-      GetPlayer.DebtAmount := Min(MaxMonetaryValue, GetPlayer.DebtAmount + Penalty);
-      GetPlayer.DebtDueTurn :=
+      OldDebt := Player.DebtAmount;
+      Penalty := RoundAndTruncateToTens(Min(Player.DebtAmount * 0.5 * Player.DebtDefaultCount, Player.Wealth div 8));
+      Player.DebtAmount := Min(MaxMonetaryValue, Player.DebtAmount + Penalty);
+      Player.DebtDueTurn :=
           Galaxy.CurrentTurn + System.Round(RemapClamped(SeededRandomUnitFloat(Galaxy.CurrentTurn div 80), 0, 1, 0.7, 1.5) * 300);
-      if GetPlayer.DebtDefaultCount < 3 then
+      if Player.DebtDefaultCount < 3 then
         News := PickLocalizedTextVariant('GalaxyNews.BK.DebtInfo', (Galaxy.CurrentTurn div 10) * Self.GenerationSeed)
       else
       begin
         News := PickLocalizedTextVariant('GalaxyNews.BK.DebtInfoContinue', (Galaxy.CurrentTurn div 10) * Self.GenerationSeed);
-        GetPlayer.ChangeGlobalRelations(nil, rcmDecrease, 50, AffectedShipTypes, AffectedOwners);
+        Player.ChangeGlobalRelations(nil, rcmDecrease, 50, AffectedShipTypes, AffectedOwners);
       end;
       ReplaceTextToken(News, '<OldMoney>', WideString(SysUtils.IntToStr(OldDebt)), TextHighlightColorTag);
       ReplaceTextToken(News, '<Penalty>', WideString(SysUtils.IntToStr(Penalty)), TextHighlightColorTag);
-      ReplaceTextToken(News, '<NewMoney>', WideString(SysUtils.IntToStr(GetPlayer.DebtAmount)), TextHighlightColorTag);
-      ReplaceTextToken(News, '<NewDate>', Galaxy.FormatTurnDate(GetPlayer.DebtDueTurn), TextHighlightColorTag);
-      AddOrUpdatePlayerBubble(pmGalaxyNews, Self.CurrentTurn, News, '');
+      ReplaceTextToken(News, '<NewMoney>', WideString(SysUtils.IntToStr(Player.DebtAmount)), TextHighlightColorTag);
+      ReplaceTextToken(News, '<NewDate>', Galaxy.FormatTurnDate(Player.DebtDueTurn), TextHighlightColorTag);
+      AddOrUpdatePlayerBubbleFor(Player, pmGalaxyNews, Self.CurrentTurn, News, '');
     end;
   end
-  else if (GetPlayer.DebtAmount > 0) or (GetPlayer.DepositAmount > 0) then
+  else if (Player.DebtAmount > 0) or (Player.DepositAmount > 0) then
   begin
     News := PickLocalizedTextVariant('GalaxyNews.BK.DeadAllBKStart', (Galaxy.CurrentTurn div 10) * Self.GenerationSeed);
-    if GetPlayer.DebtAmount > 0 then
+    if Player.DebtAmount > 0 then
     begin
       News :=
           News
@@ -10812,14 +10873,14 @@ begin
                   PickLocalizedTextVariant('GalaxyNews.BK.DeadAllBKDebt', (Galaxy.CurrentTurn div 10) * Self.GenerationSeed),
                   TextHighlightColorTag,
                   '<Money>',
-                  WideString(SysUtils.IntToStr(GetPlayer.DebtAmount)));
-      Event := AddGalaxyEvent('PlayerDebtNullified');
-      Event.AddData(GetPlayer.DebtAmount);
+                  WideString(SysUtils.IntToStr(Player.DebtAmount)));
+      Event := AddGalaxyEvent('PlayerDebtNullified', nil, Player);
+      Event.AddData(Player.DebtAmount);
     end;
-    GetPlayer.DebtAmount := 0;
-    GetPlayer.DebtDueTurn := 0;
-    GetPlayer.DebtDefaultCount := 0;
-    if GetPlayer.DepositAmount > 0 then
+    Player.DebtAmount := 0;
+    Player.DebtDueTurn := 0;
+    Player.DebtDefaultCount := 0;
+    if Player.DepositAmount > 0 then
       News :=
           News
               + #13#10
@@ -10827,16 +10888,25 @@ begin
                   PickLocalizedTextVariant('GalaxyNews.BK.DeadAllBKDeposit', (Galaxy.CurrentTurn div 10) * Self.GenerationSeed),
                   TextHighlightColorTag,
                   '<Money>',
-                  WideString(SysUtils.IntToStr(GetPlayer.DepositAmount)));
-    GetPlayer.DepositAmount := 0;
-    GetPlayer.DepositStartTurn := 0;
-    GetPlayer.DepositDayCount := 0;
-    GetPlayer.DepositInterestRate := 0;
-    AddOrUpdatePlayerBubble(pmGalaxyNews, Self.CurrentTurn, News, '');
+                  WideString(SysUtils.IntToStr(Player.DepositAmount)));
+    Player.DepositAmount := 0;
+    Player.DepositStartTurn := 0;
+    Player.DepositDayCount := 0;
+    Player.DepositInterestRate := 0;
+    AddOrUpdatePlayerBubbleFor(Player, pmGalaxyNews, Self.CurrentTurn, News, '');
   end;
 end;
 
 procedure TGalaxy.ProcessRangerCenterNewYearEvent;
+var
+  I: Integer;
+begin
+  // Co-op: every human, in join order (the original: the player).
+  for I := 0 to HumanPlayerCount - 1 do
+    ProcessHumanRangerCenterNewYearEvent(HumanPlayerAt(I));
+end;
+
+procedure TGalaxy.ProcessHumanRangerCenterNewYearEvent(Human: TObject);
 var
   Year, Month, Day: Word;
   Text: WideString;
@@ -10844,8 +10914,10 @@ var
   Item: TMicroModule;
   Minimum, Maximum: Integer;
   Event: TGalaxyEvent;
+  Player: TPlayer;
 begin
-  if GetPlayer <> nil then
+  Player := TPlayer(Human);
+  if Player <> nil then
     if ShipTypeCounts[rstRangerCenter] > 0 then
     begin
       if Galaxy.CurrentTurn > GalaxyWarmupTurns then
@@ -10865,42 +10937,42 @@ begin
             Item := TMicroModule.Create;
             Minimum := 70;
             Dec(Minimum, Round(RemapClamped(Year, 3301, 3311, 0, 10)));
-            Dec(Minimum, Round(RemapClamped(GetPlayer.PlaceInRating, 1, Galaxy.Rangers.Count, 10, 0)));
-            Dec(Minimum, Round(RemapClamped(ShortInt(Ord(GetPlayer.Rank)), 0, 7, 0, 10)));
+            Dec(Minimum, Round(RemapClamped(Player.PlaceInRating, 1, Galaxy.Rangers.Count, 10, 0)));
+            Dec(Minimum, Round(RemapClamped(ShortInt(Ord(Player.Rank)), 0, 7, 0, 10)));
             Dec(Minimum, Galaxy.ScaleIntByTechLevel(0, 20));
             Inc(Minimum, SeededRandomIntRange(-10, 10, Galaxy.GenerationSeed + Station.Seed));
             Minimum := Max(1, Min(Minimum, 100));
             Maximum := 100;
             Item.Init(SelectMicroModule(Minimum, Maximum, Galaxy.GenerationSeed + Station.Seed + Galaxy.CurrentTurn, Station));
-            Item.OwnerId := RaceToOwner(GetPlayer.PilotRace);
-            Event := AddGalaxyEvent('PlayerReceivesMMOnNewYear');
+            Item.OwnerId := RaceToOwner(Player.PilotRace);
+            Event := AddGalaxyEvent('PlayerReceivesMMOnNewYear', nil, Player);
             Event.AddData(Item.Id);
             Event.AddData(Item.MicroModuleIndex - 1);
-            GetPlayer.AddItemToPlayerStorage(Item, Station, -1);
-            GetPlayer.RefreshStorageBubbles;
+            Player.AddItemToPlayerStorage(Item, Station, -1);
+            Player.RefreshStorageBubbles;
             Text := PickLocalizedTextVariant('GalaxyNews.RC.NewYear', GenerationSeed * (Galaxy.CurrentTurn div 10));
             ReplaceTextToken(Text, '<RCName>', Station.GetFullName(' '), TextHighlightColorTag);
             ReplaceTextToken(Text, '<Star>', Station.CurrentStar.Name, TextHighlightColorTag);
             ReplaceTextToken(Text, '<Year>', IntToStr(Year + 1), TextHighlightColorTag);
             ReplaceTextToken(Text, '<Item>', Item.GetDisplayName, TextHighlightColorTag);
-            AddOrUpdatePlayerBubble(pmGalaxyNews, CurrentTurn, Text, '');
+            AddOrUpdatePlayerBubbleFor(Player, pmGalaxyNews, CurrentTurn, Text, '');
           end;
         end;
       end;
     end
-    else if GetPlayer.BaseNodes > 0 then
+    else if Player.BaseNodes > 0 then
     begin
       Text :=
           FormatText1(
               PickLocalizedTextVariant('GalaxyNews.RC.DeadBaseNod', GenerationSeed * (Galaxy.CurrentTurn div 10)),
               TextHighlightColorTag,
               '<Nod>',
-              IntToStr(GetPlayer.BaseNodes)
+              IntToStr(Player.BaseNodes)
           );
-      Event := AddGalaxyEvent('PlayerNodesNullified');
-      Event.AddData(GetPlayer.BaseNodes);
-      GetPlayer.BaseNodes := 0;
-      AddOrUpdatePlayerBubble(pmGalaxyNews, CurrentTurn, Text, '');
+      Event := AddGalaxyEvent('PlayerNodesNullified', nil, Player);
+      Event.AddData(Player.BaseNodes);
+      Player.BaseNodes := 0;
+      AddOrUpdatePlayerBubbleFor(Player, pmGalaxyNews, CurrentTurn, Text, '');
     end;
 end;
 
@@ -11382,13 +11454,23 @@ var
   Bubble: TMessagePlayer;
   Contested: Boolean;
   CoalitionStrength, PirateStrength: Single;
+  PirateHuman: Boolean;
+  Human: TPlayer;
+  Key: WideString;
 begin
-  if (GetPlayer <> nil)
+  // Co-op: a pirate human away from the main pirate planet's star (the original: the player).
+  PirateHuman := False;
+  for I := 0 to HumanPlayerCount - 1 do
+  begin
+    Human := HumanPlayerAt(I);
+    if (Human.OwnerId = oiPirate)
+        and ((MainPiratePlanet = nil) or (Human.CurrentStar <> MainPiratePlanet.CurrentStar)) then
+      PirateHuman := True;
+  end;
+  if PirateHuman
       and (CountFactionStars(sfCoalition) <= 0)
-      and (GetPlayer.OwnerId = oiPirate)
       and (PirateWinType <> 3)
-      and (CoalitionDefeatedTurn = 0)
-      and ((MainPiratePlanet = nil) or (GetPlayer.CurrentStar <> MainPiratePlanet.CurrentStar)) then
+      and (CoalitionDefeatedTurn = 0) then
   begin
     for I := 0 to Galaxy.Stars.Count - 1 do
     begin
@@ -11425,24 +11507,23 @@ begin
           Exit;
       end;
     end;
-    Bubble := FindPlayerBubbleByKey('BlazerWin', False);
-    if (Bubble <> nil) and (Bubble.Kind = pmQuestActive) then
-    begin
-      Bubble.Kind := pmQuestSucceeded;
-      Bubble.WasRead := False;
-    end;
-    Bubble := FindPlayerBubbleByKey('TerronWin', False);
-    if (Bubble <> nil) and (Bubble.Kind = pmQuestActive) then
-    begin
-      Bubble.Kind := pmQuestSucceeded;
-      Bubble.WasRead := False;
-    end;
-    Bubble := FindPlayerBubbleByKey('KellerWin', False);
-    if (Bubble <> nil) and (Bubble.Kind = pmQuestActive) then
-    begin
-      Bubble.Kind := pmQuestSucceeded;
-      Bubble.WasRead := False;
-    end;
+    // Every human has the series news (CompleteDay).
+    for I := 0 to HumanPlayerCount - 1 do
+      for J := 0 to 2 do
+      begin
+        case J of
+          0: Key := 'BlazerWin';
+          1: Key := 'TerronWin';
+        else
+          Key := 'KellerWin';
+        end;
+        Bubble := FindPlayerBubbleByKeyFor(HumanPlayerAt(I), Key, False);
+        if (Bubble <> nil) and (Bubble.Kind = pmQuestActive) then
+        begin
+          Bubble.Kind := pmQuestSucceeded;
+          Bubble.WasRead := False;
+        end;
+      end;
     EminentCareerShips[rcTrader] := nil;
     EminentCareerShips[rcPirate] := nil;
     EminentCareerShips[rcWarrior] := nil;
@@ -11451,7 +11532,8 @@ begin
     Galaxy.PirateWinType := 5;
     TryUnlockAchievement('PIRATEWIN');
     Text := PickLocalizedTextVariant('GalaxyNews.Globals.CoalitionDefeated', Galaxy.CurrentTurn div 23);
-    AddOrUpdatePlayerBubble(pmGalaxyNews, CurrentTurn, Text, '').NotificationSoundKind := 1;
+    for I := 0 to HumanPlayerCount - 1 do
+      AddOrUpdatePlayerBubbleFor(HumanPlayerAt(I), pmGalaxyNews, CurrentTurn, Text, '').NotificationSoundKind := 1;
     AddPlanetNews(gnCoalitionDefeated, Text);
   end;
 end;
