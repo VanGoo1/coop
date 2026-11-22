@@ -548,6 +548,15 @@ Measured run directories:
   turn came back to human 1 on day 318. That matches single play: after a 4-day quest the
   next own day is 318 (in hot-seat the window right after the quest is on day 313, not 317).
   No crash on End Turn from the planet screen.
+- Government battle playtest (2026-11-22, run `20261122-151018-game`, 2 humans,
+  `--coop-test-battles`, days 301-321): 5 battles, each with its `AutoSave.sav` before
+  `FRun` (`StartPlanetBattle*`). Human 1 fought twice on day 309 as the human who starts
+  the round, then on days 310 and 318 as the second human; human 2 fought on day 319 as the
+  second human. Every reward (about 6200 each: 5260 to 17640, 23880, 30160; human 2 5260 to
+  11590) went to the ranger who fought, the other's money stayed the same, and the next
+  End Turn handed over to the other ranger. So the memory snapshot and its restore keep the
+  active human also when it is not the one who started the round. No day passes and no
+  time debt (as expected: the government battle passes no day). No warnings or errors.
 - Language in playtests (2026-11-22): without `--language` and without `Lang.txt` in the
   user folder the port starts in English (`Rangers.dpr`), and the playtest showed English
   UI with Russian text quests and government offers. Not investigated (`CFG\CacheData.dat`
