@@ -1324,6 +1324,8 @@ begin
 end;
 
 procedure TfGoodsShop2.EndTurnClicked(Sender: TObjectGI);
+var
+  Player: TObject;
 begin
   if GetPlayer = nil then
     Exit;
@@ -1372,7 +1374,11 @@ begin
     if not GetPlayer.InNormalSpace then
       Galaxy.CheckIntegrityChecksum(138);
     RestoreTemporaryShopStock;
+    Player := GetPlayer;
     MainPanel.EndTurnClicked(Sender);
+    // Co-op hot-seat: the turn went to another human, whose screen opens next.
+    if GetPlayer <> Player then
+      Exit;
     if ExitCode = 0 then
     begin
       BuildTemporaryShopSlotGrid;

@@ -506,13 +506,31 @@ Measured run directories:
   (`GlobalsV.pas`, never set by the port): only text quests, no offer probability, no
   race, career, difficulty or history filters, search from the current star outwards, but
   for one quest number. `CoopTestQuests` (`aGalaxy.pas`) enables the same for any number
-  and then swaps `TextQuestId` between the planet found and the government's own planet,
-  so the quest can be started right after accepting it (the nearest text quest is usually
-  several jumps away; the set of quests stays the same). Off, the function is unchanged.
+  and then swaps `TextQuestId` between the planet found and the nearest other coalition
+  planet of the current star (the nearest text quest is usually several jumps away; the set
+  of quests stays the same). Not the government's own planet: `TryTurnInQuest` turns a
+  `qtPlanetQuest` in on `Quest.Planet` (the issuing planet) when it is `Successful` or its
+  delivery item is consumed, and a quest without an item (`ItemForPlanetQuest` = None)
+  counts as delivered, so a quest moved there was paid out the moment it was taken
+  (playtest 2026-11-22). Off, the function is unchanged.
   Probe `SR_COOP_PROBE_QUEST=1` (2+ players, 20 days): the second human lands on its home
-  planet (3-11 days) and gets a text quest there; 4 runs passed. The run of the quest
+  planet (3-11 days) and gets a text quest on another planet of its star; 4 runs passed. The run of the quest
   itself (`fPlanet` prompt, `TfPlanetQuest`, `AdvanceDays`) is left to a manual playtest:
   `run-game.ps1 -Interactive -GameArgs '--coop-players=2','--coop-test-quests'`.
+- End Turn on a docked screen (2026-11-22 playtest crash): the screens' `EndTurnClicked`
+  (`fPlanet`, `fPlanetNO`, `fGov`, `fHangar`, `fInfo`, `fRuinsTalk`, both shops) call
+  `MainPanel.EndTurnClicked` and then refresh themselves for `GetPlayer`. After a hot-seat
+  hand-over that is the next human: `TfPlanet.RefreshPlanetInfo` read
+  `GetPlayer.CurrentPlanet` = nil (the next human was at a station) and raised an access
+  violation. All of them now exit when `GetPlayer` changed; `HotSeatPassTurn` has already
+  requested the next human's screen. UI check: a probe save, hand-over from `TfPlanet` to
+  a human in a station hangar, no error.
+- Language in playtests (2026-11-22): without `--language` and without `Lang.txt` in the
+  user folder the port starts in English (`Rangers.dpr`), and the playtest showed English
+  UI with Russian text quests and government offers. Not investigated (`CFG\CacheData.dat`
+  is encrypted; `PlanetQuest` entries from `Lang.dat` are only added when missing,
+  `GR_Main.pas`). `run-game.ps1` now passes `--language=russian` (`-Language` to change),
+  as `ui-steps.ps1` does.
 - Inventory of `PlayerStar` (2026-11-21): [PLAYERSTAR.md](PLAYERSTAR.md), 129 references
   in 18 files. The player's star is not a separate simulation: every star runs the same
   `TStar.NextDay(RecordFilm)`. The player's star gets 200 movement steps per day instead

@@ -333,10 +333,16 @@ begin
 end;
 
 procedure TfPlanet.EndTurnClicked(Sender: TObjectGI);
+var
+  Player: TObject;
 begin
   Galaxy.CheckIntegrityChecksum(96);
   RestoreTemporaryShopStock;
+  Player := GetPlayer;
   MainPanel.EndTurnClicked(Sender);
+  // Co-op hot-seat: the turn went to another human, whose screen opens next.
+  if GetPlayer <> Player then
+    Exit;
   RefreshPlanetInfo;
   RefreshTextQuestPrompt;
   MainPanel.RebuildMessageButtons(False);

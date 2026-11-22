@@ -840,8 +840,9 @@ begin
   if Quest.QuestType <> qtPlanetQuest then
     raise Exception.CreateFmt('The offer is not a text quest: type %d', [Ord(Quest.QuestType)]);
   Target := Quest.ObjectiveTarget as TPlanet;
-  if Target <> Human.CurrentPlanet then
-    raise Exception.CreateFmt('The test quest is on planet %d, not on the government''s own', [Target.Id]);
+  if (Target = Human.CurrentPlanet) or (Target.CurrentStar <> Human.CurrentStar) then
+    raise Exception.CreateFmt('The test quest is on planet %d of star %d, not on another planet of star %d',
+        [Target.Id, Target.CurrentStar.Id, Human.CurrentStar.Id]);
   if Target.TextQuestId <> Quest.QuestNumber then
     raise Exception.CreateFmt('Text quest %d offered for planet %d, which has quest %d',
         [Quest.QuestNumber, Target.Id, Target.TextQuestId]);

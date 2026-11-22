@@ -4902,6 +4902,7 @@ var
   Found: Boolean;
   ShipTypes, FromFactions, ToFactions: WideString;
   Forced: Boolean;
+  QuestPlanet, Candidate: TPlanet;
 begin
   // Co-op test aid: --coop-test-quests forces a text quest like ForcedPlanetQuestId, any number.
   Forced := (ForcedPlanetQuestId >= 0) or CoopTestQuests;
@@ -5286,14 +5287,32 @@ begin
                             );
                       Quest.RewardMoney := Quest.RewardMoney + Round(Quest.RewardMoney * GetEffectiveSkillLevel(psCharisma) * 0.1);
                       Quest.RewardMoney := RoundAndTruncateToHundreds(Quest.RewardMoney);
-                      // Co-op test aid: the quest swaps planets with the government's own one, so it
-                      // can be played right there (the set of quests in the galaxy stays the same).
-                      if CoopTestQuests and (Planet <> CurrentPlanet) then
+                      // Co-op test aid: the quest swaps planets with the nearest other planet of this
+                      // star with a coalition government, a short flight away (the set of quests in the
+                      // galaxy stays the same).
+                      // Not the government's own planet: a quest that needs no item is turned in
+                      // there as soon as it is taken (TryTurnInQuest, qtPlanetQuest).
+                      if CoopTestQuests then
                       begin
-                        QuestNumber := CurrentPlanet.TextQuestId;
-                        CurrentPlanet.TextQuestId := Planet.TextQuestId;
-                        Planet.TextQuestId := QuestNumber;
-                        Planet := CurrentPlanet;
+                        QuestPlanet := nil;
+                        for K := 0 to CurrentStar.Planets.Count - 1 do
+                        begin
+                          Candidate := TPlanet(CurrentStar.Planets[K]);
+                          if (Candidate <> CurrentPlanet)
+                              and not Candidate.NoLanding
+                              and (Candidate.OwnerId in [oiMaloc..oiGaal])
+                              and ((QuestPlanet = nil)
+                                  or (PointDistance(Candidate.GetPosition, CurrentPlanet.GetPosition)
+                                      < PointDistance(QuestPlanet.GetPosition, CurrentPlanet.GetPosition))) then
+                            QuestPlanet := Candidate;
+                        end;
+                        if (QuestPlanet <> nil) and (QuestPlanet <> Planet) then
+                        begin
+                          QuestNumber := QuestPlanet.TextQuestId;
+                          QuestPlanet.TextQuestId := Planet.TextQuestId;
+                          Planet.TextQuestId := QuestNumber;
+                          Planet := QuestPlanet;
+                        end;
                       end;
                       Quest.ObjectiveTarget := Planet;
                       Quest.QuestNumber := Planet.TextQuestId;

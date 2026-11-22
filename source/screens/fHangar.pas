@@ -567,6 +567,8 @@ begin
 end;
 
 procedure TfHangar.EndTurnClicked(Sender: TObjectGI);
+var
+  Player: TObject;
 begin
   if (GetPlayer = nil) or (GetPlayer.QueuedTravelTarget <> nil) then
     Exit;
@@ -604,7 +606,11 @@ begin
     Exit;
   Galaxy.CheckIntegrityChecksum(213);
   RestoreTemporaryShopStock;
+  Player := GetPlayer;
   MainPanel.EndTurnClicked(Sender);
+  // Co-op hot-seat: the turn went to another human, whose screen opens next.
+  if GetPlayer <> Player then
+    Exit;
   Galaxy.PrimeIntegrityChecksum(227);
   RefreshServiceButtons;
   MainPanel.RebuildMessageButtons(False);

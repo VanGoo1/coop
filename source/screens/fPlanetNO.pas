@@ -505,6 +505,8 @@ begin
 end;
 
 procedure TfPlanetNO.EndTurnClicked(Sender: TObjectGI);
+var
+  Player: TObject;
 begin
   if LoadPanel.IsAnimatingShutters then
     Exit;
@@ -514,7 +516,11 @@ begin
     ReturnHeldSatellite;
     HideItemInfoPopup(nil, 0);
   end;
+  Player := GetPlayer;
   MainPanel.EndTurnClicked(Sender);
+  // Co-op hot-seat: the turn went to another human, whose screen opens next.
+  if GetPlayer <> Player then
+    Exit;
   RefreshPlanetInfo;
   RefreshTextQuestPrompt;
   Galaxy.PrimeIntegrityChecksum(116);

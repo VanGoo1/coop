@@ -991,6 +991,8 @@ begin
 end;
 
 procedure TfRuinsTalk.EndTurnClicked(Sender: TObjectGI);
+var
+  Player: TObject;
 begin
   if (GetPlayer = nil) or (GetPlayer.PendingDockDialogue > 1) or (StationBridgeMode > 0) or (GetPlayer.QueuedTravelTarget <> nil) then
     Exit;
@@ -1028,7 +1030,11 @@ begin
     Exit;
   Galaxy.CheckIntegrityChecksum(182);
   RestoreTemporaryShopStock;
+  Player := GetPlayer;
   MainPanel.EndTurnClicked(Sender);
+  // Co-op hot-seat: the turn went to another human, whose screen opens next.
+  if GetPlayer <> Player then
+    Exit;
   if ExitCode = 0 then
   begin
     BuildTemporaryShopSlotGrid;

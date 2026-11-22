@@ -930,6 +930,8 @@ begin
 end;
 
 procedure TfEquipmentShop.EndTurnClicked(Sender: TObjectGI);
+var
+  Player: TObject;
 begin
   ClearTouchSelection;
   if GetPlayer = nil then
@@ -972,7 +974,11 @@ begin
     RefreshItemInfo(nil);
     Galaxy.CheckIntegrityChecksum(192);
     RestoreTemporaryShopStock;
+    Player := GetPlayer;
     MainPanel.EndTurnClicked(Sender);
+    // Co-op hot-seat: the turn went to another human, whose screen opens next.
+    if GetPlayer <> Player then
+      Exit;
     MainPanel.RebuildMessageButtons(False);
     if ExitCode = 0 then
     begin
