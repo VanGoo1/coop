@@ -525,6 +525,14 @@ Measured run directories:
   violation. All of them now exit when `GetPlayer` changed; `HotSeatPassTurn` has already
   requested the next human's screen. UI check: a probe save, hand-over from `TfPlanet` to
   a human in a station hangar, no error.
+- Text quest playtest with time debt (2026-11-22, run `20261122-134415-game`, 2 humans,
+  `--coop-test-quests`): human 1 took the offer on day 308, flew to the neighbouring planet
+  on day 312 and played the quest on day 313; its 4 days became time debt 4 while the
+  galaxy stayed on day 313. Human 1 then ended the turn on the planet, human 2 played days
+  313-317 alone (one End Turn per day; debt 3, 2, 1, 0 logged for days 314-317) and the
+  turn came back to human 1 on day 318. That matches single play: after a 4-day quest the
+  next own day is 318 (in hot-seat the window right after the quest is on day 313, not 317).
+  No crash on End Turn from the planet screen.
 - Language in playtests (2026-11-22): without `--language` and without `Lang.txt` in the
   user folder the port starts in English (`Rangers.dpr`), and the playtest showed English
   UI with Russian text quests and government offers. Not investigated (`CFG\CacheData.dat`
