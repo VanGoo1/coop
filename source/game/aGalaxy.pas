@@ -835,6 +835,12 @@ var
   // took it). For playtests only.
   CoopTestHole: Boolean = False;
 
+  // Co-op test aid (checklist p1-ai): --coop-test-pirates puts 4 pirates hostile to every
+  // human on the planets of the start star, drops the pirates' early-game grace for humans
+  // (TPirate.SelectEnemyShipInStar) and logs which human each pirate picks and hits
+  // (CoopTestPiratePicked, CoopTestPirateHit in aPlayer). For playtests only.
+  CoopTestPirates: Boolean = False;
+
   PlayerStar: TStar;
 
   WingmenPendingLeadershipPenalty: TList;

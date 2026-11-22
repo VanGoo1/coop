@@ -4023,6 +4023,8 @@ begin
     else if Source is TMissile then
       Attacker := TMissile(Source).OwnerShip;
   end;
+  if CoopTestPirates and (Attacker <> nil) and (Attacker.TypeId = stPirate) and IsHumanPlayer(Self) then
+    CoopTestPirateHit(Attacker, Self, Damage);
   if (HitRange = -1) and (Attacker <> nil) then
     ReactToAttack(Attacker);
   DamageColor := 0;

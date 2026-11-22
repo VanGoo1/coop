@@ -302,6 +302,15 @@ function IsHumanKillTarget(Ship: TObject): Boolean;
 function IsHumanInStar(Star: TObject): Boolean;
 function IsHumanInNormalSpaceOfStar(Star: TObject): Boolean;
 
+// Co-op test aid --coop-test-pirates: log that Pirate chose Human as its target / hit Human
+// (once per pirate, human and day), and count it when Human was not the active player.
+procedure CoopTestPiratePicked(Pirate, Human: TObject; Chance: Double);
+procedure CoopTestPirateHit(Pirate, Human: TObject; Damage: Integer);
+
+var
+  CoopTestPiratePicksOfInactive: Integer = 0;
+  CoopTestPirateHitsOfInactive: Integer = 0;
+
 implementation
 
 uses
@@ -448,6 +457,48 @@ begin
       Exit;
     end;
   Result := False;
+end;
+
+var
+  // --coop-test-pirates: "turn pirate human" keys already logged as hits on the day
+  // CoopTestHitTurn (the shots of one day hit many times).
+  CoopTestHitKeys: TStringList = nil;
+  CoopTestHitTurn: Integer = -1;
+
+function CoopTestHumanText(Human: TObject): WideString;
+begin
+  Result := WideFormat('human %d %s (%s)', [TShip(Human).Id, TShip(Human).GetName,
+      BoolToStr(Human = CurrentPlayer, 'active', 'not active')]);
+end;
+
+procedure CoopTestPiratePicked(Pirate, Human: TObject; Chance: Double);
+begin
+  if Human <> CurrentPlayer then
+    Inc(CoopTestPiratePicksOfInactive);
+  LogGameMessage(gllInfo, 'test', WideFormat('Day %d: pirate %d %s picks %s in star %s, chance %.2f',
+      [Galaxy.CurrentTurn, TShip(Pirate).Id, TShip(Pirate).GetName, CoopTestHumanText(Human),
+       TShip(Pirate).CurrentStar.Name, Chance]));
+end;
+
+procedure CoopTestPirateHit(Pirate, Human: TObject; Damage: Integer);
+var
+  Key: string;
+begin
+  if CoopTestHitKeys = nil then
+    CoopTestHitKeys := TStringList.Create;
+  if CoopTestHitTurn <> Galaxy.CurrentTurn then
+  begin
+    CoopTestHitKeys.Clear;
+    CoopTestHitTurn := Galaxy.CurrentTurn;
+  end;
+  Key := Format('%d %d', [TShip(Pirate).Id, TShip(Human).Id]);
+  if CoopTestHitKeys.IndexOf(Key) >= 0 then
+    Exit;
+  CoopTestHitKeys.Add(Key);
+  if Human <> CurrentPlayer then
+    Inc(CoopTestPirateHitsOfInactive);
+  LogGameMessage(gllInfo, 'test', WideFormat('Day %d: pirate %d %s hits %s, damage %d (first hit of the day)',
+      [Galaxy.CurrentTurn, TShip(Pirate).Id, TShip(Pirate).GetName, CoopTestHumanText(Human), Damage]));
 end;
 
 constructor TPlayer.Create;

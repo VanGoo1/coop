@@ -352,6 +352,10 @@ var
   // planet, and its government must offer a text quest under --coop-test-quests.
   QuestMode: Boolean = False;
   QuestOfferDay: Integer = 0;
+  // SR_COOP_PROBE_PIRATES=1 with 2 or more new-game humans (checklist p1-ai): the new game
+  // has --coop-test-pirates, every human takes off and stays in space under god mode, and the
+  // pirates must pick and hit a human other than the active one.
+  PiratesMode: Boolean = False;
   // Hand-overs of the next round already made when the previous day's round turned back to
   // the first human (PlayHotSeatDay).
   CarriedHandOvers: Integer = 0;
@@ -897,6 +901,26 @@ begin
       [When, TerronShip.CurrentStar.Id, Start.Id, Start.Name]));
 end;
 
+// Checklist p1-ai (PiratesMode): the humans stay in space of the start star; the counters
+// of --coop-test-pirates say how often a pirate picked and hit a human who was not active.
+procedure CheckTestPirates(Sequence: Integer);
+var
+  I: Integer;
+  Human: TPlayer;
+  Text: string;
+begin
+  Text := '';
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+  begin
+    Human := TPlayer(Galaxy.HumanPlayers[I]);
+    if (Sequence >= 2) and not Human.InNormalSpace then
+      raise Exception.CreateFmt('Day %d: human %d is not in space', [Sequence, Human.Id]);
+    Text := Text + Format(', human %d hull %d/%d', [Human.Id, Human.GetHull.HullPoints, Human.GetHull.Weight]);
+  end;
+  LogGameMessage(gllInfo, 'probe', Format('Day %d: pirates picked a non-active human %d times, hit one %d times%s',
+      [Sequence, CoopTestPiratePicksOfInactive, CoopTestPirateHitsOfInactive, Text]));
+end;
+
 // What host and viewer must agree on about the humans, besides StateFields.
 function HumanFields: string;
 var
@@ -925,7 +949,7 @@ var
   Seeded: Boolean;
   Humans: Integer;
   Observer: TStringList;
-  Sequence, PreviousTurn, Attempt, Days: Integer;
+  Sequence, PreviousTurn, Attempt, Days, I: Integer;
   Started, Elapsed: QWord;
 begin
   Directory := GetEnvironmentVariable('SR_COOP_PROBE_DIR');
@@ -943,9 +967,11 @@ begin
     NewGameHumans := StrToIntDef(GetEnvironmentVariable('SR_COOP_PROBE_PLAYERS'), 0);
     BusyMode := not Seeded and (NewGameHumans >= 3) and (GetEnvironmentVariable('SR_COOP_PROBE_BUSY') = '1');
     QuestMode := not Seeded and not BusyMode and (NewGameHumans >= 2) and (GetEnvironmentVariable('SR_COOP_PROBE_QUEST') = '1');
+    PiratesMode := not Seeded and not BusyMode and not QuestMode and (NewGameHumans >= 2)
+        and (GetEnvironmentVariable('SR_COOP_PROBE_PIRATES') = '1');
     if BusyMode then
       Days := 25
-    else if QuestMode then
+    else if QuestMode or PiratesMode then
       Days := 20
     else
       Days := 5;
@@ -961,6 +987,7 @@ begin
         CoopNewGamePlayers := NewGameHumans;
       CoopTestTerron := QuestMode;
       CoopTestHole := QuestMode;
+      CoopTestPirates := PiratesMode;
       GenerateCampaign;
       if QuestMode then
         CheckTestTerronAndHole('in the new game');
@@ -969,6 +996,15 @@ begin
         CheckHumanPlayers('new game', Humans);
         CheckNewGameHumans;
         OrderedHuman.OrderTakeoff;
+        if PiratesMode then
+        begin
+          // God mode keeps the humans alive (ApplyDamage makes a human's damage 0); the
+          // pirates still pick and shoot them.
+          Galaxy.GodModEnabled := 1;
+          for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+            if Galaxy.HumanPlayers[I] <> Pointer(OrderedHuman) then
+              TPlayer(Galaxy.HumanPlayers[I]).OrderTakeoff;
+        end;
         if BusyMode then
         begin
           // As TTextQuestPlayerInterface.AdvanceDays leaves it after a 3-day quest played
@@ -1022,6 +1058,8 @@ begin
             CheckBusyHumans(Sequence)
           else if QuestMode then
             CheckTestQuestOffer(Sequence)
+          else if PiratesMode then
+            CheckTestPirates(Sequence)
           else
             CheckSavedHumanOrder(Sequence);
         end;
@@ -1029,7 +1067,7 @@ begin
         // after the comparison, so it does not steer the second human.
         // Not in busy mode: the jumping human's saves are also played in the UI, where the
         // follow target would turn into an order at its End Turn.
-        if not Seeded and not BusyMode and not QuestMode then
+        if not Seeded and not BusyMode and not QuestMode and not PiratesMode then
           OrderedHuman.FollowTarget := GetPlayer;
         SaveManagerReturnScreenId := CurrentScreenId;
         Started := GetTickCount64;
@@ -1081,7 +1119,7 @@ begin
         until False;
         if Trim(Observer.Text) <> State then
           raise Exception.Create('Viewer state differs on ' + Path);
-        if not Seeded and not BusyMode and not QuestMode then
+        if not Seeded and not BusyMode and not QuestMode and not PiratesMode then
           OrderedHuman.FollowTarget := nil;
       end
       else
@@ -1099,6 +1137,13 @@ begin
     raise Exception.Create('The second human never got to its government');
   if QuestMode and (Role = 'host') then
     CheckTestTerronAndHole(Format('after %d days', [Days]));
+  if PiratesMode and (Role = 'host') then
+    if (CoopTestPiratePicksOfInactive = 0) or (CoopTestPirateHitsOfInactive = 0) then
+      raise Exception.CreateFmt('Pirates picked a non-active human %d times and hit one %d times in %d days',
+          [CoopTestPiratePicksOfInactive, CoopTestPirateHitsOfInactive, Days])
+    else
+      LogGameMessage(gllInfo, 'probe', Format('Test pirates ok: a non-active human picked %d times, hit %d times',
+          [CoopTestPiratePicksOfInactive, CoopTestPirateHitsOfInactive]));
   if BusyMode and (Role = 'host') and (JumpArrivedDay = 0) then
     raise Exception.Create('The jumping human did not arrive');
   if Days = 5 then

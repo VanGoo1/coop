@@ -542,6 +542,11 @@ begin
     begin
       CoopTestHole := True;
       LogGameMessage(gllInfo, 'startup', 'Test aid: new games open a black hole from the start star to the nearest star');
+    end
+    else if ParamStr(ArgumentIndex) = '--coop-test-pirates' then
+    begin
+      CoopTestPirates := True;
+      LogGameMessage(gllInfo, 'startup', 'Test aid: new games put hostile pirates in the start star; pirates have no early-game grace for humans');
     end;
   Randomize;
   Attempt := 0;

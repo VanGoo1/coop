@@ -1603,10 +1603,11 @@ begin
             Chance := ChanceToWin(Ship);
             if IsHumanPlayer(Ship) then
             begin
-              if (Galaxy.CurrentTurn
+              // Co-op test aid --coop-test-pirates: no early-game grace for humans.
+              if not CoopTestPirates and ((Galaxy.CurrentTurn
                       < 100 / GalaxyDifficultyTuning[Galaxy.DifficultyLevels[7]].GoodsEventDurationFactor + GalaxyWarmupTurns)
                   or (NextRandomIntRange(0, 100, RandomState) * GalaxyDifficultyTuning[Galaxy.DifficultyLevels[7]].GoodsEventDurationFactor
-                      < 40) then
+                      < 40)) then
                 Continue;
               Chance := Chance * GalaxyDifficultyTuning[Galaxy.DifficultyLevels[7]].GoodsEventDurationFactor;
             end
@@ -1634,6 +1635,8 @@ begin
       end;
       if EnemyShip <> nil then
       begin
+        if CoopTestPirates and IsHumanPlayer(EnemyShip) then
+          CoopTestPiratePicked(Self, EnemyShip, BestChance);
         if (EnemyShip.TargetingRestriction = 6) or not CanContactShip(EnemyShip) then
         begin
           AssignWeaponTargetsInStar;

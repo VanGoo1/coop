@@ -632,6 +632,33 @@ Measured run directories:
     log line; `fStarMap` now logs "Terron battle of ... won" / "ended with state".
   - Not covered: a human who is not the active one entering a hole (known gap above: no
     arcade, it flies through), and an active human in time debt taking off.
+- Music on a hot-seat hand-over (2026-11-22 playtest, user report): the track stops and a
+  new one starts when the turn passes to the next human. Not investigated; likely the star
+  map's `SelectMusic` (`fStarMap.pas`, a random `PlayCategory('StarMap')`, or 'Destroyer'
+  with 20% for a capital ship) running again when the next human's screen opens. Harmless,
+  and in network play each client keeps its own music.
+- Pirates and a human early in the game (`TPirate.SelectEnemyShipInStar`): a pirate skips a
+  human while `CurrentTurn < 100 / GoodsEventDurationFactor + GalaxyWarmupTurns` (the game
+  starts on day 301: about 140, 100, 83 or 67 days by difficulty, factor 0.7/1.0/1.2/1.5),
+  and after that still on each check when `Random(0..99) * factor < 40`. So in a short
+  playtest of a new game pirates practically never attack a human, at any difficulty.
+- Test aid `--coop-test-pirates` (2026-11-22, checklist p1-ai). New games: 4 pirates on the
+  coalition planets of the start star (`TPlanet.BuyPirate(100)`, as the `PIRATES` cheat),
+  relation 0 to every human (`RangerRelations` by `Galaxy.Rangers` index); they take off on
+  the next days. The early-game grace above is off for humans. Log lines `[test]`: the
+  pirates, "pirate ... picks human ... (active / not active)" (`TPirate.SelectEnemyShipInStar`,
+  type 0 pirates) and "pirate ... hits human ..." (top of `TShip.ApplyDamage`, once per pirate,
+  human and day). Off, nothing changes: fixed seed 123456789, all 5 days identical.
+  - Probe `SR_COOP_PROBE_PIRATES=1` (2+ players, 20 days): every human takes off and stays in
+    space under god mode (`GodModEnabled` = 1: `ApplyDamage` makes a human's damage 0, the
+    pirates still shoot). With 2 humans all 4 pirates picked the non-active human on day 302
+    and hit it from day 307 on (20 first hits of a day while it was not active); with 3 humans
+    26. In hot-seat the active human during the day calculation alternates (the last one of a
+    round starts the next), so the same ranger is hit as "active" and "not active" on
+    alternate days.
+  - UI: a new game with `--coop-players=2 --coop-test-pirates` logs the 4 pirates (Солнце),
+    no warnings. The humans start docked at the ranger center; the pirates find them once they
+    take off. The active human still gets the original extortion talk.
 - Government battle playtest (2026-11-22, run `20261122-151018-game`, 2 humans,
   `--coop-test-battles`, days 301-321): 5 battles, each with its `AutoSave.sav` before
   `FRun` (`StartPlanetBattle*`). Human 1 fought twice on day 309 as the human who starts

@@ -103,6 +103,8 @@ var
   StartedAt: QWord;
   Hole: THole;
   Angle, Radius: Single;
+  Pirate: TShip;
+  PirateCount: Integer;
 
   // The career a character preset gives; the new game rolls it before and after
   // InitializePlayerAtPlanet, which resets it.
@@ -882,6 +884,29 @@ begin
       Galaxy.Holes.Add(Hole);
       LogGameMessage(gllInfo, 'test', WideFormat('Black hole from star %d %s at (%d, %d) to star %d %s',
           [Hole.Star1.Id, Hole.Star1.Name, Round(Hole.Position1.X), Round(Hole.Position1.Y), Hole.Star2.Id, Hole.Star2.Name]));
+    end;
+    // Co-op test aid --coop-test-pirates: 4 pirates on the coalition planets of the start star,
+    // as the PIRATES cheat makes them (BuyPirate), hostile to every human (relation 0). They
+    // take off from their planets on the next days.
+    if CoopTestPirates then
+    begin
+      StartStar := GetPlayer.CurrentStar;
+      PirateCount := 0;
+      I := 0;
+      while (PirateCount < 4) and (I < 4 * StartStar.Planets.Count) do
+      begin
+        Planet := StartStar.Planets[I mod StartStar.Planets.Count];
+        Inc(I);
+        if not (Planet.OwnerId in [oiMaloc..oiGaal]) then
+          Continue;
+        Pirate := TShip(Planet.BuyPirate(100));
+        for J := 0 to Galaxy.HumanPlayers.Count - 1 do
+          Pirate.RangerRelations[Galaxy.Rangers.IndexOf(Galaxy.HumanPlayers[J])] := Pointer(0);
+        Inc(PirateCount);
+        LogGameMessage(gllInfo, 'test', WideFormat('Pirate %d %s on planet %s of star %d %s, cargo hook %s',
+            [Pirate.Id, Pirate.GetName, Planet.Name, StartStar.Id, StartStar.Name,
+             BoolToStr(Pirate.GetCargoHook <> nil, 'yes', 'no')]));
+      end;
     end;
     RunGlobalScriptsForContext(GetPlayer.CurrentStar, 0);
     NewGameGenerationStage := 8;
