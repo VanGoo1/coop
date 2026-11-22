@@ -221,3 +221,6 @@ belongs with phase 5.
   every human (decision in DECISIONS.md). Four files: 662 (`aShip` 251, `aGalaxy` 223, `aRanger`
   102, `aNormalShip` 86); `aPirate` 38, `aKling` 5, `aWarrior` 8, `aTransport` 29. Next:
   `TStar.NextDay`, "not in the player's star", then `param`.
+- 2026-11-22, `TStar.NextDay` and the liberation rewards. Four files: 605 (`aShip` 250, `aGalaxy` 182, `aRanger` 102, `aNormalShip` 71). Next: "not in the
+  player's star" outside `NextDay` (`TryRelocateUnseenShip`, `ReplenishStationType`,
+  `HandleObjectLeavingStar`), then `param`.

@@ -5383,8 +5383,8 @@ begin
             Asteroid.Position,
             Asteroid.Id * Star.GenerationSeed
         );
-    if GetPlayer = Self then
-      Star.ProcessPlayerAsteroidKill(Minerals, Asteroid.Position, Asteroid.Id);
+    if IsHumanPlayer(Self) then
+      Star.ProcessPlayerAsteroidKill(Self, Minerals, Asteroid.Position, Asteroid.Id);
     Asteroid.Respawn;
     if Galaxy.StasisModEnabled = 1 then
       Asteroid.AdvanceOrbitStep(StepIndex, RecordFilm);

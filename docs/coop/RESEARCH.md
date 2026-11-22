@@ -404,6 +404,32 @@ Measured run directories:
     N-player check (`CheckBestHuman`) sets extreme values on two humans and finds each axis'
     best whichever is active; all probe modes pass. The pirate victory itself is not exercised
     (it needs a galaxy without coalition systems).
+- p1-logic, `TStar.NextDay` (2026-11-22). The star's day ran "the player" tests on every ship,
+  so a human who was not active was handled like an AI ship:
+  - Now for every human (`IsHumanPlayer`): no forced cargo drop when overloaded; picked items
+    re-equipped only under autopilot; the cargo hook pulls along the human's own path; the
+    `satOnMissileHittingObject` hook runs on the missile's owner; bomb kills
+    (`BombKillsThisTurn`) go to the bomber; the cheat mods (stasis, god, ammo) cover every human;
+    an asteroid within reach of a human keeps it from respawning; the follow order is dropped for
+    every human whose target left the star.
+  - `TStar.ProcessPlayerAsteroidKill(Human, ...)` (also called from `aShip`): money, relations,
+    counter and message go to the shooter; the sound and the Steam progress only for the active
+    human.
+  - "Not in the player's star" in `NextDay`: dead rangers are relocated and the Terron jumps away
+    only where no human is (`IsHumanInStar`). Storage bubbles are refreshed for every human when a
+    station dies.
+  - `ProcessSystemLiberationRewards` (`aNormalShip`): rewards, landing at the ceremony and the
+    `PlayerLiberatesSystem` event for each human on its own (event carries that human); the news
+    of a system changing hands goes to every human (`PostLiberationNews`), with the sound for
+    those in that star. It is called with the first human as the source ship (only its seed picks
+    the news variant).
+  - Left on the active human: the film (radar range, camera, combat flag, `InterruptLongTravel`),
+    the ammo tamper check, the death of a human (`RecordPlayerResult`, phase 5, the capsule) and
+    `ProcessShipDestructionQuests`, which already walks every ranger's quests. A ship destroyed by
+    its own item waits while the active player is not on screen 16; a non-active human does not
+    wait, as in the original for any other ship.
+  - Verified: fixed seed, 5 days identical to HEAD; the probe's N-player check calls an asteroid
+    kill for the non-active human and checks that only its counter moves; all modes pass.
 - Save format 168 (p1-save, 2026-11-21; decision in DECISIONS.md). Every ship object,
   including every `TPlayer`, is already saved inside its star (tag 255 = `TPlayer`), and
   ships in hyperspace are listed by id (`ShipsInTransit`), so all humans' ships, money,

@@ -1073,6 +1073,17 @@ begin
          CountPersistentPlayerMessagesFor(Second) - SecondCount, First.DebtDefaultCount, First.DepositDayCount, FirstDays,
          CountPersistentPlayerMessagesFor(First) - FirstCount]);
   CheckBestHuman(First, Second);
+  // A non-active human's asteroid kill counts for it: the counter is its own, the first human's
+  // money and counter stay as they were.
+  FirstDays := First.AchievementStats.AsteroidsDestroyed;
+  I := First.Money;
+  SecondCount := Second.AchievementStats.AsteroidsDestroyed;
+  Second.CurrentStar.ProcessPlayerAsteroidKill(Second, 100, Second.Position, 1);
+  if (Second.AchievementStats.AsteroidsDestroyed <> SecondCount + 1)
+      or (First.AchievementStats.AsteroidsDestroyed <> FirstDays) or (First.Money <> I) then
+    raise Exception.CreateFmt('Day %d: asteroid kill: second counter %d (was %d), first counter %d (was %d), money %d (was %d)',
+        [Sequence, Second.AchievementStats.AsteroidsDestroyed, SecondCount, First.AchievementStats.AsteroidsDestroyed,
+         FirstDays, First.Money, I]);
   LogGameMessage(gllInfo, 'probe', Format('Day %d: radio and bank ok for the non-active human %d (speaker %d, debt %d)',
       [Sequence, Second.Id, Speaker.Id, Second.DebtAmount]));
   Second.DebtAmount := 0;

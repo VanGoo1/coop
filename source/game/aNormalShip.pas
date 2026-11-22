@@ -1127,6 +1127,28 @@ begin
   end;
 end;
 
+// Co-op: the news of a system changing hands goes to every human, with the sound for those in
+// that star in normal space (the original: the player).
+procedure PostLiberationNews(Star: TStar; CeremonyPlanet: TPlanet; const Text: WideString);
+var
+  I: Integer;
+  Human: TPlayer;
+  Bubble: TMessagePlayer;
+begin
+  for I := 0 to HumanPlayerCount - 1 do
+  begin
+    Human := HumanPlayerAt(I);
+    Bubble := AddOrUpdatePlayerBubbleFor(Human, pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
+    if Bubble = nil then
+      Continue;
+    if (Human.CurrentStar = Star) and Human.InNormalSpace then
+      Bubble.NotificationSoundKind := 1
+    else
+      Bubble.NotificationSoundKind := 0;
+    Bubble.Targets[0].PlanetId := CeremonyPlanet.Id;
+  end;
+end;
+
 procedure ProcessSystemLiberationRewards(SourceShip: TNormalShip; Star: TStar);
 var
   I, J: Integer;
@@ -1139,14 +1161,14 @@ var
   var
     Event: TGalaxyEvent;
   begin
-    if GetPlayer = Ship then
+    if IsHumanPlayer(Ship) then
     begin
-      Event := AddGalaxyEvent('PlayerLiberatesSystem');
+      Event := AddGalaxyEvent('PlayerLiberatesSystem', nil, Ship);
       Event.AddData(Star.Id);
       Event.AddData(Byte(Star.ControlFaction));
       Event.AddData(Byte(Star.PreviousControlFaction));
-      Event.AddData(GetPlayer.PendingLiberationContribution);
-      Event.AddData(GetPlayer.PendingLiberationCeremonyPlanet.Id);
+      Event.AddData(TPlayer(Ship).PendingLiberationContribution);
+      Event.AddData(TPlayer(Ship).PendingLiberationCeremonyPlanet.Id);
     end;
   end;
 begin
@@ -1162,7 +1184,7 @@ begin
         Normal.PendingLiberationCeremonyPlanet := nil;
         if ((Normal.CurrentSystemKills.Dominator > 0) and (Star.PreviousControlFaction = sfDominators))
             or ((Normal.CurrentSystemKills.Pirate > 0) and (Star.PreviousControlFaction = sfPirates) and (Normal.OwnerId <> oiPirate))
-            or ((GetPlayer <> Ship)
+            or (not IsHumanPlayer(Ship)
                 and (Ship.DaysSincePlayerSeen > 1)
                 and (Normal.DominatorKillCount + Normal.PirateKillCount > Normal.LiberatedSystemCount)) then
         begin
@@ -1188,7 +1210,7 @@ begin
               if Planet.IsCoalitionOwned then
                 Planet.ChangeRelationToRanger(Ship, 100);
             end;
-          if Ship.InNormalSpace and ((GetPlayer <> Ship) or GetPlayer.AutomaticControl) then
+          if Ship.InNormalSpace and (not IsHumanPlayer(Ship) or TPlayer(Ship).AutomaticControl) then
             Ship.OrderLanding(CeremonyPlanet, True);
           LogPlayerEvent(Ship);
         end;
@@ -1229,14 +1251,7 @@ begin
             );
         Galaxy.AddPlanetNews(gnCoalitionTakesPirateSystem, Text);
       end;
-      with AddOrUpdatePlayerBubble(pmGalaxyNews, Galaxy.CurrentTurn, Text, '') do
-      begin
-        if (GetPlayer.CurrentStar = Star) and GetPlayer.InNormalSpace then
-          NotificationSoundKind := 1
-        else
-          NotificationSoundKind := 0;
-        Targets[0].PlanetId := CeremonyPlanet.Id;
-      end;
+      PostLiberationNews(Star, CeremonyPlanet, Text);
     end;
   end
   else if Star.ControlFaction = sfPirates then
@@ -1251,7 +1266,7 @@ begin
         Normal.PendingLiberationCeremonyPlanet := nil;
         if ((Normal.CurrentSystemKills.Dominator > 0) and (Star.PreviousControlFaction = sfDominators))
             or ((Normal.CurrentSystemKills.Normal > 0) and (Star.PreviousControlFaction = sfCoalition) and (Normal.OwnerId = oiPirate))
-            or ((GetPlayer <> Ship)
+            or (not IsHumanPlayer(Ship)
                 and (Ship.DaysSincePlayerSeen > 1)
                 and (Normal.MilitaryKillCount + Normal.DominatorKillCount > Normal.LiberatedSystemCount)) then
         begin
@@ -1274,13 +1289,14 @@ begin
               if IsHumanPlayer(Ship) and (TPlayer(Ship).PirateLicenseTicks > 0) then
                 Inc(TPlayer(Ship).PirateLicenseCash, Round(Galaxy.AverageRangerCapital / 1000));
             end;
-          if Ship.InNormalSpace and ((GetPlayer <> Ship) or GetPlayer.AutomaticControl) then
+          if Ship.InNormalSpace and (not IsHumanPlayer(Ship) or TPlayer(Ship).AutomaticControl) then
             Ship.OrderLanding(CeremonyPlanet, True);
           LogPlayerEvent(Ship);
-          if GetPlayer = Ship then
+          if IsHumanPlayer(Ship) then
           begin
-            Inc(GetPlayer.AchievementStats.SystemsCapturedForPirates);
-            TrySetAchievementProgress('PIRATE', GetPlayer.AchievementStats.SystemsCapturedForPirates);
+            Inc(TPlayer(Ship).AchievementStats.SystemsCapturedForPirates);
+            if GetPlayer = Ship then
+              TrySetAchievementProgress('PIRATE', TPlayer(Ship).AchievementStats.SystemsCapturedForPirates);
           end;
         end;
       end;
@@ -1333,14 +1349,7 @@ begin
       if Galaxy.CoalitionDefeatedTurn = 0 then
         Galaxy.AddPlanetNews(gnPiratesTakeDominatorSystem, Text);
     end;
-    with AddOrUpdatePlayerBubble(pmGalaxyNews, Galaxy.CurrentTurn, Text, '') do
-    begin
-      if (GetPlayer.CurrentStar = Star) and GetPlayer.InNormalSpace then
-        NotificationSoundKind := 1
-      else
-        NotificationSoundKind := 0;
-      Targets[0].PlanetId := CeremonyPlanet.Id;
-    end;
+    PostLiberationNews(Star, CeremonyPlanet, Text);
   end;
 end;
 
