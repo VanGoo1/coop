@@ -1134,7 +1134,7 @@ begin
     if GetRadarRange < PointDistance(Position, (Instance as TShip).Position) then
       Result := (Instance as TShip).GetName
     else
-      Result := (Instance as TShip).GetSpaceInfoText;
+      Result := (Instance as TShip).GetSpaceInfoTextFor(Self);
   end
   else if Instance is TAsteroid then
   begin
@@ -1199,6 +1199,7 @@ end;
 procedure TRanger.SimulateUnseenProgression;
 var
   Award: Byte;
+  Decorated: TPlayer;
 begin
   if DaysSincePlayerSeen < 50 * GalaxyDifficultyTuning[Galaxy.DifficultyLevels[7]].QuestTimeAndExperienceFactor then
     Exit;
@@ -1299,13 +1300,15 @@ begin
   end;
   if CurrentPlanet <> nil then
   begin
-    if ((GetPlayer.AwardIds <> nil)
-            and ((AwardIds = nil) or (AwardIds.Count < Min(5, GetPlayer.AwardIds.Count)))
+    // Co-op: awards keep up with the most decorated human.
+    Decorated := MostDecoratedHuman;
+    if ((Decorated.AwardIds <> nil)
+            and ((AwardIds = nil) or (AwardIds.Count < Min(5, Decorated.AwardIds.Count)))
             and (NextRandomUnitFloat(RandomState) < 0.1))
-        or ((GetPlayer.AwardIds <> nil)
-            and ((AwardIds = nil) or (GetPlayer.AwardIds.Count + 5 > AwardIds.Count))
+        or ((Decorated.AwardIds <> nil)
+            and ((AwardIds = nil) or (Decorated.AwardIds.Count + 5 > AwardIds.Count))
             and (NextRandomUnitFloat(RandomState) < 0.004))
-        or ((GetPlayer.AwardIds = nil) and ((AwardIds = nil) or (AwardIds.Count < 4)) and (NextRandomUnitFloat(RandomState) < 0.006))
+        or ((Decorated.AwardIds = nil) and ((AwardIds = nil) or (AwardIds.Count < 4)) and (NextRandomUnitFloat(RandomState) < 0.006))
         or (((AwardIds = nil) or (DominatorKillCount div 10 > AwardIds.Count)) and (NextRandomUnitFloat(RandomState) < 0.004)) then
     begin
       case GetDominantCareer of
@@ -1432,7 +1435,7 @@ var
   end;
 
 begin
-  if (GetPlayer <> Self)
+  if not IsHumanPlayer(Self)
       and ((Galaxy.EminentCareerShips[rcTrader] = Self)
           or (Galaxy.EminentCareerShips[rcPirate] = Self)
           or (Galaxy.EminentCareerShips[rcWarrior] = Self)) then
@@ -2545,7 +2548,7 @@ begin
             and (Ranger.PartnerShip <> Self)
             and (Ranger <> EnemyShip)
             and (Ranger.EnemyShip <> Self)
-            and (GetPlayer <> Ranger)
+            and not IsHumanPlayer(Ranger)
             and (MaxDistance >= PointDistanceSquared(Position, Ranger.Position))
             and (Ranger.RelationToShip(Self) >= RelationNormalMin)
             and ((NextRandomUnitFloat(RandomState) >= 0.7) or (Rank >= Ranger.Rank))
@@ -2555,7 +2558,7 @@ begin
           if not Ranger.BuildPartnershipOfferResponse(Self, Text, Amount) and (NextRandomUnitFloat(RandomState) > 0.1) then
             Continue;
           if (Ranger.AcceptPartnershipOffer(Self, Text, Amount) or (NextRandomUnitFloat(RandomState) > 0.8))
-              and (GetPlayer.CurrentStar = CurrentStar) then
+              and IsHumanInStar(CurrentStar) then
           begin
             NotifyPartnershipOffer(Ship, Text, Amount);
             Break;
@@ -4076,8 +4079,8 @@ begin
   end;
   if StandingMode = ssmFixed then
     Exit;
-  if (GetPlayer <> nil) and (GetPlayer = PartnerShip) then
-    Owner := GetPlayer.OwnerId
+  if IsHumanPlayer(PartnerShip) then
+    Owner := PartnerShip.OwnerId
   else
     Owner := OwnerId;
   if IsInPrison then
@@ -4132,7 +4135,11 @@ begin
         ReplaceTextToken(Text, '<Relation>', Quest.Planet.GetRelationLevelTextToShip(Self), TextHighlightColorTag);
         if Quest.QuestType = qtSendLetter then
           TryAddAchievementProgress('POSTMAN', 1);
-        AddOrUpdatePlayerBubble(pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
+        // Co-op: a human's failed quest is news for that human.
+        if IsHumanPlayer(Self) then
+          AddOrUpdatePlayerBubbleFor(Self, pmGalaxyNews, Galaxy.CurrentTurn, Text, '')
+        else
+          AddOrUpdatePlayerBubble(pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
         CheckQuestFailureAward(Quest, [qtSendLetter, qtKillShip, qtPlanetQuest]);
         ArchiveQuest(I);
       end
@@ -4196,13 +4203,19 @@ function TRanger.CountFailedQuests(OwnerId: TOwnerId; QuestTypes: TQuestTypes): 
 var
   I: Integer;
   Quest: PPlayerOldQuest;
+  Player: TPlayer;
 begin
   Result := 0;
-  if GetPlayer = nil then
+  // Co-op: a human's own history; for an AI ranger the active player's, as the original.
+  if IsHumanPlayer(Self) then
+    Player := TPlayer(Self)
+  else
+    Player := GetPlayer;
+  if Player = nil then
     Exit;
-  for I := 0 to GetPlayer.OldQuests.Count - 1 do
+  for I := 0 to Player.OldQuests.Count - 1 do
   begin
-    Quest := GetPlayer.OldQuests[I];
+    Quest := Player.OldQuests[I];
     if not Quest.Successful and not Quest.Declined and (Quest.Planet.OwnerId = OwnerId) and (Quest.QuestType in QuestTypes) then
       Inc(Result);
   end;
@@ -4231,11 +4244,11 @@ var
         if Award <> AwardNotFound then
         begin
           AddAward(Award);
-          if GetPlayer = Self then
+          if IsHumanPlayer(Self) then
           begin
             Text := PickLocalizedTextVariant('GalaxyNews.BadReward.FailQuest', Seed + Cardinal(Galaxy.CurrentTurn div 10));
             ReplaceTextToken(Text, '<Reward>', GetAwardInfo(Award).Name, TextHighlightColorTag);
-            AddOrUpdatePlayerBubble(pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
+            AddOrUpdatePlayerBubbleFor(Self, pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
           end;
         end;
         Break;
@@ -4983,10 +4996,10 @@ begin
                       and ((Planet.OwnerId <> oiPirate) or (Pos('OnlyNonPirate', ToFactions) <= 0))
                       and ((LanguageDataConfig.CountParamsByPath('Quest.SendLetter.' + IntToStr(QuestNumber) + '.PlayerRace') = 0)
                           or (Pos(
-                                  OwnerToSys(RaceToOwner(GetPlayer.PilotRace)),
+                                  OwnerToSys(RaceToOwner(Self.PilotRace)),
                                   LookupLocalizedTextByKey('Quest.SendLetter.' + IntToStr(QuestNumber) + '.PlayerRace'))
                               > 0))
-                      and (not Galaxy.HasPlayerQuestHistory(qtSendLetter, QuestNumber))
+                      and (not Galaxy.HasPlayerQuestHistory(qtSendLetter, QuestNumber, Self))
                       and MatchesCareerName(
                           GetDominantCareer,
                           LookupLocalizedTextByKey('Quest.SendLetter.' + IntToStr(QuestNumber) + '.Status')) then
@@ -5016,7 +5029,7 @@ begin
                       QuestTuning[Quest.QuestType].BaseRewardMoney
                           + Round(
                               QuestTuning[Quest.QuestType].RewardCapitalPercent
-                                  * Min(Galaxy.AverageRangerCapital * 0.01, GetPlayer.Wealth * 0.01));
+                                  * Min(Galaxy.AverageRangerCapital * 0.01, Self.Wealth * 0.01));
                   Quest.RewardMoney := Round(Quest.RewardMoney * GalaxyDifficultyTuning[Galaxy.DifficultyLevels[5]].QuestMoneyFactor);
                   if IsHealthEffectActive(heDoubleplex) then
                     Quest.RewardMoney :=
@@ -5053,8 +5066,10 @@ begin
             for J := 0 to Star.Ships.Count - 1 do
             begin
               Target := Star.Ships[J];
+              // Co-op: never another human (PvP is the host's choice, not a government's).
               if (Target.TypeId in [stRanger..stPirate])
                   and (Target <> Self)
+                  and not IsHumanPlayer(Target)
                   and (Target.ScriptShip = nil)
                   and not Target.DestroyQueued
                   and (Target.GetHull.HullPoints >= Target.GetHull.Weight / 1.5) then
@@ -5109,10 +5124,10 @@ begin
                                   > 0)))
                       and ((LanguageDataConfig.CountParamsByPath('Quest.KillShip.' + IntToStr(QuestNumber) + '.PlayerRace') = 0)
                           or (Pos(
-                                  OwnerToSys(RaceToOwner(GetPlayer.PilotRace)),
+                                  OwnerToSys(RaceToOwner(Self.PilotRace)),
                                   LookupLocalizedTextByKey('Quest.KillShip.' + IntToStr(QuestNumber) + '.PlayerRace'))
                               > 0))
-                      and (not Galaxy.HasPlayerQuestHistory(qtKillShip, QuestNumber))
+                      and (not Galaxy.HasPlayerQuestHistory(qtKillShip, QuestNumber, Self))
                       and MatchesCareerName(
                           GetDominantCareer,
                           LookupLocalizedTextByKey('Quest.KillShip.' + IntToStr(QuestNumber) + '.Status')) then
@@ -5164,7 +5179,7 @@ begin
                   Quest.DeadlineTurn :=
                       QuestTuning[Quest.QuestType].BaseDuration
                           + Round(
-                              RemapClamped(Target.Wealth, GetPlayer.Wealth div 2, 2 * GetPlayer.Wealth, 0, 30)
+                              RemapClamped(Target.Wealth, Self.Wealth div 2, 2 * Self.Wealth, 0, 30)
                                   + PointDistance(CurrentStar.Position, Target.CurrentStar.Position));
                   if IsHealthEffectActive(heAbsoluteStatus) then
                     Quest.DeadlineTurn := Round(Quest.DeadlineTurn * 1.5);
@@ -5175,8 +5190,8 @@ begin
                       QuestTuning[Quest.QuestType].BaseRewardMoney
                           + Round(
                               (QuestTuning[Quest.QuestType].RewardCapitalPercent
-                                      * Min(Galaxy.AverageRangerCapital * 0.01, GetPlayer.Wealth * 0.01))
-                                  * RemapClamped(Target.Wealth, GetPlayer.Wealth div 2, 2 * GetPlayer.Wealth, 0.8, 1.2));
+                                      * Min(Galaxy.AverageRangerCapital * 0.01, Self.Wealth * 0.01))
+                                  * RemapClamped(Target.Wealth, Self.Wealth div 2, 2 * Self.Wealth, 0.8, 1.2));
                   Quest.RewardMoney := Round(Quest.RewardMoney * GalaxyDifficultyTuning[Galaxy.DifficultyLevels[5]].QuestMoneyFactor);
                   if IsHealthEffectActive(heDoubleplex) then
                     Quest.RewardMoney :=
@@ -5253,7 +5268,7 @@ begin
                                 or ((qrFeyan in TextQuest.TargetRaces) and (Planet.OwnerId = oiFeyan))
                                 or ((qrGaal in TextQuest.TargetRaces) and (Planet.OwnerId = oiGaal))
                                 or ((TextQuest.TargetRaces = []) and (CurrentPlanet.OwnerId = Planet.OwnerId)))
-                            and not Galaxy.HasPlayerQuestHistory(qtPlanetQuest, Planet.TextQuestId)
+                            and not Galaxy.HasPlayerQuestHistory(qtPlanetQuest, Planet.TextQuestId, Self)
                             and (((qpcTrader in TextQuest.PlayerCareers) and (GetDominantCareer = rcTrader))
                                 or ((qpcPirate in TextQuest.PlayerCareers) and (GetDominantCareer = rcPirate))
                                 or ((qpcWarrior in TextQuest.PlayerCareers) and (GetDominantCareer = rcWarrior)))
@@ -5284,7 +5299,7 @@ begin
                           QuestTuning[Quest.QuestType].BaseRewardMoney
                               + Round(
                                   (QuestTuning[Quest.QuestType].RewardCapitalPercent
-                                          * Min(Galaxy.AverageRangerCapital * 0.01, GetPlayer.Wealth * 0.01))
+                                          * Min(Galaxy.AverageRangerCapital * 0.01, Self.Wealth * 0.01))
                                       * RemapClamped(TextQuest.Difficulty, 50, 100, 1, 2.1));
                       Quest.RewardMoney := Round(Quest.RewardMoney * GalaxyDifficultyTuning[Galaxy.DifficultyLevels[5]].QuestMoneyFactor);
                       if IsHealthEffectActive(heDoubleplex) then
@@ -5355,10 +5370,10 @@ begin
                   and ((CurrentPlanet.OwnerId <> oiPirate) or (Pos('OnlyNonPirate', FromFactions) <= 0))
                   and ((LanguageDataConfig.CountParamsByPath('Quest.DefSystem.' + IntToStr(QuestNumber) + '.PlayerRace') = 0)
                       or (Pos(
-                              OwnerToSys(RaceToOwner(GetPlayer.PilotRace)),
+                              OwnerToSys(RaceToOwner(Self.PilotRace)),
                               LookupLocalizedTextByKey('Quest.DefSystem.' + IntToStr(QuestNumber) + '.PlayerRace'))
                           > 0))
-                  and (not Galaxy.HasPlayerQuestHistory(qtDefendSystem, QuestNumber))
+                  and (not Galaxy.HasPlayerQuestHistory(qtDefendSystem, QuestNumber, Self))
                   and MatchesCareerName(
                       GetDominantCareer,
                       LookupLocalizedTextByKey('Quest.DefSystem.' + IntToStr(QuestNumber) + '.Status')) then
@@ -5384,7 +5399,7 @@ begin
                   QuestTuning[Quest.QuestType].BaseRewardMoney
                       + Round(
                           QuestTuning[Quest.QuestType].RewardCapitalPercent
-                              * Min(Galaxy.AverageRangerCapital * 0.01, GetPlayer.Wealth * 0.01));
+                              * Min(Galaxy.AverageRangerCapital * 0.01, Self.Wealth * 0.01));
               Quest.RewardMoney := Round(Quest.RewardMoney * GalaxyDifficultyTuning[Galaxy.DifficultyLevels[5]].QuestMoneyFactor);
               if IsHealthEffectActive(heDoubleplex) then
                 Quest.RewardMoney :=
@@ -5415,7 +5430,7 @@ begin
             for J := 0 to Star.Ships.Count - 1 do
             begin
               Target := Star.Ships[J];
-              if GetPlayer <> Target then
+              if not IsHumanPlayer(Target) then
               begin
                 DefendedShip := Target;
                 if (Target.TypeId in [stRanger..stPirate])
@@ -5439,10 +5454,10 @@ begin
                       if (Pos(OwnerToSys(RaceToOwner(CurrentPlanet.RaceId)), FromFactions) > 0)
                           and ((CurrentPlanet.OwnerId = oiPirate) or (Pos('OnlyPirate', FromFactions) <= 0))
                           and ((CurrentPlanet.OwnerId <> oiPirate) or (Pos('OnlyNonPirate', FromFactions) <= 0))
-                          and (not Galaxy.HasPlayerQuestHistory(qtDefendShip, QuestNumber))
+                          and (not Galaxy.HasPlayerQuestHistory(qtDefendShip, QuestNumber, Self))
                           and ((LanguageDataConfig.CountParamsByPath('Quest.DefShip.' + IntToStr(QuestNumber) + '.PlayerRace') = 0)
                               or (Pos(
-                                      OwnerToSys(RaceToOwner(GetPlayer.PilotRace)),
+                                      OwnerToSys(RaceToOwner(Self.PilotRace)),
                                       LookupLocalizedTextByKey('Quest.DefShip.' + IntToStr(QuestNumber) + '.PlayerRace'))
                                   > 0))
                           and MatchesCareerName(
@@ -5507,7 +5522,7 @@ begin
                           QuestTuning[Quest.QuestType].BaseRewardMoney
                               + Round(
                                   QuestTuning[Quest.QuestType].RewardCapitalPercent
-                                      * Min(Galaxy.AverageRangerCapital * 0.01, GetPlayer.Wealth * 0.01));
+                                      * Min(Galaxy.AverageRangerCapital * 0.01, Self.Wealth * 0.01));
                       Quest.RewardMoney := Round(Quest.RewardMoney * GalaxyDifficultyTuning[Galaxy.DifficultyLevels[5]].QuestMoneyFactor);
                       if IsHealthEffectActive(heDoubleplex) then
                         Quest.RewardMoney :=
@@ -5619,7 +5634,7 @@ begin
         Text := TextQuest.QuestSuccessGovMessageText.Text
       else
         Text := TextQuest.QuestDescriptionText.Text;
-      ReplaceTextToken(Text, '<Ranger>', GetPlayer.Name, TextHighlightColorTag);
+      ReplaceTextToken(Text, '<Ranger>', Name, TextHighlightColorTag);
       ReplaceTextToken(Text, '<ToPlanet>', (Quest.ObjectiveTarget as TPlanet).Name, TextHighlightColorTag);
       ReplaceTextToken(Text, '<ToStar>', (Quest.ObjectiveTarget as TPlanet).CurrentStar.Name, TextHighlightColorTag);
       ReplaceTextToken(
@@ -5913,9 +5928,9 @@ var
   Player: TPlayer;
 begin
   Result := False;
-  if GetPlayer <> Self then
+  if not IsHumanPlayer(Self) then
     Exit;
-  Player := GetPlayer;
+  Player := TPlayer(Self);
   for I := 0 to Player.Quests.Count - 1 do
   begin
     Quest := Player.Quests[I];
@@ -5926,9 +5941,9 @@ begin
     if Result then
       Exit;
   end;
-  if GetPlayer.OldQuests.Count > 0 then
+  if Player.OldQuests.Count > 0 then
   begin
-    OldQuest := GetPlayer.OldQuests[GetPlayer.OldQuests.Count - 1];
+    OldQuest := Player.OldQuests[Player.OldQuests.Count - 1];
     if Pos(Ship.Name, OldQuest.Description) > 0 then
       Result := True;
   end;

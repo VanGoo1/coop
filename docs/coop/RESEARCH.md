@@ -476,6 +476,58 @@ Scripts are in `tools/coop/autotest/` (UTF-8).
     wait, as in the original for any other ship.
   - Verified: fixed seed, 5 days identical to HEAD; the probe's N-player check calls an asteroid
     kill for the non-active human and checks that only its counter moves; all modes pass.
+- p1-logic, the rest of the four files (2026-11-22): "not in the player's star", `param` and a
+  final pass over what was left. `GetPlayer` in the four files: 605 -> 440 (`aShip` 199, `aGalaxy`
+  165, `aRanger` 67, `aNormalShip` 9); `IsHumanPlayer` 217. Inventory now: identity 154, follow
+  89, each 69, param 5, global 62, ui 61; other logic units 281.
+  - "Not in any human's star" (`IsHumanInStar`): `TryRelocateUnseenShip` (no human keeps the ship
+    for its quests, is its partner or is the ship itself), `ReplenishStationType`,
+    `HandleObjectLeavingStar`, the visible talk text of `LookupVisibleTalkText`, the wingman
+    offer of `TryRecruitWingman`. `AssignTextQuestsToPlanets` puts text quests near any human
+    (80 around its star).
+  - `param`: the routines take the human (`XFor(Human)` or an extra parameter; the old name
+    calls it with `GetPlayer`, so the UI is unchanged): `GetSpaceInfoTextFor`,
+    `GetGreetingTextFor`, `ShowMessageToHuman`, `SelectSituationalMessage(Automatic, Listener)`,
+    `SelectTreasureMapPlanet/TryDropTreasureMap(Human)` (the map goes to the attacker),
+    `HasPlayerQuestHistory(..., Human)`. `GenerateQuestOffer` runs on the ranger itself (it is
+    always a human) and never offers to kill or defend another human. Chatter in
+    `TNormalShip.NextDay` goes to every human in the star within the ship's radar range, each
+    with a text chosen for that human.
+  - Per human now: storage at a destroyed station (`TShip.Destroy`), the tranclucator search of
+    `IdToShip` (every human's storage; during the load the active player is searched too, the
+    list holds only it until stage 50), captain portraits (a human keeps its own; no AI ranger
+    takes a face any human of its race has), the decorated captain of `SimulateUnseenProgression`
+    (`MostDecoratedHuman`), tech knowledge messages at a planet or ruins, the cheat mods (stasis,
+    god against asteroids, technic), scanner sight of the human's own partner, a queued jump,
+    bomb kills, the failed quest news and the cowardice award (counted in the human's own
+    history; an AI ranger still counts the active player's, as the original), bad kill awards,
+    the tranclucator assist event, the liberation micromodule (one the human needs), the
+    eminent career ships, the standing of an AI ranger whose partner is a human.
+  - Star control (`GetControlPresence`, `ResetControlFaction`): every human counts as the player
+    did (also while docked for up to 2 days), and the first human whose party is in the star
+    breaks a kill tie with its side. `PlayerPartyPresent` stays the active player's party (it
+    drives the `DEFENDER` achievement and the galaxy map). Freed prisoners on a capture never
+    include a human.
+  - Left on the active human: talk screens (`OpenPlayerConversation`, `ShowPlayerDialogue`),
+    extortion, truce and ransom talks (`TryExtortShip`, `Build*ExtortionResponse`,
+    `BuildTrucePaymentResponse`: a non-active human is still answered as an AI ranger; needs the
+    remote UI), the film, camera, achievements and score screen, the death of a human (phase 5),
+    `GetPlayer <> nil` gates of `TGalaxy.NextDay` and `CompleteDay`, save/load and turn control
+    (`global`), `FindKellerAttackTarget`'s star order. Out of the four files and not fixed:
+    `aRuins.pas` (`GetPlayer.RuinsProxy <> Self`, two places) lets a non-active human's ruins
+    proxy raise a `RuinsDestroyed` event.
+  - Verified: fixed seed 123456789, all 5 days identical to HEAD (run `20261122-225707` versus
+    `20261122-180416`); joined, 2, 3, 4 humans, busy (3), quest (2) and pirates (2) modes pass
+    without warnings. New probe checks: the quest history of the non-active human is its own
+    (`CheckPlayerSwitch`); `CheckTalkAndStorage` sends `ShowMessageToHuman` to the non-active
+    human (1 bubble for it, none for the active one), builds its chatter, info and greeting
+    texts, and frees a station with its storage entry. UI autotests `separate.txt` and the new
+    `space.txt` (both humans take off, 12 days in space) pass. Once with 3 humans the viewer
+    could not open `day-1.sav` (the host was still writing it, like the known `.ack` retry);
+    two reruns passed.
+  - `tools/coop/getplayer_convert.py` has nothing left to convert: its one remaining match is a
+    false positive in `TGalaxy.SaveHumanPlayers` (`if Player = GetPlayer then Continue`). It
+    now counts lines on LF too (the files may be checked out with LF).
 - Save format 168 (p1-save, 2026-11-21; decision in DECISIONS.md). Every ship object,
   including every `TPlayer`, is already saved inside its star (tag 255 = `TPlayer`), and
   ships in hyperspace are listed by id (`ShipsInTransit`), so all humans' ships, money,

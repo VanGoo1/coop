@@ -1,0 +1,65 @@
+# p1-logic: in hot-seat both rangers take off from the ranger center (the second one leaves its
+# own center menu through the hangar button) and spend 12 days in space, with no errors. The
+# rangers get no orders, so ship chatter is left to chance; the probe checks it directly
+# (CoopSaveProbe.CheckTalkAndStorage).
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/space.txt -GameArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+click Ok                                   # the intro's arrow, once the galaxy is made
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+assert human == 1
+
+# --- both rangers take off (a takeoff ends the turn) ----------------------------------------
+answeruntil "вылетаю|first" screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor human == 2 timeout=120
+waitfor dialog
+key ENTER
+waitfor nodialog
+waitfor idle
+click PR_Hangar                            # its own center menu has no "leave" answer
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=180            # the last of the round starts the next one
+waitfor idle
+shot h2-space
+set d day
+
+# --- 12 days in space, both rangers ---------------------------------------------------------
+endturns day > $d && nodialog && idle
+set d day
+endturns day > $d && nodialog && idle
+set d day
+endturns day > $d && nodialog && idle
+set d day
+endturns day > $d && nodialog && idle
+set d day
+endturns day > $d && nodialog && idle
+set d day
+endturns day > $d && nodialog && idle
+set d day
+endturns day > $d && nodialog && idle
+set d day
+endturns day > $d && nodialog && idle
+set d day
+endturns day > $d && nodialog && idle
+set d day
+endturns day > $d && nodialog && idle
+set d day
+endturns day > $d && nodialog && idle
+set d day
+endturns day > $d && nodialog && idle
+endturns human == 2 && nodialog && idle && screen=starmap
+shot h2-space-after
+endturns human == 1 && nodialog && idle && screen=starmap
+shot h1-space-after
+end

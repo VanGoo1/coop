@@ -75,7 +75,7 @@ type
     procedure AddPirateRankPoints(Amount: Cardinal);
     function TryPromotePirateRank: Boolean;
     function CanPromotePirateRank: Boolean;
-    function SelectSituationalMessage(Automatic: Boolean): WideString;
+    function SelectSituationalMessage(Automatic: Boolean; Listener: TShip): WideString;
     procedure TrainSkillsAutomatically;
   end;
 
@@ -243,7 +243,8 @@ end;
 procedure TNormalShip.NextDay;
 var
   MessageText: WideString;
-  Stage: Integer;
+  Stage, I: Integer;
+  Human: TPlayer;
 begin
   inherited NextDay;
   Stage := 0;
@@ -255,29 +256,35 @@ begin
       CurrentSystemKills.Normal := 0;
       CurrentSystemKills.Custom := 0;
     end;
-    if (GetPlayer = Self) and not GetPlayer.ProcessPendingPlayerFollowTargeting then
+    // Co-op: every human, not only the active one, skips the AI part below (a human who is
+    // not active would otherwise hold its liberation ceremony here, without the screen).
+    if IsHumanPlayer(Self) and not TPlayer(Self).ProcessPendingPlayerFollowTargeting then
       Exit;
     if (CurrentPlanet <> nil) and (PendingLiberationCeremonyPlanet = CurrentPlanet) then
       CollectLiberationRewards;
     Stage := 1;
     RecomputeFearState;
-    if (GetPlayer <> nil)
-        and (GetPlayer.CurrentStar = CurrentStar)
-        and (Order <> soNone)
-        and PlayerStarDayPrepared
-        and (GetPlayer.TurnsSinceLastShipMessage > 5)
-        and (((Integer(Seed) * Galaxy.CurrentTurn) mod 7) = 0)
-        and InNormalSpace
-        and GetPlayer.InNormalSpace
-        and (PointDistance(Position, GetPlayer.Position) < GetRadarRange)
-        and not GetPlayer.AutomaticControl
-        and not GetPlayer.ProcessPendingPlayerFollowTargeting
-        and (ScriptShip = nil)
-        and (LiberationGroup = nil) then
+    // Chatter on the radio: to every human in this star within the ship's radar range.
+    for I := 0 to HumanPlayerCount - 1 do
     begin
-      MessageText := SelectSituationalMessage(True);
-      if MessageText <> '' then
-        ShowMessageToPlayer(MessageText);
+      Human := HumanPlayerAt(I);
+      if (Human.CurrentStar = CurrentStar)
+          and (Order <> soNone)
+          and PlayerStarDayPrepared
+          and (Human.TurnsSinceLastShipMessage > 5)
+          and (((Integer(Seed) * Galaxy.CurrentTurn) mod 7) = 0)
+          and InNormalSpace
+          and Human.InNormalSpace
+          and (PointDistance(Position, Human.Position) < GetRadarRange)
+          and not Human.AutomaticControl
+          and not Human.ProcessPendingPlayerFollowTargeting
+          and (ScriptShip = nil)
+          and (LiberationGroup = nil) then
+      begin
+        MessageText := SelectSituationalMessage(True, Human);
+        if MessageText <> '' then
+          ShowMessageToHuman(Human, MessageText);
+      end;
     end;
     Stage := 2;
     UpdateRelationsForNearbyCombat;
@@ -348,7 +355,7 @@ begin
     RaiseWideMessage('CongratulationsLiberator');
     RewardKind := 0;
   end;
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
   begin
     if CurrentPlanet.OwnerId <> oiPirate then
     begin
@@ -490,7 +497,10 @@ begin
         Inc(I);
         if I > 50 then
           Break;
-      until GetPlayer.NeedsMicroModule(ModuleIndex + 1);
+      // Co-op: a human gets a module it needs itself; an AI ranger, as the original, one the
+      // active player needs.
+      until (IsHumanPlayer(Self) and TPlayer(Self).NeedsMicroModule(ModuleIndex + 1))
+          or (not IsHumanPlayer(Self) and GetPlayer.NeedsMicroModule(ModuleIndex + 1));
       ModuleItem := TMicroModule.Create;
       ModuleItem.Init(ModuleIndex);
       ModuleItem.OwnerId := CurrentPlanet.OwnerId;
@@ -1012,9 +1022,9 @@ begin
       OtherShip := CurrentStar.Ships[I];
       if (OtherShip = Self) or not OtherShip.InNormalSpace or not OtherShip.IsAttackingShip(Victim) then
         Continue;
-      if (OtherShip is TTranclucator) and (GetPlayer = TTranclucator(OtherShip).OwnerShip) then
+      if (OtherShip is TTranclucator) and IsHumanPlayer(TTranclucator(OtherShip).OwnerShip) then
       begin
-        Event := AddGalaxyEvent('PlayerTranclucatorAssistKillsShip');
+        Event := AddGalaxyEvent('PlayerTranclucatorAssistKillsShip', nil, TTranclucator(OtherShip).OwnerShip);
         Event.AddData(Ord(Victim.TypeId));
         Event.AddData(Victim.CurrentStar.Id);
         Event.AddData(Victim.Id);
@@ -1379,12 +1389,12 @@ procedure TNormalShip.CheckKillCountAwards(Victim: TShip);
         if Award <> AwardNotFound then
         begin
           AddAward(Byte(Award));
-          if GetPlayer = Self then
+          if IsHumanPlayer(Self) then
           begin
             ShipTypeName := ShipTypeNames[VictimType].Name;
             Text := PickLocalizedTextVariant('GalaxyNews.BadReward.Kill' + ShipTypeName, Seed + Cardinal(Galaxy.CurrentTurn div 10));
             ReplaceTextToken(Text, '<Reward>', GetAwardInfo(Byte(Award)).Name, TextHighlightColorTag);
-            AddOrUpdatePlayerBubble(pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
+            AddOrUpdatePlayerBubbleFor(Self, pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
           end;
         end;
         Break;
@@ -1598,7 +1608,8 @@ begin
   Result := (PirateRank < 7) and (GetPirateRankPointsToNextRank = 0);
 end;
 
-function TNormalShip.SelectSituationalMessage(Automatic: Boolean): WideString;
+// The ship chatter Listener (a human) hears: the condition table compares the ship with it.
+function TNormalShip.SelectSituationalMessage(Automatic: Boolean; Listener: TShip): WideString;
 var
   Definitions: array of TShipGreetingsInfo;
   LastIndex: Integer;
@@ -1612,6 +1623,7 @@ var
   ShipKind: TShipType;
   CountMask: TGreetingCountMask;
   Other: TShip;
+  Player: TPlayer;
 
   procedure ShuffleDefinitions; { Nested helper; caller-popped static link. Copies definitions and swaps the first half against deterministic random positions. }
   var
@@ -1630,8 +1642,9 @@ var
     end;
   end;
 begin
+  Player := TPlayer(Listener);
   BestText := '';
-  if (GetPlayer = PartnerShip) or GetPlayer.ChameleonActive or HasIndependentScriptFaction then
+  if (Player = PartnerShip) or Player.ChameleonActive or HasIndependentScriptFaction then
   begin
     Result := '';
     Exit;
@@ -1690,7 +1703,7 @@ begin
           if (Definitions[EntryIndex].ToPlanetRace <> []) and not (Planet.RaceId in Definitions[EntryIndex].ToPlanetRace) then
             Continue;
           if (Definitions[EntryIndex].ToPlanetRelations <> [])
-              and not (Planet.GetRelationLevelToShip(GetPlayer) in Definitions[EntryIndex].ToPlanetRelations) then
+              and not (Planet.GetRelationLevelToShip(Player) in Definitions[EntryIndex].ToPlanetRelations) then
             Continue;
           if Good <> NoGreetingGoods then
           begin
@@ -1698,11 +1711,11 @@ begin
                 and not (Galaxy.ClassifyGoodsQuantity(Planet.Goods[Good].Count, Good) in Definitions[EntryIndex].ToPlanetGoodsCnt) then
               Continue;
             if (Definitions[EntryIndex].ToPlanetGoodsSale <> [])
-                and not (Galaxy.ClassifyGoodsPrice(GetPlayer.ShopGoodsPurchasePrice(Good, Planet), Good)
+                and not (Galaxy.ClassifyGoodsPrice(Player.ShopGoodsPurchasePrice(Good, Planet), Good)
                     in Definitions[EntryIndex].ToPlanetGoodsSale) then
               Continue;
             if (Definitions[EntryIndex].ToPlanetGoodsBuy <> [])
-                and not (Galaxy.ClassifyGoodsPrice(GetPlayer.ShopGoodsSellPrice(Good, Planet), Good)
+                and not (Galaxy.ClassifyGoodsPrice(Player.ShopGoodsSellPrice(Good, Planet), Good)
                     in Definitions[EntryIndex].ToPlanetGoodsBuy) then
               Continue;
           end;
@@ -1715,8 +1728,8 @@ begin
                   or ((Definitions[EntryIndex].ToPlanetRaceIsShipRace = gcNo) and (Planet.RaceId = PilotRace))) then
             Continue;
           if (Definitions[EntryIndex].ToPlanetRaceIsPlayerRace <> gcAny)
-              and (((Definitions[EntryIndex].ToPlanetRaceIsPlayerRace = gcYes) and (not (GetPlayer.PilotRace = Planet.RaceId)))
-                  or ((Definitions[EntryIndex].ToPlanetRaceIsPlayerRace = gcNo) and (GetPlayer.PilotRace = Planet.RaceId))) then
+              and (((Definitions[EntryIndex].ToPlanetRaceIsPlayerRace = gcYes) and (not (Player.PilotRace = Planet.RaceId)))
+                  or ((Definitions[EntryIndex].ToPlanetRaceIsPlayerRace = gcNo) and (Player.PilotRace = Planet.RaceId))) then
             Continue;
           if (Definitions[EntryIndex].ToPlanetEconomy <> []) and not (Planet.Economy in Definitions[EntryIndex].ToPlanetEconomy) then
             Continue;
@@ -1744,14 +1757,14 @@ begin
                 ReplaceColoredToken(
                     MessageText,
                     '<ToPlanetGoodsSale>',
-                    IntToStr(GetPlayer.ShopGoodsPurchasePrice(Good, Planet)),
+                    IntToStr(Player.ShopGoodsPurchasePrice(Good, Planet)),
                     TextHighlightColorTag
                 );
             MessageText :=
                 ReplaceColoredToken(
                     MessageText,
                     '<ToPlanetGoodsBuy>',
-                    IntToStr(GetPlayer.ShopGoodsSellPrice(Good, Planet)),
+                    IntToStr(Player.ShopGoodsSellPrice(Good, Planet)),
                     TextHighlightColorTag
                 );
           end;
@@ -1902,26 +1915,26 @@ begin
       end;
       if (Definitions[EntryIndex].ShipType <> []) and not (GetGreetingShipCategory in Definitions[EntryIndex].ShipType) then
         Continue;
-      if (Definitions[EntryIndex].Relations <> []) and not (GetRelationLevelToShip(GetPlayer) in Definitions[EntryIndex].Relations) then
+      if (Definitions[EntryIndex].Relations <> []) and not (GetRelationLevelToShip(Player) in Definitions[EntryIndex].Relations) then
         Continue;
       if (Definitions[EntryIndex].ShipRace <> []) and not (PilotRace in Definitions[EntryIndex].ShipRace) then
         Continue;
-      if (Definitions[EntryIndex].PlayerRace <> []) and not (GetPlayer.PilotRace in Definitions[EntryIndex].PlayerRace) then
+      if (Definitions[EntryIndex].PlayerRace <> []) and not (Player.PilotRace in Definitions[EntryIndex].PlayerRace) then
         Continue;
       if (Definitions[EntryIndex].ShipRaceIsPlayerRace <> gcAny)
-          and (((Definitions[EntryIndex].ShipRaceIsPlayerRace = gcYes) and (not (GetPlayer.PilotRace = PilotRace)))
-              or ((Definitions[EntryIndex].ShipRaceIsPlayerRace = gcNo) and (GetPlayer.PilotRace = PilotRace))) then
+          and (((Definitions[EntryIndex].ShipRaceIsPlayerRace = gcYes) and (not (Player.PilotRace = PilotRace)))
+              or ((Definitions[EntryIndex].ShipRaceIsPlayerRace = gcNo) and (Player.PilotRace = PilotRace))) then
         Continue;
       if Definitions[EntryIndex].PlayerAttackGoodShip <> gcAny then
       begin
-        if GetPlayer.OrderTarget is TShip then
+        if Player.OrderTarget is TShip then
         begin
-          Other := GetPlayer.OrderTarget as TShip;
+          Other := Player.OrderTarget as TShip;
           Rejected :=
               (Other is TNormalShip)
-                  and (GetPlayer <> Other.OrderTarget)
+                  and (Player <> Other.OrderTarget)
                   and (GetRelationLevelToShip(Other) = rlExcellent)
-                  and (Other.GetRelationLevelToShip(GetPlayer) = rlHostile);
+                  and (Other.GetRelationLevelToShip(Player) = rlHostile);
         end
         else
           Rejected := False;
@@ -1936,7 +1949,7 @@ begin
               ReplaceColoredToken(
                   MessageText,
                   '<FullShipGood>',
-                  (GetPlayer.OrderTarget as TShip).GetFullName(' ') + GetLocalObjectLink(GetPlayer.OrderTarget, Automatic),
+                  (Player.OrderTarget as TShip).GetFullName(' ') + GetLocalObjectLink(Player.OrderTarget, Automatic),
                   ''
               );
         end;
@@ -1960,16 +1973,16 @@ begin
           and not (EnemyShip.PilotRace in Definitions[EntryIndex].ShipBadRace) then
         Continue;
       if (Definitions[EntryIndex].ShipFlyToPlayer <> gcAny)
-          and (((Definitions[EntryIndex].ShipFlyToPlayer = gcYes) and (not (GetPlayer = OrderTarget)))
-              or ((Definitions[EntryIndex].ShipFlyToPlayer = gcNo) and (GetPlayer = OrderTarget))) then
+          and (((Definitions[EntryIndex].ShipFlyToPlayer = gcYes) and (not (Player = OrderTarget)))
+              or ((Definitions[EntryIndex].ShipFlyToPlayer = gcNo) and (Player = OrderTarget))) then
         Continue;
       if (Definitions[EntryIndex].PlayerFlyToShip <> gcAny)
-          and (((Definitions[EntryIndex].PlayerFlyToShip = gcYes) and (not (GetPlayer.OrderTarget = Self)))
-              or ((Definitions[EntryIndex].PlayerFlyToShip = gcNo) and (GetPlayer.OrderTarget = Self))) then
+          and (((Definitions[EntryIndex].PlayerFlyToShip = gcYes) and (not (Player.OrderTarget = Self)))
+              or ((Definitions[EntryIndex].PlayerFlyToShip = gcNo) and (Player.OrderTarget = Self))) then
         Continue;
       if (Definitions[EntryIndex].PlayerIsShipBad <> gcAny)
-          and (((Definitions[EntryIndex].PlayerIsShipBad = gcYes) and (not (GetPlayer = EnemyShip)))
-              or ((Definitions[EntryIndex].PlayerIsShipBad = gcNo) and (GetPlayer = EnemyShip))) then
+          and (((Definitions[EntryIndex].PlayerIsShipBad = gcYes) and (not (Player = EnemyShip)))
+              or ((Definitions[EntryIndex].PlayerIsShipBad = gcNo) and (Player = EnemyShip))) then
         Continue;
       if (Definitions[EntryIndex].ShipTurnBeforeEndOrder <> []) then
       begin
@@ -1979,7 +1992,7 @@ begin
       end;
       if (Definitions[EntryIndex].PlayerTurnBeforeEndOrder <> []) then
       begin
-        Count := Min(10, GetPlayer.EstimateOrderTravelTurns);
+        Count := Min(10, Player.EstimateOrderTravelTurns);
         if not (Cardinal(Count) in Definitions[EntryIndex].PlayerTurnBeforeEndOrder) then
           Continue;
       end;
@@ -1996,44 +2009,44 @@ begin
           and (Definitions[EntryIndex].ShipStatus <> [])
           and not ((Self as TRanger).GetDominantCareer in Definitions[EntryIndex].ShipStatus) then
         Continue;
-      if (Definitions[EntryIndex].PlayerStatus <> []) and not (GetPlayer.GetDominantCareer in Definitions[EntryIndex].PlayerStatus) then
+      if (Definitions[EntryIndex].PlayerStatus <> []) and not (Player.GetDominantCareer in Definitions[EntryIndex].PlayerStatus) then
         Continue;
       if (Definitions[EntryIndex].ShipStrength <> []) and not (GetRelativeStrengthCategory in Definitions[EntryIndex].ShipStrength) then
         Continue;
       if (Definitions[EntryIndex].PlayerStrength <> [])
-          and not (GetPlayer.GetRelativeStrengthCategory in Definitions[EntryIndex].PlayerStrength) then
+          and not (Player.GetRelativeStrengthCategory in Definitions[EntryIndex].PlayerStrength) then
         Continue;
       if (Definitions[EntryIndex].ShipStructure <> []) and not (GetHullConditionCategory in Definitions[EntryIndex].ShipStructure) then
         Continue;
       if (Definitions[EntryIndex].PlayerStructure <> [])
-          and not (GetPlayer.GetHullConditionCategory in Definitions[EntryIndex].PlayerStructure) then
+          and not (Player.GetHullConditionCategory in Definitions[EntryIndex].PlayerStructure) then
         Continue;
       if (Self is TRanger)
           and not (Self as TRanger).ExcludedFromRating
           and (Definitions[EntryIndex].ShipRating <> [])
           and not (GetRangerRatingBand in Definitions[EntryIndex].ShipRating) then
         Continue;
-      if (Definitions[EntryIndex].PlayerRating <> []) and not (GetPlayer.GetRangerRatingBand in Definitions[EntryIndex].PlayerRating) then
+      if (Definitions[EntryIndex].PlayerRating <> []) and not (Player.GetRangerRatingBand in Definitions[EntryIndex].PlayerRating) then
         Continue;
       if (Definitions[EntryIndex].ShipRank <> []) and not (Rank in Definitions[EntryIndex].ShipRank) then
         Continue;
-      if (Definitions[EntryIndex].PlayerRank <> []) and not (GetPlayer.Rank in Definitions[EntryIndex].PlayerRank) then
+      if (Definitions[EntryIndex].PlayerRank <> []) and not (Player.Rank in Definitions[EntryIndex].PlayerRank) then
         Continue;
-      if (Definitions[EntryIndex].PlayerPirateRank <> []) and not (GetPlayer.PirateRank in Definitions[EntryIndex].PlayerPirateRank) then
+      if (Definitions[EntryIndex].PlayerPirateRank <> []) and not (Player.PirateRank in Definitions[EntryIndex].PlayerPirateRank) then
         Continue;
       if (Self is TRanger)
           and not (Self as TRanger).ExcludedFromRating
           and (Definitions[EntryIndex].RatingShipWithPlayer <> [])
-          and not (GetPlayer.GetShipRatingComparison(Self) in Definitions[EntryIndex].RatingShipWithPlayer) then
+          and not (Player.GetShipRatingComparison(Self) in Definitions[EntryIndex].RatingShipWithPlayer) then
         Continue;
       if (Definitions[EntryIndex].RankShipWithPlayer <> [])
-          and not (GetPlayer.GetShipRankComparison(Self) in Definitions[EntryIndex].RankShipWithPlayer) then
+          and not (Player.GetShipRankComparison(Self) in Definitions[EntryIndex].RankShipWithPlayer) then
         Continue;
       if (Definitions[EntryIndex].RankShipWithPlayerExtra <> [])
-          and not (GetPlayer.GetShipPirateRankComparison(Self) in Definitions[EntryIndex].RankShipWithPlayerExtra) then
+          and not (Player.GetShipPirateRankComparison(Self) in Definitions[EntryIndex].RankShipWithPlayerExtra) then
         Continue;
       if (Definitions[EntryIndex].StrengthShipWithPlayer <> [])
-          and not (GetPlayer.GetShipStrengthComparison(Self) in Definitions[EntryIndex].StrengthShipWithPlayer) then
+          and not (Player.GetShipStrengthComparison(Self) in Definitions[EntryIndex].StrengthShipWithPlayer) then
         Continue;
       if Good <> NoGreetingGoods then
       begin
@@ -2041,27 +2054,27 @@ begin
             and not (Galaxy.ClassifyGoodsQuantity(CargoGoods[Good].Count, Good) in Definitions[EntryIndex].ShipGoodsCnt) then
           Continue;
         if (Definitions[EntryIndex].PlayerGoodsCnt <> [])
-            and not (Galaxy.ClassifyGoodsQuantity(GetPlayer.CargoGoods[Good].Count, Good) in Definitions[EntryIndex].PlayerGoodsCnt) then
+            and not (Galaxy.ClassifyGoodsQuantity(Player.CargoGoods[Good].Count, Good) in Definitions[EntryIndex].PlayerGoodsCnt) then
           Continue;
         if (Definitions[EntryIndex].ShipHaveGoods <> gcAny)
             and (((Definitions[EntryIndex].ShipHaveGoods = gcYes) and (CargoGoods[Good].Count = 0))
                 or ((Definitions[EntryIndex].ShipHaveGoods = gcNo) and (CargoGoods[Good].Count > 0))) then
           Continue;
         if (Definitions[EntryIndex].PlayerHaveGoods <> gcAny)
-            and (((Definitions[EntryIndex].PlayerHaveGoods = gcYes) and (GetPlayer.CargoGoods[Good].Count = 0))
-                or ((Definitions[EntryIndex].PlayerHaveGoods = gcNo) and (GetPlayer.CargoGoods[Good].Count > 0))) then
+            and (((Definitions[EntryIndex].PlayerHaveGoods = gcYes) and (Player.CargoGoods[Good].Count = 0))
+                or ((Definitions[EntryIndex].PlayerHaveGoods = gcNo) and (Player.CargoGoods[Good].Count > 0))) then
           Continue;
       end;
       if (Definitions[EntryIndex].ShipGoodsTypeCnt <> []) and not (CountCargoGoodsTypes in Definitions[EntryIndex].ShipGoodsTypeCnt) then
         Continue;
       if (Definitions[EntryIndex].PlayerGoodsTypeCnt <> [])
-          and not (GetPlayer.CountCargoGoodsTypes in Definitions[EntryIndex].PlayerGoodsTypeCnt) then
+          and not (Player.CountCargoGoodsTypes in Definitions[EntryIndex].PlayerGoodsTypeCnt) then
         Continue;
       if (Definitions[EntryIndex].ShipMayScanPlayer <> gcAny)
           and (((Definitions[EntryIndex].ShipMayScanPlayer = gcYes)
-                  and (not (CanResolveObjectWithScanner(GetPlayer) and (GetRadarRange > 0))))
+                  and (not (CanResolveObjectWithScanner(Player) and (GetRadarRange > 0))))
               or ((Definitions[EntryIndex].ShipMayScanPlayer = gcNo)
-                  and (CanResolveObjectWithScanner(GetPlayer) and (GetRadarRange > 0)))) then
+                  and (CanResolveObjectWithScanner(Player) and (GetRadarRange > 0)))) then
         Continue;
       Rejected := False;
       for ShipKind := stKling to stWarrior do
@@ -2103,7 +2116,7 @@ begin
         if not (LastDockedPlanet.RaceId in Definitions[EntryIndex].LastPlanetRace) then
           Continue;
         if (Definitions[EntryIndex].LastPlanetRelations <> [])
-            and not (LastDockedPlanet.GetRelationLevelToShip(GetPlayer) in Definitions[EntryIndex].LastPlanetRelations) then
+            and not (LastDockedPlanet.GetRelationLevelToShip(Player) in Definitions[EntryIndex].LastPlanetRelations) then
           Continue;
         if Good <> NoGreetingGoods then
         begin
@@ -2112,11 +2125,11 @@ begin
                   in Definitions[EntryIndex].LastPlanetGoodsCnt) then
             Continue;
           if (Definitions[EntryIndex].LastPlanetGoodsSale <> [])
-              and not (Galaxy.ClassifyGoodsPrice(GetPlayer.ShopGoodsPurchasePrice(Good, LastDockedPlanet), Good)
+              and not (Galaxy.ClassifyGoodsPrice(Player.ShopGoodsPurchasePrice(Good, LastDockedPlanet), Good)
                   in Definitions[EntryIndex].LastPlanetGoodsSale) then
             Continue;
           if (Definitions[EntryIndex].LastPlanetGoodsBuy <> [])
-              and not (Galaxy.ClassifyGoodsPrice(GetPlayer.ShopGoodsSellPrice(Good, LastDockedPlanet), Good)
+              and not (Galaxy.ClassifyGoodsPrice(Player.ShopGoodsSellPrice(Good, LastDockedPlanet), Good)
                   in Definitions[EntryIndex].LastPlanetGoodsBuy) then
             Continue;
         end;
@@ -2136,8 +2149,8 @@ begin
         begin
           if not (LastDockedPlanet.OwnerId in [oiMaloc..oiGaal, oiPirate]) then
             Continue;
-          if (((Definitions[EntryIndex].LastPlanetRaceIsPlayerRace = gcYes) and (not (GetPlayer.PilotRace = LastDockedPlanet.RaceId)))
-              or ((Definitions[EntryIndex].LastPlanetRaceIsPlayerRace = gcNo) and (GetPlayer.PilotRace = LastDockedPlanet.RaceId))) then
+          if (((Definitions[EntryIndex].LastPlanetRaceIsPlayerRace = gcYes) and (not (Player.PilotRace = LastDockedPlanet.RaceId)))
+              or ((Definitions[EntryIndex].LastPlanetRaceIsPlayerRace = gcNo) and (Player.PilotRace = LastDockedPlanet.RaceId))) then
             Continue;
         end;
         if (Definitions[EntryIndex].LastPlanetEconomy <> [])
@@ -2204,14 +2217,14 @@ begin
               ReplaceColoredToken(
                   MessageText,
                   '<LastPlanetGoodsSale>',
-                  IntToStr(GetPlayer.ShopGoodsPurchasePrice(Good, LastDockedPlanet)),
+                  IntToStr(Player.ShopGoodsPurchasePrice(Good, LastDockedPlanet)),
                   TextHighlightColorTag
               );
           MessageText :=
               ReplaceColoredToken(
                   MessageText,
                   '<LastPlanetGoodsBuy>',
-                  IntToStr(GetPlayer.ShopGoodsSellPrice(Good, LastDockedPlanet)),
+                  IntToStr(Player.ShopGoodsSellPrice(Good, LastDockedPlanet)),
                   TextHighlightColorTag
               );
         end;
@@ -2239,7 +2252,7 @@ begin
               );
         end;
         MessageText := ReplaceColoredToken(MessageText, '<ShipRank>', GetRankName, TextHighlightColorTag);
-        MessageText := ReplaceColoredToken(MessageText, '<PlayerRank>', GetPlayer.GetRankName, TextHighlightColorTag);
+        MessageText := ReplaceColoredToken(MessageText, '<PlayerRank>', Player.GetRankName, TextHighlightColorTag);
         MessageText := ReplaceColoredToken(MessageText, '<CurStar>', CurrentStar.Name, TextHighlightColorTag);
         if HomePlanet <> nil then
         begin

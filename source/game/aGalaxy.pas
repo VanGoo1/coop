@@ -423,7 +423,7 @@ type
     function GetDominatorSeriesControlShare(Series: TDominatorSeries): Single;
     function CountStarsInBattle: Integer;
     procedure AssignTextQuestsToPlanets;
-    function HasPlayerQuestHistory(QuestType: TQuestType; QuestNumber: Word): Boolean;
+    function HasPlayerQuestHistory(QuestType: TQuestType; QuestNumber: Word; Human: TObject = nil): Boolean;
     function TurnToDateTime(Turn: Integer): Double;
     function FormatTurnDate(Turn: Integer): WideString;
     procedure AddPlanetNewsWithPlayerBubble(NewsType: TGalaxyNewsKind; Text: WideString);
@@ -3822,6 +3822,7 @@ var
   Item: TItem;
   Artefact: TArtefact;
   Storage: PStorageEntry;
+  Owner: TPlayer;
 begin
   Result := nil;
   if Id = 0 then
@@ -3891,16 +3892,29 @@ begin
       end;
     end;
   end;
-  for I := 0 to GetPlayer.StorageEntries.Count - 1 do
+  // Co-op: a tranclucator stored at a station by any human. While a save loads, the list
+  // holds only the active player until the co-op block (stage 50), so ask it as before.
+  for J := -1 to HumanPlayers.Count - 1 do
   begin
-    Storage := GetPlayer.StorageEntries[I];
-    Item := Storage.Item;
-    if (Item is TArtefactTranclucator)
-        and (TArtefactTranclucator(Item).Ship <> nil)
-        and ((TArtefactTranclucator(Item).Ship as TTranclucator).Id = Id) then
+    if J < 0 then
     begin
-      Result := TArtefactTranclucator(Item).Ship;
-      Exit;
+      Owner := GetPlayer;
+      if (Owner = nil) or IsHuman(Owner) then
+        Continue;
+    end
+    else
+      Owner := TPlayer(HumanPlayers[J]);
+    for I := 0 to Owner.StorageEntries.Count - 1 do
+    begin
+      Storage := Owner.StorageEntries[I];
+      Item := Storage.Item;
+      if (Item is TArtefactTranclucator)
+          and (TArtefactTranclucator(Item).Ship <> nil)
+          and ((TArtefactTranclucator(Item).Ship as TTranclucator).Id = Id) then
+      begin
+        Result := TArtefactTranclucator(Item).Ship;
+        Exit;
+      end;
     end;
   end;
   if RaiseIfMissing then
@@ -6366,12 +6380,12 @@ begin
               and (ShipTypeCounts[stKling] > 7)
               and (((Ship as TKling).KlingType in [ktSmersh..ktShtip])
                   or (((Ship as TKling).KlingType in [ktEquantor..ktUrgant]) and (I in [5, 6]) and (ShipTypeCounts[stKling] > 9)))
-              and (GetPlayer <> nil)
+              and (HumanPlayerCount > 0)
               and Target.InHyperspace
               and (Target.OrderTarget is TStar)
               and ((Target.OrderTarget as TStar).ControlFaction = sfCoalition)
               and not IsStarProtectedByScript(Target.OrderTarget as TStar)
-              and ((Galaxy.CurrentTurn > GalaxyWarmupTurns) or (GetPlayer.CurrentStar <> Target.OrderTarget))
+              and ((Galaxy.CurrentTurn > GalaxyWarmupTurns) or not IsHumanInStar(Target.OrderTarget))
               and (Galaxy.CurrentTurn mod 15 = 0) then
             Ship.OrderJump(Target.OrderTarget as TStar, True)
           else if (Ship.TypeId = stPirate)
@@ -6380,13 +6394,13 @@ begin
               and (Ship.GetHullIntegrityPercent > 90)
               and (Target.GetHullIntegrityPercent > 10)
               and (Ship.ChanceToWin(Target) > 1)
-              and (GetPlayer <> nil)
+              and (HumanPlayerCount > 0)
               and Target.InHyperspace
               and (Target.OrderTarget is TStar)
               and ((Target.OrderTarget as TStar).ControlFaction = sfCoalition)
               and ((Target.OrderTarget as TStar).Status.CustomFaction = '')
               and not IsStarProtectedByScript(Target.OrderTarget as TStar)
-              and ((Galaxy.CurrentTurn > GalaxyWarmupTurns) or (GetPlayer.CurrentStar <> Target.OrderTarget))
+              and ((Galaxy.CurrentTurn > GalaxyWarmupTurns) or not IsHumanInStar(Target.OrderTarget))
               and (Galaxy.CurrentTurn mod 7 = 0) then
             Ship.OrderJump(Target.OrderTarget as TStar, True)
           else
@@ -9585,6 +9599,20 @@ var
   Quest: TTextQuest;
   Control: TCBufControlEC;
   Buffer: TCBufEC;
+
+  // Co-op: a Dominator planet gets a quest only near some human (the original: the player).
+  function NearAnyHuman(Planet: TPlanet): Boolean;
+  var
+    H: Integer;
+  begin
+    Result := False;
+    for H := 0 to HumanPlayerCount - 1 do
+      if PointDistance(Planet.CurrentStar.Position, HumanPlayerAt(H).CurrentStar.Position) <= 80 then
+      begin
+        Result := True;
+        Exit;
+      end;
+  end;
 begin
   Count := LanguageDataConfig.GetBlockByPath('PlanetQuest.PlanetQuest').GetParamCount;
   for I := 0 to Count - 1 do
@@ -9614,7 +9642,7 @@ begin
         if (Planet.CurrentStar.Constellation.Id <> 20)
             and (Planet.TextQuestId <= -1)
             and Planet.Graphic.QuestEnabled
-            and ((Planet.OwnerId <> oiDominator) or (PointDistance(Planet.CurrentStar.Position, GetPlayer.CurrentStar.Position) <= 80))
+            and ((Planet.OwnerId <> oiDominator) or NearAnyHuman(Planet))
             and ((Planet.LandTiles >= Planet.GetTotalSurfaceTileCount * 0.2)
                 or ((Planet.LandTiles >= Planet.GetTotalSurfaceTileCount * 0.1) and (J >= Planets.Count * 0.7)))
             and (((Planet.OwnerId = oiUninhabited) and (qrUninhabited in Quest.TargetRaces))
@@ -9638,17 +9666,25 @@ begin
     end;
 end;
 
-function TGalaxy.HasPlayerQuestHistory(QuestType: TQuestType; QuestNumber: Word): Boolean;
+// Whether Human (nil: the active player) has done this quest before.
+function TGalaxy.HasPlayerQuestHistory(QuestType: TQuestType; QuestNumber: Word; Human: TObject): Boolean;
 var
   I: Integer;
   Quest: PPlayerOldQuest;
+  Player: TPlayer;
 begin
   Result := False;
-  if GetPlayer = nil then
+  if Human = nil then
+    Player := GetPlayer
+  else if IsHumanPlayer(Human) then
+    Player := TPlayer(Human)
+  else
+    Player := nil;
+  if Player = nil then
     Exit;
-  for I := GetPlayer.OldQuests.Count - 1 downto 0 do
+  for I := Player.OldQuests.Count - 1 downto 0 do
   begin
-    Quest := GetPlayer.OldQuests[I];
+    Quest := Player.OldQuests[I];
     if (QuestType = Quest.QuestType) and (QuestNumber = Quest.QuestNumber) then
     begin
       Result := True;
@@ -9677,7 +9713,7 @@ end;
 procedure TGalaxy.AddPlanetNewsWithPlayerBubble(NewsType: TGalaxyNewsKind; Text: WideString);
 begin
   if CurrentTurn > GalaxyWarmupTurns then
-    AddOrUpdatePlayerBubble(pmGalaxyNews, CurrentTurn, Text, '');
+    AddOrUpdateBubbleForEveryHuman(pmGalaxyNews, CurrentTurn, Text, '');
   AddPlanetNews(NewsType, Text);
 end;
 
@@ -10621,7 +10657,7 @@ begin
       Star := Constellation.Stars[NextRandomIntRange(0, Constellation.Stars.Count - 1, RandomState)];
       if not ((Star.Battle = 0)
           and (StationDefaultStandings[StationType] in FactionStandingMasks[Star.ControlFaction])
-          and (GetPlayer.CurrentStar <> Star)
+          and not IsHumanInStar(Star)
           and (Star.DaysSincePlayerVisit >= 70)
           and (Star.CountShipsByTypeMask(StationMask) <= 1)
           and ((StationType <> rstPirateBase) or (Star.CountShipsByTypeMask(MilitaryBaseMask) <= 0))
@@ -11983,6 +12019,7 @@ var
   Planet: TPlanet;
   CoalitionMilitaryPresent, PirateMilitaryPresent, PirateActivePresent, CoalitionActivePresent: Boolean;
   PirateKills, CoalitionKills, PirateLeaningKills, CoalitionLeaningKills: Integer;
+  HumanParty: TShip;
 
   procedure AccumulateControlPresence; { Caller-popped static link; ship -4, Coalition output -8, faction flags -9..-11, other outputs +8..+16. }
   begin
@@ -12006,13 +12043,17 @@ begin
   PirateLeaning := False;
   NeutralPresent := False;
   CoalitionLeaning := False;
+  // Co-op: every human counts as the player did (also while docked for up to 2 days), and
+  // the first human whose party is here breaks a tie with its side. PlayerPartyPresent stays
+  // the active player's party (the DEFENDER achievement and the screens ask about it).
+  HumanParty := nil;
   for Index := 0 to Ships.Count - 1 do
   begin
     Ship := Ships[Index];
     if not Ship.InHyperspace
         and ((Ship.CurrentPlanet = nil) or (Ship.CurrentPlanet.OwnerId <> oiUninhabited))
-        and ((Ship.DockedTo = nil) or (GetPlayer = Ship))
-        and ((GetPlayer <> Ship)
+        and ((Ship.DockedTo = nil) or IsHumanPlayer(Ship))
+        and (not IsHumanPlayer(Ship)
             or ((Ship.CurrentPlanet = nil) and (Ship.DockedTo = nil))
             or (Ship.ConsecutiveDockedDays <= 2)
             or (CurrentScreenId = screenPlanetQuest)) then
@@ -12020,6 +12061,11 @@ begin
       AccumulateControlPresence;
       if (GetPlayer = Ship) or (GetPlayer = Ship.PartnerShip) then
         PlayerPartyPresent := True;
+      if HumanParty = nil then
+        if IsHumanPlayer(Ship) then
+          HumanParty := Ship
+        else if IsHumanPlayer(Ship.PartnerShip) then
+          HumanParty := Ship.PartnerShip;
     end;
   end;
   if not CoalitionPresent and (ControlFaction = sfCoalition) then
@@ -12136,8 +12182,8 @@ begin
       PiratesPresent := False
     else if CoalitionKills < PirateKills then
       CoalitionPresent := False
-    else if PlayerPartyPresent then
-      if GetPlayer.OwnerId = oiPirate then
+    else if HumanParty <> nil then
+      if HumanParty.OwnerId = oiPirate then
         CoalitionPresent := False
       else
         PiratesPresent := False
@@ -12463,7 +12509,7 @@ begin
         LiberationRewardsPending := True;
       RecordFactionVictory(sfCoalition);
       for Index := 0 to Ships.Count - 1 do
-        if (TObject(Ships[Index]) is TRanger) and not TShip(Ships[Index]).HasScriptControl and (TShip(Ships[Index]) <> GetPlayer) then
+        if (TObject(Ships[Index]) is TRanger) and not TShip(Ships[Index]).HasScriptControl and not IsHumanPlayer(Ships[Index]) then
           TRanger(Ships[Index]).PrisonTermRemaining := 0;
       if (PieceCreatorTargetStarId = Id) and (GetPlayer <> nil) then
         TryUnlockAchievement('PIECECREATOR');
@@ -12510,7 +12556,7 @@ var
     for J := 0 to Ships.Count - 1 do
     begin
       Ship := TShip(Ships[J]);
-      if (Ship is TRanger) and not Ship.HasScriptControl and (GetPlayer <> Ship) then
+      if (Ship is TRanger) and not Ship.HasScriptControl and not IsHumanPlayer(Ship) then
         TRanger(Ship).PrisonTermRemaining := 0;
     end;
   end;
@@ -12556,8 +12602,8 @@ begin
     Ship := Ships[I];
     if not Ship.InHyperspace
         and ((Ship.CurrentPlanet = nil) or (Ship.CurrentPlanet.OwnerId <> oiUninhabited))
-        and ((Ship.DockedTo = nil) or (GetPlayer = Ship))
-        and ((GetPlayer <> Ship)
+        and ((Ship.DockedTo = nil) or IsHumanPlayer(Ship))
+        and (not IsHumanPlayer(Ship)
             or ((Ship.CurrentPlanet = nil) and (Ship.DockedTo = nil))
             or (Ship.ConsecutiveDockedDays <= 2)
             or (CurrentScreenId = screenPlanetQuest)) then

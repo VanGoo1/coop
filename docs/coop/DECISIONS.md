@@ -213,3 +213,11 @@ Where the original reads the player to keep the AI competitive:
 - The Dominators' early grace (no attack on the player's home star, keeping away from the
   player during the warm-up) covers every human.
 Revisit after playtests with 3-4 players.
+
+## 2026-11-22: Governments never give a quest against another human; star control counts every human
+
+A government's kill-ship quest never targets a human ranger, and a defend-ship quest never
+protects one: PvP is the host's choice (off by default), not a government's. Every human
+counts in the forces that hold or take a star, as the player did; when the kills are even,
+the first human found in the star decides for its side. Ship chatter reaches every human
+within the ship's radar range, each with a text chosen for that human.

@@ -224,3 +224,15 @@ belongs with phase 5.
 - 2026-11-22, `TStar.NextDay` and the liberation rewards. Four files: 605 (`aShip` 250, `aGalaxy` 182, `aRanger` 102, `aNormalShip` 71). Next: "not in the
   player's star" outside `NextDay` (`TryRelocateUnseenShip`, `ReplenishStationType`,
   `HandleObjectLeavingStar`), then `param`.
+- 2026-11-22, "not in the player's star", `param` and the final pass of `p1-logic` (details
+  and what is left on the active human in RESEARCH.md section 4, "p1-logic, the rest of the
+  four files"). Four files: 440 (`aShip` 199, `aGalaxy` 165, `aRanger` 67, `aNormalShip` 9);
+  `IsHumanPlayer` 217. By role: identity 154, follow 89, each 69, param 5, global 62, ui 61.
+  The final pass went through every `if` the converter skips (212: 110 "shows to the
+  player", the rest by shape) and converted the logic among them; what remains is the active
+  human on purpose (talk screens, extortion talks, film, camera, sounds, achievements, death,
+  save/load, turn control, the debug simulation mode). References outside an `if` (`follow`,
+  `TPlayer` fields) were not reviewed one by one. The converter has no real match left (one
+  false positive in `TGalaxy.SaveHumanPlayers`).
+  Next outside `p1-logic`: the 281 references in the other logic units (`aRuins`
+  `RuinsProxy` first), the extortion talks with a remote UI, the death of a human (phase 5).

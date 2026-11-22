@@ -293,6 +293,7 @@ type
     function GetDefaultHullType: THullType;
     function NextRandomInteger(Minimum: Integer; Maximum: Integer): Integer;
     function GetSpaceInfoText: WideString;
+    function GetSpaceInfoTextFor(Viewer: TShip): WideString;
     function IsHullDestroyed: Boolean;
     function GetTurnSeedFraction(TurnOffset: Integer): Single;
     function HasCargoGoods: Boolean;
@@ -511,8 +512,8 @@ type
     function DropCarriedArtefactAsMovingLoot(Item: TArtefact): Boolean;
     procedure DropGuaranteedDeathDropItems;
     function CanDropTreasureMap: Boolean;
-    function SelectTreasureMapPlanet: TPlanet;
-    function TryDropTreasureMap: Boolean;
+    function SelectTreasureMapPlanet(Human: TShip): TPlanet;
+    function TryDropTreasureMap(Human: TShip): Boolean;
     function DropItemIntoStar(Item: TItem): Boolean;
     procedure DropAllArtefactsOnDestruction;
     procedure DropGoodsIntoSpace(Good: Byte; Count: Integer);
@@ -641,12 +642,14 @@ type
     procedure NotifyPartnershipExpired(Leader: TShip);
     procedure NotifyPartnerRebellion(Leader: TShip);
     procedure ShowMessageToPlayer(Text: WideString);
+    procedure ShowMessageToHuman(Human: TShip; Text: WideString);
     procedure NotifyPiratePartnerRelationBreak(Leader: TShip);
     procedure NotifyPiratePartnerRatingBreak(Leader: TShip);
     procedure NotifyPiratePartnershipExpired(Leader: TShip);
     procedure NotifyPiratePartnerRebellion(Leader: TShip);
     function CalculatePartnershipMonths(Amount: Integer; OtherShip: TShip): Integer;
     function GetGreetingText: WideString;
+    function GetGreetingTextFor(Human: TShip): WideString;
     procedure InitializeScriptStateOrders;
     procedure ApplyScriptStateOrders;
     procedure UpdateScriptStateCompletionAndPickups;
@@ -924,6 +927,7 @@ var
   Missile: TMissile;
   Storage: PStorageEntry;
   SavedAbsoluteOrder: Byte;
+  Human: TPlayer;
 begin
   // Co-op: any human may be following this ship.
   if (Galaxy <> nil) and (Galaxy.HumanPlayers <> nil) then
@@ -939,19 +943,25 @@ begin
   end;
   if LiberationGroup <> nil then
     LeaveLiberationGroup;
-  if (GetPlayer <> nil) and (GetPlayer.StorageEntries <> nil) and (TypeId <> stTranclucator) then
-    for I := GetPlayer.StorageEntries.Count - 1 downto 0 do
+  // Co-op: every human's storage at this ship (a station) goes with it.
+  if TypeId <> stTranclucator then
+    for J := 0 to HumanPlayerCount - 1 do
     begin
-      Storage := GetPlayer.StorageEntries[I];
-      if Storage.LocationOwner = Self then
-      begin
-        Storage.LocationOwner := nil;
-        if Storage.Item <> nil then
-          Storage.Item.Free;
-        Storage.Item := nil;
-        GetPlayer.StorageEntries.Delete(I);
-        Dispose(Storage);
-      end;
+      Human := HumanPlayerAt(J);
+      if (Human <> nil) and (Human.StorageEntries <> nil) then
+        for I := Human.StorageEntries.Count - 1 downto 0 do
+        begin
+          Storage := Human.StorageEntries[I];
+          if Storage.LocationOwner = Self then
+          begin
+            Storage.LocationOwner := nil;
+            if Storage.Item <> nil then
+              Storage.Item.Free;
+            Storage.Item := nil;
+            Human.StorageEntries.Delete(I);
+            Dispose(Storage);
+          end;
+        end;
     end;
   ClearPlanetQueue;
   I := -1;
@@ -2206,7 +2216,8 @@ begin
           and (Ord(CurrentPlanet.GetRelationLevelToShip(Self)) <> 0))
       or (Self is TRuins)) then
     Exit;
-  if GetPlayer <> Self then
+  // Co-op: every human hears what its own equipment can now be used or repaired with.
+  if not IsHumanPlayer(Self) then
   begin
     TechKnowledge := Max(TechKnowledge, Galaxy.TechLevel);
     Exit;
@@ -2242,7 +2253,7 @@ begin
       Item := UseList[I];
       Text := Text + #13#10 + '- ' + Item.GetDisplayName;
     end;
-    AddOrUpdatePlayerBubble(pmShipPositive, Galaxy.CurrentTurn, Text, '');
+    AddOrUpdatePlayerBubbleFor(Self, pmShipPositive, Galaxy.CurrentTurn, Text, '');
   end;
   if RepairList.Count > 0 then
   begin
@@ -2252,11 +2263,11 @@ begin
       Item := RepairList[I];
       Text := Text + #13#10 + '- ' + Item.GetDisplayName;
     end;
-    AddOrUpdatePlayerBubble(pmShipPositive, Galaxy.CurrentTurn, Text, '');
+    AddOrUpdatePlayerBubbleFor(Self, pmShipPositive, Galaxy.CurrentTurn, Text, '');
   end;
   UseList.Free;
   RepairList.Free;
-  GetPlayer.RefreshStorageBubbles;
+  TPlayer(Self).RefreshStorageBubbles;
 end;
 
 procedure TShip.NextDay;
@@ -2289,7 +2300,7 @@ begin
     end;
     RefreshTechKnowledgeAtLocation;
     Stage := 2;
-    if (aGalaxy.Galaxy.CurrentTurn > LastProcessedTurn) or ((aGalaxy.Galaxy.StasisModEnabled = 1) and (GetPlayer = Self)) then
+    if (aGalaxy.Galaxy.CurrentTurn > LastProcessedTurn) or ((aGalaxy.Galaxy.StasisModEnabled = 1) and IsHumanPlayer(Self)) then
     begin
       if ((CurrentPlanet <> nil) or (DockedTo <> nil)) and not ((GetPlayer = Self) and (GlobalsV.CurrentScreenId = screenPlanetQuest)) then
         Inc(ConsecutiveDockedDays)
@@ -2529,6 +2540,12 @@ end;
 
 function TShip.GetSpaceInfoText: WideString;
 begin
+  Result := GetSpaceInfoTextFor(GetPlayer);
+end;
+
+// The radar tooltip of this ship as Viewer sees it: relation to Viewer and Viewer's analyzer.
+function TShip.GetSpaceInfoTextFor(Viewer: TShip): WideString;
+begin
   Result := GetName;
   case Order of
     soLand:
@@ -2606,7 +2623,7 @@ begin
       Result
           + #13#10
           + FormatText1(LookupLocalizedTextByKey('ShipInfo.SpaceDefField'), TextHighlightColorTag, '<Proc>', IntToStr(GetDefensePercent));
-  if GetPlayer <> Self then
+  if Viewer <> Self then
   begin
     Result :=
         Result
@@ -2615,8 +2632,8 @@ begin
                 LookupLocalizedTextByKey('ShipInfo.SpaceRelation'),
                 TextHighlightColorTag,
                 '<Type>',
-                LowerCaseWideString(GetRelationLevelTextToShip(GetPlayer)));
-    if GetPlayer.CountActiveArtefacts(t_ArtefactAnalyzer) > 0 then
+                LowerCaseWideString(GetRelationLevelTextToShip(Viewer)));
+    if Viewer.CountActiveArtefacts(t_ArtefactAnalyzer) > 0 then
       Result :=
           Result
               + #13#10
@@ -2624,7 +2641,7 @@ begin
                   LookupLocalizedTextByKey('Artefacts.Analyzer.TextToRadar'),
                   TextHighlightColorTag,
                   '<ChanceToWin>',
-                  IntToStr(GetPlayer.GetWinChancePercent(Self)));
+                  IntToStr(Viewer.GetWinChancePercent(Self)));
   end;
 end;
 
@@ -2734,7 +2751,9 @@ end;
 
 function TShip.LookupVisibleTalkText(const Path: WideString; OtherShip: TShip): WideString;
 begin
-  if (GetPlayer <> nil) and (GetPlayer.CurrentStar = CurrentStar) then
+  // Co-op: the reply is built when any human in this star could see it (the original asked
+  // the player only; a human talking to this ship is always here).
+  if IsHumanInStar(CurrentStar) then
   begin
     Result := LookupTalkText(Path);
     ReplaceTextToken(Result, '<TalkShip>', OtherShip.GetName, TextHighlightColorTag);
@@ -2893,8 +2912,10 @@ var
   Planet: TPlanet;
   Owner: TOwnerId;
   Faces, Usage: array[0..100] of Integer;
+  FaceTaken: Boolean;
+  HumanIndex: Integer;
 begin
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
   begin
     if (Galaxy <> nil) and (Galaxy.SpecialSimulationMode <> 0) then
       Result := 'Bm.Captain.2Tranclucator'
@@ -2974,7 +2995,13 @@ begin
       begin
         Faces[CandidateCount] := ExtractDigitsToIntW(Styles.GetParamName(I));
         Usage[CandidateCount] := 0;
-        if (GetPlayer = nil) or (GetPlayer.PortraitFaceId <> Faces[CandidateCount]) or (GetPlayer.PilotRace <> PilotRace) then
+        // Co-op: no AI captain gets the face of a human of its race.
+        FaceTaken := False;
+        for HumanIndex := 0 to HumanPlayerCount - 1 do
+          if (HumanPlayerAt(HumanIndex).PortraitFaceId = Faces[CandidateCount])
+              and (HumanPlayerAt(HumanIndex).PilotRace = PilotRace) then
+            FaceTaken := True;
+        if not FaceTaken then
           Inc(CandidateCount);
       end;
     for I := 0 to Galaxy.Stars.Count - 1 do
@@ -3353,11 +3380,14 @@ var
   Distance, BestDistance: Single;
   Planet: TPlanet;
 begin
-  if GetPlayer = nil then
+  // Co-op: a ship nobody has seen for a while moves to a star with no human in it; any
+  // human's quest or partnership keeps it where it is.
+  if HumanPlayerCount = 0 then
     Exit;
-  if GetPlayer.ShouldKeepShipForQuests(Self) then
-    Exit;
-  if GetPlayer = PartnerShip then
+  for I := 0 to HumanPlayerCount - 1 do
+    if HumanPlayerAt(I).ShouldKeepShipForQuests(Self) then
+      Exit;
+  if IsHumanPlayer(PartnerShip) then
     Exit;
   if ScriptShip <> nil then
     Exit;
@@ -3373,7 +3403,7 @@ begin
       and (Self is TRanger)
       and ((Self as TRanger).PlaceInRating > 10) then
     Exit;
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
     Exit;
   BestDistance := 1e20;
   Destination := nil;
@@ -3384,7 +3414,7 @@ begin
         and (Candidate.ControlFaction = sfCoalition)
         and (Candidate.Status.CustomFaction = '')
         and (Candidate.Battle = 0)
-        and (GetPlayer.CurrentStar <> Candidate)
+        and not IsHumanInStar(Candidate)
         and (Candidate.ShipTypeCounts[stRanger] < 3) then
     begin
       Distance := PointDistanceSquared(CurrentStar.Position, Candidate.Position);
@@ -4358,7 +4388,7 @@ begin
         JettisonCargoGoodsTowardTargetValue(Galaxy.ComputeScaledAverageMoney(OwnerId));
     end;
     if IsHumanPlayer(Attacker) then
-      TryDropTreasureMap;
+      TryDropTreasureMap(Attacker);
     if Artefacts.Count > 0 then
       DropAllArtefactsOnDestruction;
     for I := Inventory.Count - 1 downto 1 do
@@ -5291,8 +5321,8 @@ begin
         if ItemExplosionRadiusSquared >= DistanceSquared then
         begin
           Damage := Ship.ApplyExplosionDamage(Self, Target, ActionResult, nil);
-          if Ship.IsHullDestroyed and (GetPlayer <> nil) and (Target.ItemType = t_ArtefactBomb) and (GetPlayer = Self) then
-            Inc(GetPlayer.BombKillsThisTurn);
+          if Ship.IsHullDestroyed and (Target.ItemType = t_ArtefactBomb) and IsHumanPlayer(Self) then
+            Inc(TPlayer(Self).BombKillsThisTurn);
           Color := CurrentPixelFormat.PackRgbBytes(255, 0, 0);
           if RecordFilm and (Damage > 0) then
           begin
@@ -5432,7 +5462,7 @@ begin
     Damage := 0
   else
   begin
-    if (GetPlayer = Self) and ((Galaxy.GodModEnabled = 1) or (Galaxy.SpecialSimulationMode <> 0)) then
+    if IsHumanPlayer(Self) and ((Galaxy.GodModEnabled = 1) or (Galaxy.SpecialSimulationMode <> 0)) then
       Damage := 0
     else
     begin
@@ -7202,8 +7232,8 @@ begin
   end;
   if Target is TShip then
   begin
-    if GetPlayer = Self then
-      if ((Target as TShip).PartnerShip = GetPlayer) or ((Target as TShip).TypeId = stTranclucator) or ((Target as TShip) = Self) then
+    if IsHumanPlayer(Self) then
+      if ((Target as TShip).PartnerShip = Self) or ((Target as TShip).TypeId = stTranclucator) or ((Target as TShip) = Self) then
       begin
         Result := True;
         Exit;
@@ -9532,7 +9562,8 @@ begin
       Result := True;
 end;
 
-function TShip.SelectTreasureMapPlanet: TPlanet;
+// A planet with loot for a treasure map that Human (the killer) has no map of yet.
+function TShip.SelectTreasureMapPlanet(Human: TShip): TPlanet;
 var
   I, J, K, Last, Index: Integer;
   Planet: TPlanet;
@@ -9541,8 +9572,10 @@ var
   AlreadyMapped: Boolean;
   Item: TItem;
   Storage: PStorageEntry;
+  Player: TPlayer;
 begin
   Result := nil;
+  Player := TPlayer(Human);
   Last := High(CurrentStar.StarDistances);
   Index := SeededRandomIntRange(0, Last, Id + Trunc(Integer(Galaxy.GenerationSeed)));
   for I := 0 to Last do
@@ -9557,9 +9590,9 @@ begin
       if not (Planet.OwnerId in [oiUninhabited]) or (Planet.SurfaceLootEntries = nil) then
         Continue;
       AlreadyMapped := False;
-      for K := 0 to GetPlayer.Inventory.Count - 1 do
+      for K := 0 to Player.Inventory.Count - 1 do
       begin
-        Item := GetPlayer.Inventory[K];
+        Item := Player.Inventory[K];
         if (Item is TTreasureMap) and ((Item as TTreasureMap).TargetPlanet = Planet) then
         begin
           AlreadyMapped := True;
@@ -9568,9 +9601,9 @@ begin
       end;
       if AlreadyMapped then
         Continue;
-      for K := 0 to GetPlayer.StorageEntries.Count - 1 do
+      for K := 0 to Player.StorageEntries.Count - 1 do
       begin
-        Storage := GetPlayer.StorageEntries[K];
+        Storage := Player.StorageEntries[K];
         Item := Storage.Item;
         if (Item is TTreasureMap) and ((Item as TTreasureMap).TargetPlanet = Planet) then
         begin
@@ -9584,7 +9617,7 @@ begin
       begin
         Loot := Planet.SurfaceLootEntries[K];
         if (Loot.Item <> nil)
-            and GetPlayer.CanAccessSurfaceLootItem(Loot.Item)
+            and Player.CanAccessSurfaceLootItem(Loot.Item)
             and ((Loot.Item is TArtefact) or (Loot.Item is TMicroModule)) then
         begin
           Result := Planet;
@@ -9595,7 +9628,7 @@ begin
   end;
 end;
 
-function TShip.TryDropTreasureMap: Boolean;
+function TShip.TryDropTreasureMap(Human: TShip): Boolean;
 var
   Item: TItem;
   Planet: TPlanet;
@@ -9603,7 +9636,7 @@ begin
   Result := False;
   if CanDropTreasureMap and not NoDrop then
   begin
-    Planet := SelectTreasureMapPlanet;
+    Planet := SelectTreasureMapPlanet(Human);
     if Planet <> nil then
     begin
       Item := TTreasureMap.Create;
@@ -10188,7 +10221,7 @@ var
   NewCondition: Double;
 begin
   Result := False;
-  if (GetPlayer = Self) and ((Galaxy.TechnicModEnabled = 1) or (Galaxy.SpecialSimulationMode <> 0)) then
+  if IsHumanPlayer(Self) and ((Galaxy.TechnicModEnabled = 1) or (Galaxy.SpecialSimulationMode <> 0)) then
     Exit;
   if Item = nil then
     Exit;
@@ -11999,7 +12032,7 @@ begin
         Graphic.SetPosition(Position);
         Graphic.SetAngle(HeadingDegreesToByte(MovementDirection));
         OrderNone(True);
-        if (AbductedByPirateClan or ((GetPlayer = Self) and (GetPlayer.QueuedTravelTarget <> nil))) and (GetEngine <> nil) then
+        if (AbductedByPirateClan or (IsHumanPlayer(Self) and (TPlayer(Self).QueuedTravelTarget <> nil))) and (GetEngine <> nil) then
           GetEngine.OutputPercent := 0;
         Order := soMove;
         AppendHyperspaceTransitionPath(-1);
@@ -14681,17 +14714,24 @@ end;
 
 procedure TShip.ShowMessageToPlayer(Text: WideString);
 begin
-  if not NoTalk and not GetPlayer.NoTalk then
+  ShowMessageToHuman(GetPlayer, Text);
+end;
+
+// A radio message from this ship to Human, in Human's own message bubbles.
+procedure TShip.ShowMessageToHuman(Human: TShip; Text: WideString);
+begin
+  if not NoTalk and not Human.NoTalk then
   begin
-    GetPlayer.TurnsSinceLastShipMessage := 0;
-    with AddOrUpdatePlayerBubble(
+    TPlayer(Human).TurnsSinceLastShipMessage := 0;
+    with AddOrUpdatePlayerBubbleFor(
+        Human,
         pmRadio,
         Galaxy.CurrentTurn,
         WrapTextInColor(GetFullName(' '), TextHighlightColorTag) + #13#10 + ' ' + #13#10 + Text,
         '') do
     begin
       Targets[0].ShipId := Id;
-      Targets[1].ShipId := GetPlayer.Id;
+      Targets[1].ShipId := Human.Id;
     end;
   end;
 end;
@@ -14803,17 +14843,25 @@ begin
 end;
 
 function TShip.GetGreetingText: WideString;
+begin
+  Result := GetGreetingTextFor(GetPlayer);
+end;
+
+// What this ship says when Human opens a talk with it.
+function TShip.GetGreetingTextFor(Human: TShip): WideString;
 var
   Key: WideString;
   Chameleon: Boolean;
   Series: TDominatorSeries;
+  Player: TPlayer;
 begin
-  Chameleon := GetPlayer.ChameleonActive;
+  Player := TPlayer(Human);
+  Chameleon := Player.ChameleonActive;
   if Self is TTranclucator then
     Key := 'Talk.Tranclucator.Greeting'
   else if IsFemaleHumanPilot then
   begin
-    if GetPlayer = PartnerShip then
+    if Player = PartnerShip then
     begin
       if Chameleon then
         Key := 'ShipGreetings.Standart.FemalePartnerChameleon'
@@ -14822,17 +14870,17 @@ begin
     end
     else if Chameleon then
     begin
-      if GetRelationLevelToShip(GetPlayer) < rlNormal then
+      if GetRelationLevelToShip(Player) < rlNormal then
         Key := 'ShipGreetings.Standart.FemaleChameleonWar'
       else
         Key := 'ShipGreetings.Standart.FemaleChameleon';
     end
     else
     begin
-      Result := (Self as TNormalShip).SelectSituationalMessage(False);
+      Result := (Self as TNormalShip).SelectSituationalMessage(False, Player);
       if Result <> '' then
         Exit;
-      case GetRelationLevelToShip(GetPlayer) of
+      case GetRelationLevelToShip(Player) of
         rlHostile: Key := 'ShipGreetings.Standart.FemaleWar';
         rlBad: Key := 'ShipGreetings.Standart.FemaleBad';
         rlNormal: Key := 'ShipGreetings.Standart.FemaleNormal';
@@ -14841,7 +14889,7 @@ begin
       end;
     end;
   end
-  else if GetPlayer = PartnerShip then
+  else if Player = PartnerShip then
   begin
     if Chameleon and (TypeId <> stPirate) then
       Key := 'ShipGreetings.Standart.' + GetTypeNameKey + 'PartnerChameleon'
@@ -14850,22 +14898,22 @@ begin
   end
   else if Self is TNormalShip then
   begin
-    if Chameleon and (TypeId = stPirate) and (GetRelationLevelToShip(GetPlayer) < rlNormal) then
+    if Chameleon and (TypeId = stPirate) and (GetRelationLevelToShip(Player) < rlNormal) then
       Key := 'ShipGreetings.Standart.' + GetTypeNameKey + 'ChameleonWar'
-    else if Chameleon and ((TypeId = stPirate) or IsPlayerChameleonEffectiveAgainstSelf) then
+    else if Chameleon and ((TypeId = stPirate) or IsHumanChameleonEffectiveAgainstSelf(Player)) then
       Key := 'ShipGreetings.Standart.' + GetTypeNameKey + 'Chameleon'
     else
     begin
-      if (LiberationGroup <> nil) and (GetRelationLevelToShip(GetPlayer) > rlHostile) then
+      if (LiberationGroup <> nil) and (GetRelationLevelToShip(Player) > rlHostile) then
       begin
         Result := (LiberationGroup as TGroup).GetShipGreeting(Self);
         if Result <> '' then
           Exit;
       end;
-      Result := (Self as TNormalShip).SelectSituationalMessage(False);
+      Result := (Self as TNormalShip).SelectSituationalMessage(False, Player);
       if Result <> '' then
         Exit;
-      case GetRelationLevelToShip(GetPlayer) of
+      case GetRelationLevelToShip(Player) of
         rlHostile: Key := 'ShipGreetings.Standart.' + GetTypeNameKey + 'War';
         rlBad: Key := 'ShipGreetings.Standart.' + GetTypeNameKey + 'Bad';
         rlNormal: Key := 'ShipGreetings.Standart.' + GetTypeNameKey + 'Normal';
@@ -14876,7 +14924,7 @@ begin
   end
   else if Self is TKling then
   begin
-    if not GetPlayer.HasProgram(prgIntercom) or not GetPlayer.CanResolveObjectWithScanner(Self) then
+    if not Player.HasProgram(prgIntercom) or not Player.CanResolveObjectWithScanner(Self) then
       Key := 'ShipGreetings.Dominator.Rnd'
     else
     begin
@@ -14890,7 +14938,7 @@ begin
           dsKeller: Key := 'ShipGreetings.Dominator.' + DominatorSeriesNames[dsKeller];
           dsTerron: Key := 'ShipGreetings.Dominator.' + DominatorSeriesNames[dsTerron];
         end;
-        if Chameleon and (GetPlayer.ChameleonSeries = Series) and not GetPlayer.ChameleonDetected[Series] then
+        if Chameleon and (Player.ChameleonSeries = Series) and not Player.ChameleonDetected[Series] then
           Key := Key + 'Chameleon';
       end;
     end;
@@ -14902,7 +14950,7 @@ begin
   end;
   Result := LookupTalkText(Key);
   if (Self is TKling) and ((Self as TKling).ActiveProgramAppliedTurn > 0) then
-    ReplaceTextToken(Result, '<Name>', GetPlayer.GetProgramName((Self as TKling).ActiveProgramId), TextHighlightColorTag);
+    ReplaceTextToken(Result, '<Name>', Player.GetProgramName((Self as TKling).ActiveProgramId), TextHighlightColorTag);
 end;
 
 procedure TShip.InitializeScriptStateOrders;

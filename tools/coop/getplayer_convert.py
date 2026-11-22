@@ -530,7 +530,7 @@ def process(path, apply, show_skipped, stats):
             plan, why = plan_if(p, info, body_end, body_close)
             if plan is not None:
                 plan, span = plan
-            line = raw.count("\r\n", 0, p.t[info["if"]].start) + 1
+            line = raw.count("\n", 0, p.t[info["if"]].start) + 1
             if plan is None:
                 skipped.append((line, why))
                 stats["skip: " + why.split(":")[0]] += 1

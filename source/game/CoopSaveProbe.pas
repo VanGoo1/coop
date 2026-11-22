@@ -11,7 +11,7 @@ implementation
 
 uses
   Classes, SysUtils, Math, GameSystem, GameDiagnostics, GR_Main, Globals, GlobalsV,
-  CrcUnit, EC_Buf, aCalc, aConst, aGalaxy, aGalaxyEvent, aGalaxyStruct, aPlanet, aPlayer, aRanger, aSaveLoad, aShip, aKling, aMyFunction, EC_Struct, ThreadCalc, fGameSettings, fIntroduction;
+  CrcUnit, EC_Buf, aCalc, aConst, aGalaxy, aGalaxyEvent, aGalaxyStruct, aPlanet, aPlayer, aRanger, aSaveLoad, aShip, aNormalShip, aKling, aMyFunction, EC_Struct, ThreadCalc, fGameSettings, fIntroduction;
 
 function CoopSaveProbeRequested: Boolean;
 var
@@ -195,6 +195,10 @@ begin
       or (GetPlayer.FollowTarget <> nil) or (GetPlayer.OldQuests.Count <> FirstQuests)
       or Galaxy.HasPlayerQuestHistory(qtSendLetter, ProbeQuestNumber) then
     raise Exception.Create('Switching back did not restore the first human''s state');
+  // A government asks the quest history of the ranger in front of it, active or not.
+  if not Galaxy.HasPlayerQuestHistory(qtSendLetter, ProbeQuestNumber, Second)
+      or Galaxy.HasPlayerQuestHistory(qtSendLetter, ProbeQuestNumber, First) then
+    raise Exception.Create('Quest history is not per human');
   // Separate money, hold, rating, journal, message bubbles and events (checklist p1-separate).
   FirstMoney := First.Money;
   FirstCargo := First.CargoGoods[Low(TGoodsIndex)].Count;
@@ -1008,6 +1012,54 @@ begin
   end;
 end;
 
+// p1-logic, `param` group: talk texts and radio for the human they concern, and every human's
+// storage at a destroyed station. Second is in space and not active, First is docked.
+procedure CheckTalkAndStorage(Sequence: Integer; First, Second: TPlayer; Speaker: TShip);
+var
+  FirstTurns, SecondTurns, FirstCount, SecondCount, Count: Integer;
+  Text: WideString;
+  Location: TNormalShip;
+  Entry: PStorageEntry;
+begin
+  FirstTurns := First.TurnsSinceLastShipMessage;
+  SecondTurns := Second.TurnsSinceLastShipMessage;
+  FirstCount := CountPersistentPlayerMessagesFor(First);
+  SecondCount := CountPersistentPlayerMessagesFor(Second);
+  First.TurnsSinceLastShipMessage := 9;
+  Second.TurnsSinceLastShipMessage := 9;
+  Speaker.ShowMessageToHuman(Second, 'coop probe chatter');
+  if (CountPersistentPlayerMessagesFor(Second) <> SecondCount + Ord(not Second.NoTalk))
+      or (CountPersistentPlayerMessagesFor(First) <> FirstCount)
+      or (Second.TurnsSinceLastShipMessage <> 9 * Ord(Second.NoTalk)) or (First.TurnsSinceLastShipMessage <> 9) then
+    raise Exception.CreateFmt('Day %d: chatter: the second human got %d, the first %d; counters %d and %d',
+        [Sequence, CountPersistentPlayerMessagesFor(Second) - SecondCount, CountPersistentPlayerMessagesFor(First) - FirstCount,
+         Second.TurnsSinceLastShipMessage, First.TurnsSinceLastShipMessage]);
+  First.TurnsSinceLastShipMessage := FirstTurns;
+  Second.TurnsSinceLastShipMessage := SecondTurns;
+  // The texts a non-active human would see: built from its own relations, without errors.
+  if Speaker is TNormalShip then
+    TNormalShip(Speaker).SelectSituationalMessage(False, Second);
+  Text := Speaker.GetSpaceInfoTextFor(Second);
+  if Pos(Speaker.GetName, Text) <> 1 then
+    raise Exception.CreateFmt('Day %d: tooltip for the second human: %s', [Sequence, Text]);
+  if Speaker.GetGreetingTextFor(Second) = '' then
+    raise Exception.CreateFmt('Day %d: no greeting for the second human', [Sequence]);
+  // A storage entry of the second human at a location that is destroyed goes with it (a bare
+  // ship stands in for the station: TShip.Destroy does the cleanup, TRuins needs a star).
+  Location := TNormalShip.Create;
+  New(Entry);
+  Entry.LocationOwner := Location;
+  Entry.SlotIndex := 0;
+  Entry.Item := nil;
+  Second.StorageEntries.Add(Entry);
+  Count := Second.StorageEntries.Count;
+  Location.Free;
+  if (Second.StorageEntries.Count <> Count - 1) or (Second.StorageEntries.IndexOf(Entry) >= 0) then
+    raise Exception.CreateFmt('Day %d: the second human''s storage at a destroyed station stayed (%d entries, was %d)',
+        [Sequence, Second.StorageEntries.Count, Count]);
+  LogGameMessage(gllInfo, 'probe', Format('Day %d: talk texts and storage ok for the non-active human %d', [Sequence, Second.Id]));
+end;
+
 procedure CheckBookkeeping(Sequence: Integer);
 var
   First, Second: TPlayer;
@@ -1073,6 +1125,7 @@ begin
          CountPersistentPlayerMessagesFor(Second) - SecondCount, First.DebtDefaultCount, First.DepositDayCount, FirstDays,
          CountPersistentPlayerMessagesFor(First) - FirstCount]);
   CheckBestHuman(First, Second);
+  CheckTalkAndStorage(Sequence, First, Second, Speaker);
   // A non-active human's asteroid kill counts for it: the counter is its own, the first human's
   // money and counter stay as they were.
   FirstDays := First.AchievementStats.AsteroidsDestroyed;

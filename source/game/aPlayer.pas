@@ -311,6 +311,8 @@ function BestHumanPlaceInRating: Integer;
 function HighestHumanRank: TShipRank;
 function HighestHumanPirateRank: TShipRank;
 function StrongestHuman: TPlayer;
+// The human with the most awards (the first of them in join order); nil without humans.
+function MostDecoratedHuman: TPlayer;
 // Co-op: Star is the home star of some human (TPlayer.HomePlanet).
 function IsHumanHomeStar(Star: TObject): Boolean;
 
@@ -532,6 +534,26 @@ begin
   for I := 0 to HumanPlayerCount - 1 do
     if (Result = nil) or (HumanPlayerAt(I).Strength > Result.Strength) then
       Result := HumanPlayerAt(I);
+end;
+
+function MostDecoratedHuman: TPlayer;
+var
+  I, Best, Awards: Integer;
+begin
+  Result := nil;
+  Best := -1;
+  for I := 0 to HumanPlayerCount - 1 do
+  begin
+    if HumanPlayerAt(I).AwardIds = nil then
+      Awards := 0
+    else
+      Awards := HumanPlayerAt(I).AwardIds.Count;
+    if Awards > Best then
+    begin
+      Best := Awards;
+      Result := HumanPlayerAt(I);
+    end;
+  end;
 end;
 
 function IsHumanHomeStar(Star: TObject): Boolean;
