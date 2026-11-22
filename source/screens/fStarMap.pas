@@ -836,6 +836,8 @@ begin
       CompletionMode := PlanetBattleState;
       DateTurn := Galaxy.CurrentTurn;
     end;
+    LogGameMessage(gllInfo, 'robots', WideFormat('Terron battle of %s ended with state %d on day %d',
+        [GetPlayer.Name, PlanetBattleState, Galaxy.CurrentTurn]));
     Galaxy.TerronLandingLockTurn := 0;
     PlanetBattleState := 0;
     GetPlayer.OrderTakeoff;
@@ -891,6 +893,8 @@ begin
       CompletionMode := PlanetBattleState;
       DateTurn := Galaxy.CurrentTurn;
     end;
+    LogGameMessage(gllInfo, 'robots', WideFormat('Terron battle of %s won on day %d',
+        [GetPlayer.Name, Galaxy.CurrentTurn]));
     Inc(GetPlayer.PlanetBattles);
     PlanetBattleState := 0;
     LoadRobotScreen.LoadCompletionData;

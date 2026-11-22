@@ -541,8 +541,8 @@ begin
           // The turn counter is still 0 here; the game only tests these for non-zero.
           Galaxy.TerronLandingLockTurn := Max(Galaxy.CurrentTurn, 1);
           Galaxy.TerronWeaponLockTurn := Max(Galaxy.CurrentTurn, 1);
-          LogGameMessage(gllInfo, 'test', Format('Terron at star %d (start star %d), open for landing',
-              [Star.Id, GetPlayer.CurrentStar.Id]));
+          LogGameMessage(gllInfo, 'test', WideFormat('Terron at star %d %s (start star %d %s), open for landing',
+              [Star.Id, Star.Name, GetPlayer.CurrentStar.Id, GetPlayer.CurrentStar.Name]));
         end;
         PieceCreatorTargetStarId := Star.Id;
         Inc(I);
@@ -880,8 +880,8 @@ begin
       Radius := Hole.Star2.MapDiameter * 0.5 * 0.8;
       Hole.Position2 := MakePointF(0, -Radius);
       Galaxy.Holes.Add(Hole);
-      LogGameMessage(gllInfo, 'test', Format('Black hole from star %d at (%d, %d) to star %d',
-          [Hole.Star1.Id, Round(Hole.Position1.X), Round(Hole.Position1.Y), Hole.Star2.Id]));
+      LogGameMessage(gllInfo, 'test', WideFormat('Black hole from star %d %s at (%d, %d) to star %d %s',
+          [Hole.Star1.Id, Hole.Star1.Name, Round(Hole.Position1.X), Round(Hole.Position1.Y), Hole.Star2.Id, Hole.Star2.Name]));
     end;
     RunGlobalScriptsForContext(GetPlayer.CurrentStar, 0);
     NewGameGenerationStage := 8;

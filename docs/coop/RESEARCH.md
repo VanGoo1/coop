@@ -571,6 +571,23 @@ Measured run directories:
     identical to the baseline; busy and joined modes pass. UI: a new game with both flags
     logs the Terron and hole stars and plays the first hand-overs; the flight itself is left
     to a playtest.
+- Terron and black-hole playtest (2026-11-22, run `20261122-164352-game`, 2 humans,
+  `--coop-test-terron --coop-test-hole`, days 301-348, 23 minutes, no warnings or errors):
+  - The `Star.Terron` text renames the Terron's star to "Gralgar" ("Гралгар" in Russian, the
+    battle named in the intro), whatever star it was; the `[test]` log lines now carry the
+    star names.
+  - Hole, human 1 (second of the round, day 304): its End Turn film ended in the hole, `TfAB`
+    ran the arcade (won), `fJump` handed the turn to human 2 with human 1 "in hyperspace".
+    Human 2 played day 306 alone (no hand-over that round) and human 1 got the turn back on
+    day 307 at the exit star. The user saw this as a short wait: it is the hyperspace transit
+    the hole takes in single play, not time debt. Human 2 (day 308) did the same, back the
+    other way (day 310 played by human 1 alone, human 2 back on 311).
+  - Terron (human 1, about day 324): docking ended the film in the Terron battle
+    (auto-victory, no robots yet), the `TERRONBATTLE` achievement came, and the turn went to
+    human 2 with no time debt, as designed (`PlanetBattleState` 3 path). The battle had no
+    log line; `fStarMap` now logs "Terron battle of ... won" / "ended with state".
+  - Not covered: a human who is not the active one entering a hole (known gap above: no
+    arcade, it flies through), and an active human in time debt taking off.
 - Government battle playtest (2026-11-22, run `20261122-151018-game`, 2 humans,
   `--coop-test-battles`, days 301-321): 5 battles, each with its `AutoSave.sav` before
   `FRun` (`StartPlanetBattle*`). Human 1 fought twice on day 309 as the human who starts
