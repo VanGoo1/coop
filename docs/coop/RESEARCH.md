@@ -659,6 +659,14 @@ Measured run directories:
   - UI: a new game with `--coop-players=2 --coop-test-pirates` logs the 4 pirates (Солнце),
     no warnings. The humans start docked at the ranger center; the pirates find them once they
     take off. The active human still gets the original extortion talk.
+  - Manual playtest (2026-11-22, run `20261122-181333-game`, 2 humans, days 301-329, no
+    warnings or errors): Кракен and Длинномер picked the first human on day 302 (not active
+    then); Кракен hit it on days 306-317, both while it was active and not. The user saw the
+    first human hide on a planet; from day 321 Кракен hit the second human, active or not
+    (that switch is not a "picks" line: the pick log covers only the target search of
+    `SelectEnemyShipInStar`, not `EnemyShip` set by an attack or a relation drop). Other
+    pirates attacked AI ships too. 23 first hits of a day on humans, 11 of them on the
+    non-active one. Checklist p1-ai ticked.
 - Government battle playtest (2026-11-22, run `20261122-151018-game`, 2 humans,
   `--coop-test-battles`, days 301-321): 5 battles, each with its `AutoSave.sav` before
   `FRun` (`StartPlanetBattle*`). Human 1 fought twice on day 309 as the human who starts
