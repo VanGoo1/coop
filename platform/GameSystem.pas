@@ -17,6 +17,9 @@ function QueryGameMemory(out Status: TGameMemoryStatus): Boolean;
 function LockGameInstance: Boolean;
 
 function GameTickCount: Cardinal;
+// Milliseconds from an arbitrary start, with the high-resolution counter (GameTickCount
+// moves in steps of about 16 ms on Windows). For measurements only.
+function GamePreciseMs: Double;
 function GameCpuClockMHz: Double;
 function GameOperatingSystemDescription: UnicodeString;
 function GameUserDirectory: UnicodeString;
@@ -298,6 +301,23 @@ function GameTickCount: Cardinal;
 begin
   // Game deadlines deliberately retain their original 32-bit wraparound arithmetic.
   Result := Cardinal(GetTickCount64);
+end;
+
+var
+  PreciseBase: QWord = 0;
+
+function GamePreciseMs: Double;
+var
+  Ticks: QWord;
+  Scale: Double;
+begin
+  // From the first call, so the value stays small; the factors are explicit doubles (a
+  // literal 1000.0 is a Single constant in FPC).
+  Ticks := SDL_GetPerformanceCounter;
+  if PreciseBase = 0 then
+    PreciseBase := Ticks;
+  Scale := 1000;
+  Result := Double(Int64(Ticks - PreciseBase)) * Scale / Double(Int64(SDL_GetPerformanceFrequency));
 end;
 
 function SameGamePathName(const Left, Right: UnicodeString): Boolean;

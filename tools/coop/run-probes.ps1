@@ -4,8 +4,8 @@
 #   ./tools/coop/run-probes.ps1 -Modes seed,joined   # some of them
 #   ./tools/coop/run-probes.ps1 -Baseline <run dir>  # the seed mode also compares with that run
 param(
-    [string[]]$Modes = @('seed', 'joined', 'players2', 'players3', 'players4', 'busy3', 'quest2', 'pirates2', 'hole3'),
-    [string[]]$Checks = @('Detailed stars ok', 'Star films ok', 'Hole dive ok'),
+    [string[]]$Modes = @('seed', 'joined', 'players2', 'players3', 'players4', 'busy3', 'quest2', 'pirates2', 'hole3', 'bench4'),
+    [string[]]$Checks = @('Detailed stars ok', 'Star films ok', 'Hole dive ok', 'Bench ok'),
     [string]$Baseline = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -21,6 +21,10 @@ $table = @{
     quest2   = @{ SR_COOP_PROBE_PLAYERS = '2'; SR_COOP_PROBE_QUEST = '1' }
     pirates2 = @{ SR_COOP_PROBE_PLAYERS = '2'; SR_COOP_PROBE_PIRATES = '1' }
     hole3    = @{ SR_COOP_PROBE_PLAYERS = '3'; SR_COOP_PROBE_HOLE = '1' }
+    # checklist p2-bench: 4 humans in 1, 2 or 4 stars, the time of the day's jobs
+    bench1   = @{ SR_COOP_PROBE_PLAYERS = '4'; SR_COOP_PROBE_BENCH = '1' }
+    bench2   = @{ SR_COOP_PROBE_PLAYERS = '4'; SR_COOP_PROBE_BENCH = '2' }
+    bench4   = @{ SR_COOP_PROBE_PLAYERS = '4'; SR_COOP_PROBE_BENCH = '4' }
 }
 $failed = 0
 foreach ($mode in $Modes) {

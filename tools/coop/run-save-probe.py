@@ -8,7 +8,9 @@ SR_COOP_PROBE_QUEST=1 (2 or more players, 20 days) lands the second one on its h
 checks the --coop-test-quests and --coop-test-battles offers, and generates with
 --coop-test-terron and --coop-test-hole and checks them; SR_COOP_PROBE_PIRATES=1 (2 or more players, 20 days)
 starts with --coop-test-pirates, keeps every human in space and checks that pirates pick and hit a human who
-is not the active one (checklist p1-ai); none of them: a second human joins after the new game.
+is not the active one (checklist p1-ai); SR_COOP_PROBE_BENCH=<1, 2 or 4> (4 players, 30 days) spreads the
+humans over that many stars and logs the time of the day's jobs (checklist p2-bench); none of them: a
+second human joins after the new game.
 """
 
 import csv
@@ -49,8 +51,9 @@ def main():
         hole = not busy and os.environ.get("SR_COOP_PROBE_HOLE") == "1" and int(os.environ.get("SR_COOP_PROBE_PLAYERS") or 0) >= 3
         quest = not busy and not hole and os.environ.get("SR_COOP_PROBE_QUEST") == "1" and int(os.environ.get("SR_COOP_PROBE_PLAYERS") or 0) >= 2
         pirates = not busy and not hole and not quest and os.environ.get("SR_COOP_PROBE_PIRATES") == "1"             and int(os.environ.get("SR_COOP_PROBE_PLAYERS") or 0) >= 2
-        days = 25 if busy or hole else 20 if quest or pirates else 5
-        deadline = time.monotonic() + (480 if busy or hole else 180)
+        bench = not busy and not hole and not quest and not pirates and os.environ.get("SR_COOP_PROBE_BENCH") in ("1", "2", "4")             and int(os.environ.get("SR_COOP_PROBE_PLAYERS") or 0) == 4
+        days = 25 if busy or hole else 30 if bench else 20 if quest or pirates else 5
+        deadline = time.monotonic() + (480 if busy or hole or bench else 180)
         while any(p.poll() is None for p in processes.values()):
             for role, p in processes.items():
                 if p.poll() not in (None, 0):
@@ -101,6 +104,8 @@ def main():
                 raise RuntimeError(f"Test battle offer check missing. See {run / role}")
             if role == "host" and log.count("Test pirates ok") != (1 if pirates else 0):
                 raise RuntimeError(f"Test pirates check missing. See {run / role}")
+            if role == "host" and log.count("Bench ok:") != (1 if bench else 0):
+                raise RuntimeError(f"Bench summary missing. See {run / role}")
             if role == "host" and log.count("Test Terron and hole ok") != (2 if quest else 0):
                 raise RuntimeError(f"Test Terron and hole check missing. See {run / role}")
             rows = re.findall(rf"{role},(\d+),(\d+),([0-9,-]+)", log)

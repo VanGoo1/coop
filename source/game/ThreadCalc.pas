@@ -38,6 +38,13 @@ var
 
   LastGalaxyTurnDuration: Integer;
 
+  // Co-op (checklists p2-timing, p2-bench): how long the last jobs took, in ms. The
+  // player-star half runs every detailed star: the active human's and the other humans'
+  // (CoopOtherStarCount of them, Galaxy.RunDeferredHumanStars).
+  LastPlayerStarTurnDuration: Integer;
+  CoopGalaxyHalfMs, CoopPlayerStarJobMs, CoopOwnStarMs, CoopOtherStarsMs, CoopPreparationMs: Double;
+  CoopOtherStarCount: Integer;
+
 procedure StartGalaxyTurnCalculation;
 
 procedure StartPlayerStarTurnCalculation;
@@ -107,6 +114,7 @@ procedure ProcessPlayerStarTurn;
 var
   RecordFilm: Boolean;
   Stage: Integer;
+  Started, OwnDone: Double;
 begin
   Stage := 0;
   try
@@ -115,9 +123,16 @@ begin
     Stage := 1;
     RecordFilm := IsHumanFilmed(GetPlayer);
     Galaxy.NoteHyperspaceEntries(True);
+    Started := GamePreciseMs;
     PlayerStar.NextDay(RecordFilm);
+    OwnDone := GamePreciseMs;
+    CoopOtherStarCount := Galaxy.DeferredHumanStars.Count;
+    if Galaxy.DeferredHumanStars.IndexOf(PlayerStar) >= 0 then
+      Dec(CoopOtherStarCount);
     // Co-op: the stars of the other humans, now that their orders are in.
     Galaxy.RunDeferredHumanStars(PlayerStar);
+    CoopOwnStarMs := OwnDone - Started;
+    CoopOtherStarsMs := GamePreciseMs - OwnDone;
     Galaxy.NoteHyperspaceEntries(False);
     // The day is computed: a new hot-seat round starts with the active player.
     Galaxy.HotSeatPassed := 0;
@@ -141,8 +156,9 @@ end;
 procedure TThreadCalc.Execute;
 var
   StartTick, EndTick: Cardinal;
-  FrameMs: Integer;
+  FrameMs, Cost: Integer;
   FailureContext: string;
+  Started: Double;
 begin
   try
     if IsStopRequested then
@@ -158,6 +174,7 @@ begin
       TurnCalculationPhase := tcpGalaxyRunning;
       if Galaxy.StasisModEnabled <> 1 then
       begin
+        Started := GamePreciseMs;
         if (GetPlayer <> nil) and GetPlayer.InNormalSpace then
         begin
           StartTick := GameTickCount;
@@ -170,31 +187,50 @@ begin
             FrameMs := 12
           else
             FrameMs := 8;
+          // AdaptiveBeginCalcNextTurn is the point of the film (TfStarMap.UpdateTurnCalculation)
+          // where a day that goes on by itself queues the next player-star half, which must be
+          // over when the film ends. The original reserves the galaxy half's time for it. Co-op:
+          // that half runs every detailed star, so it reserves the longer of the two.
+          Cost := LastGalaxyTurnDuration;
+          if Galaxy.HumanPlayers.Count > 1 then
+            Cost := Max(Cost, LastPlayerStarTurnDuration);
           AdaptiveBeginCalcNextTurn :=
               Math.Min(
                   0.9,
-                  (AdaptiveBeginCalcNextTurn + 1 - Math.Min(1, (LastGalaxyTurnDuration + 100) / (BaseMovementStepsPerTurn * FrameMs))) / 2
+                  (AdaptiveBeginCalcNextTurn + 1 - Math.Min(1, (Cost + 100) / (BaseMovementStepsPerTurn * FrameMs))) / 2
               );
         end
         else
           Galaxy.NextDay;
         Galaxy.TransferShipsInTransit;
+        CoopGalaxyHalfMs := GamePreciseMs - Started;
       end;
       TurnCalculationPhase := tcpGalaxyFinished;
     end
     else if Job = tcjPlayerStar then
     begin
       TurnCalculationPhase := tcpPlayerStarRunning;
+      Started := GamePreciseMs;
       ProcessPlayerStarTurn;
+      CoopPlayerStarJobMs := GamePreciseMs - Started;
+      LastPlayerStarTurnDuration := Round(CoopPlayerStarJobMs);
+      // Not for the warm-up days of a new game.
+      if (Galaxy.HumanPlayers.Count > 1) and (Galaxy.CurrentTurn > GalaxyWarmupTurns) then
+        LogGameMessage(gllInfo, 'timing', Format(
+            'Day %d: player-star half %.1f ms (own star %.1f, %d other detailed stars %.1f); last galaxy half %.1f ms, last preparation %.1f ms; adaptive start %.2f',
+            [Galaxy.CurrentTurn, CoopPlayerStarJobMs, CoopOwnStarMs, CoopOtherStarCount, CoopOtherStarsMs,
+             CoopGalaxyHalfMs, CoopPreparationMs, AdaptiveBeginCalcNextTurn]));
       TurnCalculationPhase := tcpPlayerStarFinished;
     end
     else
     begin
       TurnCalculationPhase := tcpPlayerStarPreparationRunning;
+      Started := GamePreciseMs;
       PlayerStarDayPrepared := True;
       PrimaryFilm.Clear;
       if Galaxy.StasisModEnabled <> 1 then
         PlayerStar.PrepareNextDay;
+      CoopPreparationMs := GamePreciseMs - Started;
       TurnCalculationPhase := tcpPlayerStarPrepared;
     end;
   except

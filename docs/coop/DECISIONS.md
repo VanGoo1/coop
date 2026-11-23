@@ -244,3 +244,14 @@ arcade to whoever is active (not that player's ship). The arrival scripts of suc
 run when it next gets the turn after the landing, a day later than in single play; running
 them earlier would need that human active while it is in hyperspace. In the network phase
 each client plays its own arcade, so only the hot-seat turn order is specific.
+
+## 2026-11-23: The humans' stars are computed one after another at End Turn
+
+The player-star half of the day runs every detailed star in turn on the calculation thread,
+after the last human of the round ends its turn. Computing a human's star earlier (when it
+hands the turn over) or on more threads would hide the wait, but the stars share global game
+state (the film pointer, the random state, rangers, news) and the UI changes that state while a
+human gives orders. Measured, the wait is small: about 1.5-2 ms per detailed star in the early
+game against about 20 ms for the galaxy half and 1.6-3.2 s of film (RESEARCH.md, phase 2 step
+E). Worth revisiting only if a late game shows long waits at End Turn (the `[timing]` log lines
+say).

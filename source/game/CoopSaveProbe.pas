@@ -398,6 +398,16 @@ var
   LastDepartureHuman: TObject = nil;
   // The human whose End Turn computed the last day.
   LastComputingHuman: TObject = nil;
+  // SR_COOP_PROBE_BENCH=<1, 2 or 4> with 4 new-game humans (checklist p2-bench): every human
+  // takes off (god mode keeps them alive); the human of index i jumps to the (i mod N)-th
+  // nearest star (0: stays in the start star), so the humans end up in N detailed stars. On
+  // every day with N detailed stars and every human in space the probe adds up the times of
+  // the day's jobs (ThreadCalc); the last day logs the averages.
+  BenchStars: Integer = 0;
+  BenchMode: Boolean = False;
+  BenchTargets: array[1..3] of TStar;
+  BenchSamples: Integer = 0;
+  BenchPlayerStar, BenchPlayerStarMax, BenchOwn, BenchOthers, BenchGalaxy, BenchPreparation: Double;
 
 // The human that gets a move order and must fly it without any AI help.
 function OrderedHuman: TPlayer;
@@ -1203,6 +1213,96 @@ begin
       [Sequence, CoopTestPiratePicksOfInactive, CoopTestPirateHitsOfInactive, Text]));
 end;
 
+// Checklist p2-bench (BenchMode): see BenchStars. Final: the last day of the run.
+procedure CheckBench(Sequence: Integer; Final: Boolean);
+var
+  I, Group: Integer;
+  Human, First: TPlayer;
+  Star, Candidate: TStar;
+  Distance, Best: Double;
+  Stars: TList;
+  Spread: Boolean;
+begin
+  First := TPlayer(Galaxy.HumanPlayers[0]);
+  if (BenchStars > 1) and (BenchTargets[1] = nil) then
+    for Group := 1 to BenchStars - 1 do
+    begin
+      Candidate := nil;
+      Best := 0;
+      for I := 0 to Galaxy.Stars.Count - 1 do
+      begin
+        Star := TStar(Galaxy.Stars[I]);
+        if (Star = First.CurrentStar) or (Star = BenchTargets[1]) or (Star = BenchTargets[2]) then
+          Continue;
+        Distance := PointDistance(Star.Position, First.CurrentStar.Position);
+        if (Distance <= First.GetFuelLimitedJumpRange) and ((Candidate = nil) or (Distance < Best)) then
+        begin
+          Candidate := Star;
+          Best := Distance;
+        end;
+      end;
+      if Candidate = nil then
+        raise Exception.CreateFmt('Bench: only %d stars in jump range of the start star', [Group - 1]);
+      BenchTargets[Group] := Candidate;
+    end;
+  for I := 1 to Galaxy.HumanPlayers.Count - 1 do
+  begin
+    Group := I mod BenchStars;
+    if Group = 0 then
+      Continue;
+    Human := TPlayer(Galaxy.HumanPlayers[I]);
+    Star := BenchTargets[Group];
+    if Human.InNormalSpace and (Human.CurrentStar <> Star) and (Human.Order <> soJump) then
+    begin
+      Human.OrderJump(Star, True);
+      if Human.Order <> soJump then
+        raise Exception.CreateFmt('Bench: human %d did not take the jump order to star %d', [Human.Id, Star.Id]);
+      LogGameMessage(gllInfo, 'probe', Format('Bench day %d: human %d jumps from star %d to star %d',
+          [Sequence, Human.Id, Human.CurrentStar.Id, Star.Id]));
+    end;
+  end;
+  Stars := TList.Create;
+  try
+    Spread := True;
+    for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+    begin
+      Human := TPlayer(Galaxy.HumanPlayers[I]);
+      if Human.InHyperspace or not Human.InNormalSpace then
+        Spread := False
+      else if Stars.IndexOf(Human.CurrentStar) < 0 then
+        Stars.Add(Human.CurrentStar);
+    end;
+    Spread := Spread and (Stars.Count = BenchStars);
+  finally
+    Stars.Free;
+  end;
+  // The day's player-star half ran the stars the humans were in when it started: the day
+  // after the last arrival is the first one to count.
+  if Spread and (CoopOtherStarCount = BenchStars - 1) then
+  begin
+    Inc(BenchSamples);
+    BenchPlayerStar := BenchPlayerStar + CoopPlayerStarJobMs;
+    BenchPlayerStarMax := Max(BenchPlayerStarMax, CoopPlayerStarJobMs);
+    BenchOwn := BenchOwn + CoopOwnStarMs;
+    BenchOthers := BenchOthers + CoopOtherStarsMs;
+    BenchGalaxy := BenchGalaxy + CoopGalaxyHalfMs;
+    BenchPreparation := BenchPreparation + CoopPreparationMs;
+    LogGameMessage(gllInfo, 'probe', Format('Bench day %d: %d detailed stars, player-star half %.1f ms (own %.1f, others %.1f), galaxy half %.1f ms, preparation %.1f ms',
+        [Sequence, BenchStars, CoopPlayerStarJobMs, CoopOwnStarMs, CoopOtherStarsMs, CoopGalaxyHalfMs, CoopPreparationMs]));
+  end
+  else if Spread and (BenchSamples > 0) then
+    raise Exception.CreateFmt('Bench day %d: %d other detailed stars in the player-star half, expected %d',
+        [Sequence, CoopOtherStarCount, BenchStars - 1]);
+  if Final then
+  begin
+    if BenchSamples < 8 then
+      raise Exception.CreateFmt('Bench: only %d days with %d detailed stars', [BenchSamples, BenchStars]);
+    LogGameMessage(gllInfo, 'probe', Format('Bench ok: %d detailed stars, %d days: player-star half %.1f ms (max %.1f; own star %.1f, other stars %.1f), galaxy half %.1f ms, preparation %.1f ms',
+        [BenchStars, BenchSamples, BenchPlayerStar / BenchSamples, BenchPlayerStarMax, BenchOwn / BenchSamples,
+         BenchOthers / BenchSamples, BenchGalaxy / BenchSamples, BenchPreparation / BenchSamples]));
+  end;
+end;
+
 // What host and viewer must agree on about the humans, besides StateFields.
 function HumanFields: string;
 var
@@ -1450,8 +1550,14 @@ begin
     QuestMode := not Seeded and not BusyMode and not HoleMode and (NewGameHumans >= 2) and (GetEnvironmentVariable('SR_COOP_PROBE_QUEST') = '1');
     PiratesMode := not Seeded and not BusyMode and not HoleMode and not QuestMode and (NewGameHumans >= 2)
         and (GetEnvironmentVariable('SR_COOP_PROBE_PIRATES') = '1');
+    BenchStars := StrToIntDef(GetEnvironmentVariable('SR_COOP_PROBE_BENCH'), 0);
+    BenchMode := not Seeded and not BusyMode and not HoleMode and not QuestMode and not PiratesMode
+        and (NewGameHumans = 4) and (BenchStars in [1, 2, 4]);
     if BusyMode or HoleMode then
       Days := 25
+    else if BenchMode then
+      // Leaving the start star takes about 12 days.
+      Days := 30
     else if QuestMode or PiratesMode then
       Days := 20
     else
@@ -1488,6 +1594,13 @@ begin
         end;
         if HoleMode then
           TPlayer(Galaxy.HumanPlayers[2]).OrderTakeoff;
+        if BenchMode then
+        begin
+          Galaxy.GodModEnabled := 1;
+          for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+            if Galaxy.HumanPlayers[I] <> Pointer(OrderedHuman) then
+              TPlayer(Galaxy.HumanPlayers[I]).OrderTakeoff;
+        end;
         if BusyMode then
         begin
           // As TTextQuestPlayerInterface.AdvanceDays leaves it after a 3-day quest played
@@ -1546,6 +1659,8 @@ begin
             CheckTestQuestOffer(Sequence)
           else if PiratesMode then
             CheckTestPirates(Sequence)
+          else if BenchMode then
+            CheckBench(Sequence, Sequence = Days)
           else
           begin
             CheckSavedHumanOrder(Sequence);
@@ -1557,7 +1672,7 @@ begin
         // after the comparison, so it does not steer the second human.
         // Not in busy mode: the jumping human's saves are also played in the UI, where the
         // follow target would turn into an order at its End Turn.
-        if not Seeded and not BusyMode and not HoleMode and not QuestMode and not PiratesMode then
+        if not Seeded and not BusyMode and not HoleMode and not QuestMode and not PiratesMode and not BenchMode then
           OrderedHuman.FollowTarget := GetPlayer;
         SaveManagerReturnScreenId := CurrentScreenId;
         Started := GetTickCount64;
@@ -1609,7 +1724,7 @@ begin
         until False;
         if Trim(Observer.Text) <> State then
           raise Exception.Create('Viewer state differs on ' + Path);
-        if not Seeded and not BusyMode and not HoleMode and not QuestMode and not PiratesMode then
+        if not Seeded and not BusyMode and not HoleMode and not QuestMode and not PiratesMode and not BenchMode then
           OrderedHuman.FollowTarget := nil;
       end
       else
@@ -1635,6 +1750,7 @@ begin
       LogGameMessage(gllInfo, 'probe', Format('Test pirates ok: a non-active human picked %d times, hit %d times',
           [CoopTestPiratePicksOfInactive, CoopTestPirateHitsOfInactive]));
   if (Role = 'host') and not Seeded and (NewGameHumans > 1) and not BusyMode and not HoleMode and not QuestMode and not PiratesMode
+      and not BenchMode
       and (BookkeepingDay = 0) then
     raise Exception.Create('The radio and bank check never ran');
   if BusyMode and (Role = 'host') and (JumpArrivedDay = 0) then

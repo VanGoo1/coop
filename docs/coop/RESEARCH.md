@@ -1070,6 +1070,43 @@ Scripts are in `tools/coop/autotest/` (UTF-8).
     before the departure was on a planet. The probe now checks the phase on a departure
     turn (its previous job is always a preparation): without the fix `busy3` and `hole3`
     fail ("phase 6"), with it all modes pass.
+- Phase 2, step E: timing of several detailed stars (2026-11-23, checklists `p2-timing`,
+  `p2-bench`).
+  - The day's jobs (`TThreadCalc`): the player-star half (`tcjPlayerStar`: the active star,
+    then every other human's star in `RunDeferredHumanStars`, then `CompleteDay`) runs at End
+    Turn while the UI waits, before the film; the galaxy half of the next day is queued when
+    the film starts; the preparation of the player star runs after the film. Only the
+    player-star half grows with the stars: the galaxy half skips the humans' stars.
+  - `AdaptiveBeginCalcNextTurn` (0.5 at start, at most 0.9) is the point of the film where a
+    day that goes on by itself (`ShouldContinuePlayerTravel`; with several humans only when
+    nobody else can act) queues the next player-star half (`TfStarMap.UpdateTurnCalculation`),
+    so that it is over when the film ends. After each galaxy half it moves halfway to
+    `1 - (cost + 100) / (200 * frame ms)`, the frame 16/12/8 ms by film speed; the original's
+    cost is the galaxy half's duration. With more than one human the cost is now the longer of
+    the galaxy half and the last player-star half (`LastPlayerStarTurnDuration`). With one human
+    nothing changes.
+  - Measurements: `GamePreciseMs` (`platform/GameSystem.pas`, SDL performance counter;
+    `GameTickCount` moves in ~16 ms steps). `ThreadCalc` keeps the last times
+    (`CoopPlayerStarJobMs`, `CoopOwnStarMs`, `CoopOtherStarsMs` with `CoopOtherStarCount`,
+    `CoopGalaxyHalfMs`, `CoopPreparationMs`) and with more than one human logs them for every day
+    after the warm-up (`[timing] Day N: player-star half ...`).
+  - Bench (probe modes `bench1`, `bench2`, `bench4`: `SR_COOP_PROBE_BENCH=<n>`, 4 new-game humans,
+    30 days; humans leave the start star for the nearest stars, which takes about 12 days, and
+    the days with n detailed stars and every human in space are averaged). Debug build, days
+    301-330 of a new game, compute only (the probe plays no film):
+
+    | detailed stars | days | player-star half avg (max) | own star | other stars | galaxy half | preparation |
+    |---|---|---|---|---|---|---|
+    | 1 | 30 | 1.7 ms (3.0) | 1.7 ms | - | 25.2 ms | 1.3 ms |
+    | 2 | 15 | 2.8 ms (4.9) | 1.6 ms | 1.1 ms | 24.5 ms | 0.8 ms |
+    | 4 | 11 | 5.6 ms (9.1) | 1.6 ms | 4.0 ms | 18.5 ms | 1.7 ms |
+
+    Each more detailed star adds about 1-2 ms to the wait at End Turn; the galaxy half stays
+    the long job (about 20 ms) and the film of a day is 200 steps of 8-16 ms (1.6-3.2 s), so
+    there is no pause and the adaptive start stays where the galaxy half puts it. Other runs:
+    `pirates2` (combat in the start star) player-star half at most 3.7 ms, `hole3` at most 16
+    ms; UI autotest `rounds.txt` (films playing, 2 detailed stars) 0.5-14.6 ms, adaptive start
+    0.71. Not measured: a late game (more ships, big battles), the release build.
 - UI screens that change game state (2026-11-21): [UI_WRITES.md](UI_WRITES.md). 22 of 45
   screens write; the heaviest are `fRuinsTalk`, `fTalk`, `fShip2`, `fStarMap`, `fGov`
   (~200 routines). Dialogs run game scripts inside the screen (`ExecuteDialogAnswer`,
