@@ -113,10 +113,7 @@ begin
     if not PlayerStarDayPrepared then
       PrimaryFilm.Clear;
     Stage := 1;
-    RecordFilm :=
-        GetPlayer.InNormalSpace
-            or ((GetPlayer.Order = soTakeoff) and ((GetPlayer.CurrentPlanet <> nil) or (GetPlayer.DockedTo <> nil)))
-            or (GetPlayer.InHyperspace and (Cardinal(GetPlayer.OrderStateData and $FFFF) <= 1));
+    RecordFilm := IsHumanFilmed(GetPlayer);
     PlayerStar.NextDay(RecordFilm);
     // Co-op: the stars of the other humans, now that their orders are in.
     Galaxy.RunDeferredHumanStars(PlayerStar);

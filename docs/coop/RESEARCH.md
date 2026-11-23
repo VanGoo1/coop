@@ -919,6 +919,42 @@ Scripts are in `tools/coop/autotest/` (UTF-8).
     pirates modes pass; UI autotest `space.txt` passes. No warnings.
   - Still on the active human: the film (deferred stars run `NextDay(False)`), the travel flags,
     `Galaxy.JumpGates` (one global list of the film's gates) and the arcade of a hole.
+- Phase 2, step B: a film for every human's star (2026-11-23, checklists `p2-turn`, part of
+  `p2-film`). The film is recorded only through the global `PrimaryFilm` (531 uses) inside
+  `TStar.NextDay(RecordFilm)` and the `TShip`/`TPlanet`/`TMissile` methods it calls, and the
+  day runs on one thread. So a deferred star records by pointing `PrimaryFilm` at its own
+  `TStar.CoopTurnFilm` while it runs (`TGalaxy.RunDeferredHumanStars`); nothing else changes
+  in the 531 uses.
+  - Which deferred star is filmed: the original's rule for the player, now
+    `IsHumanFilmed(Human)` (normal space, taking off, arriving from hyperspace today), for any
+    human of the star; the first such human in `HumanPlayers` order is its viewer. The film
+    is marked `CoopTurnFilmPending` (not yet watched). Two humans in one star share it.
+  - `FilmHuman` (`aPlayer`): the viewer while a deferred star runs (`CoopFilmHuman`), else
+    `GetPlayer`. It replaces `GetPlayer` where the film and the star's flags are about "the
+    player": radar range, camera anchors and events, the combat path (`PlayerFilmPath`), the
+    flags `PlayerCombatOccurred` and the pickup `InterruptLongTravel`. Arriving through a
+    jump or hole resets that human's chameleon detection and reports its idle satellites
+    (it was `GetPlayer` inside a film branch); the `JUMPER` achievement stays local.
+  - `FilmStar` (`aGalaxy`): the star being recorded (`CoopFilmStar`), else `PlayerStar`; the
+    7 script film functions (`SF_ShowEffect`, `SF_ShowStaticEffect`, `SF_FilmSound`,
+    `SF_FilmFlags`) use it.
+  - Jump gates (`Galaxy.JumpGates`, the gates a jumping ship opens, shown the next day too)
+    were one list for the player's star. Each entry now has its `Star` (`FilmStar` at
+    creation); a star's film and its scene show only its own gates; fJump and the arcade
+    clear only the gates of the star the player leaves (`ClearJumpGatesOf`); a gate in a star
+    without humans is dropped by `TGalaxy.NextDay`. The gate stars are saved at the end of
+    the co-op block (a 168 save without them gives every gate to the player's star).
+  - Another human's film does not go into the film history at recording; its activity (film
+    speed) stays normal. Every star film is listed in `Globals.CoopStarFilms`, so a dying
+    scene object releases its references there too (`TObjectSE.Destroy`).
+  - Verified: fixed seed, 5 days identical to the p1 baseline; new probe check
+    `CheckStarFilms` right after each day: the active human's film is of that day, and every
+    other human in normal space in a star of its own has a pending film of that day showing
+    its ship, with its radar range, not in `PrimaryFilm`. Joined mode: 7064 commands in the
+    other star's film; busy mode after the jump: 4047. All 8 probe modes
+    (`tools/coop/run-probes.ps1`, new) pass; UI autotests `space.txt`, `separate.txt` and the new
+    `rounds.txt` (6 days from a busy-mode save with 3 humans, one in another star) pass with no
+    warnings. Nothing plays these films yet (step C).
 - UI screens that change game state (2026-11-21): [UI_WRITES.md](UI_WRITES.md). 22 of 45
   screens write; the heaviest are `fRuinsTalk`, `fTalk`, `fShip2`, `fStarMap`, `fGov`
   (~200 routines). Dialogs run game scripts inside the screen (`ExecuteDialogAnswer`,

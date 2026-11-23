@@ -13873,7 +13873,7 @@ begin
     raise Exception.Create('Error.Script FilmFlags');
   if av[1].AsDword <= 3 then
   begin
-    Star := PlayerStar;
+    Star := FilmStar;
     Kind := av[1].AsDword;
     Arg := 2;
   end
@@ -13957,7 +13957,7 @@ begin
   if High(av) >= 11 then
     Variant := av[11].AsInteger;
   Effect := TWeaponSE.Create(Name, Point(0, 0), ShotVisual, Variant);
-  if (PlayerStar <> nil) and PlayerStar.RecordingTurnFilm then
+  if (FilmStar <> nil) and FilmStar.RecordingTurnFilm then
   begin
     if PrimaryFilm <> nil then
     begin
@@ -14010,7 +14010,7 @@ begin
             SourceFilm := Item.FilmObject;
         end;
       end;
-      Step := PlayerStar.CurrentStepIndex;
+      Step := FilmStar.CurrentStepIndex;
       Film := PrimaryFilm.AddObject(0, Effect);
       PrimaryFilm.SetWeaponEndpoints(Step, Film, SourceFilm, TargetFilm);
       PrimaryFilm.SetWeaponHit(Step, Film, Word(Color), Damage, Destroyed, PlaySound);
@@ -14113,12 +14113,12 @@ begin
     Scale := av[4].AsInteger * 0.01
   else
     Scale := 1;
-  if (PlayerStar <> nil) and PlayerStar.RecordingTurnFilm then
+  if (FilmStar <> nil) and FilmStar.RecordingTurnFilm then
   begin
     if PrimaryFilm <> nil then
     begin
       Effect := TGAIEffectSE.Create('Effect.' + Name, Point(0, 0));
-      Step := PlayerStar.CurrentStepIndex;
+      Step := FilmStar.CurrentStepIndex;
       Film := PrimaryFilm.AddObject(0, Effect);
       PrimaryFilm.SetEffectImagePosition(Step, Film, Point(X, Y));
       PrimaryFilm.SetEffectDurationScale(Step, Film, Scale);
@@ -14181,7 +14181,7 @@ var
 begin
   if High(av) < 2 then
     raise Exception.Create('Error.Script FilmSound');
-  if (PlayerStar = nil) or not PlayerStar.RecordingTurnFilm or (PrimaryFilm = nil) then
+  if (FilmStar = nil) or not FilmStar.RecordingTurnFilm or (PrimaryFilm = nil) then
     Exit;
   Text := av[1].AsString;
   Obj := TObject(av[2].AsDword);
@@ -14208,7 +14208,7 @@ begin
     if Item <> nil then
       FilmObject := Item.FilmObject;
   end;
-  Step := PlayerStar.CurrentStepIndex;
+  Step := FilmStar.CurrentStepIndex;
   PrimaryFilm.PlayObjectSound(Step, FilmObject, Text);
 end;
 

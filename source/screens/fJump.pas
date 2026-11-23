@@ -250,7 +250,7 @@ begin
       AdvanceLoading(nil, 0);
       Exit;
     end;
-    Galaxy.ClearJumpGates;
+    Galaxy.ClearJumpGatesOf(PlayerStar);
     PreviousStar := PlayerStar;
     PlayerStar := GetPlayer.CurrentStar;
     PlayerStar.RebuildShipMovementPaths;
@@ -275,7 +275,7 @@ begin
       AdvanceLoading(nil, 0);
       Exit;
     end;
-    Galaxy.ClearJumpGates;
+    Galaxy.ClearJumpGatesOf(PlayerStar);
     PreviousStar := PlayerStar;
     PlayerStar := GetPlayer.CurrentStar;
     PlayerStar.RebuildShipMovementPaths;

@@ -4947,10 +4947,10 @@ begin
     Exit;
   Star := CurrentStar;
   StepIndex := Star.CurrentStepIndex;
-  if (GetPlayer = Target) or (GetPlayer = Self) then
+  if (FilmHuman = Target) or (FilmHuman = Self) then
     Star.PlayerCombatOccurred := True;
-  if (GetPlayer = Target) and RecordFilm then
-    PrimaryFilm.AddCameraEvent(StepIndex, GetPlayer.Position, Position, 1);
+  if (FilmHuman = Target) and RecordFilm then
+    PrimaryFilm.AddCameraEvent(StepIndex, FilmHuman.Position, Position, 1);
   PrimaryDamage := 0;
   DrainedDamage := 0;
   Info := Weapon.GetWeaponInfo;
@@ -4962,8 +4962,8 @@ begin
     PrimaryDamage := Damage;
     if RecordFilm then
     begin
-      if (GetPlayer = Self) and RecordFilm then
-        PrimaryFilm.AddCameraEvent(StepIndex, GetPlayer.Position, Target.Position, 1);
+      if (FilmHuman = Self) and RecordFilm then
+        PrimaryFilm.AddCameraEvent(StepIndex, FilmHuman.Position, Target.Position, 1);
       Effect := TWeaponSE.Create(Info.PrimarySE, Classes.Point(0, 0), Weapon.GetShotPalette, -1);
       Film := PrimaryFilm.AddObject(0, Effect);
       PrimaryFilm.SetWeaponEndpoints(StepIndex, Film, FilmObject, Target.FilmObject);
@@ -4973,7 +4973,7 @@ begin
   end
   else if Info.ShotType = wstChain then
   begin
-    if ((GetPlayer = Self) and RecordFilm) and (Star.PlayerFilmPath <> nil) then
+    if ((FilmHuman = Self) and RecordFilm) and (Star.PlayerFilmPath <> nil) then
       Star
           .PlayerFilmPath
           .AppendWaypoint(MakePointF((Target.Position.X + Position.X) / 2, (Target.Position.Y + Position.Y) / 2), StepIndex + 25);
@@ -5078,7 +5078,7 @@ begin
   end
   else if Info.ShotType = wstSplash then
   begin
-    if ((GetPlayer = Self) and RecordFilm) and (Star.PlayerFilmPath <> nil) then
+    if ((FilmHuman = Self) and RecordFilm) and (Star.PlayerFilmPath <> nil) then
       Star
           .PlayerFilmPath
           .AppendWaypoint(MakePointF((Target.Position.X + Position.X) / 2, (Target.Position.Y + Position.Y) / 2), StepIndex + 25);
@@ -5120,8 +5120,8 @@ begin
   end
   else if Info.ShotType = wstExploder then
   begin
-    if (GetPlayer = Self) and RecordFilm then
-      PrimaryFilm.AddCameraEvent(StepIndex, GetPlayer.Position, Target.Position, 1);
+    if (FilmHuman = Self) and RecordFilm then
+      PrimaryFilm.AddCameraEvent(StepIndex, FilmHuman.Position, Target.Position, 1);
     Damage := Target.ApplyWeaponHit(Self, Weapon, -1, Color, Flags, 1, 0);
     if (dkDrain in Flags) and (Damage > 0) then
       Inc(DrainedDamage, Damage);
@@ -11737,7 +11737,7 @@ begin
       if RecordFilm and not IsOnPlanet and not IsDockedToShip then
       begin
         InitializeFilm(255);
-        if GetPlayer = Self then
+        if FilmHuman = Self then
           PrimaryFilm.SetCameraAnchor(StartStepIndex, Position, False);
       end;
   end
@@ -11748,7 +11748,7 @@ begin
     if RecordFilm then
     begin
       InitializeFilm(255);
-      if GetPlayer = Self then
+      if FilmHuman = Self then
         PrimaryFilm.SetCameraAnchor(StartStepIndex, OrderDestination, True);
     end;
   end
@@ -11785,7 +11785,7 @@ begin
         begin
           FilmAlphaStep := -(FilmAlpha / MovementPath.NodeCount);
           PrimaryFilm.SetObjectAlpha(StartStepIndex, FilmObject, 255);
-          if GetPlayer = Self then
+          if FilmHuman = Self then
             PrimaryFilm.SetCameraAnchor(StartStepIndex, Position, False);
         end
         else
@@ -11797,7 +11797,7 @@ begin
     else if RecordFilm then
     begin
       PrimaryFilm.SetObjectAlpha(StartStepIndex, FilmObject, 255);
-      if GetPlayer = Self then
+      if FilmHuman = Self then
         PrimaryFilm.SetCameraAnchor(StartStepIndex, TargetPosition, True);
     end;
   end
@@ -11807,7 +11807,7 @@ begin
     begin
       if RecordFilm then
       begin
-        if GetPlayer = Self then
+        if FilmHuman = Self then
           PrimaryFilm.SetCameraAnchor(StartStepIndex, Position, False);
         if (FilmObject.SceneObject is TRuinsSE) and TRuinsSE(FilmObject.SceneObject).HasTransitionImages then
           PrimaryFilm.SetRuinsState(StartStepIndex, FilmObject, 2)
@@ -11873,7 +11873,7 @@ begin
             FilmAlphaStep := 3.825;
             InitializeFilm(0);
           end;
-          if GetPlayer = Self then
+          if FilmHuman = Self then
             PrimaryFilm.SetCameraAnchor(StartStepIndex, Position, True);
           if (Self is TRuins) and (TypeId = rstDominion) and (TransitOriginStar = CurrentStar) then
             TRuins(Self).ReportAbductionOutcome;
@@ -11912,7 +11912,7 @@ begin
           end;
         if RecordFilm then
         begin
-          if GetPlayer = Self then
+          if FilmHuman = Self then
             PrimaryFilm.SetCameraAnchor(StartStepIndex, Position, False);
           FilmAlphaStep := -(510 / MovementPath.NodeCount);
           if CurrentStar.IsDetailed then
@@ -11973,7 +11973,7 @@ begin
           end;
         end;
       end
-      else if RecordFilm and (GetPlayer = Self) then
+      else if RecordFilm and (FilmHuman = Self) then
         PrimaryFilm.SetCameraAnchor(StartStepIndex, OrderDestination, False);
     end
     else
@@ -12044,7 +12044,7 @@ begin
         begin
           FilmAlphaStep := 510 / MovementPath.NodeCount;
           InitializeFilm(0);
-          if GetPlayer = Self then
+          if FilmHuman = Self then
             PrimaryFilm.SetCameraAnchor(StartStepIndex, Position, True);
           if CurrentStar.IsDetailed then
           begin
@@ -12096,14 +12096,16 @@ begin
               PrimaryFilm.AttachObject(StartStepIndex, EffectFilm);
             end;
           end;
-          if GetPlayer = Self then
+          if FilmHuman = Self then
           begin
             PrimaryFilm.SetViewCenter(StartStepIndex, OrderDestination);
             PrimaryFilm.SetCameraAnchor(StartStepIndex, OrderDestination, False);
             for K := Low(TDominatorSeries) to High(TDominatorSeries) do
-              GetPlayer.ChameleonDetected[K] := False;
-            GetPlayer.ReportIdleSatellites(GetPlayer.CurrentStar);
-            TryAddAchievementProgress('JUMPER', 1);
+              TPlayer(Self).ChameleonDetected[K] := False;
+            TPlayer(Self).ReportIdleSatellites(CurrentStar);
+            // Achievements belong to the local machine: the active human only.
+            if GetPlayer = Self then
+              TryAddAchievementProgress('JUMPER', 1);
           end;
         end;
         if IsHumanPlayer(Self) and (TPlayer(Self).QueuedTravelTarget <> nil) then
@@ -12128,7 +12130,7 @@ begin
           begin
             FilmAlphaStep := -(FilmAlpha / MovementPath.NodeCount);
             PrimaryFilm.SetObjectAlpha(StartStepIndex, FilmObject, 255);
-            if GetPlayer = Self then
+            if FilmHuman = Self then
               PrimaryFilm.SetCameraAnchor(StartStepIndex, Position, False);
           end
           else
@@ -12138,7 +12140,7 @@ begin
       else if RecordFilm then
       begin
         PrimaryFilm.SetObjectAlpha(StartStepIndex, FilmObject, 255);
-        if GetPlayer = Self then
+        if FilmHuman = Self then
           PrimaryFilm.SetCameraAnchor(StartStepIndex, OrderDestination, True);
       end;
     end
@@ -12176,13 +12178,13 @@ begin
         begin
           FilmAlphaStep := 1.275;
           InitializeFilm(0);
-          if GetPlayer = Self then
+          if FilmHuman = Self then
           begin
             PrimaryFilm.SetViewCenter(StartStepIndex, Position);
             PrimaryFilm.SetCameraAnchor(StartStepIndex, Position, False);
             for K := Low(TDominatorSeries) to High(TDominatorSeries) do
-              GetPlayer.ChameleonDetected[K] := False;
-            GetPlayer.ReportIdleSatellites(GetPlayer.CurrentStar);
+              TPlayer(Self).ChameleonDetected[K] := False;
+            TPlayer(Self).ReportIdleSatellites(CurrentStar);
           end;
         end;
       end;
@@ -12197,7 +12199,7 @@ begin
       FilmAlpha := 0;
       FilmAlphaStep := 1.33875;
       InitializeFilm(0);
-      if GetPlayer = Self then
+      if FilmHuman = Self then
       begin
         PrimaryFilm.SetViewCenter(StartStepIndex, Position);
         PrimaryFilm.SetCameraAnchor(StartStepIndex, Position, False);
@@ -12272,7 +12274,7 @@ begin
     if RecordFilm then
     begin
       InitializeFilm(255);
-      if GetPlayer = Self then
+      if FilmHuman = Self then
         PrimaryFilm.SetCameraAnchor(StartStepIndex, (OrderTarget as TShip).Position, True);
     end;
     if Self is TTranclucator then
@@ -12407,7 +12409,7 @@ begin
     if MovementPath.ActiveHead <> nil then
     begin
       AdvancePath;
-      if RecordFilm and (GetPlayer = Self) and (OrderStateData = 0) then
+      if RecordFilm and (FilmHuman = Self) and (OrderStateData = 0) then
       begin
         if OrderTarget is TShip then
           PrimaryFilm.SetCameraAnchor(StepIndex, (OrderTarget as TShip).Position, True)
@@ -12536,7 +12538,7 @@ begin
     else if not InHyperspace and (MovementPath.ActiveHead <> nil) then
     begin
       AdvancePath;
-      if RecordFilm and (FilmAlphaStep = 0) and (GetPlayer = Self) then
+      if RecordFilm and (FilmAlphaStep = 0) and (FilmHuman = Self) then
         PrimaryFilm.SetCameraAnchor(StepIndex, OrderDestination, True);
       if (Position.X = OrderDestination.X) and (Position.Y = OrderDestination.Y) then
       begin
@@ -12571,7 +12573,7 @@ begin
     if MovementPath.ActiveHead <> nil then
     begin
       AdvancePath;
-      if RecordFilm and (GetPlayer = Self) then
+      if RecordFilm and (FilmHuman = Self) then
         PrimaryFilm.SetCameraAnchor(StepIndex, (OrderTarget as TShip).Position, True);
     end;
   end

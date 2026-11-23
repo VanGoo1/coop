@@ -390,6 +390,10 @@ var
 
   SecondaryFilm: TEFilm;
 
+  // Co-op (checklist p2-film): the turn films of the other humans' stars (TStar.CoopTurnFilm),
+  // not owned. Kept here so a scene object that dies releases its references in them too.
+  CoopStarFilms: TList = nil;
+
   TrailingFilmEffects: TEFilmEnd;
 
   SpaceProcess: TProcessSE;

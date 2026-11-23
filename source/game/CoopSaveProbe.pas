@@ -11,7 +11,7 @@ implementation
 
 uses
   Classes, SysUtils, Math, GameSystem, GameDiagnostics, GR_Main, Globals, GlobalsV,
-  CrcUnit, EC_Buf, aCalc, aConst, aGalaxy, aGalaxyEvent, aGalaxyStruct, aPlanet, aPlayer, aRanger, aSaveLoad, aShip, aNormalShip, aKling, aMyFunction, EC_Struct, ThreadCalc, fGameSettings, fIntroduction;
+  CrcUnit, EC_Buf, aCalc, aConst, aGalaxy, aGalaxyEvent, aGalaxyStruct, aPlanet, aPlayer, aRanger, aSaveLoad, aShip, aNormalShip, aKling, aMyFunction, EC_Struct, ThreadCalc, fGameSettings, fIntroduction, aEFilm;
 
 function CoopSaveProbeRequested: Boolean;
 var
@@ -671,6 +671,49 @@ begin
   LogGameMessage(gllInfo, 'probe', Format('Detailed stars ok on day %d: %d detailed, %d plain', [Sequence, Detailed, Plain]));
 end;
 
+// Checklist p2-film: right after the day, every human in normal space has a film of that day:
+// the active one in PrimaryFilm, another one in a star of its own in that star's film, which
+// shows its ship with its radar range and waits to be watched.
+procedure CheckStarFilms(Sequence, DayTurn: Integer);
+var
+  I, Own, Radar, Commands: Integer;
+  Human: TPlayer;
+  Star: TStar;
+  Film: TEFilm;
+begin
+  Own := 0;
+  Commands := 0;
+  if GetPlayer.InNormalSpace and (PrimaryFilm.Turn <> DayTurn) then
+    raise Exception.CreateFmt('Day %d: the active human''s film is of day %d, not %d', [Sequence, PrimaryFilm.Turn, DayTurn]);
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+  begin
+    Human := TPlayer(Galaxy.HumanPlayers[I]);
+    Star := Human.CurrentStar;
+    if (Human = GetPlayer) or (Star = PlayerStar) or not Human.InNormalSpace then
+      Continue;
+    Film := TEFilm(Star.CoopTurnFilm);
+    if (Film = nil) or not Star.CoopTurnFilmPending then
+      raise Exception.CreateFmt('Day %d: star %d of human %d has no film', [Sequence, Star.Id, Human.Id]);
+    if (Film.Turn <> DayTurn) or (Film.FirstCommand = nil) then
+      raise Exception.CreateFmt('Day %d: the film of star %d is of day %d, %d objects', [Sequence, Star.Id, Film.Turn, Film.ObjectCount]);
+    if Film.FindObjectById('Ship2', Human.Id) = nil then
+      raise Exception.CreateFmt('Day %d: the film of star %d does not show human %d', [Sequence, Star.Id, Human.Id]);
+    if Human.IsEquipmentUsable(Human.GetRadar) then
+      Radar := Human.GetRadarRange
+    else
+      Radar := 0;
+    if Film.RadarRange <> Radar then
+      raise Exception.CreateFmt('Day %d: the film of star %d has radar range %d, human %d has %d',
+          [Sequence, Star.Id, Film.RadarRange, Human.Id, Radar]);
+    if Film = PrimaryFilm then
+      raise Exception.CreateFmt('Day %d: star %d recorded into the active player''s film', [Sequence, Star.Id]);
+    Inc(Own);
+    Inc(Commands, Film.CommandCount);
+  end;
+  LogGameMessage(gllInfo, 'probe', Format('Star films ok on day %d: %d films of other humans'' stars with %d commands, %d commands in the active one''s',
+      [Sequence, Own, Commands, PrimaryFilm.CommandCount]));
+end;
+
 // What the screens do (CoopHotSeat.HotSeatPassTurn) without the screens. A human who
 // cannot act must never get the turn.
 procedure HandOverTurn;
@@ -692,7 +735,7 @@ end;
 // film), and the turn goes round until the first human is active again for the save.
 procedure PlayHotSeatDay(Sequence: Integer);
 var
-  HandOvers, I, Free: Integer;
+  HandOvers, I, Free, DayTurn: Integer;
   First: TObject;
   Jumped: Boolean;
   OldStar: TStar;
@@ -712,7 +755,9 @@ begin
   if HandOvers <> Free - 1 + Ord(CarriedStarterBusy) then
     raise Exception.CreateFmt('Day %d: %d hand-overs for %d humans who can act', [Sequence, HandOvers, Free]);
   HandOvers := 0;
+  DayTurn := Galaxy.CurrentTurn;
   CalculatePlayerStarTurnAndWait;
+  CheckStarFilms(Sequence, DayTurn);
   // As fJump.AdvanceTravel when the active human has just jumped: its new star becomes the
   // player star before the galaxy half, the film is over and nothing is prepared; the
   // hand-over below is the one fJump makes at tcpGalaxyFinished.

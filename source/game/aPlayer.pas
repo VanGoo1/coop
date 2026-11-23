@@ -258,6 +258,10 @@ var
   // editors. Stored plainly so snapshots and a future player list can use it.
   CurrentPlayer: TPlayer = nil;
 
+  // Co-op (checklist p2-film): the human whose star is being simulated after the orders, when
+  // that is not the active player's star; nil otherwise. See FilmHuman.
+  CoopFilmHuman: TPlayer = nil;
+
   StorageHeaderColumns: TStorageHeaderColumnTable = ((Size: 300; Cost: 380), (Size: 400; Cost: 490));
 
   StorageDividerLengths: TStorageDividerLengthTable = (76, 98);
@@ -273,6 +277,11 @@ var
 
 // The local/active human player (the original's only player).
 function GetPlayer: TPlayer;
+
+// Co-op (checklist p2-film): the human the star being simulated is filmed for: its camera,
+// radar range and combat flag. The active player, except while another human's star runs
+// its day (TGalaxy.RunDeferredHumanStars). With one human always GetPlayer.
+function FilmHuman: TPlayer;
 
 // Makes Player the local/active one and registers it as a human of Galaxy.
 procedure SetPlayer(Player: TPlayer; Galaxy: TGalaxy);
@@ -369,6 +378,14 @@ end;
 function GetPlayer: TPlayer;
 begin
   Result := CurrentPlayer;
+end;
+
+function FilmHuman: TPlayer;
+begin
+  if CoopFilmHuman <> nil then
+    Result := CoopFilmHuman
+  else
+    Result := CurrentPlayer;
 end;
 
 procedure SetPlayer(Player: TPlayer; Galaxy: TGalaxy);

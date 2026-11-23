@@ -1,0 +1,22 @@
+# Plays 6 hot-seat days from a loaded save, every human's turn ending as it comes, with a shot
+# of each human's screen at the end. For saves where humans are in different stars (phase 2):
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/rounds.txt -Load <probe run>\day-20.sav
+waitfor idle timeout=120
+assert humans >= 2
+set d day
+endturns day > $d && nodialog && idle
+set d day
+endturns day > $d && nodialog && idle
+set d day
+endturns day > $d && nodialog && idle
+set d day
+endturns day > $d && nodialog && idle
+set d day
+endturns day > $d && nodialog && idle
+set d day
+endturns day > $d && nodialog && idle
+endturns human == 2 && nodialog && idle
+shot h2-after
+endturns human == 1 && nodialog && idle
+shot h1-after
+end

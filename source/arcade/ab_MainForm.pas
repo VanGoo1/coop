@@ -3543,7 +3543,7 @@ begin
       end
       else
       begin
-        Galaxy.ClearJumpGates;
+        Galaxy.ClearJumpGatesOf(PlayerStar);
         SavedStar := PlayerStar;
         PlayerStar := GetPlayer.CurrentStar;
         PlayerStar.RebuildShipMovementPaths;

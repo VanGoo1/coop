@@ -181,6 +181,7 @@ end;
 destructor TObjectSE.Destroy;
 var
   Obj: TObjectSE;
+  I: Integer;
 begin
   DetachFromSpace;
   if GetCurrentThreadId = MainRuntimeThreadId then
@@ -201,6 +202,9 @@ begin
     PrimaryFilm.ReleaseObjectReferences(Self);
   if SecondaryFilm <> nil then
     SecondaryFilm.ReleaseObjectReferences(Self);
+  if CoopStarFilms <> nil then
+    for I := 0 to CoopStarFilms.Count - 1 do
+      TEFilm(CoopStarFilms[I]).ReleaseObjectReferences(Self);
   if TrailingFilmEffects <> nil then
     TrailingFilmEffects.ReleaseObjectReferences(Self);
   inherited Destroy;

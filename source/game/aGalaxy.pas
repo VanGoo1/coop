@@ -171,6 +171,9 @@ type
     GateFilmId: PtrUInt;
     Effect: TGateEffectSE;
     EffectFilmId: PtrUInt;
+    // Co-op (checklist p2-film): the star whose film shows the gate (TStar); nil for the
+    // player's star, as every gate of the original. Not owned.
+    Star: TObject;
   end;
 
   PJumpGateEntry = PointerToTJumpGateEntry;
@@ -382,6 +385,7 @@ type
     function ContainsShipReference(Ship: Pointer): Boolean;
     function ContainsPlanetReference(Planet: Pointer): Boolean;
     procedure ClearJumpGates;
+    procedure ClearJumpGatesOf(Star: TObject);
     function CreateJumpGate(WithEffect: Boolean): PJumpGateEntry;
     function FindHoleInStarByKind(Star: TStar; HoleKind: Integer): THole;
     procedure ReleaseItemGraphics;
@@ -694,6 +698,12 @@ type
     CurrentStepIndex: Integer;
     SimulationStepCount: Integer;
     RecordingTurnFilm: Boolean;
+    // Co-op (checklist p2-film): the turn film of this star while another human than the
+    // active one is here (owned, created on first use, listed in Globals.CoopStarFilms), and
+    // whether it holds a day nobody has watched yet. The active player's star records into
+    // PrimaryFilm as in the original.
+    CoopTurnFilm: TObject;
+    CoopTurnFilmPending: Boolean;
     PlayerCombatOccurred: Boolean;
     InterruptLongTravel: Boolean;
     KeepFilmRunning: Boolean;
@@ -849,6 +859,10 @@ var
 
   PlayerStar: TStar;
 
+  // Co-op (checklist p2-film): the star whose day is being recorded into a film, while its
+  // TStar.NextDay(True) runs; nil otherwise. See FilmStar.
+  CoopFilmStar: TStar = nil;
+
   WingmenPendingLeadershipPenalty: TList;
 
   CameraSpeed: Integer = 10;
@@ -864,6 +878,18 @@ function ShouldContinuePlayerTravel: Boolean;
 function EstimatePlayerTravelTurns: Single;
 
 function GetLocalObjectLink(Obj: TObject; Suppress: Boolean): WideString;
+
+// Co-op (checklist p2-film): the star whose film script effects and new jump gates belong
+// to: the star being recorded, else the player's star (always the player's star with one
+// human, as in the original).
+function FilmStar: TStar;
+
+// Co-op (checklist p2-film): Human's star is filmed today, by the original's rule for the
+// player: in normal space, taking off, or arriving from hyperspace today.
+function IsHumanFilmed(Human: TObject): Boolean;
+
+// Releases one entry of TGalaxy.JumpGates (the caller removes it from the list).
+procedure FreeJumpGate(Entry: PJumpGateEntry);
 
 implementation
 
@@ -1844,6 +1870,8 @@ begin
     for I := 0 to Count - 1 do
     begin
       Gate := CreateJumpGate(False);
+      // The player's star once it is resolved (stage 23); the co-op block may say otherwise.
+      Gate.Star := nil;
       X := Buffer.GetSingle;
       Y := Buffer.GetSingle;
       Gate.Gate.SetPosition(MakePointF(X, Y));
@@ -2039,6 +2067,9 @@ begin
     KellerShip := IdToShip(Cardinal(KellerShip), True) as TKling;
     TerronShip := IdToShip(Cardinal(TerronShip), True) as TKling;
     PlayerStar := TObject(IdToStar(Cardinal(PlayerStar))) as TStar;
+    for I := 0 to JumpGates.Count - 1 do
+      if PJumpGateEntry(JumpGates[I]).Star = nil then
+        PJumpGateEntry(JumpGates[I]).Star := PlayerStar;
     Stage := 24;
     for Career := Low(TRangerCareer) to High(TRangerCareer) do
       EminentCareerShips[Career] := IdToShip(Cardinal(EminentCareerShips[Career]), True) as TRanger;
@@ -2852,6 +2883,14 @@ begin
         else
           Star.NextDay(False);
       end;
+      // Co-op (checklist p2-film): a gate is shown only in its star's film; one in a star no
+      // human is in any more would never be shown or closed.
+      for I := JumpGates.Count - 1 downto 0 do
+        if (PJumpGateEntry(JumpGates[I]).Star = nil) or not HasHuman(PJumpGateEntry(JumpGates[I]).Star) then
+        begin
+          FreeJumpGate(JumpGates[I]);
+          JumpGates.Delete(I);
+        end;
       if (GetPlayer = nil) or (GetPlayer.GetHull.HullPoints <= 0) then
         Exit;
       Stage := 2;
@@ -3550,6 +3589,11 @@ begin
     Buffer.AddDWord(Player.TimeDebt);
     Buffer.AddBoolean(Player.TimeDebtFresh);
   end;
+  // Checklist p2-film: the star of each jump gate, in JumpGates order (the original saves the
+  // gates without a star: they were all in the player's star).
+  Buffer.AddWideChar(WideChar(JumpGates.Count));
+  for I := 0 to JumpGates.Count - 1 do
+    Buffer.AddDWord(TStar(PJumpGateEntry(JumpGates[I]).Star).Id);
 end;
 
 // A human other than the active one is in Star and not on a planet, or taking off from it:
@@ -3589,20 +3633,67 @@ end;
 // their day inline (planets, news, standings); a deferred star does the same here. Like
 // the player's star, a deferred star's wingmen are not in this day's leadership penalty
 // (TGalaxy.NextDay applies it right after its own star loop).
+//
+// Co-op (checklist p2-film): like the player's star, a deferred star is filmed when one of
+// its humans would be (IsHumanFilmed), into its own TStar.CoopTurnFilm, for the first such
+// human in HumanPlayers order (FilmHuman: camera, radar, combat flag). PrimaryFilm points to
+// that film while the star runs; the whole day is computed on this thread, so nothing else
+// records meanwhile.
 procedure TGalaxy.RunDeferredHumanStars(SkipStar: TObject);
 var
-  I: Integer;
+  I, J: Integer;
   Prepared: Boolean;
+  Star: TStar;
+  Human, Viewer: TPlayer;
+  SavedFilm: TEFilm;
 begin
   if DeferredHumanStars.Count = 0 then
     Exit;
   Prepared := Globals.PlayerStarDayPrepared;
+  SavedFilm := PrimaryFilm;
   try
     for I := 0 to DeferredHumanStars.Count - 1 do
       if DeferredHumanStars[I] <> Pointer(SkipStar) then
       begin
-        Globals.PlayerStarDayPrepared := PreparedDeferredStars.IndexOf(DeferredHumanStars[I]) >= 0;
-        TStar(DeferredHumanStars[I]).NextDay(False);
+        Star := TStar(DeferredHumanStars[I]);
+        Globals.PlayerStarDayPrepared := PreparedDeferredStars.IndexOf(Star) >= 0;
+        // The star's own human for its flags even without a film; a filmed one if any.
+        Viewer := nil;
+        for J := 0 to HumanPlayers.Count - 1 do
+        begin
+          Human := TPlayer(HumanPlayers[J]);
+          if (Human = GetPlayer) or (Human.CurrentStar <> Star) then
+            Continue;
+          if IsHumanFilmed(Human) then
+          begin
+            Viewer := Human;
+            Break;
+          end;
+          if Viewer = nil then
+            Viewer := Human;
+        end;
+        CoopFilmHuman := Viewer;
+        try
+          if (Viewer <> nil) and IsHumanFilmed(Viewer) then
+          begin
+            if Star.CoopTurnFilm = nil then
+            begin
+              Star.CoopTurnFilm := TEFilm.Create;
+              if CoopStarFilms = nil then
+                CoopStarFilms := TList.Create;
+              CoopStarFilms.Add(Star.CoopTurnFilm);
+            end;
+            TEFilm(Star.CoopTurnFilm).Clear;
+            PrimaryFilm := TEFilm(Star.CoopTurnFilm);
+            Star.NextDay(True);
+            Star.CoopTurnFilmPending := True;
+          end
+          else
+            Star.NextDay(False);
+        finally
+          PrimaryFilm := SavedFilm;
+          CoopFilmHuman := nil;
+        end;
       end;
   finally
     Globals.PlayerStarDayPrepared := Prepared;
@@ -3833,6 +3924,14 @@ begin
       if (Player.TimeDebt < 0) or (Player.TimeDebt > 100000) then
         raise EAbort.Create('Err in human players load: time debt');
     end;
+  if not Buffer.IsAtEnd then
+  begin
+    Count := Buffer.GetWord;
+    if Count <> JumpGates.Count then
+      raise EAbort.Create('Err in human players load: jump gates');
+    for I := 0 to Count - 1 do
+      PJumpGateEntry(JumpGates[I]).Star := IdToStar(Buffer.GetUInt32);
+  end;
   // Stage 48 refreshed only the active player's star (the global Galaxy is not set during
   // the load, so TStar.RefreshMovementStepParameters cannot see the other humans).
   for I := 0 to HumanPlayers.Count - 1 do
@@ -4240,27 +4339,61 @@ begin
   Result := False;
 end;
 
+function FilmStar: TStar;
+begin
+  if CoopFilmStar <> nil then
+    Result := CoopFilmStar
+  else
+    Result := PlayerStar;
+end;
+
+function IsHumanFilmed(Human: TObject): Boolean;
+var
+  Player: TPlayer;
+begin
+  Player := TPlayer(Human);
+  Result :=
+      Player.InNormalSpace
+          or ((Player.Order = soTakeoff) and ((Player.CurrentPlanet <> nil) or (Player.DockedTo <> nil)))
+          or (Player.InHyperspace and (Cardinal(Player.OrderStateData and $FFFF) <= 1));
+end;
+
+procedure FreeJumpGate(Entry: PJumpGateEntry);
+begin
+  if Entry.Gate <> nil then
+  begin
+    Entry.Gate.DetachFromSpace;
+    ReleaseSpaceObject(Entry.Gate);
+  end;
+  if Entry.Effect <> nil then
+  begin
+    Entry.Effect.DetachFromSpace;
+    ReleaseSpaceObject(Entry.Effect);
+  end;
+  FreeEC(Entry);
+end;
+
 procedure TGalaxy.ClearJumpGates;
 var
   I: Integer;
-  Entry: PJumpGateEntry;
 begin
   for I := 0 to JumpGates.Count - 1 do
-  begin
-    Entry := JumpGates[I];
-    if Entry.Gate <> nil then
-    begin
-      Entry.Gate.DetachFromSpace;
-      ReleaseSpaceObject(Entry.Gate);
-    end;
-    if Entry.Effect <> nil then
-    begin
-      Entry.Effect.DetachFromSpace;
-      ReleaseSpaceObject(Entry.Effect);
-    end;
-    FreeEC(Entry);
-  end;
+    FreeJumpGate(JumpGates[I]);
   JumpGates.Clear;
+end;
+
+// Co-op (checklist p2-film): the gates of one star, when its human leaves it. In single play
+// every gate is in the player's star, so this is ClearJumpGates.
+procedure TGalaxy.ClearJumpGatesOf(Star: TObject);
+var
+  I: Integer;
+begin
+  for I := JumpGates.Count - 1 downto 0 do
+    if PJumpGateEntry(JumpGates[I]).Star = Star then
+    begin
+      FreeJumpGate(JumpGates[I]);
+      JumpGates.Delete(I);
+    end;
 end;
 
 function TGalaxy.CreateJumpGate(WithEffect: Boolean): PJumpGateEntry;
@@ -4270,6 +4403,7 @@ begin
   Entry := AllocClearEC(SizeOf(TJumpGateEntry));
   JumpGates.Add(Entry);
   Entry.UsedThisTurn := False;
+  Entry.Star := FilmStar;
   RetainSpaceObject(Entry.Gate, TGateSE.Create('Gate', Classes.Point(0, 0)));
   if WithEffect then
     RetainSpaceObject(Entry.Effect, TGateEffectSE.Create('Effect.GateEffect', Classes.Point(0, 0)))
@@ -5242,6 +5376,13 @@ var
   I: Integer;
   Entry: PMovingDropItemEntry;
 begin
+  if CoopTurnFilm <> nil then
+  begin
+    if CoopStarFilms <> nil then
+      CoopStarFilms.Remove(CoopTurnFilm);
+    TEFilm(CoopTurnFilm).Free;
+    CoopTurnFilm := nil;
+  end;
   if Graphic <> nil then
     ReleaseSpaceObject(Graphic);
   for I := 0 to MovingDropItems.Count - 1 do
@@ -6676,6 +6817,8 @@ begin
   for I := 0 to Galaxy.JumpGates.Count - 1 do
   begin
     Gate := Galaxy.JumpGates[I];
+    if Gate.Star <> Self then
+      Continue;
     Gate.Gate.SetState(gsOpen);
     Gate.Gate.AttachToSpace(SpaceProcess.Space);
   end;
@@ -13772,7 +13915,7 @@ var
       Ship.ClearUnequippedWeaponTargets;
       Ship.RefreshDerivedStats(True);
     end;
-    if GetPlayer = Ship then
+    if FilmHuman = Ship then
       InterruptLongTravel := True;
     if RecordFilm then
     begin
@@ -13827,6 +13970,8 @@ begin
       Inc(Self.DaysSinceLastNpcShipSpawn);
     end;
     Self.RecordingTurnFilm := RecordFilm;
+    if RecordFilm then
+      CoopFilmStar := Self;
     Self.PlayerCombatOccurred := False;
     Self.InterruptLongTravel := False;
     Self.KeepFilmRunning := False;
@@ -13897,8 +14042,8 @@ begin
       PrimaryFilm.Turn := Galaxy.CurrentTurn;
       PrimaryFilm.RadarRange := 0;
       Stage := 60;
-      if GetPlayer.IsEquipmentUsable(GetPlayer.GetRadar) then
-        PrimaryFilm.RadarRange := GetPlayer.GetRadarRange;
+      if FilmHuman.IsEquipmentUsable(FilmHuman.GetRadar) then
+        PrimaryFilm.RadarRange := FilmHuman.GetRadarRange;
       Stage := 61;
       ObjectFilm := PrimaryFilm.AddObject(Integer(Self.Id), Self.Graphic);
       PrimaryFilm.SetObjectPosition(StepIndex, ObjectFilm, MakePointF(0.0, 0.0));
@@ -13960,7 +14105,7 @@ begin
                 else
                   ShotEndMargin := 1;
                 CombatEvent^.StepIndex := Integer(System.Round(Weapon.GetShotDelayFactor * (Self.MovementStepCount - ShotEndMargin)));
-                if (GetPlayer = Ship) or (GetPlayer = CombatEvent^.Target) then
+                if (FilmHuman = Ship) or (FilmHuman = CombatEvent^.Target) then
                   Self.PlayerCombatOccurred := True;
                 Quantity := Self.CombatEvents.Count;
                 i := 0;
@@ -14351,6 +14496,9 @@ begin
       for Index := 0 to (EntryCount - 1) do
       begin
         GateEntry := Galaxy.JumpGates[Index];
+        // Co-op: only the gates of this star (another human's star has its own).
+        if GateEntry^.Star <> Self then
+          Continue;
         GateEntry^.UsedThisTurn := True;
         ObjectFilm := PrimaryFilm.AddObject(0, GateEntry^.Gate);
         GateEntry^.GateFilmId := PtrUInt(ObjectFilm);
@@ -14469,15 +14617,15 @@ begin
     if RecordFilm then
     begin
       if not Self.PlayerCombatOccurred
-          or (GetPlayer.MovementPath.ActiveTail <> nil)
-              and not (GetPlayer.Speed * GetPlayer.Speed + 100
-                  >= PointDistanceSquared(GetPlayer.Position, GetPlayer.MovementPath.ActiveTail^.Position))
-          or (GetPlayer.Order = soLand) and (GetPlayer.FilmAlphaStep <> 0.0) then
+          or (FilmHuman.MovementPath.ActiveTail <> nil)
+              and not (FilmHuman.Speed * FilmHuman.Speed + 100
+                  >= PointDistanceSquared(FilmHuman.Position, FilmHuman.MovementPath.ActiveTail^.Position))
+          or (FilmHuman.Order = soLand) and (FilmHuman.FilmAlphaStep <> 0.0) then
         Self.PlayerFilmPath := nil
       else
       begin
         Self.PlayerFilmPath := TSPath.Create;
-        Self.PlayerFilmPath.AppendWaypoint(GetPlayer.Position, StepIndex);
+        Self.PlayerFilmPath.AppendWaypoint(FilmHuman.Position, StepIndex);
       end;
     end;
 
@@ -14771,7 +14919,7 @@ begin
               begin
                 Stage := 29090;
                 HitShip := TObject(Target) as TShip;
-                if GetPlayer = HitShip then
+                if FilmHuman = HitShip then
                   Self.PlayerCombatOccurred := True;
                 Stage := 29091;
                 DrainedDamage := 0;
@@ -15455,7 +15603,7 @@ begin
             Distance := Sqr(Ship.Position.X) + Sqr(Ship.Position.Y);
             if Self.DamageRadius * Self.DamageRadius > Distance then
             begin
-              if GetPlayer = Ship then
+              if FilmHuman = Ship then
                 Self.PlayerCombatOccurred := True;
               Damage := Cardinal(Ship.ApplyStarHeatDamage);
               if RecordFilm and (Integer(Damage) > 0) then
@@ -15489,13 +15637,13 @@ begin
                   and (Ship.InNormalSpace and (not IsHumanPlayer(Ship) or (Galaxy.GodModEnabled <> 1) and (Galaxy.SpecialSimulationMode = 0)))
                   and ((IsHumanPlayer(Ship) or (Galaxy.StasisModEnabled <> 1)) and (Ship.InterceptorPassesRemaining > 0))) then
           begin
-            if (GetPlayer = Ship) or (GetPlayer = Ship.InterceptorSourceShip) then
+            if (FilmHuman = Ship) or (FilmHuman = Ship.InterceptorSourceShip) then
             begin
               Self.PlayerCombatOccurred := True;
-              if GetPlayer = Ship.InterceptorSourceShip then
-                PrimaryFilm.AddCameraEvent(StepIndex, GetPlayer.Position, Ship.Position, 1);
-              if (GetPlayer = Ship) and (Ship.InterceptorSourceShip <> nil) then
-                PrimaryFilm.AddCameraEvent(StepIndex, GetPlayer.Position, Ship.InterceptorSourceShip.Position, 1);
+              if FilmHuman = Ship.InterceptorSourceShip then
+                PrimaryFilm.AddCameraEvent(StepIndex, FilmHuman.Position, Ship.Position, 1);
+              if (FilmHuman = Ship) and (Ship.InterceptorSourceShip <> nil) then
+                PrimaryFilm.AddCameraEvent(StepIndex, FilmHuman.Position, Ship.InterceptorSourceShip.Position, 1);
             end;
             Damage := Cardinal(Ship.ApplyInterceptorDamage(DamageColor));
             if RecordFilm then
@@ -15993,7 +16141,7 @@ begin
     if RecordFilm and (Self.PlayerFilmPath <> nil) then
     begin
       WorkCount := 0;
-      Self.PlayerFilmPath.AppendWaypoint(GetPlayer.Position, StepIndex);
+      Self.PlayerFilmPath.AppendWaypoint(FilmHuman.Position, StepIndex);
       Node := Self.PlayerFilmPath.ActiveHead;
       Point := Node^.Position;
       PathStep := Integer(System.Round(Node^.Heading));
@@ -16298,7 +16446,7 @@ begin
       while Galaxy.JumpGates.Count > Index do
       begin
         GateEntry := Galaxy.JumpGates[Index];
-        if GateEntry^.UsedThisTurn then
+        if GateEntry^.UsedThisTurn and (GateEntry^.Star = Self) then
         begin
           PrimaryFilm.ReleaseObject(StepIndex, Pointer(GateEntry^.GateFilmId));
           if GateEntry^.EffectFilmId <> 0 then
@@ -16358,7 +16506,9 @@ begin
     Stage := 42;
     if RecordFilm then
     begin
-      if Self.PlayerCombatOccurred then
+      // Co-op: another human's star plays at the normal pace (the activity follows the active
+      // player's long travel, which goes on by itself only in single play).
+      if Self.PlayerCombatOccurred or (CoopFilmHuman <> nil) then
       begin
         PrimaryFilm.InitialActivity := 0;
         PrimaryFilm.FinalActivity := 0;
@@ -16388,7 +16538,9 @@ begin
         end;
         Globals.PreviousFilmActivity := Cardinal(PrimaryFilm.FinalActivity);
       end;
-      TFilmFile(FilmHistory).AddFilm(PrimaryFilm);
+      // Co-op: another human's film goes into the history when it is shown.
+      if CoopFilmHuman = nil then
+        TFilmFile(FilmHistory).AddFilm(PrimaryFilm);
     end;
 
     Stage := 43;
@@ -16432,12 +16584,14 @@ begin
       end;
     end;
     Self.RecordingTurnFilm := False;
+    CoopFilmStar := nil;
     if (GetPlayer <> nil) and (GetPlayer.CurrentStar = Self) then
       GetPlayer.AchievementStats.CheckBomberAchievement(GetPlayer.BombKillsThisTurn);
     aShip.SimulationContext := 0;
   except
     on E: Exception do
     begin
+      CoopFilmStar := nil;
       AddGameExceptionContext(E, 'TStar.NextDay ' + WideString(Self.Name) + '; stage=' + SysUtils.IntToStr(Stage));
       raise;
     end;
