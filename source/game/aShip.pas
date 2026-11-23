@@ -11915,7 +11915,7 @@ begin
           if GetPlayer = Self then
             PrimaryFilm.SetCameraAnchor(StartStepIndex, Position, False);
           FilmAlphaStep := -(510 / MovementPath.NodeCount);
-          if PlayerStar = CurrentStar then
+          if CurrentStar.IsDetailed then
           begin
             Point := MovementPath.ActiveHead.Position;
             Angle := MovementPath.ActiveHead.Heading;
@@ -12046,7 +12046,7 @@ begin
           InitializeFilm(0);
           if GetPlayer = Self then
             PrimaryFilm.SetCameraAnchor(StartStepIndex, Position, True);
-          if PlayerStar = CurrentStar then
+          if CurrentStar.IsDetailed then
           begin
             Distance := PointDistance(Position, OrderDestination);
             Gate := Galaxy.CreateJumpGate(AbductedByPirateClan or ((GetPlayer = Self) and (GetPlayer.QueuedTravelTarget <> nil)));
@@ -12776,7 +12776,7 @@ var
   Node: PSPathNode;
 begin
   JumpDeparturePathCommitted := False;
-  if (PlayerStar = CurrentStar) and IsHumanPlayer(Self) then
+  if CurrentStar.IsDetailed and IsHumanPlayer(Self) then
     MovementSpeed := Max(0.5, MovementSpeed);
   MovementDirection := WrapHeadingDegrees(MovementDirection);
   ClearMovementPath;
@@ -12953,7 +12953,7 @@ begin
         Angle := Abs(HeadingDifferenceDegrees(MovementDirection, RadiansToHeadingDegrees(ArcTan2(-Position.X, Position.Y))));
         if ((Angle >= 125) and (Speed > 200)) or (Angle >= 175) then
         begin
-          if (Angle < 175) and (Speed >= 200) and (PlayerStar = CurrentStar) then
+          if (Angle < 175) and (Speed >= 200) and CurrentStar.IsDetailed then
           begin
             Distance := 1 / Sqrt(Position.X * Position.X + Position.Y * Position.Y);
             Point.X := Position.X + Position.X * Distance * 10000;
@@ -12991,9 +12991,11 @@ var
 begin
   AppendTurningPath(Destination, False, MaximumNodes);
   AppendStraightPath(Destination, MaximumNodes);
-  if (PlayerStar = CurrentStar)
-      and (MovementPath.NodeCount < BaseMovementStepsPerTurn)
-      and ((GetPlayer.CurrentPlanet = nil) or ((GetPlayer.CurrentPlanet <> nil) and (GetPlayer.Order = soTakeoff))) then
+  // Co-op: in another human's star that human is asked as the original asked the player.
+  if (MovementPath.NodeCount < BaseMovementStepsPerTurn)
+      and (((PlayerStar = CurrentStar)
+              and ((GetPlayer.CurrentPlanet = nil) or ((GetPlayer.CurrentPlanet <> nil) and (GetPlayer.Order = soTakeoff))))
+          or ((Galaxy <> nil) and Galaxy.HasOtherHumanInSpace(CurrentStar))) then
     MovementPath.ResampleBezierRange(MovementPath.ActiveHead, MovementPath.ActiveTail, BaseMovementStepsPerTurn);
   Step := MovementSpeed * BaseMovementStepsPerTurn * CurrentStar.MovementStepScale;
   if MovementPath.ActiveHead <> nil then
@@ -13022,9 +13024,11 @@ var
   Step: Single;
 begin
   AppendStarAvoidingPath(Destination, MaximumNodes);
-  if (PlayerStar = CurrentStar)
-      and (MovementPath.NodeCount < BaseMovementStepsPerTurn)
-      and ((GetPlayer.CurrentPlanet = nil) or ((GetPlayer.CurrentPlanet <> nil) and (GetPlayer.Order = soTakeoff))) then
+  // Co-op: in another human's star that human is asked as the original asked the player.
+  if (MovementPath.NodeCount < BaseMovementStepsPerTurn)
+      and (((PlayerStar = CurrentStar)
+              and ((GetPlayer.CurrentPlanet = nil) or ((GetPlayer.CurrentPlanet <> nil) and (GetPlayer.Order = soTakeoff))))
+          or ((Galaxy <> nil) and Galaxy.HasOtherHumanInSpace(CurrentStar))) then
     MovementPath.ResampleBezierRange(MovementPath.ActiveHead, MovementPath.ActiveTail, BaseMovementStepsPerTurn);
   Step := MovementSpeed * BaseMovementStepsPerTurn * CurrentStar.MovementStepScale;
   if MovementPath.ActiveHead <> nil then
@@ -13062,7 +13066,7 @@ begin
     Node.Heading := 0;
     Angle := Angle + Step;
   end;
-  if (CurrentStar = PlayerStar) and (MovementPath.NodeCount < BaseMovementStepsPerTurn) then
+  if CurrentStar.IsDetailed and (MovementPath.NodeCount < BaseMovementStepsPerTurn) then
     MovementPath.ResampleBezierRange(MovementPath.ActiveHead, MovementPath.ActiveTail, BaseMovementStepsPerTurn);
 end;
 
@@ -13283,7 +13287,7 @@ begin
   begin
     Point := MovementPath.ActiveTail.Position;
     Heading := MovementPath.ActiveTail.Heading;
-    if PlayerStar = CurrentStar then
+    if CurrentStar.IsDetailed then
       I := Min(100, MovementPath.NodeCount mod BaseMovementStepsPerTurn);
   end;
   Count := CurrentStar.MovementStepCount;

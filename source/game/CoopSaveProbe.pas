@@ -569,6 +569,7 @@ end;
 var
   StarDaysBefore: array of Cardinal;
   StarBehindBefore: array of Integer;
+  StarHumanBefore: array of Boolean;
   StarAheadBase: array of Int64;
 
 function PreparedDayWaits(Star: TStar): Boolean;
@@ -600,9 +601,11 @@ begin
   end;
   SetLength(StarDaysBefore, Galaxy.Stars.Count);
   SetLength(StarBehindBefore, Galaxy.Stars.Count);
+  SetLength(StarHumanBefore, Galaxy.Stars.Count);
   for I := 0 to Galaxy.Stars.Count - 1 do
   begin
     StarDaysBefore[I] := TStar(Galaxy.Stars[I]).CoopDaysSimulated;
+    StarHumanBefore[I] := Galaxy.HasHuman(Galaxy.Stars[I]);
     StarBehindBefore[I] := StarBehind(TStar(Galaxy.Stars[I]));
   end;
 end;
@@ -630,6 +633,42 @@ begin
            BoolToStr(PreparedDayWaits(Star), True), StarAheadBase[I]]);
   end;
   LogGameMessage(gllInfo, 'probe', Format('Star days ok on day %d: %d stars', [Sequence, Galaxy.Stars.Count]));
+end;
+
+// Checklist p2-set: a star that held a human for the whole day is detailed and moved at the
+// player's resolution (200 steps), whichever human is active; a star without humans at 50.
+// From day 2: on day 1 a human who joined after the galaxy half sits in a star that ran
+// that day without it.
+procedure CheckDetailedStars(Sequence: Integer);
+var
+  I, Detailed, Plain: Integer;
+  Star: TStar;
+  Human: Boolean;
+begin
+  if Sequence < 2 then
+    Exit;
+  Detailed := 0;
+  Plain := 0;
+  for I := 0 to Galaxy.Stars.Count - 1 do
+  begin
+    Star := TStar(Galaxy.Stars[I]);
+    Human := Galaxy.HasHuman(Star);
+    if Human and StarHumanBefore[I] then
+    begin
+      if (Star.MovementStepCount <> BaseMovementStepsPerTurn) or not Star.IsDetailed then
+        raise Exception.CreateFmt('Day %d: star %d of a human moves at %d steps, detailed %s',
+            [Sequence, Star.Id, Star.MovementStepCount, BoolToStr(Star.IsDetailed, True)]);
+      Inc(Detailed);
+    end
+    else if not Human and not StarHumanBefore[I] and (Star <> PlayerStar) then
+    begin
+      if (Star.MovementStepCount <> 50) or Star.IsDetailed then
+        raise Exception.CreateFmt('Day %d: star %d without humans moves at %d steps, detailed %s',
+            [Sequence, Star.Id, Star.MovementStepCount, BoolToStr(Star.IsDetailed, True)]);
+      Inc(Plain);
+    end;
+  end;
+  LogGameMessage(gllInfo, 'probe', Format('Detailed stars ok on day %d: %d detailed, %d plain', [Sequence, Detailed, Plain]));
 end;
 
 // What the screens do (CoopHotSeat.HotSeatPassTurn) without the screens. A human who
@@ -1252,6 +1291,7 @@ begin
         CheckStarDays(Sequence);
         if not Seeded then
         begin
+          CheckDetailedStars(Sequence);
           if NewGameHumans > 1 then
             CheckHumanStarsDeferred(Sequence)
           else

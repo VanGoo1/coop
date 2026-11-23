@@ -362,6 +362,7 @@ type
     procedure LoadOldQuests(Buffer: TBufEC; Player: TObject);
     procedure SaveHumanPlayers(Buffer: TBufEC);
     function HasOtherHuman(Star: TObject): Boolean;
+    function HasOtherHumanInSpace(Star: TObject): Boolean;
     procedure RunDeferredHumanStars(SkipStar: TObject);
     function HasHuman(Star: TObject): Boolean;
     function IsHumanBusy(Human: TObject): Boolean;
@@ -741,6 +742,7 @@ type
     procedure ResetControlFaction;
     procedure RefreshMapDiameterAndStats;
     procedure RefreshMovementStepParameters;
+    function IsDetailed: Boolean;
     function ComputeMapDiameter: Integer;
     function CountPlanetsByOwner(OwnerId: TOwnerId): Integer;
     function CountDistinctInhabitedPlanetOwners: Integer;
@@ -3550,6 +3552,26 @@ begin
   end;
 end;
 
+// A human other than the active one is in Star and not on a planet, or taking off from it:
+// the original's test of the player for path resampling (TShip.AppendPathToWithTurnPadding).
+function TGalaxy.HasOtherHumanInSpace(Star: TObject): Boolean;
+var
+  I: Integer;
+  Human: TPlayer;
+begin
+  for I := 0 to HumanPlayers.Count - 1 do
+  begin
+    Human := TPlayer(HumanPlayers[I]);
+    if (Human <> GetPlayer) and (Human.CurrentStar = Star)
+        and ((Human.CurrentPlanet = nil) or (Human.Order = soTakeoff)) then
+    begin
+      Result := True;
+      Exit;
+    end;
+  end;
+  Result := False;
+end;
+
 function TGalaxy.HasOtherHuman(Star: TObject): Boolean;
 var
   I: Integer;
@@ -3811,6 +3833,15 @@ begin
       if (Player.TimeDebt < 0) or (Player.TimeDebt > 100000) then
         raise EAbort.Create('Err in human players load: time debt');
     end;
+  // Stage 48 refreshed only the active player's star (the global Galaxy is not set during
+  // the load, so TStar.RefreshMovementStepParameters cannot see the other humans).
+  for I := 0 to HumanPlayers.Count - 1 do
+    if HumanPlayers[I] <> Pointer(Active) then
+      with TPlayer(HumanPlayers[I]).CurrentStar do
+      begin
+        MovementStepCount := BaseMovementStepsPerTurn;
+        MovementStepScale := 1 / BaseMovementStepsPerTurn;
+      end;
 end;
 
 function TGalaxy.IdToShip(Id: Cardinal; RaiseIfMissing: Boolean): TObject;
@@ -6083,7 +6114,7 @@ begin
     begin
       Entry := MovingDropItems[MovingDropItems.Count - 1 - I];
       Radius := SeededRandomIntRange(50, 150, Seed);
-      if (PlayerStar = Self) and (CurrentStepIndex > SimulationStepCount - 20) then
+      if IsDetailed and (CurrentStepIndex > SimulationStepCount - 20) then
         Radius := 5;
       Seed := StepRandomSeed(Seed);
       Jitter := SeededRandomUnitFloat(Seed) * 0.3 - 0.15;
@@ -12683,7 +12714,8 @@ end;
 
 procedure TStar.RefreshMovementStepParameters;
 begin
-  if (GetPlayer <> nil) and (GetPlayer.CurrentStar = Self) then
+  // Co-op (checklist p2-set): the star of every human moves at the player's resolution.
+  if ((GetPlayer <> nil) and (GetPlayer.CurrentStar = Self)) or ((Galaxy <> nil) and Galaxy.HasOtherHuman(Self)) then
   begin
     MovementStepCount := BaseMovementStepsPerTurn;
     MovementStepScale := 1 / BaseMovementStepsPerTurn;
@@ -12693,6 +12725,15 @@ begin
     MovementStepCount := 50;
     MovementStepScale := 1 / 50;
   end;
+end;
+
+// Co-op (checklist p2-set): the original simulated the player's star in more detail than
+// the others (200 movement steps a day, resampled paths, no path collisions, drops landing
+// close at the end of the day). Every star with a human is detailed now; with one human it
+// is exactly the original's "PlayerStar = Self".
+function TStar.IsDetailed: Boolean;
+begin
+  Result := (PlayerStar = Self) or ((Galaxy <> nil) and Galaxy.HasOtherHuman(Self));
 end;
 
 function TStar.ComputeMapDiameter: Integer;
@@ -14276,7 +14317,7 @@ begin
                       if (Angle >= 90.0) and (OwnerShip.Speed >= 200) or (Angle >= 175.0) then
                       begin
                         OwnerShip.ClearMovementPath;
-                        if (Angle < 175.0) and ((OwnerShip.Speed >= 200) and (OwnerShip.CurrentStar = PlayerStar)) then
+                        if (Angle < 175.0) and ((OwnerShip.Speed >= 200) and OwnerShip.CurrentStar.IsDetailed) then
                         begin
                           Distance := 1.0 / System.Sqrt(Ship.Position.X * Ship.Position.X + Ship.Position.Y * Ship.Position.Y);
                           Point.X := Ship.Position.X * Distance * 10000.0 + OwnerShip.Position.X;
@@ -14300,7 +14341,7 @@ begin
     end;
 
     Stage := 16;
-    if PlayerStar = Self then
+    if Self.IsDetailed then
       Self.AvoidShipPathCollisions;
 
     Stage := 17;
@@ -14889,7 +14930,7 @@ begin
                 MovingDrop^.InsertedIntoStar := False;
                 MovingDrop^.DeployTranclucator := 0;
                 Distance := SeededRandomIntRange(50, 150, Self.GenerationSeed * Cardinal(Galaxy.CurrentTurn) * Item.Id);
-                if (PlayerStar = Self) and (Count - 20 < PathStep) then
+                if Self.IsDetailed and (Count - 20 < PathStep) then
                   Distance := 5.0;
                 Angle :=
                     SeededRandomUnitFloat(Self.GenerationSeed * Cardinal(Galaxy.CurrentTurn) * Item.Id) * 1.2
@@ -14970,7 +15011,7 @@ begin
                 MovingDrop := Self.MovingDropItems[Self.MovingDropItems.Count - 1 - CandidateIndex];
                 Distance :=
                     SeededRandomIntRange(50, 150, (MovingDrop^.Payload as TItem).Id * (Self.GenerationSeed * Cardinal(Galaxy.CurrentTurn)));
-                if (PlayerStar = Self) and (Count - 20 < PathStep) then
+                if Self.IsDetailed and (Count - 20 < PathStep) then
                   Distance := 5.0;
                 WorkScale :=
                     SeededRandomUnitFloat((MovingDrop^.Payload as TItem).Id * (Self.GenerationSeed * Cardinal(Galaxy.CurrentTurn))) * 0.3

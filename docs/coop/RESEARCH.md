@@ -899,6 +899,26 @@ Scripts are in `tools/coop/autotest/` (UTF-8).
   (531 references in 9 files). `TThreadCalc` runs three jobs: galaxy (every star except
   the player's), player-star preparation, player star with film; the next galaxy job
   starts while the current film plays (`fStarMap.pas:7229`).
+- Phase 2, step A: detailed stars (2026-11-23, checklist `p2-set`). The player's star was the
+  only "detailed" one: 200 movement steps a day instead of 50, resampled paths, no path
+  collisions, drops landing close at the end of the day, a wider turn for fast ships. Now
+  every star with a human is: `TStar.IsDetailed` = `PlayerStar = Self` or another human there
+  (`TGalaxy.HasOtherHuman`), used in the 13 `detail` places of PLAYERSTAR.md;
+  `TStar.RefreshMovementStepParameters` gives 200 steps to the active player's star as before
+  and to every other human's. The path resampling in `TShip.AppendPathToWithTurnPadding` /
+  `AppendStarAvoidingPathWithTurnPadding` asked whether the player is in space (not on a
+  planet, or taking off); another human's star asks the same of its humans
+  (`TGalaxy.HasOtherHumanInSpace`). With one human every test is the original one.
+  - A load refreshes the step count only for the active player's star (stage 48, where the
+    global `Galaxy` is still nil); `LoadHumanPlayers` sets 200 for the other humans' stars.
+  - Verified: fixed seed 123456789, all 5 days identical to the p1 baseline (run
+    `20261123-103110` versus `20261122-225707`). New probe check `CheckDetailedStars` (from day
+    2, every multi-human mode): a star that held a human for the whole day has 200 steps and is
+    detailed whichever human is active, a star without humans 50 and not detailed. Joined mode:
+    2 detailed stars; busy mode: 1, then 2 after the jumper lands; 2, 4 players, quest and
+    pirates modes pass; UI autotest `space.txt` passes. No warnings.
+  - Still on the active human: the film (deferred stars run `NextDay(False)`), the travel flags,
+    `Galaxy.JumpGates` (one global list of the film's gates) and the arcade of a hole.
 - UI screens that change game state (2026-11-21): [UI_WRITES.md](UI_WRITES.md). 22 of 45
   screens write; the heaviest are `fRuinsTalk`, `fTalk`, `fShip2`, `fStarMap`, `fGov`
   (~200 routines). Dialogs run game scripts inside the screen (`ExecuteDialogAnswer`,
