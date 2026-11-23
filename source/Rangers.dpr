@@ -34,6 +34,7 @@ uses
   CoopSaveProbe,
   CoopAutotest,
 {$ENDIF}
+  CoopSession,
   GameEvents,
   Classes,
   SysUtils,
@@ -548,7 +549,10 @@ begin
     begin
       CoopTestPirates := True;
       LogGameMessage(gllInfo, 'startup', 'Test aid: new games put hostile pirates in the start star; pirates have no early-game grace for humans');
-    end;
+    end
+    else if ParseCoopSessionArgument(ParamStr(ArgumentIndex)) then
+      // Co-op network (checklists p3-tcp, p3-snapshot): --coop-host[=port], --coop-join=address[:port].
+      LogGameMessage(gllInfo, 'startup', 'Co-op network argument: ' + ParamStr(ArgumentIndex));
   Randomize;
   Attempt := 0;
   repeat
@@ -660,6 +664,7 @@ begin
             PostLoadScreenId := screenMainMenu;
           if ScreenUsesCompositeLoadAssets(PostLoadScreenId) then
             ScreenLoadMode := 3;
+          StartCoopSession;
 {$IFDEF MSWINDOWS}
           StartCoopAutotest;
           if CoopSaveProbeRequested then
@@ -667,6 +672,7 @@ begin
           else
 {$ENDIF}
             RunMainScreenStateLoop;
+          StopCoopSession;
           // Stop calculation before releasing the UI and its script resources.
           if TurnCalculationThread <> nil then
           begin

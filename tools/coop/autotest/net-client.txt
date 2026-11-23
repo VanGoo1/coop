@@ -1,0 +1,16 @@
+# p3-snapshot, client side: joins the host (net-host.txt), loads its snapshots and plays on as
+# the second human; every loaded state must match the host's fingerprint.
+waitfor net:connected == 1 timeout=180
+log joined the host
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert humans == 2
+assert human == 2
+shot client-first
+waitfor net:applied >= 4 timeout=600
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+shot client-last
+end

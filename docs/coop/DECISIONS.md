@@ -255,3 +255,17 @@ human gives orders. Measured, the wait is small: about 1.5-2 ms per detailed sta
 game against about 20 ms for the galaxy half and 1.6-3.2 s of film (RESEARCH.md, phase 2 step
 E). Worth revisiting only if a late game shows long waits at End Turn (the `[timing]` log lines
 say).
+
+## 2026-11-23: Network snapshots are whole saves, published when the host is at rest
+
+The first network step sends the whole state: after a day the host serializes the galaxy as
+a save without previews and every client loads it, as the save spectator experiment
+measured (about 0.5 MB, tens of milliseconds to make, under 0.4 s to load). Deltas would be
+smaller but need their own serialization of every object; they wait until snapshots prove too
+slow. The host publishes only when its own UI is at rest in the orders, because a save made
+during a dialog, a film or a calculation would capture half-done state. Until orders travel
+(`p3-orders`), a client is a spectator that plays on as its own ranger: its end of turn only
+reopens its screen, and the next snapshot replaces whatever it did. The client answers every
+snapshot with a fingerprint of the world it loaded; galaxy bookkeeping that a load changes by
+itself (counters, constellation outlines, addresses, message bubbles) is left out of it, so a
+mismatch means a real difference.

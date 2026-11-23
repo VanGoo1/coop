@@ -5,7 +5,7 @@ rediscovered. Each item says how it was established. The plan, phases and checkl
 live on the plan page (https://claude.ai/artifact/NcD24KQJktizgNW5Sd7YWo); decisions and
 their reasons are in [DECISIONS.md](DECISIONS.md).
 
-Last updated: 2026-11-22.
+Last updated: 2026-11-23.
 
 ## 1. Workspace
 
@@ -197,6 +197,47 @@ Scripts are in `tools/coop/autotest/` (UTF-8).
   row in the rating is not a leftover human (checked in single player).
 - `separate.txt` is the p1-separate check: two humans, purchases at the ranger center,
   experience for one, the rating, journal notes, the panel values after each hand-over.
+
+### Network snapshots (2026-11-23, checklists `p3-tcp`, `p3-snapshot`)
+
+`--coop-host[=port]` (default 47100) and `--coop-join=address[:port]` start a session
+(`source/screens/CoopSession.pas`). `tools/coop/run-net.ps1` runs a host and a client on one
+PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
+`net-client.txt`) in hidden windows; `-Client32` takes the client from the win32 build,
+`-Visible`/`-Interactive` show both windows. Autotest scripts read session values as
+`net:<name>` (clients, sent, acked, mismatched, connected, applied, day, matched).
+
+- Transport (`platform/CoopSocket.pas`, `source/game/CoopNet.pas`). The game build has no
+  rtl-extra `Sockets` unit; the port declares the few `ws2_32.dll` (Unix: libc) functions
+  itself. Frames are a 12-byte header (`SRCP`, payload size, kind, reserved) and the
+  payload; every peer has a reader and a writer thread, and the UI thread takes the inbox
+  from `GameNetworkTick`, a hook in `GR_WinMessage` next to `GameAutotestTick`. The
+  Unix branch compiles in nobody's build yet and is untested.
+- A snapshot is a save image without previews (`CaptureSaveParts` + `ComposeSaveImage`
+  in `aSaveLoad.pas`, the same code as a save file). The host publishes one when the day
+  is new and its own UI is at rest in the orders (star map in order mode, planet, station,
+  no dialog, no calculation, no pending script request). The client loads it on the game
+  load screen's thread (`LoadGameFromSaveImage`), then makes its own ranger
+  (`HumanPlayers[slot]`) the active player and opens that ranger's screen.
+- Measured on loopback, days 301-304 of new games: 465-498 KB per snapshot, made in
+  31-63 ms on the host; the client's load took 141-391 ms (64- and 32-bit clients).
+- A loaded save does not serialize byte for byte like its source, although nothing in play
+  differs. Found by dumping both galaxies (`SR_COOP_NET_DUMP=1` writes
+  `net-<crc>.bin` and a per-star/planet/ship CRC list into the profile):
+  - the galaxy header: `LoadCount` (offset 40) goes up on every load, `SaveCount` on every
+    serialization, and the bytes 6-35 (averages and the random state) differ;
+  - a loaded constellation writes `HiddenOutlinePolygonsBackup` with one empty polygon
+    where its source had none (26 bytes more; not traced further, outline data only);
+  - script variables of kind `vkDword` hold object addresses (`playerStar`, `Planet2`, ...);
+  - the active player's message bubbles: loading renews the day of the cargo bubble.
+  The fingerprint (`StateFingerprint`) is therefore the CRC32 of the day, every star with
+  its planets, ships, items and missiles (`TStar.SaveToBuffer`), and
+  `TGalaxy.SaveHumanPlayers`. With it every snapshot matched: 4 of 4 with a 64-bit client
+  (run `20261123-163411-net`) and 4 of 4 with a **32-bit client of a 64-bit host**
+  (run `20261123-164237-net`). The reverse (32-bit host) is not tested.
+- The 32-bit build's log stamps stop moving after a while (78 lines of one client log
+  carry `16:41:15.000`, while the host logged 16:42-16:43). The 64-bit build is not
+  affected; not investigated yet.
 
 ## 4. The FPC port: what matters for co-op
 
@@ -1278,8 +1319,8 @@ TurretsDestroyed, BuildingsDestroyed. All six are the **player side's** counters
 ## 6. Open questions
 
 - Correct briefing text format (`rh-brief`).
-- Whether a 64-bit host's state snapshot loads in a 32-bit client (and the reverse).
-  Saves are documented as compatible, but not tested across bitness here.
+- Whether a 32-bit host's snapshot loads in a 64-bit client (the other way works,
+  section 3, "Network snapshots").
 - Two processes with separate profiles work on one PC (section 3). Two visible,
   simultaneously usable game windows still need a desktop test (`p0-window`).
 - Linux/macOS battles: Wine or automatic victory (`rh-nonwin`).

@@ -1,0 +1,27 @@
+# p3-snapshot, host side: a new game with two humans; the client joins as the second one and
+# gets a snapshot on every new day. Runs with net-client.txt:
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-host.txt -ClientScript tools/coop/autotest/net-client.txt -HostArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+shot host-day1
+set d0 day
+endturns net:acked >= 4 timeout=600
+waitfor net:acked >= 4 timeout=120
+assert net:mismatched == 0
+assert day > $d0
+waitfor idle
+shot host-last
+wait 3000                                  # the client takes its last snapshot and ends first
+end

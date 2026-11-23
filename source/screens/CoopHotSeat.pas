@@ -13,10 +13,20 @@ unit CoopHotSeat;
 // (checklist p2-jump): its departure film, then the hyperspace screen or the hole's arcade
 // battle, as the active human would after its film.
 
+// A network client (CoopSession) computes no days: every end of turn "passes" and only
+// reopens the client's screen; the host's next snapshot brings the day.
+
 interface
+
+uses
+  aPlayer,
+  GlobalsV;
 
 function HotSeatTurnPasses: Boolean;
 procedure HotSeatPassTurn(CloseScreen: Boolean = True);
+
+// The screen where Player goes on: the station or planet it is at, or space.
+function PlayerScreen(Player: TPlayer): TGameScreenId;
 
 implementation
 
@@ -25,7 +35,6 @@ uses
   GI_MessageLoop,
   GR_DX,
   Globals,
-  GlobalsV,
   EC_Struct,
   GameDiagnostics,
   SysUtils,
@@ -34,9 +43,9 @@ uses
   aGalaxy,
   aGalaxyStruct,
   aPlanet,
-  aPlayer,
   aScript,
   aShip,
+  CoopSession,
   fEquipmentShop,
   fPanelLoad,
   fShip2,
@@ -44,10 +53,9 @@ uses
 
 function HotSeatTurnPasses: Boolean;
 begin
-  Result := (Galaxy <> nil) and (GetPlayer <> nil) and Galaxy.HotSeatTurnPasses;
+  Result := (Galaxy <> nil) and (GetPlayer <> nil) and (CoopIsNetworkClient or Galaxy.HotSeatTurnPasses);
 end;
 
-// The screen where Player goes on: the station or planet it is at, or space.
 function PlayerScreen(Player: TPlayer): TGameScreenId;
 begin
   if Player.IsDockedToShip then
@@ -74,6 +82,27 @@ var
   OldStar, FilmStar: TStar;
 begin
   Screen := TMessageLoopGI(RegisteredScreens[CurrentScreenId]);
+  if CoopIsNetworkClient then
+  begin
+    // Checklist p3-snapshot: the client waits for the host's day on the screen of its ship.
+    Target := PlayerScreen(GetPlayer);
+    LogGameMessage(gllInfo, 'net', WideFormat('%s ends the turn on a client; the host computes the day',
+        [GetPlayer.Name]));
+    if CloseScreen and (Target = CurrentScreenId) then
+      Exit;
+    if Target = screenStarMap then
+    begin
+      StarMapScreen.ResumeMode := smrNormal;
+      ScreenLoadMode := 2;
+      PostLoadScreenId := screenStarMap;
+      RequestedScreenId := screenLoad;
+    end
+    else
+      RequestedScreenId := Target;
+    if CloseScreen then
+      Screen.RequestClose(1);
+    Exit;
+  end;
   if IsTurnCalculationRunning then
     WaitForTurnCalculation;
   // The temporary shop grid belongs to the planet or station of the player who leaves.

@@ -42,7 +42,8 @@ unit CoopAutotest;
 // (day, human, humans, screen) or a human's field: money, cargo (free space), items,
 // exp, rank, place, messages, events (galaxy events about it), quests, journal (records),
 // news, star, docked, debt,
-// or label:<control>, the number a label on the screen shows.
+// or label:<control>, the number a label on the screen shows, or net:<name>, a value of the
+// network session (CoopSessionValue: clients, sent, acked, connected, applied, day, ...).
 
 interface
 
@@ -53,7 +54,7 @@ implementation
 
 uses
   Classes, SysUtils, Types, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
-  GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aGalaxy, aGalaxyEvent, aGalaxyStruct, aPlanet, aPlayer, aShip, ThreadCalc, fStarMap, fTalk;
+  GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aGalaxy, aGalaxyEvent, aGalaxyStruct, aPlanet, aPlayer, aShip, ThreadCalc, CoopSession, fStarMap, fTalk;
 
 const
   ResultRunning = -1;
@@ -496,6 +497,12 @@ begin
     Exit(Ord(CurrentScreenId));
   if Copy(Word, 1, 6) = 'label:' then
     Exit(LabelNumber(Copy(Words[Index - 1], 7, MaxInt)));
+  if Copy(Word, 1, 4) = 'net:' then
+  begin
+    if not CoopSessionValue(Copy(Word, 5, MaxInt), Result) then
+      raise Exception.CreateFmt('unknown value "%s"', [Word]);
+    Exit;
+  end;
   if IsHumanField(Word) then
   begin
     if Index >= Words.Count then

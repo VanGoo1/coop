@@ -1,0 +1,797 @@
+unit CoopSession;
+
+{$I GameOptions.inc}
+
+// Co-op network session, first step (checklists p3-tcp, p3-snapshot): the host sends every
+// client a snapshot of the game whenever a new day is ready for orders; the client loads it
+// and plays on as its own ranger. The client is a spectator for now: it computes no days
+// (its end of turn waits for the host, HotSeatPassTurn), and what it does between snapshots
+// is lost with the next one. Orders and commands come with p3-msgs and p3-orders.
+//
+// Start: --coop-host[=port] on the host, --coop-join=<address>[:port] on the client
+// (default port CoopDefaultPort). The host's game must have a human for every client: a
+// client gets slot 1, 2, ... (Galaxy.HumanPlayers index; slot 0 is the host's first human).
+//
+// Messages (CoopNet frames, little-endian; strings are UTF-16 with a zero terminator):
+//   Hello     client -> host  u16 protocol, str game version, u32 save version, u8 pointer size
+//   Welcome   host -> client  u16 protocol, u8 slot, u8 host pointer size
+//   Reject    host -> client  u16 reason, str text; the client stops trying
+//   Snapshot  host -> client  u32 sequence, u32 day, u32 fingerprint, save file bytes
+//   SnapshotAck client -> host  u32 sequence, u32 day, u32 fingerprint, u32 load ms
+// The fingerprint is a CRC32 of the world as serialized when the snapshot was taken
+// (StateFingerprint); the client computes it after loading, before it switches to its own
+// ranger, so equal values mean the client holds the host's stars, ships and humans.
+
+interface
+
+uses
+  EC_Buf;
+
+type
+  TCoopRole = (crNone, crHost, crClient);
+
+var
+  CoopRole: TCoopRole = crNone;
+
+// A startup argument of the session (see above); True if Argument was one.
+function ParseCoopSessionArgument(const Argument: string): Boolean;
+
+// Starts the network for the role from the arguments; once per process.
+procedure StartCoopSession;
+
+// Closes every connection (end of the game).
+procedure StopCoopSession;
+
+function CoopIsNetworkClient: Boolean;
+
+// fGameLoad: True when the load screen must load the snapshot that has arrived instead of
+// PendingLoadFileName; CoopLoadPendingSnapshot loads it (on the loader thread).
+function CoopSnapshotLoadPending: Boolean;
+function CoopLoadPendingSnapshot: Boolean;
+
+// Autotest values net:<name>: clients, sent, acked, mismatched (host); connected, applied,
+// day, matched, mismatched (client). False for an unknown name.
+function CoopSessionValue(const Name: string; out Value: Int64): Boolean;
+
+implementation
+
+uses
+  Classes,
+  SysUtils,
+  CrcUnit,
+  EC_Struct,
+  GameDiagnostics,
+  GameSystem,
+  GI_MessageLoop,
+  GR_Main,
+  Globals,
+  GlobalsV,
+  ThreadCalc,
+  aConst,
+  aGalaxy,
+  aPlanet,
+  aPlayer,
+  aShip,
+  aSaveLoad,
+  aScript,
+  CoopHotSeat,
+  CoopNet,
+  fPanelLoad,
+  fPanelMain,
+  fShip2,
+  fStarMap;
+
+const
+  RejectVersion = 1;
+  RejectFull = 2;
+  // The snapshot's game state is masked with a fixed seed: a random one would advance the
+  // game's own Random on the host.
+  SnapshotSeed = 1;
+  ReconnectDelayMs = 2000;
+
+type
+  TSentSnapshot = record
+    Sequence: Cardinal;
+    Turn: Integer;
+    Fingerprint: Cardinal;
+  end;
+
+var
+  Started: Boolean = False;
+  InTick: Boolean = False;
+  Port: Word = CoopDefaultPort;
+  JoinHost: string = '';
+  Peers: TList = nil;
+
+  // Host.
+  SnapshotSequence: Cardinal = 0;
+  PublishedTurn: Integer = -1;
+  Sent: array[0..15] of TSentSnapshot;
+  SentCount, AcksMatched, AcksMismatched: Integer;
+
+  // Client.
+  Server: TCoopPeer = nil;
+  Slot: Integer = -1;
+  Rejected: Boolean = False;
+  ReconnectAt: QWord = 0;
+  Pending: TBufEC = nil;               // newest snapshot not yet applied (UI thread)
+  PendingSequence: Cardinal;
+  PendingTurn: Integer;
+  PendingFingerprint: Cardinal;
+  Loading: TBufEC = nil;               // handed to the loader thread
+  LoadingSequence: Cardinal;
+  LoadingFingerprint: Cardinal;
+  AckReady: LongInt = 0;               // set by the loader thread, sent by the UI thread
+  AckSequence, AckFingerprint, AckMs: Cardinal;
+  AckTurn: Integer;
+  Applied, AppliedTurn, Matched, Mismatched: Integer;
+
+function ParseCoopSessionArgument(const Argument: string): Boolean;
+var
+  Value: string;
+  Colon: Integer;
+begin
+  Result := True;
+  if Argument = '--coop-host' then
+    CoopRole := crHost
+  else if Copy(Argument, 1, 12) = '--coop-host=' then
+  begin
+    CoopRole := crHost;
+    Port := StrToIntDef(Copy(Argument, 13, MaxInt), CoopDefaultPort);
+  end
+  else if Copy(Argument, 1, 12) = '--coop-join=' then
+  begin
+    CoopRole := crClient;
+    Value := Copy(Argument, 13, MaxInt);
+    Colon := Pos(':', Value);
+    if Colon > 0 then
+    begin
+      Port := StrToIntDef(Copy(Value, Colon + 1, MaxInt), CoopDefaultPort);
+      Value := Copy(Value, 1, Colon - 1);
+    end;
+    if Value = '' then
+      Value := 'localhost';
+    JoinHost := Value;
+  end
+  else
+    Result := False;
+end;
+
+function CoopIsNetworkClient: Boolean;
+begin
+  Result := CoopRole = crClient;
+end;
+
+// SR_COOP_NET_DUMP: CRC32 of every star, planet and ship as they serialize, one per line, to
+// find the objects behind a fingerprint mismatch.
+procedure DumpObjectFingerprints(const FileName: string);
+var
+  Lines: TStringList;
+  Buffer: TBufEC;
+  I, J: Integer;
+  Star: TStar;
+
+  function Crc(Obj: TObject): string;
+  begin
+    Buffer.Clear;
+    if Obj is TStar then
+      TStar(Obj).SaveToBuffer(Buffer)
+    else if Obj is TPlanet then
+      TPlanet(Obj).SaveToBuffer(Buffer)
+    else if Obj is TShip then
+      TShip(Obj).SaveToBuffer(Buffer);
+    Result := Format('%.8x %d', [ComputeCrc32(Buffer.Data, Buffer.DataSize), Buffer.DataSize]);
+  end;
+
+begin
+  Lines := TStringList.Create;
+  Buffer := TBufEC.Create;
+  try
+    for I := 0 to Galaxy.Stars.Count - 1 do
+    begin
+      Star := TStar(Galaxy.Stars[I]);
+      Lines.Add(Format('star %d %s', [Star.Id, Crc(Star)]));
+      for J := 0 to Star.Planets.Count - 1 do
+        Lines.Add(Format('  planet %d %s', [TPlanet(Star.Planets[J]).Id, Crc(TPlanet(Star.Planets[J]))]));
+      for J := 0 to Star.Ships.Count - 1 do
+        Lines.Add(Format('  ship %d %s %s', [TShip(Star.Ships[J]).Id, TShip(Star.Ships[J]).ClassName, Crc(TShip(Star.Ships[J]))]));
+    end;
+    Lines.SaveToFile(FileName);
+  finally
+    Buffer.Free;
+    Lines.Free;
+  end;
+end;
+
+// CRC32 of the world as a save writes it: the day, every star with its planets, ships, items
+// and missiles, and the humans' own data. Left out is what a loaded save writes differently
+// from its source although nothing in play differs (RESEARCH.md, "Network snapshots"):
+// galaxy counters and averages, the random state, constellation outlines, script variables
+// that hold object addresses, and the active player's message bubbles (loading renews the
+// day of the cargo bubble).
+function StateFingerprint: Cardinal;
+var
+  Buffer, Whole: TBufEC;
+  I, Count: Integer;
+begin
+  Buffer := TBufEC.Create;
+  try
+    Buffer.AddInt32(Galaxy.CurrentTurn);
+    for I := 0 to Galaxy.Stars.Count - 1 do
+      TStar(Galaxy.Stars[I]).SaveToBuffer(Buffer);
+    Galaxy.SaveHumanPlayers(Buffer);
+    Result := ComputeCrc32(Buffer.Data, Buffer.DataSize);
+    // SR_COOP_NET_DUMP=1: the whole galaxy and a CRC per star, planet and ship next to every
+    // fingerprint (<user dir>/net-<crc>.bin and .txt), to compare a mismatch byte by byte.
+    if GetEnvironmentVariable('SR_COOP_NET_DUMP') <> '' then
+    begin
+      Count := Galaxy.SaveCount;
+      Whole := TBufEC.Create;
+      try
+        Galaxy.SaveToBuffer(Whole);
+        with TFileStream.Create(NativeGamePath(GetGameUserDirectory + Format('net-%.8x.bin', [Result])), fmCreate) do
+          try
+            WriteBuffer(Whole.Data^, Whole.DataSize);
+          finally
+            Free;
+          end;
+      finally
+        Whole.Free;
+        Galaxy.SaveCount := Count;
+      end;
+      DumpObjectFingerprints(NativeGamePath(GetGameUserDirectory + Format('net-%.8x.txt', [Result])));
+    end;
+  finally
+    Buffer.Free;
+  end;
+end;
+
+// A top-level screen with no dialog over it and no shutter animation.
+function ScreenAtRest: Boolean;
+var
+  Screen: TMessageLoopGI;
+begin
+  Result := False;
+  Screen := TMessageLoopGI(RegisteredScreens[CurrentScreenId]);
+  if (Screen = nil) or (GetInnermostScreenLoop <> Screen) then
+    Exit;
+  if (ActiveLoadPanel <> nil) and ActiveLoadPanel.IsAnimatingShutters then
+    Exit;
+  Result := True;
+end;
+
+// The bottom panel of the screen (if it has one) does not lock navigation.
+function NavigationFree: Boolean;
+var
+  Screen: TObject;
+begin
+  Screen := RegisteredScreens[CurrentScreenId];
+  Result := not (Screen is TMessageLoopGIWithMainPanel)
+      or (TMessageLoopGIWithMainPanel(Screen).MainPanel = nil)
+      or not TMessageLoopGIWithMainPanel(Screen).MainPanel.NavigationLocked;
+end;
+
+// The game waits for the active player's orders where a save can be made: the star map in
+// order mode, a planet or a station, nothing being computed.
+function OrdersAtRest: Boolean;
+begin
+  Result := (Galaxy <> nil) and not Galaxy.Destroying and (GetPlayer <> nil) and not MemorySnapshotActive
+      and (CurrentScreenId in [screenStarMap, screenPlanet, screenPlanetNO, screenRuinsTalk])
+      and ScreenAtRest
+      and not IsTurnCalculationRunning
+      and NavigationFree
+      and not HasPendingScriptRequests
+      and (Galaxy.SpecialSimulationMode = 0)
+      and ((CurrentScreenId <> screenStarMap) or (StarMapScreen.Mode = smmOrders));
+end;
+
+procedure SendReject(Peer: TCoopPeer; Reason: Word; const Text: UnicodeString);
+var
+  Payload: TBufEC;
+begin
+  LogGameMessage(gllWarning, 'net', WideFormat('Peer %d rejected: %s', [Peer.Id, Text]));
+  Payload := TBufEC.Create;
+  try
+    Payload.AddWord(Reason);
+    Payload.AddWideStringZ(Text);
+    Peer.Send(cmReject, Payload);
+  finally
+    Payload.Free;
+  end;
+end;
+
+{ host }
+
+function FreeSlot: Integer;
+var
+  I, J: Integer;
+  Used: Boolean;
+begin
+  for I := 1 to MaxHumanPlayers - 1 do
+  begin
+    Used := False;
+    for J := 0 to Peers.Count - 1 do
+      if TCoopPeer(Peers[J]).Welcomed and (TCoopPeer(Peers[J]).Slot = I) then
+        Used := True;
+    if not Used then
+      Exit(I);
+  end;
+  Result := -1;
+end;
+
+procedure HostHello(Peer: TCoopPeer; Payload: TBufEC);
+var
+  Protocol: Word;
+  Version: UnicodeString;
+  SaveVersion: Cardinal;
+  Bits: Byte;
+  Reply: TBufEC;
+begin
+  Protocol := Payload.GetWord;
+  if Protocol <> CoopProtocolVersion then
+  begin
+    SendReject(Peer, RejectVersion, WideFormat('protocol %d, the host speaks %d', [Protocol, CoopProtocolVersion]));
+    Exit;
+  end;
+  Version := Payload.ReadWideString;
+  SaveVersion := Payload.GetUInt32;
+  Bits := Payload.GetByte * 8;
+  if (Version <> GameVersionText) or (SaveVersion <> CurrentSaveVersion) then
+  begin
+    SendReject(Peer, RejectVersion, WideFormat('game %s with saves %d, the host has %s with saves %d',
+        [Version, SaveVersion, UnicodeString(GameVersionText), CurrentSaveVersion]));
+    Exit;
+  end;
+  Peer.Slot := FreeSlot;
+  if Peer.Slot < 0 then
+  begin
+    SendReject(Peer, RejectFull, 'no free ranger');
+    Exit;
+  end;
+  Peer.Welcomed := True;
+  Peer.NeedsSnapshot := True;
+  LogGameMessage(gllInfo, 'net', Format('Peer %d (%s, %d-bit) joined as slot %d', [Peer.Id, Peer.Address, Bits, Peer.Slot]));
+  Reply := TBufEC.Create;
+  try
+    Reply.AddWord(CoopProtocolVersion);
+    Reply.AddByte(Peer.Slot);
+    Reply.AddByte(SizeOf(Pointer));
+    Peer.Send(cmWelcome, Reply);
+  finally
+    Reply.Free;
+  end;
+end;
+
+procedure HostAck(Peer: TCoopPeer; Payload: TBufEC);
+var
+  Sequence, Fingerprint, Ms: Cardinal;
+  Turn, I: Integer;
+begin
+  Sequence := Payload.GetUInt32;
+  Turn := Payload.GetInt32;
+  Fingerprint := Payload.GetUInt32;
+  Ms := Payload.GetUInt32;
+  for I := 0 to High(Sent) do
+    if (Sent[I].Sequence = Sequence) and (Sequence <> 0) then
+    begin
+      if Sent[I].Fingerprint = Fingerprint then
+      begin
+        Inc(AcksMatched);
+        LogGameMessage(gllInfo, 'net', Format('Peer %d loaded snapshot %d of day %d in %d ms; fingerprint %.8x matches',
+            [Peer.Id, Sequence, Turn, Ms, Fingerprint]));
+      end
+      else
+      begin
+        Inc(AcksMismatched);
+        LogGameMessage(gllWarning, 'net', Format('Peer %d loaded snapshot %d of day %d with fingerprint %.8x, the host had %.8x',
+            [Peer.Id, Sequence, Turn, Fingerprint, Sent[I].Fingerprint]));
+      end;
+      Exit;
+    end;
+  LogGameMessage(gllInfo, 'net', Format('Peer %d loaded snapshot %d, no longer remembered', [Peer.Id, Sequence]));
+end;
+
+procedure Publish(NewTurn: Boolean);
+var
+  Header, Preview, SecondaryPreview, GameState, Films, Image, Payload: TBufEC;
+  SavedScreen: TGameScreenId;
+  Fingerprint: Cardinal;
+  StartedAt, CaptureMs: QWord;
+  I, Count: Integer;
+  Peer: TCoopPeer;
+begin
+  StartedAt := GetTickCount64;
+  SavedScreen := SaveManagerReturnScreenId;
+  SaveManagerReturnScreenId := CurrentScreenId;
+  try
+    CaptureSaveParts('Co-op', False, Header, Preview, SecondaryPreview, GameState, Films);
+  finally
+    SaveManagerReturnScreenId := SavedScreen;
+  end;
+  Fingerprint := StateFingerprint;
+  try
+    Image := ComposeSaveImage(Header, Preview, SecondaryPreview, GameState, Films, SnapshotSeed);
+  finally
+    Header.Free;
+    Preview.Free;
+    SecondaryPreview.Free;
+    GameState.Free;
+    Films.Free;
+  end;
+  CaptureMs := GetTickCount64 - StartedAt;
+  Inc(SnapshotSequence);
+  Sent[SnapshotSequence mod Length(Sent)].Sequence := SnapshotSequence;
+  Sent[SnapshotSequence mod Length(Sent)].Turn := Galaxy.CurrentTurn;
+  Sent[SnapshotSequence mod Length(Sent)].Fingerprint := Fingerprint;
+  Payload := TBufEC.Create;
+  try
+    Payload.AddDWord(SnapshotSequence);
+    Payload.AddInt32(Galaxy.CurrentTurn);
+    Payload.AddDWord(Fingerprint);
+    Payload.AddBytes(Image.Data, Image.DataSize);
+    Count := 0;
+    for I := 0 to Peers.Count - 1 do
+    begin
+      Peer := TCoopPeer(Peers[I]);
+      if Peer.Welcomed and (NewTurn or Peer.NeedsSnapshot) then
+      begin
+        Peer.Send(cmSnapshot, Payload);
+        Peer.NeedsSnapshot := False;
+        Inc(Count);
+      end;
+    end;
+    Inc(SentCount, Count);
+    LogGameMessage(gllInfo, 'net', Format('Snapshot %d of day %d (screen %d): %d bytes, fingerprint %.8x, made in %d ms, sent to %d',
+        [SnapshotSequence, Galaxy.CurrentTurn, Ord(CurrentScreenId), Image.DataSize, Fingerprint, CaptureMs, Count]));
+  finally
+    Payload.Free;
+    Image.Free;
+  end;
+  PublishedTurn := Galaxy.CurrentTurn;
+end;
+
+procedure HostTick;
+var
+  I: Integer;
+  Waiting, Welcomed: Boolean;
+begin
+  Welcomed := False;
+  Waiting := False;
+  for I := 0 to Peers.Count - 1 do
+    if TCoopPeer(Peers[I]).Welcomed then
+    begin
+      Welcomed := True;
+      if TCoopPeer(Peers[I]).NeedsSnapshot then
+        Waiting := True;
+    end;
+  if not Welcomed or (Galaxy = nil) then
+    Exit;
+  if (Galaxy.CurrentTurn = PublishedTurn) and not Waiting then
+    Exit;
+  if not OrdersAtRest then
+    Exit;
+  Publish(Galaxy.CurrentTurn <> PublishedTurn);
+end;
+
+{ client }
+
+procedure SendHello;
+var
+  Payload: TBufEC;
+begin
+  Payload := TBufEC.Create;
+  try
+    Payload.AddWord(CoopProtocolVersion);
+    Payload.AddWideStringZ(GameVersionText);
+    Payload.AddDWord(CurrentSaveVersion);
+    Payload.AddByte(SizeOf(Pointer));
+    Server.Send(cmHello, Payload);
+  finally
+    Payload.Free;
+  end;
+end;
+
+procedure ClientSnapshot(Payload: TBufEC);
+var
+  Size: Integer;
+begin
+  if Pending <> nil then
+    LogGameMessage(gllInfo, 'net', Format('Snapshot %d replaced by a newer one before it was applied', [PendingSequence]));
+  FreeAndNil(Pending);
+  PendingSequence := Payload.GetUInt32;
+  PendingTurn := Payload.GetInt32;
+  PendingFingerprint := Payload.GetUInt32;
+  Size := Payload.DataSize - Payload.Position;
+  Pending := TBufEC.Create;
+  Pending.SetSize(Size);
+  if Size > 0 then
+    Payload.ReadBytes(Pending.Data, Size);
+  Pending.SetPosition(0);
+  LogGameMessage(gllInfo, 'net', Format('Snapshot %d of day %d received: %d bytes', [PendingSequence, PendingTurn, Size]));
+end;
+
+// The client can leave the screen it is on for the load screen: the main menu, or a screen
+// where it waits for orders.
+function ClientCanApply: Boolean;
+begin
+  if Loading <> nil then
+    Exit(False);
+  if CurrentScreenId = screenMainMenu then
+    Exit(ScreenAtRest);
+  Result := OrdersAtRest;
+end;
+
+procedure ApplyPending;
+begin
+  Loading := Pending;
+  LoadingSequence := PendingSequence;
+  LoadingFingerprint := PendingFingerprint;
+  Pending := nil;
+  LogGameMessage(gllInfo, 'net', Format('Applying snapshot %d of day %d from screen %d', [LoadingSequence, PendingTurn, Ord(CurrentScreenId)]));
+  RequestedScreenId := screenGameLoad;
+  TMessageLoopGI(RegisteredScreens[CurrentScreenId]).RequestClose(1);
+end;
+
+procedure SendAck;
+var
+  Payload: TBufEC;
+begin
+  Payload := TBufEC.Create;
+  try
+    Payload.AddDWord(AckSequence);
+    Payload.AddInt32(AckTurn);
+    Payload.AddDWord(AckFingerprint);
+    Payload.AddDWord(AckMs);
+    Server.Send(cmSnapshotAck, Payload);
+  finally
+    Payload.Free;
+  end;
+end;
+
+procedure ClientTick;
+begin
+  if (Server = nil) and not Rejected and not CoopConnecting and (GetTickCount64 >= ReconnectAt) then
+    CoopStartConnecting(JoinHost, Port, 1000);
+  if InterLockedExchange(AckReady, 0) <> 0 then
+    if Server <> nil then
+      SendAck;
+  if (Pending <> nil) and ClientCanApply then
+    ApplyPending;
+end;
+
+// The loaded game shows this client's own ranger: the active player, its star in detail,
+// the screen where it is.
+procedure SelectOwnRanger;
+var
+  Human: TPlayer;
+  OldStar: TStar;
+begin
+  if (Slot < 0) or (Slot >= Galaxy.HumanPlayers.Count) then
+  begin
+    LogGameMessage(gllWarning, 'net', Format('The host''s game has %d humans, none for slot %d; showing the host''s ranger',
+        [Galaxy.HumanPlayers.Count, Slot]));
+    Exit;
+  end;
+  Human := TPlayer(Galaxy.HumanPlayers[Slot]);
+  if Human <> GetPlayer then
+  begin
+    SetActivePlayer(Human);
+    OldStar := PlayerStar;
+    if Human.CurrentStar <> nil then
+      Galaxy.HandOverPlayerStar(Human.CurrentStar);
+    if (PlayerStar <> OldStar) and (PlayerStar <> nil) then
+      Galaxy.GenerateSpaceBackground(PlayerStar.BackgroundImage);
+  end;
+  PlayerHoldShip := GetPlayer;
+  RefreshPlayerHoldView(False);
+  StarMapWeaponPanelOpen := False;
+  SpaceViewPosition := GetPlayer.Position;
+  StarMapScreen.SetMapCenterManually(TruncatePointF(SpaceViewPosition));
+  RequestedScreenId := PlayerScreen(GetPlayer);
+end;
+
+function CoopSnapshotLoadPending: Boolean;
+begin
+  Result := Loading <> nil;
+end;
+
+function CoopLoadPendingSnapshot: Boolean;
+var
+  StartedAt: QWord;
+  Fingerprint: Cardinal;
+begin
+  StartedAt := GetTickCount64;
+  try
+    Result := LoadGameFromSaveImage(Loading, WideFormat('co-op snapshot %d', [LoadingSequence]));
+    if not Result then
+      Exit;
+    Fingerprint := StateFingerprint;
+    AckMs := GetTickCount64 - StartedAt;
+    AckSequence := LoadingSequence;
+    AckTurn := Galaxy.CurrentTurn;
+    AckFingerprint := Fingerprint;
+    Inc(Applied);
+    AppliedTurn := Galaxy.CurrentTurn;
+    if Fingerprint = LoadingFingerprint then
+    begin
+      Inc(Matched);
+      LogGameMessage(gllInfo, 'net', Format('Snapshot %d of day %d loaded in %d ms; fingerprint %.8x matches the host',
+          [AckSequence, AckTurn, AckMs, Fingerprint]));
+    end
+    else
+    begin
+      Inc(Mismatched);
+      LogGameMessage(gllWarning, 'net', Format('Snapshot %d of day %d loaded with fingerprint %.8x, the host had %.8x',
+          [AckSequence, AckTurn, Fingerprint, LoadingFingerprint]));
+    end;
+    SelectOwnRanger;
+    InterLockedExchange(AckReady, 1);
+  finally
+    FreeAndNil(Loading);
+  end;
+end;
+
+{ both }
+
+procedure TakeMessages;
+var
+  Message: TCoopMessage;
+  Peer: TCoopPeer;
+  Text: UnicodeString;
+  Reason: Word;
+begin
+  repeat
+    Message := CoopTakeMessage;
+    if Message = nil then
+      Exit;
+    try
+      Peer := Message.Peer;
+      case Message.Kind of
+        cmConnected:
+          begin
+            Peers.Add(Peer);
+            if CoopRole = crClient then
+            begin
+              Server := Peer;
+              SendHello;
+            end;
+          end;
+        cmDisconnected:
+          begin
+            LogGameMessage(gllInfo, 'net', Format('Peer %d (%s) disconnected', [Peer.Id, Peer.Address]));
+            Peers.Remove(Peer);
+            if Peer = Server then
+            begin
+              Server := nil;
+              Slot := -1;
+              ReconnectAt := GetTickCount64 + ReconnectDelayMs;
+            end;
+            Peer.Free;
+          end;
+        cmHello:
+          if CoopRole = crHost then
+            HostHello(Peer, Message.Payload);
+        cmSnapshotAck:
+          if CoopRole = crHost then
+            HostAck(Peer, Message.Payload);
+        cmWelcome:
+          if CoopRole = crClient then
+          begin
+            Message.Payload.GetWord;
+            Slot := Message.Payload.GetByte;
+            LogGameMessage(gllInfo, 'net', Format('Joined the host as slot %d (host is %d-bit)',
+                [Slot, Message.Payload.GetByte * 8]));
+          end;
+        cmReject:
+          if CoopRole = crClient then
+          begin
+            Reason := Message.Payload.GetWord;
+            Text := Message.Payload.ReadWideString;
+            LogGameMessage(gllWarning, 'net', WideFormat('The host refused this game (reason %d): %s', [Reason, Text]));
+            Rejected := True;
+            Peer.Close;
+          end;
+        cmSnapshot:
+          if CoopRole = crClient then
+            ClientSnapshot(Message.Payload);
+      else
+        LogGameMessage(gllWarning, 'net', Format('Peer %d: unknown message %d', [Peer.Id, Message.Kind]));
+      end;
+    except
+      on E: Exception do
+      begin
+        LogGameMessage(gllWarning, 'net', Format('Peer %d: bad message %d (%s: %s); closing',
+            [Message.Peer.Id, Message.Kind, E.ClassName, E.Message]));
+        Message.Peer.Close;
+      end;
+    end;
+    Message.Free;
+  until False;
+end;
+
+procedure Tick;
+begin
+  if InTick then
+    Exit;
+  InTick := True;
+  try
+    try
+      TakeMessages;
+      if CoopRole = crHost then
+        HostTick
+      else
+        ClientTick;
+    except
+      on E: Exception do
+        LogCurrentGameException('net', 'Co-op session tick');
+    end;
+  finally
+    InTick := False;
+  end;
+end;
+
+procedure StartCoopSession;
+var
+  Error: string;
+begin
+  if Started or (CoopRole = crNone) then
+    Exit;
+  Started := True;
+  Peers := TList.Create;
+  if CoopRole = crHost then
+  begin
+    if CoopStartListening(Port, Error) then
+      LogGameMessage(gllInfo, 'net', Format('Co-op host: listening on port %d, protocol %d', [Port, CoopProtocolVersion]))
+    else
+      LogGameMessage(gllError, 'net', 'Co-op host: cannot listen: ' + Error);
+  end
+  else
+    LogGameMessage(gllInfo, 'net', Format('Co-op client: joining %s:%d', [JoinHost, Port]));
+  GameNetworkTick := Tick;
+end;
+
+procedure StopCoopSession;
+begin
+  if not Started then
+    Exit;
+  GameNetworkTick := nil;
+  CoopStopNetwork(Peers);
+  Server := nil;
+  FreeAndNil(Peers);
+  FreeAndNil(Pending);
+  Started := False;
+  LogGameMessage(gllInfo, 'net', 'Co-op session stopped');
+end;
+
+function CoopSessionValue(const Name: string; out Value: Int64): Boolean;
+var
+  I: Integer;
+begin
+  Result := True;
+  Value := 0;
+  if Name = 'clients' then
+  begin
+    if Peers <> nil then
+      for I := 0 to Peers.Count - 1 do
+        if TCoopPeer(Peers[I]).Welcomed then
+          Inc(Value);
+  end
+  else if Name = 'sent' then
+    Value := SentCount
+  else if Name = 'acked' then
+    Value := AcksMatched
+  else if Name = 'mismatched' then
+    Value := AcksMismatched + Mismatched
+  else if Name = 'connected' then
+    Value := Ord((Server <> nil) and (Slot >= 0))
+  else if Name = 'applied' then
+    Value := Applied
+  else if Name = 'day' then
+    Value := AppliedTurn
+  else if Name = 'matched' then
+    Value := Matched
+  else
+    Result := False;
+end;
+
+end.

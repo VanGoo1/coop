@@ -59,13 +59,18 @@ uses
   aPlayer,
   aGalaxy,
   aSaveLoad,
+  CoopSession,
   fLoad,
   fStarMap;
 
 procedure TThreadGameLoad.Execute;
 begin
   Succeeded := False;
-  Succeeded := LoadGameFromFile(PendingLoadFileName);
+  // Co-op client: a snapshot from the host replaces the file (CoopSession).
+  if CoopSnapshotLoadPending then
+    Succeeded := CoopLoadPendingSnapshot
+  else
+    Succeeded := LoadGameFromFile(PendingLoadFileName);
 end;
 
 constructor TfGameLoad.Create;

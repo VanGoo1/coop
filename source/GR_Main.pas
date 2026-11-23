@@ -145,6 +145,10 @@ var
   // pump, nested modal loops included, before the queued messages are dispatched.
   GameAutotestTick: procedure = nil;
 
+  // Co-op network session (CoopSession.pas): called on the UI thread on every turn of the
+  // message pump, like GameAutotestTick.
+  GameNetworkTick: procedure = nil;
+
   VSyncEnabled: Boolean;
 
   PathGrowEnabled: Boolean;
@@ -5131,6 +5135,8 @@ begin
       Stage := 4;
       if Assigned(GameAutotestTick) then
         GameAutotestTick;
+      if Assigned(GameNetworkTick) then
+        GameNetworkTick;
       while PollGameMessage(Msg) do
       begin
         Stage := 5;

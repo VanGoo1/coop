@@ -1,0 +1,489 @@
+unit CoopNet;
+
+{$I GameOptions.inc}
+
+// Co-op network transport (checklist p3-tcp). The host listens, clients connect over TCP.
+// A connection carries frames: a 12-byte header (magic "SRCP", payload size, message kind,
+// two reserved bytes; all little-endian) and the payload. Each peer has a reader thread,
+// which turns frames into TCoopMessage objects in one shared inbox, and a writer thread,
+// which sends the queued frames, so the UI thread never waits for the network.
+//
+// Peers are made by the network threads (accept, connect) and announced with a cmConnected
+// message; from then on the UI thread owns them. The reader of a peer always posts
+// cmDisconnected as its last message, whether the other side left, a send failed or Close
+// was called, and the UI thread frees the peer when it takes that message. CoopStopNetwork
+// frees everything at once (end of the game).
+
+interface
+
+uses
+  Classes,
+  SyncObjs,
+  SysUtils,
+  EC_Buf,
+  CoopSocket;
+
+const
+  CoopProtocolVersion = 1;
+  CoopDefaultPort = 47100;
+  CoopFrameMagic = $50435253;   // "SRCP"
+  CoopFrameHeaderSize = 12;
+  CoopMaxPayload = 128 * 1024 * 1024;
+
+  // Message kinds on the wire (payloads: CoopSession).
+  cmHello = 1;
+  cmWelcome = 2;
+  cmReject = 3;
+  cmSnapshot = 10;
+  cmSnapshotAck = 11;
+
+  // Inbox events, never sent.
+  cmConnected = $FF00;
+  cmDisconnected = $FF01;
+
+type
+  TCoopPeer = class;
+
+  TCoopMessage = class
+    Peer: TCoopPeer;
+    Kind: Word;
+    Payload: TBufEC;   // positioned at 0; nil for events
+    destructor Destroy; override;
+  end;
+
+  TCoopPeer = class
+  private
+    FSocket: TCoopSocket;
+    FLock: TCriticalSection;
+    FOutbox: TList;
+    FWake: TEvent;
+    FReader: TThread;
+    FWriter: TThread;
+    FClosed: LongInt;
+    FStopWriter: Boolean;
+    function TakeFrame: TBufEC;
+  public
+    Id: Integer;
+    Address: string;
+    // Session state (CoopSession), UI thread only.
+    Welcomed: Boolean;
+    Slot: Integer;
+    PlayerName: UnicodeString;
+    NeedsSnapshot: Boolean;
+    constructor Create(ASocket: TCoopSocket; const AAddress: string);
+    destructor Destroy; override;
+    // Queues one frame with a copy of Payload (nil: empty); any thread. Dropped once closed.
+    procedure Send(Kind: Word; Payload: TBufEC);
+    // Closes the connection; the reader then posts cmDisconnected. Any thread.
+    procedure Close;
+    function IsClosed: Boolean;
+  end;
+
+// The next message of the inbox, nil if none. The caller frees it. UI thread.
+function CoopTakeMessage: TCoopMessage;
+
+// Host: listens on Port; every accepted connection comes as cmConnected.
+function CoopStartListening(Port: Word; out Error: string): Boolean;
+
+// Client: connects to Host:Port in the background, trying again every RetryMs until it
+// succeeds or the network stops; the connection comes as cmConnected.
+procedure CoopStartConnecting(const Host: string; Port: Word; RetryMs: Integer);
+
+// True while a client connection attempt is running.
+function CoopConnecting: Boolean;
+
+// Closes the listener, stops connecting, frees the given peers and empties the inbox.
+procedure CoopStopNetwork(Peers: TList);
+
+implementation
+
+uses
+  GameDiagnostics;
+
+type
+  TFrameHeader = packed record
+    Magic: Cardinal;
+    Size: Cardinal;
+    Kind: Word;
+    Reserved: Word;
+  end;
+
+  TReaderThread = class(TThread)
+    Peer: TCoopPeer;
+    procedure Execute; override;
+  end;
+
+  TWriterThread = class(TThread)
+    Peer: TCoopPeer;
+    procedure Execute; override;
+  end;
+
+  TListenerThread = class(TThread)
+    Listener: TCoopSocket;
+    procedure Execute; override;
+  end;
+
+  TConnectorThread = class(TThread)
+    Host: string;
+    Port: Word;
+    RetryMs: Integer;
+    procedure Execute; override;
+  end;
+
+var
+  InboxLock: TCriticalSection = nil;
+  Inbox: TList = nil;
+  NextPeerId: LongInt = 0;
+  ListenerSocket: TCoopSocket = CoopNoSocket;
+  ListenerThread: TListenerThread = nil;
+  // The connector is not waited for (a connect to an absent LAN host can block for many
+  // seconds); it checks the generation when it wakes and drops a connection made too late.
+  ConnectorGeneration: LongInt = 0;
+  ConnectorRunning: LongInt = 0;
+
+procedure Post(Peer: TCoopPeer; Kind: Word; Payload: TBufEC);
+var
+  Message: TCoopMessage;
+begin
+  Message := TCoopMessage.Create;
+  Message.Peer := Peer;
+  Message.Kind := Kind;
+  Message.Payload := Payload;
+  InboxLock.Enter;
+  try
+    Inbox.Add(Message);
+  finally
+    InboxLock.Leave;
+  end;
+end;
+
+function CoopTakeMessage: TCoopMessage;
+begin
+  Result := nil;
+  InboxLock.Enter;
+  try
+    if Inbox.Count > 0 then
+    begin
+      Result := TCoopMessage(Inbox[0]);
+      Inbox.Delete(0);
+    end;
+  finally
+    InboxLock.Leave;
+  end;
+end;
+
+destructor TCoopMessage.Destroy;
+begin
+  Payload.Free;
+  inherited Destroy;
+end;
+
+{ TCoopPeer }
+
+constructor TCoopPeer.Create(ASocket: TCoopSocket; const AAddress: string);
+begin
+  inherited Create;
+  FSocket := ASocket;
+  Address := AAddress;
+  Id := InterLockedIncrement(NextPeerId);
+  Slot := -1;
+  FLock := TCriticalSection.Create;
+  FOutbox := TList.Create;
+  FWake := TEvent.Create(nil, False, False, '');
+  FWriter := TWriterThread.Create(True);
+  TWriterThread(FWriter).Peer := Self;
+  FReader := TReaderThread.Create(True);
+  TReaderThread(FReader).Peer := Self;
+  FWriter.Start;
+  FReader.Start;
+end;
+
+destructor TCoopPeer.Destroy;
+var
+  I: Integer;
+begin
+  Close;
+  FStopWriter := True;
+  FWake.SetEvent;
+  // Closing the handle as well makes sure a blocked recv returns on every platform.
+  CoopCloseSocket(FSocket);
+  FWriter.WaitFor;
+  FReader.WaitFor;
+  FWriter.Free;
+  FReader.Free;
+  for I := 0 to FOutbox.Count - 1 do
+    TBufEC(FOutbox[I]).Free;
+  FOutbox.Free;
+  FWake.Free;
+  FLock.Free;
+  inherited Destroy;
+end;
+
+procedure TCoopPeer.Send(Kind: Word; Payload: TBufEC);
+var
+  Frame: TBufEC;
+  Header: TFrameHeader;
+begin
+  if IsClosed then
+    Exit;
+  Header.Magic := CoopFrameMagic;
+  Header.Size := 0;
+  if Payload <> nil then
+    Header.Size := Payload.DataSize;
+  Header.Kind := Kind;
+  Header.Reserved := 0;
+  Frame := TBufEC.Create;
+  Frame.AddBytes(@Header, SizeOf(Header));
+  if Header.Size > 0 then
+    Frame.AddBytes(Payload.Data, Header.Size);
+  FLock.Enter;
+  try
+    FOutbox.Add(Frame);
+  finally
+    FLock.Leave;
+  end;
+  FWake.SetEvent;
+end;
+
+function TCoopPeer.TakeFrame: TBufEC;
+begin
+  Result := nil;
+  FLock.Enter;
+  try
+    if FOutbox.Count > 0 then
+    begin
+      Result := TBufEC(FOutbox[0]);
+      FOutbox.Delete(0);
+    end;
+  finally
+    FLock.Leave;
+  end;
+end;
+
+procedure TCoopPeer.Close;
+begin
+  if InterLockedExchange(FClosed, 1) = 0 then
+  begin
+    // Shutdown unblocks the reader's recv and the writer's send; the handle stays valid
+    // until Destroy, so no thread can use a handle number the system gave to another socket.
+    CoopShutdownSocket(FSocket);
+    FWake.SetEvent;
+  end;
+end;
+
+function TCoopPeer.IsClosed: Boolean;
+begin
+  Result := FClosed <> 0;
+end;
+
+{ threads }
+
+procedure TReaderThread.Execute;
+var
+  Header: TFrameHeader;
+  Payload: TBufEC;
+  Reason: string;
+begin
+  Reason := 'connection closed';
+  try
+    while not Peer.IsClosed do
+    begin
+      if not CoopReceiveAll(Peer.FSocket, @Header, SizeOf(Header)) then
+        Break;
+      if Header.Magic <> CoopFrameMagic then
+      begin
+        Reason := Format('bad frame magic %.8x', [Header.Magic]);
+        Break;
+      end;
+      if Header.Size > CoopMaxPayload then
+      begin
+        Reason := Format('frame of %d bytes is too large', [Header.Size]);
+        Break;
+      end;
+      Payload := nil;
+      if Header.Size > 0 then
+      begin
+        Payload := TBufEC.Create;
+        Payload.SetSize(Header.Size);
+        if not CoopReceiveAll(Peer.FSocket, Payload.Data, Header.Size) then
+        begin
+          Payload.Free;
+          Break;
+        end;
+        Payload.SetPosition(0);
+      end;
+      Post(Peer, Header.Kind, Payload);
+    end;
+  except
+    on E: Exception do
+      Reason := E.ClassName + ': ' + E.Message;
+  end;
+  if not Peer.IsClosed then
+    LogGameMessage(gllInfo, 'net', Format('Peer %d (%s): %s', [Peer.Id, Peer.Address, Reason]));
+  Peer.Close;
+  Post(Peer, cmDisconnected, nil);
+end;
+
+procedure TWriterThread.Execute;
+var
+  Frame: TBufEC;
+  Failed: Boolean;
+begin
+  Failed := False;
+  while not Peer.FStopWriter do
+  begin
+    Frame := Peer.TakeFrame;
+    if Frame = nil then
+    begin
+      Peer.FWake.WaitFor(1000);
+      Continue;
+    end;
+    if not Failed and not Peer.IsClosed then
+      if not CoopSendAll(Peer.FSocket, Frame.Data, Frame.DataSize) then
+      begin
+        Failed := True;
+        if not Peer.IsClosed then
+          LogGameMessage(gllInfo, 'net', Format('Peer %d (%s): send failed', [Peer.Id, Peer.Address]));
+        Peer.Close;
+      end;
+    Frame.Free;
+  end;
+end;
+
+procedure TListenerThread.Execute;
+var
+  Socket: TCoopSocket;
+  Address: string;
+  Peer: TCoopPeer;
+begin
+  while not Terminated do
+  begin
+    Socket := CoopAccept(Listener, Address);
+    if Socket = CoopNoSocket then
+      Break;
+    if Terminated then
+    begin
+      CoopCloseSocket(Socket);
+      Break;
+    end;
+    Peer := TCoopPeer.Create(Socket, Address);
+    LogGameMessage(gllInfo, 'net', Format('Peer %d connected from %s', [Peer.Id, Address]));
+    Post(Peer, cmConnected, nil);
+  end;
+end;
+
+procedure TConnectorThread.Execute;
+var
+  Generation, Attempts: Integer;
+  Socket: TCoopSocket;
+  Error: string;
+  Peer: TCoopPeer;
+  Waited: Integer;
+begin
+  Generation := ConnectorGeneration;
+  Attempts := 0;
+  try
+    while ConnectorGeneration = Generation do
+    begin
+      Inc(Attempts);
+      Socket := CoopConnect(Host, Port, Error);
+      if Socket <> CoopNoSocket then
+      begin
+        if ConnectorGeneration <> Generation then
+        begin
+          CoopCloseSocket(Socket);
+          Break;
+        end;
+        Peer := TCoopPeer.Create(Socket, Format('%s:%d', [Host, Port]));
+        LogGameMessage(gllInfo, 'net', Format('Connected to %s:%d (attempt %d), peer %d', [Host, Port, Attempts, Peer.Id]));
+        Post(Peer, cmConnected, nil);
+        Break;
+      end;
+      if (Attempts = 1) or (Attempts mod 30 = 0) then
+        LogGameMessage(gllInfo, 'net', Format('Attempt %d: %s; trying again every %d ms', [Attempts, Error, RetryMs]));
+      Waited := 0;
+      while (Waited < RetryMs) and (ConnectorGeneration = Generation) do
+      begin
+        Sleep(50);
+        Inc(Waited, 50);
+      end;
+    end;
+  finally
+    InterLockedExchange(ConnectorRunning, 0);
+  end;
+end;
+
+{ public }
+
+function CoopStartListening(Port: Word; out Error: string): Boolean;
+begin
+  Result := False;
+  if ListenerThread <> nil then
+  begin
+    Error := 'already listening';
+    Exit;
+  end;
+  ListenerSocket := CoopListen(Port, Error);
+  if ListenerSocket = CoopNoSocket then
+    Exit;
+  ListenerThread := TListenerThread.Create(True);
+  ListenerThread.Listener := ListenerSocket;
+  ListenerThread.Start;
+  Result := True;
+end;
+
+procedure CoopStartConnecting(const Host: string; Port: Word; RetryMs: Integer);
+var
+  Thread: TConnectorThread;
+begin
+  if InterLockedExchange(ConnectorRunning, 1) <> 0 then
+    Exit;
+  Thread := TConnectorThread.Create(True);
+  Thread.Host := Host;
+  Thread.Port := Port;
+  Thread.RetryMs := RetryMs;
+  Thread.FreeOnTerminate := True;
+  Thread.Start;
+end;
+
+function CoopConnecting: Boolean;
+begin
+  Result := ConnectorRunning <> 0;
+end;
+
+procedure CoopStopNetwork(Peers: TList);
+var
+  I: Integer;
+  Message: TCoopMessage;
+begin
+  InterLockedIncrement(ConnectorGeneration);
+  if ListenerThread <> nil then
+  begin
+    ListenerThread.Terminate;
+    CoopCloseSocket(ListenerSocket);
+    ListenerThread.WaitFor;
+    FreeAndNil(ListenerThread);
+    ListenerSocket := CoopNoSocket;
+  end;
+  if Peers <> nil then
+  begin
+    for I := 0 to Peers.Count - 1 do
+      TCoopPeer(Peers[I]).Free;
+    Peers.Clear;
+  end;
+  repeat
+    Message := CoopTakeMessage;
+    if Message = nil then
+      Break;
+    // A peer announced but not yet taken by the session is freed with its message.
+    if Message.Kind = cmConnected then
+      Message.Peer.Free;
+    Message.Free;
+  until False;
+end;
+
+initialization
+  InboxLock := TCriticalSection.Create;
+  Inbox := TList.Create;
+
+end.

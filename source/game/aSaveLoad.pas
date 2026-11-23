@@ -49,9 +49,28 @@ var
 
 function SaveGameToFile(FileName: WideString; Description: WideString): Boolean;
 
+// Co-op (checklist p3-snapshot): the parts of a save of the current game, as SaveGameToFile
+// makes them: header, previews, game state, films. The screen saved is
+// SaveManagerReturnScreenId. Previews are left empty unless WithPreviews (they come from the
+// graphs CaptureSavePreview made). The caller owns the buffers.
+procedure CaptureSaveParts(
+    const Description: WideString;
+    WithPreviews: Boolean;
+    out Header, Preview, SecondaryPreview, GameState, Films: TBufEC
+);
+
+// Co-op (checklist p3-snapshot): the bytes of a save file made of the parts (compressed and
+// checked as on disk); the parts are changed in place. Seed masks the game state; the file
+// writer takes a random one, the network a fixed one, so as not to touch the game's Random.
+function ComposeSaveImage(Header, Preview, SecondaryPreview, GameState, Films: TBufEC; Seed: Integer): TBufEC;
+
 procedure LoadGameFromSaveBuffer(Buffer: TBufEC);
 
 function LoadGameFromFile(FileName: WideString): Boolean;
+
+// Co-op (checklist p3-snapshot): loads the game from the bytes of a save file in memory, as
+// LoadGameFromFile does from disk. SourceName only names it in the log.
+function LoadGameFromSaveImage(Image: TBufEC; const SourceName: WideString): Boolean;
 
 procedure SaveGameToMemorySnapshot;
 
@@ -118,7 +137,8 @@ uses
 procedure TSaver.Execute;
 var
   F: TFileEC;
-  Size, I, Seed: Integer;
+  Image: TBufEC;
+  I, Seed: Integer;
   StartedAt: QWord;
   SourceName, TargetName, NewName, OldName, Prefix, AutoName, TurnName, QuickName, TempName: WideString;
 begin
@@ -130,6 +150,7 @@ begin
     QuickName := SaveManagerScreen.GetQuickSavePath(1);
     CreateDir(NativeGamePath(AnsiString(GetGameUserDirectory + 'Save')));
     F := nil;
+    Image := nil;
     try
       F := TFileEC.Create;
       TempName := GetGameUserDirectory + 'Save\save.tmp';
@@ -137,32 +158,10 @@ begin
         SysUtils.DeleteFile(NativeGamePath(TempName));
       F.SetFileName(TempName);
       F.CreateNew;
-      HeaderBuffer.SaveToFile(F);
-      if PreviewBuffer.DataSize > 0 then
-        PreviewBuffer.CompressZlibPayloadInPlace(False);
-      Size := PreviewBuffer.DataSize;
-      F.WriteBuffer(@Size, SizeOf(Size));
-      if Size > 0 then
-        F.WriteBuffer(PreviewBuffer.Data, Size);
-      if SecondaryPreviewBuffer.DataSize > 0 then
-        SecondaryPreviewBuffer.CompressZlibPayloadInPlace(False);
-      Size := SecondaryPreviewBuffer.DataSize;
-      F.WriteBuffer(@Size, SizeOf(Size));
-      if Size > 0 then
-        F.WriteBuffer(SecondaryPreviewBuffer.Data, Size);
-      GameStateBuffer.CompressZlibPayloadInPlace(False);
-      Size := GameStateBuffer.ComputeCrc32;
-      F.WriteBuffer(@Size, SizeOf(Size));
       Seed := RandomIntRange(0, 2000000000);
-      GameStateBuffer.ApplyDatXorCipher(Seed);
-      F.WriteBuffer(@Seed, SizeOf(Seed));
-      Size := GameStateBuffer.DataSize;
-      F.WriteBuffer(@Size, SizeOf(Size));
-      if Size > 0 then
-        F.WriteBuffer(GameStateBuffer.Data, Size);
-      FilmBuffer.CompressZlibPayloadInPlace(False);
-      Size := FilmBuffer.DataSize;
-      F.WriteBuffer(FilmBuffer.Data, Size);
+      Image := ComposeSaveImage(HeaderBuffer, PreviewBuffer, SecondaryPreviewBuffer, GameStateBuffer, FilmBuffer, Seed);
+      Image.SaveToFile(F);
+      FreeAndNil(Image);
       F.ReleaseHandle;
       SourceName := TempName;
       TargetName := FileName;
@@ -209,6 +208,8 @@ begin
           Galaxy.ShowLocalizedWarning('Warning.QuickSaveFailed');
       end;
     end;
+    if Image <> nil then
+      Image.Free;
     if F <> nil then
       F.Free;
     if FileExists(NativeGamePath(AnsiString(TempName))) then
@@ -248,89 +249,154 @@ begin
   Start;
 end;
 
-function SaveGameToFile(FileName, Description: WideString): Boolean;
+procedure CaptureSaveParts(
+    const Description: WideString;
+    WithPreviews: Boolean;
+    out Header, Preview, SecondaryPreview, GameState, Films: TBufEC
+);
 var
-  Header, Preview, SecondaryPreview, GameState, Films, FilmEntry: TBufEC;
+  FilmEntry: TBufEC;
   Size, I, Count: Integer;
   Message: TMessagePlayer;
   Entry: TPlayerHoldUnit;
+begin
+  Header := nil;
+  Preview := nil;
+  SecondaryPreview := nil;
+  GameState := nil;
+  Films := nil;
+  FilmEntry := nil;
+  try
+    Header := TBufEC.Create;
+    Header.AddWideStringZ('RSG');
+    Header.AddWideStringZ('v' + IntToStr(CurrentSaveVersion));
+    Header.AddWideStringZ(Description);
+    Header.AddWideStringZ(IntToStr(Galaxy.CurrentTurn));
+    Header.AddWideStringZ(IntToStr(GetPlayer.Money));
+    Header.AddWideStringZ(GetPlayer.Name);
+    if GetPlayer.OwnerId = oiPirate then
+      Header.AddWideStringZ(OwnerInfo[oiPirate].InternalName + OwnerInfo[RaceToOwner(GetPlayer.PilotRace)].InternalName)
+    else
+      Header.AddWideStringZ(OwnerInfo[GetPlayer.OwnerId].InternalName);
+    Header.AddWideStringZ('EZ');
+    Preview := TBufEC.Create;
+    if WithPreviews and (SavePreviewGraph <> nil) then
+      SavePreviewGraph.SaveToBuffer(Preview);
+    SecondaryPreview := TBufEC.Create;
+    if WithPreviews and (SecondarySavePreviewGraph <> nil) then
+      SecondarySavePreviewGraph.SaveToBuffer(SecondaryPreview);
+    GameState := TBufEC.Create;
+    GameState.AddIntegerValue(Ord(SaveManagerReturnScreenId));
+    GameState.AddIntegerValue(StarMapScreen.GetMapCenter.X);
+    GameState.AddIntegerValue(StarMapScreen.GetMapCenter.Y);
+    GameState.AddBoolean(StarMapWeaponPanelOpen);
+    GameState.AddAnsiChar(#0);
+    GameState.AddBoolean(FilmCameraFollow);
+    GameState.AddAnsiChar(#0);
+    GameState.AddAnsiChar(#0);
+    GameState.AddAnsiChar(#0);
+    GameState.AddBoolean(False);
+    GameState.AddBoolean(PlayerStarDayPrepared);
+    GameState.AddDWord(ShownPlayerTips);
+    GameState.AddIntegerValue(0);
+    Count := CountPersistentPlayerMessages;
+    GameState.AddIntegerValue(Count);
+    Message := PlayerMessages.First;
+    while Message <> nil do
+    begin
+      Message.SaveToBuffer(GameState);
+      Message := Message.Next;
+    end;
+    PlayerHoldShip := GetPlayer;
+    RefreshPlayerHoldView(False);
+    Count := PlayerHoldEntries.Count;
+    GameState.AddWideChar(WideChar(Count));
+    for I := 0 to Count - 1 do
+    begin
+      Entry := PlayerHoldEntries[I];
+      GameState.AddAnsiChar(AnsiChar(Entry.Kind));
+      GameState.AddAnsiChar(AnsiChar(Entry.GoodsIndex));
+      GameState.AddDWord(Entry.ItemId);
+    end;
+    Galaxy.SaveToBuffer(GameState);
+    Films := TBufEC.Create;
+    FilmEntry := TBufEC.Create;
+    Count := FilmHistory.GetCount;
+    Films.AddBytes(@Count, 4);
+    for I := 0 to Count - 1 do
+    begin
+      FilmHistory.SaveEntryToBuffer(FilmHistory.GetEntry(I), FilmEntry);
+      Size := FilmEntry.DataSize;
+      Films.AddBytes(@Size, 4);
+      if Size > 0 then
+        Films.AddBytes(FilmEntry.Data, Size);
+    end;
+    FilmEntry.Free;
+  except
+    FilmEntry.Free;
+    FreeAndNil(Header);
+    FreeAndNil(Preview);
+    FreeAndNil(SecondaryPreview);
+    FreeAndNil(GameState);
+    FreeAndNil(Films);
+    raise;
+  end;
+end;
+
+function ComposeSaveImage(Header, Preview, SecondaryPreview, GameState, Films: TBufEC; Seed: Integer): TBufEC;
+var
+  Size: Integer;
+  Crc: Cardinal;
+begin
+  Result := TBufEC.Create;
+  try
+    if Header.DataSize > 0 then
+      Result.AddBytes(Header.Data, Header.DataSize);
+    if Preview.DataSize > 0 then
+      Preview.CompressZlibPayloadInPlace(False);
+    Size := Preview.DataSize;
+    Result.AddBytes(@Size, SizeOf(Size));
+    if Size > 0 then
+      Result.AddBytes(Preview.Data, Size);
+    if SecondaryPreview.DataSize > 0 then
+      SecondaryPreview.CompressZlibPayloadInPlace(False);
+    Size := SecondaryPreview.DataSize;
+    Result.AddBytes(@Size, SizeOf(Size));
+    if Size > 0 then
+      Result.AddBytes(SecondaryPreview.Data, Size);
+    GameState.CompressZlibPayloadInPlace(False);
+    Crc := GameState.ComputeCrc32;
+    Result.AddBytes(@Crc, SizeOf(Crc));
+    GameState.ApplyDatXorCipher(Seed);
+    Result.AddBytes(@Seed, SizeOf(Seed));
+    Size := GameState.DataSize;
+    Result.AddBytes(@Size, SizeOf(Size));
+    if Size > 0 then
+      Result.AddBytes(GameState.Data, Size);
+    Films.CompressZlibPayloadInPlace(False);
+    if Films.DataSize > 0 then
+      Result.AddBytes(Films.Data, Films.DataSize);
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+function SaveGameToFile(FileName, Description: WideString): Boolean;
+var
+  Header, Preview, SecondaryPreview, GameState, Films: TBufEC;
   AutoName, TurnName, QuickName: WideString;
 begin
   Result := False;
   if (Galaxy <> nil) and (GetPlayer <> nil) then
   begin
-    FilmEntry := nil;
     AutoName := SaveManagerScreen.GetAutoSavePath;
     TurnName := SaveManagerScreen.GetTurnSavePath;
     QuickName := SaveManagerScreen.GetQuickSavePath(1);
     if FileName = AutoName then
       Description := SaveManagerScreen.BuildCurrentSaveDescription;
     try
-      Header := TBufEC.Create;
-      Header.AddWideStringZ('RSG');
-      Header.AddWideStringZ('v' + IntToStr(CurrentSaveVersion));
-      Header.AddWideStringZ(Description);
-      Header.AddWideStringZ(IntToStr(Galaxy.CurrentTurn));
-      Header.AddWideStringZ(IntToStr(GetPlayer.Money));
-      Header.AddWideStringZ(GetPlayer.Name);
-      if GetPlayer.OwnerId = oiPirate then
-        Header.AddWideStringZ(OwnerInfo[oiPirate].InternalName + OwnerInfo[RaceToOwner(GetPlayer.PilotRace)].InternalName)
-      else
-        Header.AddWideStringZ(OwnerInfo[GetPlayer.OwnerId].InternalName);
-      Header.AddWideStringZ('EZ');
-      Preview := TBufEC.Create;
-      if SavePreviewGraph <> nil then
-        SavePreviewGraph.SaveToBuffer(Preview);
-      SecondaryPreview := TBufEC.Create;
-      if SecondarySavePreviewGraph <> nil then
-        SecondarySavePreviewGraph.SaveToBuffer(SecondaryPreview);
-      GameState := TBufEC.Create;
-      GameState.AddIntegerValue(Ord(SaveManagerReturnScreenId));
-      GameState.AddIntegerValue(StarMapScreen.GetMapCenter.X);
-      GameState.AddIntegerValue(StarMapScreen.GetMapCenter.Y);
-      GameState.AddBoolean(StarMapWeaponPanelOpen);
-      GameState.AddAnsiChar(#0);
-      GameState.AddBoolean(FilmCameraFollow);
-      GameState.AddAnsiChar(#0);
-      GameState.AddAnsiChar(#0);
-      GameState.AddAnsiChar(#0);
-      GameState.AddBoolean(False);
-      GameState.AddBoolean(PlayerStarDayPrepared);
-      GameState.AddDWord(ShownPlayerTips);
-      GameState.AddIntegerValue(0);
-      Count := CountPersistentPlayerMessages;
-      GameState.AddIntegerValue(Count);
-      Message := PlayerMessages.First;
-      while Message <> nil do
-      begin
-        Message.SaveToBuffer(GameState);
-        Message := Message.Next;
-      end;
-      PlayerHoldShip := GetPlayer;
-      RefreshPlayerHoldView(False);
-      Count := PlayerHoldEntries.Count;
-      GameState.AddWideChar(WideChar(Count));
-      for I := 0 to Count - 1 do
-      begin
-        Entry := PlayerHoldEntries[I];
-        GameState.AddAnsiChar(AnsiChar(Entry.Kind));
-        GameState.AddAnsiChar(AnsiChar(Entry.GoodsIndex));
-        GameState.AddDWord(Entry.ItemId);
-      end;
-      Galaxy.SaveToBuffer(GameState);
-      Films := TBufEC.Create;
-      FilmEntry := TBufEC.Create;
-      Count := 0;
-      Count := FilmHistory.GetCount;
-      Films.AddBytes(@Count, 4);
-      for I := 0 to Count - 1 do
-      begin
-        FilmHistory.SaveEntryToBuffer(FilmHistory.GetEntry(I), FilmEntry);
-        Size := FilmEntry.DataSize;
-        Films.AddBytes(@Size, 4);
-        if Size > 0 then
-          Films.AddBytes(FilmEntry.Data, Size);
-      end;
+      CaptureSaveParts(Description, True, Header, Preview, SecondaryPreview, GameState, Films);
       SaveWriter.QueueSave(FileName, Galaxy.CurrentTurn, Header, Preview, SecondaryPreview, GameState, Films);
       if Galaxy.CampaignFlag183 <> 0 then
       begin
@@ -356,8 +422,6 @@ begin
           Galaxy.ShowLocalizedWarning('Warning.QuickSaveFailed');
       end;
     end;
-    if FilmEntry <> nil then
-      FilmEntry.Free;
     if Result = True then
       FreeSavePreviewBuffers;
   end;
@@ -391,22 +455,54 @@ begin
   Galaxy.RunConfigOnLoadHandlers;
 end;
 
-function LoadGameFromFile(FileName: WideString): Boolean;
+// Reads a whole save file into memory; nil if it cannot be opened.
+function ReadSaveFile(const FileName: WideString): TBufEC;
 var
   F: TFileEC;
+begin
+  Result := nil;
+  F := TFileEC.Create;
+  try
+    F.SetFileName(FileName);
+    if not F.TryAcquireReadHandle(False) then
+      Exit;
+    Result := TBufEC.Create;
+    try
+      Result.SetSize(F.GetSize);
+      if Result.DataSize > 0 then
+        F.ReadBuffer(Result.Data, Result.DataSize);
+    except
+      if ExceptObject is Exception then
+        AddGameExceptionContext(Exception(ExceptObject), 'Reading ' + ExtractFileName(NativeGamePath(FileName)));
+      FreeAndNil(Result);
+      raise;
+    end;
+  finally
+    F.Free;
+  end;
+end;
+
+// LoadGameFromFile and LoadGameFromSaveImage, with SaveLoadLock held: loads the save in
+// Image, or, when Image is nil, reads it from FileName first.
+function LoadSaveLocked(const FileName: WideString; Image: TBufEC): Boolean;
+var
+  OwnImage: TBufEC;
   Buffer, Films: TBufEC;
   Center: TPoint;
   Size, I, Count, Seed: Integer;
   Crc: Cardinal;
   Message: TMessagePlayer;
   StartedAt: QWord;
+  SourceName: WideString;
 begin
   Result := False;
-  LoadedSaveModSet := SelectedMods;
-  SaveLoadLock.Enter;
   StartedAt := GetTickCount64;
-  F := nil;
+  OwnImage := nil;
   Buffer := nil;
+  if Image <> nil then
+    SourceName := FileName
+  else
+    SourceName := ExtractFileName(NativeGamePath(FileName));
   try
     if MemorySnapshotBuffer <> nil then
       MemorySnapshotBuffer.Free;
@@ -415,38 +511,42 @@ begin
     if (Galaxy <> nil) and not Galaxy.Destroying then
       Galaxy.Free;
     Galaxy := nil;
-    F := TFileEC.Create;
-    F.SetFileName(FileName);
-    if not F.TryAcquireReadHandle(False) then
-      raise EAbort.Create('Cannot open file ' + FileName);
-    if F.ReadWideString <> 'RSG' then
-      raise EAbort.Create('Bad pre-signature of file' + FileName);
-    LoadedSaveVersion := ExtractDigitsToIntW(F.ReadWideString);
-    F.ReadWideString;
-    StrToInt(F.ReadWideString);
-    StrToInt(F.ReadWideString);
-    F.ReadWideString;
-    F.ReadWideString;
-    if F.ReadWideString <> 'EZ' then
-      raise EAbort.Create('Bad post-signature of file' + FileName);
+    if Image = nil then
+    begin
+      OwnImage := ReadSaveFile(FileName);
+      if OwnImage = nil then
+        raise EAbort.Create('Cannot open file ' + FileName);
+      Image := OwnImage;
+    end;
+    Image.SetPosition(0);
+    if Image.ReadWideString <> 'RSG' then
+      raise EAbort.Create('Bad pre-signature of file' + SourceName);
+    LoadedSaveVersion := ExtractDigitsToIntW(Image.ReadWideString);
+    Image.ReadWideString;
+    StrToInt(Image.ReadWideString);
+    StrToInt(Image.ReadWideString);
+    Image.ReadWideString;
+    Image.ReadWideString;
+    if Image.ReadWideString <> 'EZ' then
+      raise EAbort.Create('Bad post-signature of file' + SourceName);
     Buffer := TBufEC.Create;
-    F.ReadBuffer(@Size, SizeOf(Size));
+    Image.ReadBytes(@Size, SizeOf(Size));
     if Size > 0 then
-      F.SetPointer(Size, fsFromCurrent);
-    F.ReadBuffer(@Size, SizeOf(Size));
+      Image.SetPosition(Image.Position + Size);
+    Image.ReadBytes(@Size, SizeOf(Size));
     if Size > 0 then
-      F.SetPointer(Size, fsFromCurrent);
-    F.ReadBuffer(@Crc, SizeOf(Crc));
-    F.ReadBuffer(@Seed, SizeOf(Seed));
-    F.ReadBuffer(@Size, SizeOf(Size));
+      Image.SetPosition(Image.Position + Size);
+    Image.ReadBytes(@Crc, SizeOf(Crc));
+    Image.ReadBytes(@Seed, SizeOf(Seed));
+    Image.ReadBytes(@Size, SizeOf(Size));
     if Size > 0 then
     begin
       Buffer.SetSize(Size);
       try
-        F.ReadBuffer(Buffer.Data, Size);
+        Image.ReadBytes(Buffer.Data, Size);
       except
         if ExceptObject is Exception then
-          AddGameExceptionContext(Exception(ExceptObject), 'Reading compressed galaxy from ' + ExtractFileName(NativeGamePath(FileName)));
+          AddGameExceptionContext(Exception(ExceptObject), 'Reading compressed galaxy from ' + SourceName);
         raise;
       end;
     end;
@@ -482,11 +582,11 @@ begin
     try
       Films := TBufEC.Create;
       Films.Clear;
-      Size := F.GetSize - F.GetPointer;
+      Size := Image.DataSize - Image.Position;
       if Size > 0 then
       begin
         Films.SetSize(Size);
-        F.ReadBuffer(Films.Data, Size);
+        Image.ReadBytes(Films.Data, Size);
         Films.ExpandZlibPayloadInPlace;
         FilmHistory.Clear;
         Films.ReadBytes(@Count, 4);
@@ -517,7 +617,7 @@ begin
         gllInfo,
         'save',
         'Loaded "'
-            + ExtractFileName(NativeGamePath(FileName))
+            + SourceName
             + '"; turn='
             + IntToStr(Galaxy.CurrentTurn)
             + '; seed='
@@ -529,7 +629,7 @@ begin
             + ' ms'
     );
   except
-    LogCurrentGameException('save', 'Loading save ' + ExtractFileName(NativeGamePath(FileName)));
+    LogCurrentGameException('save', 'Loading save ' + SourceName);
     if MemorySnapshotBuffer <> nil then
       MemorySnapshotBuffer.Free;
     MemorySnapshotBuffer := nil;
@@ -549,9 +649,30 @@ begin
   ActiveLoadBuffer := nil;
   if Buffer <> nil then
     Buffer.Free;
-  if F <> nil then
-    F.Free;
-  SaveLoadLock.Leave;
+  if OwnImage <> nil then
+    OwnImage.Free;
+end;
+
+function LoadGameFromFile(FileName: WideString): Boolean;
+begin
+  LoadedSaveModSet := SelectedMods;
+  SaveLoadLock.Enter;
+  try
+    Result := LoadSaveLocked(FileName, nil);
+  finally
+    SaveLoadLock.Leave;
+  end;
+end;
+
+function LoadGameFromSaveImage(Image: TBufEC; const SourceName: WideString): Boolean;
+begin
+  LoadedSaveModSet := SelectedMods;
+  SaveLoadLock.Enter;
+  try
+    Result := LoadSaveLocked(SourceName, Image);
+  finally
+    SaveLoadLock.Leave;
+  end;
 end;
 
 procedure SaveGameToMemorySnapshot;
