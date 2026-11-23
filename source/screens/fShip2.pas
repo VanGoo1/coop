@@ -3074,7 +3074,9 @@ end;
 procedure TfShip2.TrainSkillClicked(Sender: TObjectGI);
 begin
   Galaxy.CheckIntegrityChecksum1(434);
-  PlayerHoldShip.TrainSkill(TPilotSkill(Sender.UserValue));
+  // Co-op network client: the host repeats the training (CoopCommands).
+  if PlayerHoldShip.TrainSkill(TPilotSkill(Sender.UserValue)) and (PlayerHoldShip = GetPlayer) then
+    CoopSendSkillTraining(Byte(Sender.UserValue));
   if CanUsePlayerExperience then
     GetPlayer.FreeExperience := PlayerHoldShip.FreeExperience;
   Galaxy.PrimeIntegrityChecksum1(435);
@@ -5928,9 +5930,10 @@ end;
 
 procedure TfShip2.SpecialSlot1Clicked(Sender: TObjectGI);
 var
-  I, Nodes: Integer;
+  I, Nodes, Price: Integer;
   Text: WideString;
 begin
+  Nodes := 0;
   if GetPlayer.IsOnPlanet
       and (GetPlayer.CurrentPlanet.GetRelationLevelToShip(GetPlayer) <= rlBad)
       and not GetPlayer.CurrentPlanet.IsMainPiratePlanet then
@@ -6007,8 +6010,11 @@ begin
           Exit;
         GetPlayer.ConsumeAvailableNodes(Nodes, PlayerHoldShip);
       end;
-      GetPlayer.SetMoney(GetPlayer.Money - (SelectedHoldItem as TEquipment).CalculateRepairCost);
+      Price := (SelectedHoldItem as TEquipment).CalculateRepairCost;
+      GetPlayer.SetMoney(GetPlayer.Money - Price);
       (SelectedHoldItem as TEquipment).Repair;
+      // Co-op network client: the host repeats the repair (CoopCommands).
+      CoopSendRepair([SelectedHoldItem], Price, Nodes);
       ShipStateChanged := True;
       SoundManager.PlaySound('Sound.Repair');
       if SelectedHoldKind = phkEquipment then
@@ -6544,6 +6550,7 @@ begin
     end;
     GetPlayer.SetMoney(GetPlayer.Money - Cost);
     Inc(Cistern.Fuel, Amount);
+    CoopSendFuelPurchase(Cistern, Amount, Cost);
     Galaxy.PrimeIntegrityChecksum1(499);
     SoundManager.PlaySound('Sound.Buy');
     RefreshShipView;
@@ -6601,6 +6608,7 @@ begin
     end;
     GetPlayer.SetMoney(GetPlayer.Money - Cost);
     Inc(FuelTanks.Fuel, Amount);
+    CoopSendFuelPurchase(FuelTanks, Amount, Cost);
     Galaxy.PrimeIntegrityChecksum1(500);
     SoundManager.PlaySound('Sound.Buy');
     RefreshShipView;
@@ -6683,6 +6691,7 @@ begin
       end;
       GetPlayer.SetMoney(GetPlayer.Money - Cost);
       Inc(Weapon.Ammo, Amount);
+      CoopSendMissilePurchase(Weapon, Amount, Cost);
       SoundManager.PlaySound('Sound.Buy');
       Cost := 0;
       while Cost < PlayerHoldShip.GetSlotCountForItemType(SelectedHoldItem.ItemType) do
@@ -6718,6 +6727,7 @@ var
   I, Cost, NodeCost, Nodes: Integer;
   Item: TEquipment;
   Control: TObjectGI;
+  Repaired: array of TItem;
 begin
   if not CanUseLocalStorage then
     Exit;
@@ -6813,6 +6823,8 @@ begin
           and Item.NeedsRepair then
       begin
         Item.Repair;
+        SetLength(Repaired, Length(Repaired) + 1);
+        Repaired[High(Repaired)] := Item;
         if Item is THull then
           Control := GetByName('HullRepair')
         else if Item is TWeapon then
@@ -6829,6 +6841,8 @@ begin
     end;
     ShipStateChanged := True;
     SoundManager.PlaySound('Sound.Repair');
+    // Co-op network client: the host repeats the repair (CoopCommands).
+    CoopSendRepair(Repaired, Cost, Nodes);
     if SelectedHoldKind = phkEquipment then
     begin
       I := 0;

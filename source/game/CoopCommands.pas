@@ -25,6 +25,11 @@ unit CoopCommands;
 //     each a u16 count and possessions; per good i32 count, i32 total cost in the hold; the
 //     storage's owner (u8 kind: 1 planet, 2 the ship docked to, 0 none; u32 id) and its
 //     entries there, u16 count and per entry i32 slot and a possession
+//   ckRepairItems: location, i32 money paid, i32 nodes (protoplasm) used, u16 count and u32 ids
+//     of the items repaired (the ship screen's special slot 1 or its "repair all")
+//   ckBuyFuel: location, u32 id of the human's tanks or cistern, i32 units, i32 price paid
+//   ckBuyMissiles: location, u32 id of the human's weapon, i32 missiles, i32 price paid
+//   ckTrainSkill: u8 skill (TPilotSkill)
 // A location is u8 kind (1 planet, 2 station, 0 none) and u32 id. A possession is u8 kind:
 //   pkGoods (storage only): u8 good, i32 quantity, i32 cost; else u32 item id, u8 equipped,
 //   u32 assigned slot, then for pkCountable u8 item type, str config block, i32 dominator
@@ -49,6 +54,10 @@ const
   ckRefuel = 7;
   ckStoreTranclucator = 8;
   ckShipLayout = 9;
+  ckRepairItems = 10;
+  ckBuyFuel = 11;
+  ckBuyMissiles = 12;
+  ckTrainSkill = 13;
 
   sfSellAll = 1;
 
@@ -73,6 +82,18 @@ procedure WriteItemSale(Buffer: TBufEC; Human: TPlayer; Item: TItem; Count, Pric
 
 // The hangar's hull repair (Repair) or refuelling, Price paid.
 procedure WriteHangarService(Buffer: TBufEC; Human: TPlayer; Repair: Boolean; Price: Integer);
+
+// The ship screen's repairs: Items mended for Price, Nodes of protoplasm used.
+procedure WriteRepair(Buffer: TBufEC; Human: TPlayer; const Items: array of TItem; Price, Nodes: Integer);
+
+// Units of fuel bought into Item (tanks or a cistern) for Price.
+procedure WriteFuelPurchase(Buffer: TBufEC; Human: TPlayer; Item: TItem; Units, Price: Integer);
+
+// Missiles bought for Weapon for Price.
+procedure WriteMissilePurchase(Buffer: TBufEC; Human: TPlayer; Weapon: TItem; Count, Price: Integer);
+
+// Human trained Skill with its free experience.
+procedure WriteSkillTraining(Buffer: TBufEC; Human: TPlayer; Skill: Byte);
 
 // Human has packed its tranclucator Ship into an artefact in its storage here.
 procedure WriteStoreTranclucator(Buffer: TBufEC; Human: TPlayer; Ship: TShip);
@@ -221,6 +242,47 @@ begin
   Buffer.AddDWord(Human.Id);
   WriteLocation(Buffer, Human);
   Buffer.AddInt32(Price);
+end;
+
+procedure WriteRepair(Buffer: TBufEC; Human: TPlayer; const Items: array of TItem; Price, Nodes: Integer);
+var
+  I: Integer;
+begin
+  Buffer.AddByte(ckRepairItems);
+  Buffer.AddDWord(Human.Id);
+  WriteLocation(Buffer, Human);
+  Buffer.AddInt32(Price);
+  Buffer.AddInt32(Nodes);
+  Buffer.AddWord(Length(Items));
+  for I := 0 to High(Items) do
+    Buffer.AddDWord(Items[I].Id);
+end;
+
+procedure WriteFuelPurchase(Buffer: TBufEC; Human: TPlayer; Item: TItem; Units, Price: Integer);
+begin
+  Buffer.AddByte(ckBuyFuel);
+  Buffer.AddDWord(Human.Id);
+  WriteLocation(Buffer, Human);
+  Buffer.AddDWord(Item.Id);
+  Buffer.AddInt32(Units);
+  Buffer.AddInt32(Price);
+end;
+
+procedure WriteMissilePurchase(Buffer: TBufEC; Human: TPlayer; Weapon: TItem; Count, Price: Integer);
+begin
+  Buffer.AddByte(ckBuyMissiles);
+  Buffer.AddDWord(Human.Id);
+  WriteLocation(Buffer, Human);
+  Buffer.AddDWord(Weapon.Id);
+  Buffer.AddInt32(Count);
+  Buffer.AddInt32(Price);
+end;
+
+procedure WriteSkillTraining(Buffer: TBufEC; Human: TPlayer; Skill: Byte);
+begin
+  Buffer.AddByte(ckTrainSkill);
+  Buffer.AddDWord(Human.Id);
+  Buffer.AddByte(Skill);
 end;
 
 // The packed tranclucator Ship in Human's storage, nil if there is none.
@@ -880,6 +942,184 @@ begin
   end;
 end;
 
+{ The ship screen's services }
+
+// A planet that dislikes the ranger serves it not (TfShip2.SpecialSlot1Clicked and the others).
+function PlanetRefuses(Human: TPlayer): Boolean;
+begin
+  Result := Human.IsOnPlanet and (Human.CurrentPlanet.GetRelationLevelToShip(Human) <= rlBad)
+      and not Human.CurrentPlanet.IsMainPiratePlanet;
+end;
+
+function IsNodeWeapon(Item: TItem): Boolean;
+begin
+  Result := (Item is TWeapon) and (TWeapon(Item).GetWeaponInfo.Availability = waNotSoldAndNodeRepair);
+end;
+
+// Special slot 1 (one item, taken up) and "repair all" (TfShip2.RepairAllClicked): a node
+// weapon needs a place that repairs artefacts and protoplasm, a quarter of a percent of its cost.
+function RepairItems(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString): Boolean;
+var
+  Location: TObject;
+  Price, Nodes, Count, I, Index, Cost, NodeCost, Expected: Integer;
+  Items: array of TEquipment;
+  Item: TItem;
+  Place: TItemPlace;
+begin
+  Result := False;
+  Text := ReadLocation(Buffer, Human);
+  Price := Buffer.GetInt32;
+  Nodes := Buffer.GetInt32;
+  Count := Buffer.GetWord;
+  SetLength(Items, Count);
+  Location := HumanLocation(Human);
+  for I := 0 to Count - 1 do
+  begin
+    Item := FindHumanItem(Human, Location, Buffer.GetUInt32, Place, Index);
+    if (Text = '') and not (Item is TEquipment) then
+      Text := 'the ranger has no such item here';
+    Items[I] := TEquipment(Item);
+  end;
+  if Text <> '' then
+    Exit;
+  if PlanetRefuses(Human) then
+  begin
+    Text := 'the planet does not trade with the ranger';
+    Exit;
+  end;
+  Cost := 0;
+  NodeCost := 0;
+  for I := 0 to Count - 1 do
+  begin
+    if not Items[I].NeedsRepair then
+      Text := WideFormat('%s needs no repair', [ItemName(Items[I])])
+    else if not Human.CanRepairEquipmentTech(Items[I]) then
+      Text := WideFormat('%s is too advanced to repair', [ItemName(Items[I])])
+    else if ((Items[I] is TArtefact) or IsNodeWeapon(Items[I])) and not Human.CanRepairArtefactsAtLocation then
+      Text := WideFormat('%s cannot be repaired here', [ItemName(Items[I])]);
+    if Text <> '' then
+      Exit;
+    if IsNodeWeapon(Items[I]) then
+      Inc(NodeCost, Items[I].CalculateRepairCost)
+    else
+      Inc(Cost, Items[I].CalculateRepairCost);
+  end;
+  Expected := 0;
+  if NodeCost > 0 then
+    Expected := Max(1, Round(NodeCost * 0.0025));
+  if Cost + NodeCost <> Price then
+    Text := WideFormat('the repair costs %d, the client paid %d', [Cost + NodeCost, Price])
+  else if Nodes <> Expected then
+    Text := WideFormat('the repair needs %d nodes, the client used %d', [Expected, Nodes])
+  else if Human.Money < Price then
+    Text := WideFormat('the repair costs %d, the ranger has %d', [Price, Human.Money])
+  else if Human.GetAvailableNodeCount(Human) < Nodes then
+    Text := WideFormat('the repair needs %d nodes, the ranger has %d', [Nodes, Human.GetAvailableNodeCount(Human)]);
+  if Text <> '' then
+    Exit;
+  Human.ConsumeAvailableNodes(Nodes, Human);
+  Human.SetMoney(Human.Money - Price);
+  for I := 0 to Count - 1 do
+    Items[I].Repair;
+  Human.RefreshDerivedStats(True);
+  Text := WideFormat('%d items repaired at %s for %d and %d nodes', [Count, LocationName(Human), Price, Nodes]);
+  Result := True;
+end;
+
+// Special slot 3: fuel into tanks or a cistern taken up, missiles for a weapon taken up.
+function BuyFuelOrMissiles(Human: TPlayer; Missiles: Boolean; Buffer: TBufEC; out Text: UnicodeString): Boolean;
+var
+  Item: TItem;
+  Place: TItemPlace;
+  Index, Units, Price, Cost, Room: Integer;
+  UnitPrice: Single;
+  Owner: TOwnerId;
+begin
+  Result := False;
+  Text := ReadLocation(Buffer, Human);
+  Item := FindHumanItem(Human, HumanLocation(Human), Buffer.GetUInt32, Place, Index);
+  Units := Buffer.GetInt32;
+  Price := Buffer.GetInt32;
+  if Text <> '' then
+    Exit;
+  if Item = nil then
+  begin
+    Text := 'the ranger has no such item here';
+    Exit;
+  end;
+  if Missiles then
+  begin
+    if not (Item is TWeapon) or not (TWeapon(Item).GetWeaponInfo.ShotType in [wstTorpedo..wstRocket]) then
+    begin
+      Text := WideFormat('%s fires no missiles', [ItemName(Item)]);
+      Exit;
+    end;
+    if PlanetRefuses(Human) then
+    begin
+      Text := 'the planet does not trade with the ranger';
+      Exit;
+    end;
+    Room := TWeapon(Item).AmmoCapacity - TWeapon(Item).Ammo;
+    UnitPrice := Galaxy.ScaleIntByTechLevel(10, 100);
+    Cost := Round(Units * UnitPrice);
+  end
+  else
+  begin
+    if Item is TFuelTanks then
+      Room := TFuelTanks(Item).Capacity - TFuelTanks(Item).Fuel
+    else if Item is TCistern then
+      Room := TCistern(Item).Capacity - TCistern(Item).Fuel
+    else
+    begin
+      Text := WideFormat('%s holds no fuel', [ItemName(Item)]);
+      Exit;
+    end;
+    if Human.IsOnPlanet then
+      Owner := Human.CurrentPlanet.OwnerId
+    else
+      Owner := oiUninhabited;
+    Cost := CalculateRoundedFuelCost(Units, Owner);
+  end;
+  if (Units < 1) or (Units > Room) then
+    Text := WideFormat('%s has room for %d, the client bought %d', [ItemName(Item), Room, Units])
+  else if Cost <> Price then
+    Text := WideFormat('%d cost %d, the client paid %d', [Units, Cost, Price])
+  else if Human.Money < Cost then
+    Text := WideFormat('%d cost %d, the ranger has %d', [Units, Cost, Human.Money]);
+  if Text <> '' then
+    Exit;
+  Human.SetMoney(Human.Money - Cost);
+  if Missiles then
+    Inc(TWeapon(Item).Ammo, Units)
+  else if Item is TFuelTanks then
+    Inc(TFuelTanks(Item).Fuel, Units)
+  else
+    Inc(TCistern(Item).Fuel, Units);
+  Human.RefreshDerivedStats(True);
+  if Missiles then
+    Text := 'missiles'
+  else
+    Text := 'fuel';
+  Text := WideFormat('%d %s for %s at %s for %d', [Units, Text, ItemName(Item), LocationName(Human), Cost]);
+  Result := True;
+end;
+
+function TrainSkill(Human: TPlayer; Skill: Byte; out Text: UnicodeString): Boolean;
+begin
+  Result := False;
+  if Skill > Ord(High(TPilotSkill)) then
+    Text := WideFormat('unknown skill %d', [Skill])
+  else if not Human.TrainSkill(TPilotSkill(Skill)) then
+    Text := WideFormat('skill %d: level %d, free experience %d', [Skill, Human.BaseSkills[TPilotSkill(Skill)], Human.FreeExperience])
+  else
+  begin
+    Human.ScriptItemsAct(satOnPlayerSkillIncrease, nil, nil, 0);
+    Human.RefreshDerivedStats(True);
+    Text := WideFormat('skill %d trained to %d, free experience %d', [Skill, Human.BaseSkills[TPilotSkill(Skill)], Human.FreeExperience]);
+    Result := True;
+  end;
+end;
+
 { The ship's layout: taking it on the host }
 
 // What the client says it has: its hull and equipment (Inventory), its artefacts, its hold's
@@ -1497,6 +1737,12 @@ begin
           end;
         ckShipLayout:
           Result := ApplyShipLayout(Human, Buffer, Text);
+        ckRepairItems:
+          Result := RepairItems(Human, Buffer, Text);
+        ckBuyFuel, ckBuyMissiles:
+          Result := BuyFuelOrMissiles(Human, Kind = ckBuyMissiles, Buffer, Text);
+        ckTrainSkill:
+          Result := TrainSkill(Human, Buffer.GetByte, Text);
       else
         raise Exception.CreateFmt('unknown command %d', [Kind]);
       end;

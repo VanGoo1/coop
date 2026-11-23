@@ -1,0 +1,66 @@
+# p3-ship, client side (with net-service-host.txt): the second human, damaged, with empty tanks
+# and free experience on both copies, uses "repair all", takes its fuel tanks up and buys fuel
+# into them in special slot 3, puts them back and trains a skill; the host repeats each, and the
+# next snapshot keeps the hull, the fuel, the skills and the money.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+assert docked 2 == 1
+wait 5000                                  # the host has made its changes by now
+cheat hull 2 100
+cheat fuel 2 1
+cheat exp 2 3000
+set m0 money 2
+set k0 skills 2
+click PM_Ship
+waitfor dialog
+wait 1500
+click SC_RepareFull_But
+wait 1500
+waitfor idle
+shot client-repaired
+assert hull 2 > 100
+waitfor net:commands >= 1 timeout=60
+assert net:refused == 0
+click S_FuelTanks_0z                       # the tanks taken up
+wait 1000
+click SC_Slot3_But                         # fuel for all the room the money pays for
+wait 1500
+waitfor idle
+click S_FuelTanks_0z                       # back in their slot
+wait 1500
+waitfor idle
+shot client-refuelled
+assert fuel 2 > 1
+waitfor net:commands >= 2 timeout=60
+assert net:refused == 0
+click Skill1Add                            # manoeuvrability (accuracy costs more than 3000)
+wait 1500
+waitfor idle
+assert skills 2 > $k0
+waitfor net:commands >= 3 timeout=60
+assert net:refused == 0
+key ESC
+waitfor nodialog
+waitfor idle
+set m1 money 2
+set h1 hull 2
+set f1 fuel 2
+set k1 skills 2
+set x1 freeexp 2
+assert $m1 < $m0
+click PM_EndTurn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+assert net:mismatched == 0
+assert net:refused == 0
+assert money 2 == $m1
+assert skills 2 == $k1
+assert freeexp 2 == $x1
+assert fuel 2 >= $f1                       # a day at the station spends none
+assert hull 2 >= $h1                       # a repair robot may mend more
+end

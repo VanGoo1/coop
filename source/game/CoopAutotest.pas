@@ -54,7 +54,7 @@ unit CoopAutotest;
 // not stations, in the range of one of its weapons), hull (points), fuel, equipped (items
 // equipped besides the hull), artefacts, shop (items in the equipment shop where it is),
 // stored (entries of its storage where it is), units (of stacks in its hold and that storage),
-// goods (units of goods in its hold),
+// goods (units of goods in its hold), skills (the sum of its skill levels), freeexp,
 // or label:<control>, the number a label on the screen shows, or net:<name>, a value of the
 // network session (CoopSessionValue: clients, sent, acked, connected, applied, day, ...).
 
@@ -497,6 +497,15 @@ begin
     end;
 end;
 
+function SkillLevels(Human: TPlayer): Integer;
+var
+  Skill: TPilotSkill;
+begin
+  Result := 0;
+  for Skill := Low(TPilotSkill) to High(TPilotSkill) do
+    Inc(Result, Human.BaseSkills[Skill]);
+end;
+
 function HoldGoods(Human: TPlayer): Integer;
 var
   Good: TGoodsIndex;
@@ -632,6 +641,10 @@ begin
     Result := StoredHere(Human, True)
   else if Field = 'goods' then
     Result := HoldGoods(Human)
+  else if Field = 'skills' then
+    Result := SkillLevels(Human)
+  else if Field = 'freeexp' then
+    Result := Human.FreeExperience
   else if Field = 'target' then
   begin
     Result := 0;
@@ -653,7 +666,7 @@ begin
       or (Field = 'journal') or (Field = 'news') or (Field = 'star') or (Field = 'docked') or (Field = 'debt')
       or (Field = 'planet') or (Field = 'target') or (Field = 'inrange') or (Field = 'hull') or (Field = 'fuel')
       or (Field = 'equipped') or (Field = 'artefacts') or (Field = 'shop')
-      or (Field = 'stored') or (Field = 'units') or (Field = 'goods');
+      or (Field = 'stored') or (Field = 'units') or (Field = 'goods') or (Field = 'skills') or (Field = 'freeexp');
 end;
 
 // Reads one value from Words starting at Index (a human field takes two words).

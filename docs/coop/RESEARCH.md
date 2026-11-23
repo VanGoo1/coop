@@ -442,10 +442,41 @@ PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
   again, their command counts now including the layouts.
 - Not carried yet (lost with the next snapshot, and the layout after them is refused): a hull
   taken from storage (`HullMouseDown`: scripts, the ship's graphic), micromodules, an item used
-  on another or on the hull (scripts), items used from the hold (`UseMouseUp`), the special slots'
-  repairs and "repair all", fuel bought into a cistern or tanks and missiles bought (special slot
-  3), training skills, equipment configurations, dropping outside or in the arcade, moves between
-  the ship and its tranclucator's hold, the planet's other services (`fPlanetNO`).
+  on another or on the hull (scripts), items used from the hold (`UseMouseUp`), equipment
+  configurations, dropping outside or in the arcade, moves between the ship and its
+  tranclucator's hold, the planet's other services (`fPlanetNO`).
+
+### Network ship services (2026-11-23, checklist `p3-ship`, second part)
+
+- The ship screen's paid services: special slot 1 repairs the item taken up
+  (`SpecialSlot1Clicked`), "repair all" (`SC_RepareFull_But`, `RepairAllClicked`) the equipped
+  items and the hull of the hold ship that `CanRepairEquipmentTech` allows; special slot 3
+  (`SpecialSlot3Clicked`) buys fuel into a cistern or tanks taken up
+  (`CalculateRoundedFuelCost(units, planet owner or oiUninhabited)`, all the room the money pays
+  for, Ctrl asks a count) or missiles for a torpedo, missile or rocket weapon taken up
+  (`Round(units * Galaxy.ScaleIntByTechLevel(10, 100))`). A planet with relation `rlBad` or
+  worse (not the pirates' main one) refuses repairs and missiles, not fuel. Artefacts and weapons
+  with `waNotSoldAndNodeRepair` need `CanRepairArtefactsAtLocation`; such a weapon also costs
+  nodes, `Max(1, Round(repair cost * 0.0025))` units of protoplasm, taken from the hold and the
+  storage there (`GetAvailableNodeCount`, `ConsumeAvailableNodes`); "repair all" counts the
+  nodes of all such weapons together. After a repair or missiles the item taken up goes back
+  into a free slot of its kind and is equipped (a layout change).
+- Training (`Skill0Add..Skill5Add`, `TrainSkillClicked`) is `TShip.TrainSkill`: level below 6
+  and `SkillTrainingCosts[level + 1, skill]` free experience. `cheat exp` (unscaled) adds free
+  experience at once; with 3000 every skill of a new ranger but accuracy could be trained.
+- Commands (`CoopCommands`, protocol version 6): `ckRepairItems` (location, money, nodes, the
+  ids of the items mended; one command for both repairs), `ckBuyFuel`, `ckBuyMissiles` (location,
+  item id, units, price), `ckTrainSkill` (skill). The host checks the item, the room, the price,
+  the relation, the money and the nodes, and repeats the change; a training also runs the ship's
+  `satOnPlayerSkillIncrease` scripts. The skills achievement stays with the client (achievements
+  count for the active human only).
+- Tests (`run-net.ps1`, `net-service-*.txt`; autotest fields `skills`, `freeexp`): both copies
+  get the same damage, empty tanks and 3000 experience; the client uses "repair all", takes its
+  tanks up (`S_FuelTanks_0z`), buys fuel in special slot 3, puts them back and trains
+  manoeuvrability; the host repeats the repair (140), the fuel (19 units for 13) and the
+  training, and the next snapshot matches. Passed with a 64-bit client (run
+  `20261123-221229-net`) and a 32-bit client (run `20261123-221341-net`). Not tested: special
+  slot 1, nodes, missiles, a cistern.
 
 ## 4. The FPC port: what matters for co-op
 

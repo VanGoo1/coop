@@ -77,6 +77,10 @@ procedure CoopSendEquipmentPurchase(Item: TItem; Price: Integer);
 procedure CoopSendItemSale(Item: TItem; Count, Price: Integer; SellAll: Boolean);
 procedure CoopSendHangarService(Repair: Boolean; Price: Integer);
 procedure CoopSendStoreTranclucator(Ship: TShip);
+procedure CoopSendRepair(const Items: array of TItem; Price, Nodes: Integer);
+procedure CoopSendFuelPurchase(Item: TItem; Units, Price: Integer);
+procedure CoopSendMissilePurchase(Weapon: TItem; Count, Price: Integer);
+procedure CoopSendSkillTraining(Skill: Byte);
 
 // Client: the active player's items are arranged as the ship screen left them (no item held);
 // the layout goes to the host when it differs from the last one sent or loaded. Also sent with
@@ -1005,6 +1009,66 @@ begin
   try
     WriteStoreTranclucator(Command, GetPlayer, Ship);
     SendCommand(Command, WideFormat('pack tranclucator %d', [Ship.Id]));
+  finally
+    Command.Free;
+  end;
+end;
+
+procedure CoopSendRepair(const Items: array of TItem; Price, Nodes: Integer);
+var
+  Command: TBufEC;
+begin
+  if not CanSendCommand or (Length(Items) = 0) then
+    Exit;
+  Command := TBufEC.Create;
+  try
+    WriteRepair(Command, GetPlayer, Items, Price, Nodes);
+    SendCommand(Command, WideFormat('repair %d items for %d and %d nodes', [Length(Items), Price, Nodes]));
+  finally
+    Command.Free;
+  end;
+end;
+
+procedure CoopSendFuelPurchase(Item: TItem; Units, Price: Integer);
+var
+  Command: TBufEC;
+begin
+  if not CanSendCommand then
+    Exit;
+  Command := TBufEC.Create;
+  try
+    WriteFuelPurchase(Command, GetPlayer, Item, Units, Price);
+    SendCommand(Command, WideFormat('%d fuel into item %d for %d', [Units, Item.Id, Price]));
+  finally
+    Command.Free;
+  end;
+end;
+
+procedure CoopSendMissilePurchase(Weapon: TItem; Count, Price: Integer);
+var
+  Command: TBufEC;
+begin
+  if not CanSendCommand then
+    Exit;
+  Command := TBufEC.Create;
+  try
+    WriteMissilePurchase(Command, GetPlayer, Weapon, Count, Price);
+    SendCommand(Command, WideFormat('%d missiles for item %d for %d', [Count, Weapon.Id, Price]));
+  finally
+    Command.Free;
+  end;
+end;
+
+procedure CoopSendSkillTraining(Skill: Byte);
+var
+  Command: TBufEC;
+begin
+  if not CanSendCommand then
+    Exit;
+  Command := TBufEC.Create;
+  try
+    WriteSkillTraining(Command, GetPlayer, Skill);
+    SendCommand(Command, WideFormat('train skill %d', [Skill]));
   finally
     Command.Free;
   end;

@@ -1,0 +1,42 @@
+# p3-ship, host side: a new game with two humans; the client (net-service-client.txt) uses the
+# ship screen's paid services at its station: "repair all", fuel bought into its tanks, a skill
+# trained. Both copies get the same damage, the same empty tanks and the same experience first.
+# Runs with:
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-service-host.txt -ClientScript tools/coop/autotest/net-service-client.txt -HostArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+cheat hull 2 100
+cheat fuel 2 1
+cheat exp 2 3000
+set m0 money 2
+set k0 skills 2
+set x0 freeexp 2
+waitfor hull 2 > 100 timeout=180           # repaired
+waitfor fuel 2 > 1 timeout=180             # refuelled
+waitfor skills 2 > $k0 timeout=180         # trained
+assert freeexp 2 < $x0
+assert money 2 < $m0
+assert net:refused == 0
+set m1 money 2
+set h1 hull 2
+set f1 fuel 2
+set k1 skills 2
+endturns net:clients == 0 timeout=900      # until the client has checked the next day and left
+assert net:refused == 0
+assert net:mismatched == 0
+assert skills 2 == $k1
+waitfor idle
+shot host-last
+end
