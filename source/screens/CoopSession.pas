@@ -88,6 +88,9 @@ procedure CoopSendSkillTraining(Skill: Byte);
 procedure CoopSendItemAction(Ship: TShip; Action: Byte; Source: TItem; Good: Byte; Count, Held: Integer;
     Target: TItem; Outcome: Integer);
 
+// Client, the ship screen: equipment configuration Index chosen or kept (CoopCommands ec*).
+procedure CoopSendEquipmentSet(Index, Flags: Byte);
+
 // Client: the active player's items are arranged as the ship screen left them (no item held);
 // the layout goes to the host when it differs from the last one sent or loaded. Also sent with
 // the orders.
@@ -1105,6 +1108,21 @@ begin
     WriteItemAction(Command, GetPlayer, Action, Source, Good, Count, Held, Target, Outcome);
     SendCommand(Command, WideFormat('item action %d: %d (count %d of %d) on item %d, outcome %d',
         [Action, SourceId, Count, Held, TargetId, Outcome]));
+  finally
+    Command.Free;
+  end;
+end;
+
+procedure CoopSendEquipmentSet(Index, Flags: Byte);
+var
+  Command: TBufEC;
+begin
+  if not CanSendCommand then
+    Exit;
+  Command := TBufEC.Create;
+  try
+    WriteEquipmentSet(Command, GetPlayer, Index, Flags);
+    SendCommand(Command, WideFormat('equipment configuration %d, flags %d', [Index, Flags]));
   finally
     Command.Free;
   end;

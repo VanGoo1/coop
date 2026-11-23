@@ -1,0 +1,137 @@
+# p3-ship, client side (with net-drop-host.txt): the second human gets two micromodules and a
+# stack of 30 protoplasm on both copies, buys goods at its station and throws out all but 5 of
+# them, 20 of the stack and a micromodule (gone at a station), chooses the empty equipment
+# configuration 2, takes its engine off and goes back to configuration 1 (the engine is put on
+# again); then it takes off and throws the other micromodule into space. The host repeats each,
+# and the next snapshots match.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+assert docked 2 == 1
+wait 5000                                  # the host has made its test items by now
+cheat micromodule 2 hull
+cheat micromodule 2 engine
+cheat protoplasm 2 30 same
+set i0 items 2
+set e0 equipped 2
+click PR_Goods
+waitfor idle
+click Tov0                                 # as many as the money and the hold allow
+waitfor dialog
+click Ok
+waitfor nodialog
+waitfor idle
+waitfor net:commands >= 1 timeout=60
+click PM_Ship
+waitfor dialog
+wait 1500
+dumpui
+holdclick goods
+wait 1000
+click GateZone                             # thrown out: how many?
+waitfor control=Sub
+key LEFT
+key LEFT
+key LEFT
+key LEFT
+key LEFT
+key ENTER                                  # all but five
+wait 1500
+holdclick empty                            # the five back into the hold
+wait 1500
+waitfor idle
+shot client-goods-dropped
+assert goods 2 == 5
+holdclick stack
+wait 1000
+click GateZone
+waitfor control=Sub
+key LEFT
+key LEFT
+key LEFT
+key LEFT
+key LEFT
+key LEFT
+key LEFT
+key LEFT
+key LEFT
+key LEFT
+key ENTER                                  # 20 of 30
+wait 1500
+holdclick empty
+wait 1500
+waitfor idle
+assert units 2 == 10
+holdclick module
+wait 1000
+click GateZone
+wait 1500
+waitfor idle
+shot client-module-dropped
+assert items 2 < $i0
+assert net:refused == 0
+click Compl1                               # configuration 2, empty: chosen, nothing changes
+wait 1500
+assert config 2 == 1
+assert equipped 2 == $e0
+click S_Engine_0z                          # the engine taken off
+wait 1500
+holdclick empty
+wait 1500
+waitfor idle
+assert equipped 2 < $e0
+click Compl0                               # configuration 1: the engine goes on again
+wait 1500
+waitfor idle
+shot client-configuration
+assert config 2 == 0
+assert equipped 2 == $e0
+key ESC
+waitfor nodialog
+waitfor idle
+assert net:refused == 0
+set g1 goods 2
+set u1 units 2
+set n1 items 2
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+assert net:mismatched == 0
+assert net:refused == 0
+assert docked 2 == 0
+assert goods 2 == $g1
+assert units 2 == $u1
+assert items 2 == $n1
+assert config 2 == 0
+assert equipped 2 == $e0
+set f0 floating 2
+click PM_Ship                              # from the star map a screen of its own
+waitfor screen=ship
+wait 1500
+holdclick module
+wait 1000
+click GateZone                             # into space
+wait 1500
+waitfor idle
+shot client-module-in-space
+assert floating 2 > $f0
+key ESC
+waitfor screen=starmap
+waitfor idle
+assert net:refused == 0
+set n2 items 2
+click PM_EndTurn
+waitfor net:taken >= 2 timeout=120
+waitfor net:applied >= 3 timeout=300
+waitfor idle
+assert net:mismatched == 0
+assert net:refused == 0
+assert items 2 == $n2
+end

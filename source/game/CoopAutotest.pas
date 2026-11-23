@@ -22,8 +22,9 @@ unit CoopAutotest;
 //   answeruntil <answer> <condition>   answer (up to 40 times) until the condition holds
 //   storageclick hull              click the first visible storage slot of the open ship screen
 //                                  that holds a hull
-//   holdclick <goods|stack|item|module>  click the first hold slot of the open ship screen that shows
-//                                  goods, a stack (protoplasm, ...) or another item
+//   holdclick <goods|stack|item|module|empty>  click the first hold slot of the open ship screen
+//                                  that shows goods, a stack (protoplasm, ...), another item, a
+//                                  micromodule, or nothing
 //   clickuntil <x> <y> <condition>   click there (up to 40 times) until the condition holds,
 //                                  e.g. the first answer of a dialogue until it can be closed
 //   shot <name>                    <user dir>\Autotest\<name>.png
@@ -33,7 +34,8 @@ unit CoopAutotest;
 //   cheat money <human> <amount>   set the money
 //   cheat exp <human> <amount>     add experience
 //   cheat hull <human> <points>    set the hull's points; cheat fuel <human> <amount> the fuel
-//   cheat protoplasm <human> <units>   a stack of protoplasm into the hold
+//   cheat protoplasm <human> <units> [same]   a stack of protoplasm into the hold (same: with
+//                                  a test item id)
 //   cheat micromodule <human> <hull|engine>   a micromodule that fits there into the hold
 //   cheat storehull <human>        a copy of the hull into the storage where the human is
 //                                  (test items get the same ids on the host and the client
@@ -61,7 +63,8 @@ unit CoopAutotest;
 // equipped besides the hull), artefacts, shop (items in the equipment shop where it is),
 // stored (entries of its storage where it is), units (of stacks in its hold and that storage),
 // goods (units of goods in its hold), skills (the sum of its skill levels), freeexp, hullid
-// (the id of its hull), modules (its items with a micromodule built in),
+// (the id of its hull), modules (its items with a micromodule built in), config (its equipment
+// configuration chosen, 0-based), floating (items floating in its star),
 // or label:<control>, the number a label on the screen shows, or net:<name>, a value of the
 // network session (CoopSessionValue: clients, sent, acked, connected, applied, day, ...).
 
@@ -479,9 +482,15 @@ begin
   for I := 0 to 5 do
   begin
     if ShipScreen.HoldFirstIndex + I >= PlayerHoldEntries.Count then
+    begin
+      if What = 'empty' then
+        Exit(Format('S_%dz', [I]));
       Break;
+    end;
     Entry := TPlayerHoldUnit(PlayerHoldEntries[ShipScreen.HoldFirstIndex + I]);
-    if What = 'goods' then
+    if What = 'empty' then
+      Found := (Entry = nil) or (Entry.Kind = phkEmpty)
+    else if What = 'goods' then
       Found := Entry.Kind = phkGoods
     else if What = 'stack' then
       Found := (Entry.Kind = phkEquipment) and (Entry.Item is TCountableItem)
@@ -490,7 +499,7 @@ begin
     else if What = 'module' then
       Found := (Entry.Kind = phkEquipment) and (Entry.Item is TMicroModule)
     else
-      raise Exception.CreateFmt('holdclick: goods, stack, item or module, not "%s"', [What]);
+      raise Exception.CreateFmt('holdclick: goods, stack, item, module or empty, not "%s"', [What]);
     if Found then
       Exit(Format('S_%dz', [I]));
   end;
@@ -544,12 +553,25 @@ begin
     Inc(Result, Human.CargoGoods[Good].Count);
 end;
 
-procedure AddProtoplasm(Human: TPlayer; Units: Integer);
+// Test items get ids of their own, the same on the host's and the client's copy when both make
+// them in the same order (a loaded copy's next item id is one ahead of its source's).
+var
+  TestItemCount: Cardinal;
+
+function NextTestItemId: Cardinal;
+begin
+  Inc(TestItemCount);
+  Result := $40000000 + TestItemCount;
+end;
+
+procedure AddProtoplasm(Human: TPlayer; Units: Integer; TestId: Boolean);
 var
   Stack: TProtoplasm;
 begin
   Stack := TProtoplasm.Create;
   Stack.Init(Units, 0);
+  if TestId then
+    Stack.Id := NextTestItemId;
   Human.Inventory.Add(Stack);
   Human.RefreshDerivedStats(True);
   LogGameMessage(gllInfo, 'autotest', Format('Protoplasm %d (%d units) for %s', [Stack.Id, Units, string(Human.Name)]));
@@ -606,17 +628,6 @@ begin
     if (Result = nil) or (Cost < ShopItemPurchasePrice(Result.Item)) then
       Result := Slot;
   end;
-end;
-
-// Test items get ids of their own, the same on the host's and the client's copy when both make
-// them in the same order (a loaded copy's next item id is one ahead of its source's).
-var
-  TestItemCount: Cardinal;
-
-function NextTestItemId: Cardinal;
-begin
-  Inc(TestItemCount);
-  Result := $40000000 + TestItemCount;
 end;
 
 // A micromodule that can be built into the hull ('hull') or the engine ('engine') of Human,
@@ -763,6 +774,10 @@ begin
     Result := SkillLevels(Human)
   else if Field = 'freeexp' then
     Result := Human.FreeExperience
+  else if Field = 'config' then
+    Result := Human.SelectedEquipmentConfiguration
+  else if Field = 'floating' then
+    Result := Human.CurrentStar.Items.Count
   else if Field = 'hullid' then
     Result := Human.GetHull.Id
   else if Field = 'modules' then
@@ -789,7 +804,7 @@ begin
       or (Field = 'planet') or (Field = 'target') or (Field = 'inrange') or (Field = 'hull') or (Field = 'fuel')
       or (Field = 'equipped') or (Field = 'artefacts') or (Field = 'shop')
       or (Field = 'stored') or (Field = 'units') or (Field = 'goods') or (Field = 'skills') or (Field = 'freeexp')
-      or (Field = 'hullid') or (Field = 'modules');
+      or (Field = 'hullid') or (Field = 'modules') or (Field = 'config') or (Field = 'floating');
 end;
 
 // Reads one value from Words starting at Index (a human field takes two words).
@@ -1478,7 +1493,7 @@ begin
         HumanAt(Words[2]).RefreshDerivedStats(True);
       end
       else if LowerCase(Words[1]) = 'protoplasm' then
-        AddProtoplasm(HumanAt(Words[2]), StrToInt(Words[3]))
+        AddProtoplasm(HumanAt(Words[2]), StrToInt(Words[3]), (Words.Count > 4) and (LowerCase(Words[4]) = 'same'))
       else if LowerCase(Words[1]) = 'micromodule' then
         AddMicroModule(HumanAt(Words[2]), LowerCase(Words[3]))
       else if LowerCase(Words[1]) = 'storehull' then

@@ -519,7 +519,42 @@ PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
   item to drive them from a script yet); a script that asks for a dialog or a screen would ask
   the host's UI (logged).
 - Still not carried: equipment configurations, dropping outside or in the arcade, the
-  tranclucator's hold, the planet's other services (`fPlanetNO`).
+  tranclucator's hold, the planet's other services (`fPlanetNO`) (configurations and dropping
+  outside: next section).
+
+### Network drops and equipment configurations (2026-11-23, checklist `p3-ship`, fourth part)
+
+- Throwing out (`TfShip2.DropSelectedOutside`, the gate `GateZone`; in the arcade
+  `DropSelectedInArcade`, which is the arcade's business): not the hull, nothing with
+  `NoDropFlag`, not the only tanks or engine (`GetFuelTanks`/`GetEngine` nil once they are taken
+  up). On a planet, at a ship (`RuinsMode = 0`) or in the ruins with a saved dock the item is
+  freed; in space it goes into the star's `Items` 100 from the ship at an angle seeded by the
+  star's `GenerationSeed`, the day and the item id, after `satOnDropItemFixed` (the ship's script
+  items, the item's action code and script; 0 keeps it there, a negative result frees it, a
+  positive one only takes it out of the star), and burns up within the star's `DamageRadius`.
+  A stack asks a count and throws out a split part (a new id); goods ask a count and float as a
+  `TGoods` at the first of 21 seeded places with no item within 10. Goods taken up from storage
+  are the whole entry there (`StorageItemMouseUp`).
+- Configurations (`Compl0..9`, `SelectEquipmentConfiguration`; Ctrl+1..9 keeps one): ten records
+  of item ids in `TPlayer.EquipmentConfigurations` (5 weapon slots, 7 other, 32 artefacts) and
+  `SelectedEquipmentConfiguration`, both in the save. Choosing another saves the current one,
+  selects the new one and, unless it is empty or Ctrl is held, puts it on
+  (`ApplyEquipmentConfiguration`: everything off, then what it names from the ship and from the
+  storage here), then `satOnNonStandartEqChange`. Scripts can do the same (`aScriptFun`).
+- Commands (protocol version 8): `ckItemAction` with `iaDrop` (item id, count of a stack or 0)
+  and `iaDropGoods` (good, count, 1 when taken from storage); `ckEquipmentSet` (index, flags
+  `ecSaveOnly`, `ecNoApply`). The host repeats each as the client's human; items it puts into
+  space get positions from its own ids.
+- Tests (`run-net.ps1`, `net-drop-*.txt`; autotest `holdclick empty`, `cheat protoplasm ... same`,
+  fields `config`, `floating`): at its station the client throws out all but 5 of its goods, 20
+  of a stack of 30 and a micromodule, chooses the empty configuration 2, takes its engine off and
+  chooses configuration 1 again (the engine goes back on); then it takes off and throws a
+  micromodule into space. The host takes all 13 commands and every snapshot matches. Passed with
+  a 64-bit client (run `20261123-234619-net`) and a 32-bit client (run `20261123-234859-net`);
+  `net-items`, `net-storage`, `net-equip`, `net-service` and `net-goods` pass again. From the star map the ship screen is the screen
+  `ship`, not a dialog.
+- Still not carried: the tranclucator's hold, the planet's other services (`fPlanetNO`); the
+  arcade's drops belong to the arcade (`p5-arcade`).
 
 ## 4. The FPC port: what matters for co-op
 

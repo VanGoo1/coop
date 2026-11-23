@@ -4727,6 +4727,11 @@ begin
     else if not GetPlayer.InHyperspace and (QueuedArcadeBattles.Count <= 0) and (GetPlayer.SelectedEquipmentConfiguration <> Index) then
     begin
       Galaxy.CheckIntegrityChecksum1(470);
+      // Co-op network client: the host makes the same choice (CoopCommands).
+      if IsVirtualKeyDown(VK_CONTROL) then
+        CoopSendEquipmentSet(Index, ecNoApply)
+      else
+        CoopSendEquipmentSet(Index, 0);
       GetPlayer.SaveEquipmentConfiguration(GetPlayer.SelectedEquipmentConfiguration);
       GetPlayer.SelectedEquipmentConfiguration := Index;
       if GetPlayer.HasEquipmentConfiguration(Index) and not IsVirtualKeyDown(VK_CONTROL) then
@@ -4778,6 +4783,7 @@ begin
     if IsVirtualKeyDown(VK_CONTROL) then
     begin
       GetPlayer.SaveEquipmentConfiguration(Index);
+      CoopSendEquipmentSet(Index, ecSaveOnly);
       RefreshEquipmentConfigurationButtons;
       SoundManager.PlaySound('Sound.UserMsgAdd');
       ShowMessageBoxGI(
@@ -5592,6 +5598,8 @@ begin
         Exit;
     if (Quantity < 1) or (TCountableItem(SelectedHoldItem).StackCount < Quantity) then
       Exit;
+    // Co-op network client: the host throws them out too (CoopCommands).
+    CoopSendItemAction(PlayerHoldShip, iaDrop, SelectedHoldItem, 0, Quantity, 0, nil, 0);
     Item := TCountableItem(SelectedHoldItem).Split(Quantity);
     if (not PlayerHoldShip.IsOnPlanet and not PlayerHoldShip.IsDockedToShip)
         or ((GetPlayer.RuinsMode > 0) and (GetPlayer.RuinsSavedDockedTo = nil) and (GetPlayer.RuinsSavedPlanet = nil)) then
@@ -5714,6 +5722,7 @@ begin
       Galaxy.PrimeIntegrityChecksum1(481);
       Exit;
     end;
+    CoopSendItemAction(PlayerHoldShip, iaDrop, SelectedHoldItem, 0, 0, 0, nil, 0);
     if SelectedHoldItem is TWeapon then
       (SelectedHoldItem as TWeapon).Target := nil;
     SoundManager.PlaySound('Sound.Drop');
@@ -5796,6 +5805,7 @@ begin
       if (Quantity < 1) or (Quantity > SelectedGoodsQuantity) then
         Exit;
     end;
+    CoopSendItemAction(PlayerHoldShip, iaDropGoods, nil, SelectedGoodsIndex, Quantity, SelectedHoldOrigin, nil, 0);
     SoundManager.PlaySound('Sound.Drop');
     if (not PlayerHoldShip.IsOnPlanet and not PlayerHoldShip.IsDockedToShip)
         or ((GetPlayer.RuinsMode > 0) and (GetPlayer.RuinsSavedDockedTo = nil) and (GetPlayer.RuinsSavedPlanet = nil)) then

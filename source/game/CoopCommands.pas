@@ -34,6 +34,7 @@ unit CoopCommands;
 //     (iaGoodsOnItem: the units offered to the target), i32 held (iaGoodsOnItem: the units taken
 //     up), u32 target item id (0 none), i32 the result the client's scripts gave (iaUse: sent
 //     before the item's code runs, 0)
+//   ckEquipmentSet: u8 configuration (0..9), u8 flags (ec*)
 // A location is u8 kind (1 planet, 2 station, 0 none) and u32 id. A possession is u8 kind:
 //   pkGoods (storage only): u8 good, i32 quantity, i32 cost; else u32 item id, u8 equipped,
 //   u32 assigned slot, then for pkCountable u8 item type, str config block, i32 dominator
@@ -63,6 +64,7 @@ const
   ckBuyMissiles = 12;
   ckTrainSkill = 13;
   ckItemAction = 14;
+  ckEquipmentSet = 15;
 
   sfSellAll = 1;
 
@@ -72,6 +74,12 @@ const
   iaGoodsOnItem = 3;      // goods used on the target: its script
   iaUse = 4;              // the item's "use" code
   iaHullFromStorage = 5;  // a hull from the storage here replaces the ship's hull
+  iaDrop = 6;             // the item thrown out (count: of a stack, 0 the whole item)
+  iaDropGoods = 7;        // count units of the good thrown out (held 1: taken from storage)
+
+  // ckEquipmentSet flags.
+  ecSaveOnly = 1;         // Ctrl+digit: the equipment kept as the configuration
+  ecNoApply = 2;          // chosen with Ctrl held: not put on
 
 var
   // Set by the session while a dialog is open over the host's screen: a screen routine of the
@@ -112,6 +120,9 @@ procedure WriteSkillTraining(Buffer: TBufEC; Human: TPlayer; Skill: Byte);
 // the client's scripts.
 procedure WriteItemAction(Buffer: TBufEC; Human: TPlayer; Action: Byte; Source: TItem; Good: Byte;
     Count, Held: Integer; Target: TItem; Outcome: Integer);
+
+// The ship screen's equipment configuration Index chosen or kept (Flags ec*).
+procedure WriteEquipmentSet(Buffer: TBufEC; Human: TPlayer; Index, Flags: Byte);
 
 // Item has a script that may answer being used on another item or having one used on it (its
 // script item, or an artefact's or useless item's action code).
@@ -325,6 +336,14 @@ begin
   else
     Buffer.AddDWord(0);
   Buffer.AddInt32(Outcome);
+end;
+
+procedure WriteEquipmentSet(Buffer: TBufEC; Human: TPlayer; Index, Flags: Byte);
+begin
+  Buffer.AddByte(ckEquipmentSet);
+  Buffer.AddDWord(Human.Id);
+  Buffer.AddByte(Index);
+  Buffer.AddByte(Flags);
 end;
 
 function ItemHasActionCode(Item: TItem): Boolean;
@@ -1268,6 +1287,248 @@ begin
   end;
 end;
 
+{ Items thrown out and equipment configurations }
+
+// TfShip2.DropSelectedOutside: on a planet or at a ship (not the ruins' own dock) the item is
+// gone; in space it floats 100 away from the ship, or burns up within the star's damage radius.
+function DropsIntoSpace(Human: TPlayer): Boolean;
+begin
+  Result := (not Human.IsOnPlanet and not Human.IsDockedToShip)
+      or ((Human.RuinsMode > 0) and (Human.RuinsSavedDockedTo = nil) and (Human.RuinsSavedPlanet = nil));
+end;
+
+// Item's place 100 away from Human, by the screen's seed.
+procedure PlaceNear(Human: TPlayer; Item: TItem; Seed: Integer);
+var
+  Angle: Double;
+begin
+  Angle := SeededRandomIntRange(0, 360, Seed) * Pi / 180;
+  Item.Position.X := Sin(Angle) * 100 + Human.Position.X;
+  Item.Position.Y := Human.Position.Y - Cos(Angle) * 100;
+end;
+
+// Item, placed and in the star's items, floats there; False when it is within the star's damage
+// radius: then it is taken out and freed.
+function FloatItem(Star: TStar; Item: TItem): Boolean;
+begin
+  if Star.DamageRadius * Star.DamageRadius > Sqr(Item.Position.X) + Sqr(Item.Position.Y) then
+  begin
+    Star.Items.Delete(Star.Items.IndexOf(Item));
+    Item.Free;
+    Exit(False);
+  end;
+  Item.GetGraphObject.SetPosition(Item.Position);
+  Result := True;
+end;
+
+function DropItem(Human: TPlayer; ItemId: Cardinal; Count: Integer; out Text: UnicodeString): Boolean;
+var
+  Owner: TObject;
+  Item, Part: TItem;
+  Place: TItemPlace;
+  Index, Outcome, Slot: Integer;
+  Star: TStar;
+begin
+  Result := False;
+  Owner := StorageOwner(Human);
+  Item := FindHumanItem(Human, Owner, ItemId, Place, Index);
+  if Item = nil then
+  begin
+    Text := WideFormat('the ranger has no item %d here', [ItemId]);
+    Exit;
+  end;
+  if ((Place = ipInventory) and (Index = 0)) or (Item.NoDropFlag > 0) then
+  begin
+    Text := WideFormat('%s cannot be thrown out', [ItemName(Item)]);
+    Exit;
+  end;
+  Star := Human.CurrentStar;
+  if Count > 0 then
+  begin
+    // Part of a stack; what is left stays with the ranger (the client holds it).
+    if not (Item is TCountableItem) or (Count > TCountableItem(Item).StackCount) then
+    begin
+      Text := WideFormat('%s: cannot throw out %d of it', [ItemName(Item), Count]);
+      Exit;
+    end;
+    Part := TCountableItem(Item).Split(Count);
+    if TCountableItem(Item).StackCount < 1 then
+    begin
+      TakeOutItem(Human, Item, Place, Index);
+      Item.Free;
+    end;
+    Text := WideFormat('%d of %s thrown out', [Count, ItemName(Part)]);
+    if DropsIntoSpace(Human) then
+    begin
+      Star.Items.Add(Part);
+      PlaceNear(Human, Part, Star.GenerationSeed * Galaxy.CurrentTurn * Integer(Part.Id));
+      if not FloatItem(Star, Part) then
+        Text := Text + ', burnt up';
+    end
+    else
+      Part.Free;
+    Human.RefreshDerivedStats(True);
+    Exit(True);
+  end;
+  Slot := -1;
+  if Place = ipStorage then
+    Slot := PStorageEntry(Human.StorageEntries[Index]).SlotIndex;
+  TakeOutItem(Human, Item, Place, Index);
+  if ((Item.ItemType = t_FuelTanks) and (Human.GetFuelTanks = nil))
+      or ((Item.ItemType = t_Engine) and (Human.GetEngine = nil)) then
+  begin
+    PutBackItem(Human, Item, Place, Index, Owner, Slot);
+    Text := WideFormat('the ship cannot do without %s', [ItemName(Item)]);
+    Exit;
+  end;
+  if Item is TArtefactTranclucator then
+    TTranclucator(TArtefactTranclucator(Item).Ship).OwnerShip := nil;
+  if Item is TWeapon then
+    TWeapon(Item).Target := nil;
+  Text := WideFormat('%s thrown out', [ItemName(Item)]);
+  if not DropsIntoSpace(Human) then
+    Item.Free
+  else
+  begin
+    Star.Items.Add(Item);
+    PlaceNear(Human, Item, Star.GenerationSeed * Galaxy.CurrentTurn * Integer(Item.Id));
+    Outcome := Human.ScriptItemsAct(satOnDropItemFixed, Item, nil, 0);
+    Outcome := RunItemConfigActionCode(Item, satOnDropItemFixed, Human, Item, nil, Outcome);
+    if Item.ScriptItem <> nil then
+      Outcome := TScriptItem(Item.ScriptItem).RunActionCode(satOnDropItemFixed, Human, Item, nil, Outcome);
+    if Outcome = 0 then
+    begin
+      if not FloatItem(Star, Item) then
+        Text := Text + ', burnt up';
+    end
+    else
+    begin
+      Star.Items.Delete(Star.Items.IndexOf(Item));
+      Text := Text + WideFormat(', its script said %d', [Outcome]);
+      if Outcome < 0 then
+        Item.Free;
+    end;
+  end;
+  Human.RefreshDerivedStats(True);
+  Result := True;
+end;
+
+// Count units of Good thrown out, taken up from the hold or (FromStorage) from the storage here.
+function DropGoods(Human: TPlayer; Good: Cardinal; Count: Integer; FromStorage: Boolean; out Text: UnicodeString): Boolean;
+var
+  Goods, Stored: TGoods;
+  Entry: PStorageEntry;
+  Star: TStar;
+  Cost, I, J, Index: Integer;
+  Free: Boolean;
+  Angle: Double;
+begin
+  Result := False;
+  Stored := nil;
+  Index := -1;
+  if FromStorage and (Good <= Ord(High(TGoodsIndex))) then
+    for I := 0 to Human.StorageEntries.Count - 1 do
+    begin
+      Entry := Human.StorageEntries[I];
+      if (Entry.LocationOwner = StorageOwner(Human)) and (Entry.Item is TGoods) and (Ord(Entry.Item.ItemType) = Integer(Good)) then
+      begin
+        Stored := TGoods(Entry.Item);
+        Index := I;
+        Break;
+      end;
+    end;
+  if (Good > Ord(High(TGoodsIndex))) or (Count < 1)
+      or (FromStorage and ((Stored = nil) or (Stored.Quantity < Count)))
+      or (not FromStorage and (Human.CargoGoods[Good].Count < Count)) then
+  begin
+    Text := WideFormat('the ranger has not %d of good %d here', [Count, Good]);
+    Exit;
+  end;
+  if FromStorage then
+  begin
+    Cost := Round(Count / Stored.Quantity * Stored.Cost);
+    if Count = Stored.Quantity then
+    begin
+      TakeOutItem(Human, Stored, ipStorage, Index);
+      Stored.Free;
+    end
+    else
+    begin
+      Dec(Stored.Cost, Cost);
+      Dec(Stored.Quantity, Count);
+      Stored.Weight := Stored.Quantity;
+    end;
+  end
+  else
+  begin
+    Cost := Round(Count / Human.CargoGoods[Good].Count * Human.CargoGoods[Good].TotalCost);
+    Dec(Human.CargoGoods[Good].TotalCost, Cost);
+    Dec(Human.CargoGoods[Good].Count, Count);
+    Human.RefreshDerivedStats(True);
+  end;
+  Text := WideFormat('%d of good %d thrown out', [Count, Good]);
+  if not DropsIntoSpace(Human) then
+    Exit(True);
+  Star := Human.CurrentStar;
+  Goods := TGoods.Create;
+  Goods.Init(TItemType(Good), Count);
+  Goods.Cost := Cost;
+  // The first of 21 places with no item within 10 (TfShip2.DropSelectedOutside).
+  for I := 0 to 20 do
+  begin
+    Angle := SeededRandomIntRange(0, 360, Star.GenerationSeed * Galaxy.CurrentTurn * (Integer(Good) + I)) * Pi / 180;
+    Goods.Position.X := Sin(Angle) * 100 + Human.Position.X;
+    Goods.Position.Y := Human.Position.Y - Cos(Angle) * 100;
+    Free := True;
+    for J := 0 to Star.Items.Count - 1 do
+      if PointDistanceSquared(TItem(Star.Items[J]).Position, Goods.Position) < 100 then
+      begin
+        Free := False;
+        Break;
+      end;
+    if Free then
+      Break;
+  end;
+  Star.Items.Add(Goods);
+  Goods.GetGraphObject.SetPosition(Goods.Position);
+  Result := True;
+end;
+
+// TfShip2.SelectEquipmentConfiguration and its Ctrl+digit: Flags ecSaveOnly keeps the ship's
+// equipment as configuration Index; else Index becomes the selected one (the old one saved), and
+// is put on unless ecNoApply (Ctrl held on the button) or it is empty.
+function SetEquipmentConfiguration(Human: TPlayer; Index, Flags: Byte; out Text: UnicodeString): Boolean;
+begin
+  Result := False;
+  if Index > High(Human.EquipmentConfigurations) then
+  begin
+    Text := WideFormat('no configuration %d', [Index]);
+    Exit;
+  end;
+  if Flags and ecSaveOnly <> 0 then
+  begin
+    Human.SaveEquipmentConfiguration(Index);
+    Text := WideFormat('equipment kept as configuration %d', [Index + 1]);
+    Exit(True);
+  end;
+  if Human.InHyperspace or (Human.SelectedEquipmentConfiguration = Index) then
+  begin
+    Text := WideFormat('configuration %d cannot be chosen now', [Index + 1]);
+    Exit;
+  end;
+  Human.SaveEquipmentConfiguration(Human.SelectedEquipmentConfiguration);
+  Human.SelectedEquipmentConfiguration := Index;
+  Text := WideFormat('configuration %d chosen', [Index + 1]);
+  if Human.HasEquipmentConfiguration(Index) and (Flags and ecNoApply = 0) then
+  begin
+    Human.ApplyEquipmentConfiguration(Index);
+    Human.RefreshDerivedStats(True);
+    Text := Text + ' and put on';
+  end;
+  Human.ScriptItemsAct(satOnNonStandartEqChange, nil, nil, 0);
+  Result := True;
+end;
+
 function ItemAction(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString): Boolean;
 var
   Action: Byte;
@@ -1296,6 +1557,8 @@ begin
       Exit;
     end;
   end;
+  if Action = iaDropGoods then
+    Exit(DropGoods(Human, SourceId, Count, Held <> 0, Text));
   if Action = iaGoodsOnItem then
   begin
     if (SourceId > Ord(High(TGoodsIndex))) or (Target = nil) or (Count < 1) or (Held < Count)
@@ -1372,6 +1635,8 @@ begin
         Human.RefreshDerivedStats(True);
         Result := True;
       end;
+    iaDrop:
+      Result := DropItem(Human, SourceId, Count, Text);
     iaHullFromStorage:
       if not (Source is THull) then
         Text := WideFormat('%s is not a hull', [ItemName(Source)])
@@ -2009,6 +2274,12 @@ begin
           Result := TrainSkill(Human, Buffer.GetByte, Text);
         ckItemAction:
           Result := ItemAction(Human, Buffer, Text);
+        ckEquipmentSet:
+          begin
+            Good := Buffer.GetByte;
+            Flags := Buffer.GetByte;
+            Result := SetEquipmentConfiguration(Human, Good, Flags, Text);
+          end;
       else
         raise Exception.CreateFmt('unknown command %d', [Kind]);
       end;
