@@ -357,7 +357,10 @@ Scripts are in `tools/coop/autotest/` (UTF-8).
     a human's quest that is now that human (`PublishQuestStatus` also posts to its owner's
     bubbles). AI rangers' quests keep the original behaviour, Self included.
   - Not in this pass: a non-active human's death (no `PlayerDeath`, the ship is removed like an
-    AI's; the rescue capsule is phase 5), extortion, truce and ransom talks with a non-active
+    AI's; the rescue capsule is phase 5; `TShip.Destroy` removes it from `HumanPlayers`, so with
+    2 humans the hand-overs just stop. Seen in the playtest `20261123-131238-game`, pirates
+    hitting the first human every day in the start star; since 2026-11-23 the star's day logs
+    the warning "<name> was destroyed in <star> on day <n> while not active"), extortion, truce and ransom talks with a non-active
     human (they are answered as for an AI ranger: `param` group, needs the remote UI), the
     script flag `HitPlayer` (phase 6), the `Notify*` radar messages and
     `NotifyCompanionDeath`, and the Dominator invasion and rank scaling to the player.

@@ -16474,7 +16474,12 @@ begin
           while ((Byte(GlobalsV.CurrentScreenId) = 19) or (Byte(GlobalsV.CurrentScreenId) = 21)) and (Galaxy.ScoreScreenDismissed = 0) do
             SysUtils.Sleep(1);
           Galaxy.ScoreScreenDismissed := 0;
-        end;
+        end
+        else if Galaxy.IsHuman(Ship) then
+          // Co-op: the death of a human who is not active is not handled yet (phase 5: rescue
+          // capsule): its ship goes like an AI's and the human leaves HumanPlayers (TShip.Destroy).
+          LogGameMessage(gllWarning, 'hotseat', WideFormat('%s was destroyed in %s on day %d while not active: it leaves the game',
+              [TPlayer(Ship).Name, Self.Name, Galaxy.CurrentTurn]));
         Self.Ships.Delete(Index);
         Ship.Free;
       end
