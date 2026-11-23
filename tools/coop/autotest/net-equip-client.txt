@@ -1,0 +1,101 @@
+# p3-equip, client side (with net-equip-host.txt): the second human buys the cheapest weapon of
+# its station's equipment shop and another item, puts the weapon into a free weapon slot and
+# sells the other item in the ship screen, and checks that the host's next snapshot kept it all.
+# The host has meanwhile damaged its hull and drained its fuel; it repairs and refuels in the
+# hangar, and the snapshot after that keeps the repair and the fuel.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+assert docked 2 == 1
+set m0 money 2
+set i0 items 2
+set e0 equipped 2
+set s0 shop 2
+set h0 hull 2
+set f0 fuel 2
+click PR_Shop
+waitfor screen=equipmentshop
+waitfor idle
+wait 5000                                  # the host's ranger opens the same shop
+shopbuy weapon
+waitfor dialog
+key ENTER                                  # "buy it for ...?"
+waitfor nodialog
+waitfor idle
+waitfor net:commands >= 1 timeout=60       # the host repeated the purchase
+wait 3000                                  # the host opens a dialog over its shop
+shopbuy
+waitfor dialog
+key ENTER
+waitfor nodialog
+waitfor idle
+waitfor net:commands >= 2 timeout=60
+set i1 items 2
+assert $i1 > $i0
+set m1 money 2
+shot client-bought
+click PM_Ship                              # the ship screen, a dialog over the shop
+waitfor dialog
+wait 1500
+click S_0z                                 # the weapon from the hold
+wait 1000
+click S_Weapon_1z                          # into the second weapon slot
+wait 1500
+set e1 equipped 2
+assert $e1 > $e0
+click S_1z                                 # the other item (the hold keeps its places)
+wait 1000
+click SC_Slot2_But                         # sold
+wait 1500
+waitfor idle
+shot client-sold
+set m2 money 2
+assert $m2 > $m1
+waitfor net:commands >= 3 timeout=60
+key ESC                                    # the screen closes: the layout goes to the host
+waitfor nodialog
+waitfor idle
+waitfor net:commands >= 4 timeout=60
+assert net:refused == 0
+set i2 items 2
+click PM_EndTurn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+assert net:mismatched == 0
+assert money 2 == $m2                      # the host's galaxy has the client's purchases and sale
+assert items 2 == $i2
+assert equipped 2 == $e1
+assert hull 2 < $h0                         # the host's damage (a repair robot may mend some)
+assert fuel 2 <= 1
+click PR_Hangar
+waitfor idle
+click ButRepair
+waitfor idle
+wait 1000
+click ButRefuel
+waitfor idle
+wait 1000
+shot client-hangar
+set h2 hull 2
+set f2 fuel 2
+assert $h2 > 100
+assert $f2 > 1
+waitfor net:commands >= 6 timeout=60
+assert net:refused == 0
+set m3 money 2
+assert $m3 < $m2
+click PM_EndTurn
+waitfor net:taken >= 2 timeout=120
+waitfor net:applied >= 3 timeout=300
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+assert net:mismatched == 0
+assert money 2 == $m3
+assert hull 2 == $h2
+assert fuel 2 == $f2
+assert equipped 2 == $e1
+end

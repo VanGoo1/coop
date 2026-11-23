@@ -130,10 +130,22 @@ function FindShopSlotByItem(Item: TItem): TShopSlot;
 
 function GetShopItemIconName(Item: TItem): WideString;
 
+// What the active player pays for Item of the shop where it is: its cost, or for a hull it
+// cannot pay for, the cost less what its own hull fetches (at least 1).
+function ShopItemPurchasePrice(Item: TItem): Integer;
+
+// The active player buys Item, already taken out of the shop, at ShopItemPurchasePrice: a hull
+// it cannot pay for in full replaces its own hull, another hull goes to its storage here
+// (MessageOwner, when not nil, shows the message about that), anything else goes to its hold.
+// The caller has checked the money and the hold. Shared by the shop screen and the co-op host
+// (CoopCommands), which repeats a network client's purchase.
+procedure BuyShopItem(Item: TItem; MessageOwner: TMessageLoopGI);
+
 implementation
 
 uses
   GameDiagnostics,
+  CoopSession,
   GI_LayoutMetrics,
   GI_Main,
   GI_Inspection,
@@ -1266,13 +1278,115 @@ begin
   UpdateScrollButtons;
 end;
 
+function ShopItemPurchasePrice(Item: TItem): Integer;
+begin
+  Result := Item.GetConditionAdjustedCost;
+  if (Item is THull)
+      and (GetPlayer.Money < Result)
+      and (GetPlayer.GetHull.ScriptItem = nil)
+      and (GetPlayer.GetHull.NoDropFlag = 0) then
+    Result := Max(1, Result - GetPlayer.GetHull.CalculateResaleValue(GetPlayer.GetEffectiveSkillLevel(psTrading)));
+end;
+
+procedure AddEquipmentLocationData(Event: TGalaxyEvent);
+begin
+  if GetPlayer.CurrentPlanet <> nil then
+  begin
+    Event.AddData(0);
+    Event.AddData(GetPlayer.CurrentPlanet.Id);
+  end
+  else if GetPlayer.DockedTo <> nil then
+  begin
+    Event.AddData(1);
+    Event.AddData(GetPlayer.DockedTo.Id);
+  end
+  else
+  begin
+    Event.AddData(2);
+    Event.AddData(0);
+  end;
+end;
+
+procedure BuyShopItem(Item: TItem; MessageOwner: TMessageLoopGI);
+var
+  Event: TGalaxyEvent;
+  Destination: PtrInt;
+begin
+  Galaxy.PendingEquipmentPurchasePrice := ShopItemPurchasePrice(Item);
+  Event := AddGalaxyEvent('PlayerBuysEquipment');
+  Event.AddData(Ord(Item.ItemType));
+  Event.AddData(Item.GetConditionAdjustedCost);
+  Event.AddData(Item.Weight);
+  Event.AddData(Item.Id);
+  AddEquipmentLocationData(Event);
+  Event.AddTextData(Item.GetDisplayName);
+  Event.AddTextData(Item.GetCategoryConfigName);
+  if Item is THull then
+  begin
+    if Item.GetConditionAdjustedCost > GetPlayer.Money then
+    begin
+      Event := AddGalaxyEvent('PlayerSellsEquipment');
+      Event.AddData(Ord(GetPlayer.GetHull.ItemType));
+      Event.AddData(GetPlayer.GetHull.CalculateResaleValue(GetPlayer.GetEffectiveSkillLevel(psTrading)));
+      Event.AddData(GetPlayer.GetHull.Weight);
+      Event.AddData(GetPlayer.GetHull.Id);
+      AddEquipmentLocationData(Event);
+      Event.AddTextData(GetPlayer.GetHull.GetDisplayName);
+      Event.AddTextData(GetPlayer.GetHull.GetCategoryConfigName);
+      GetPlayer.SetMoney(GetPlayer.Money - Galaxy.PendingEquipmentPurchasePrice);
+      GetPlayer.ScriptItemsAct(satOnPlayerChangeHull, Item, GetPlayer.GetHull, 0);
+      GetPlayer.Inventory.Delete(GetPlayer.Inventory.IndexOf(GetPlayer.GetHull));
+      GetPlayer.GetHull.Free;
+      GetPlayer.Inventory.Insert(0, Item);
+      GetPlayer.Hull := Item as THull;
+      GetPlayer.GetHull.OwnerShip := GetPlayer;
+      GetPlayer.GetHull.AssignedSlotData := 0;
+      if Item.ScriptItem <> nil then
+        TScriptItem(Item.ScriptItem).RunActionCode(satOnPlayerChangeHull, GetPlayer, Item, nil, 0);
+      GetPlayer.RefreshAssignedItemSlots;
+      GetPlayer.RebuildEquipmentCache;
+      GetPlayer.RefreshDerivedStats(True);
+      if not GetPlayer.ScriptChameleon then
+      begin
+        ReleaseSpaceObject(GetPlayer.Graphic);
+        GetPlayer.RefreshGraphic;
+      end;
+      Destination := PtrInt(GetPlayer);
+    end
+    else
+    begin
+      GetPlayer.SetMoney(GetPlayer.Money - Item.GetConditionAdjustedCost);
+      if GetPlayer.IsOnPlanet then
+        GetPlayer.AddItemToPlayerStorage(Item, GetPlayer.CurrentPlanet, -1)
+      else
+        GetPlayer.AddItemToPlayerStorage(Item, GetPlayer.DockedTo, -1);
+      if MessageOwner <> nil then
+        ShowMessageBoxGI(MessageOwner, LanguageDataConfig.GetParamByPathOrMarker('FormShop.AfterBuyHull'), mbgOK);
+      if GetPlayer.CurrentPlanet <> nil then
+        Destination := PtrInt(GetPlayer.CurrentPlanet)
+      else
+        Destination := PtrInt(GetPlayer.DockedTo);
+    end;
+  end
+  else
+  begin
+    GetPlayer.SetMoney(GetPlayer.Money - Galaxy.PendingEquipmentPurchasePrice);
+    TEquipment(Item).EquippedFlag := 0;
+    if Item is TArtefact then
+      GetPlayer.Artefacts.Add(Item)
+    else
+      GetPlayer.Inventory.Add(Item);
+    Destination := PtrInt(GetPlayer);
+  end;
+  GetPlayer.ScriptItemsAct(satOnPlayerBuyEq, Item, nil, Destination);
+  GetPlayer.RefreshDerivedStats(True);
+end;
+
 procedure TfEquipmentShop.ItemMouseUp(Sender: TObjectGI; KeyState: Cardinal; Point: TPoint);
 var
   Slot: TShopSlot;
   Y, X, Cost: Integer;
-  Event: TGalaxyEvent;
   PurchasedItem: TItem;
-  Destination: PtrInt;
 begin
   Slot := TShopSlot(Sender.UserValue);
   if GamePointerInputIsTouch and ((TouchDragKind <> tdNone) or Sender.IsOccludedAtPoint(Point)) then
@@ -1296,17 +1410,8 @@ begin
   if (Slot <> nil) and (Slot.Item <> nil) then
   begin
     Galaxy.CheckIntegrityChecksum(198);
-    Galaxy.PendingEquipmentPurchasePrice := Slot.Item.GetConditionAdjustedCost;
+    Galaxy.PendingEquipmentPurchasePrice := ShopItemPurchasePrice(Slot.Item);
     GetPlayer.GetCargoFreeSpace;
-    if (Slot.Item is THull)
-        and (GetPlayer.Money < Galaxy.PendingEquipmentPurchasePrice)
-        and (GetPlayer.GetHull.ScriptItem = nil)
-        and (GetPlayer.GetHull.NoDropFlag = 0) then
-      Galaxy.PendingEquipmentPurchasePrice :=
-          Max(
-              1,
-              Galaxy.PendingEquipmentPurchasePrice - GetPlayer.GetHull.CalculateResaleValue(GetPlayer.GetEffectiveSkillLevel(psTrading))
-          );
     Galaxy.PrimeIntegrityChecksum(199);
     if GetPlayer.Money < Galaxy.PendingEquipmentPurchasePrice then
     begin
@@ -1386,103 +1491,10 @@ begin
       SoundManager.PlaySound('Sound.Buy');
       Galaxy.CheckIntegrityChecksum(196);
       PurchasedItem := Slot.Item;
-      Event := AddGalaxyEvent('PlayerBuysEquipment');
-      Event.AddData(Ord(Slot.Item.ItemType));
-      Event.AddData(Slot.Item.GetConditionAdjustedCost);
-      Event.AddData(Slot.Item.Weight);
-      Event.AddData(Slot.Item.Id);
-      if GetPlayer.CurrentPlanet <> nil then
-      begin
-        Event.AddData(0);
-        Event.AddData(GetPlayer.CurrentPlanet.Id);
-      end
-      else if GetPlayer.DockedTo <> nil then
-      begin
-        Event.AddData(1);
-        Event.AddData(GetPlayer.DockedTo.Id);
-      end
-      else
-      begin
-        Event.AddData(2);
-        Event.AddData(0);
-      end;
-      Event.AddTextData(Slot.Item.GetDisplayName);
-      Event.AddTextData(Slot.Item.GetCategoryConfigName);
-      if Slot.Item is THull then
-      begin
-        if Slot.Item.GetConditionAdjustedCost > GetPlayer.Money then
-        begin
-          Event := AddGalaxyEvent('PlayerSellsEquipment');
-          Event.AddData(Ord(GetPlayer.GetHull.ItemType));
-          Event.AddData(GetPlayer.GetHull.CalculateResaleValue(GetPlayer.GetEffectiveSkillLevel(psTrading)));
-          Event.AddData(GetPlayer.GetHull.Weight);
-          Event.AddData(GetPlayer.GetHull.Id);
-          if GetPlayer.CurrentPlanet <> nil then
-          begin
-            Event.AddData(0);
-            Event.AddData(GetPlayer.CurrentPlanet.Id);
-          end
-          else if GetPlayer.DockedTo <> nil then
-          begin
-            Event.AddData(1);
-            Event.AddData(GetPlayer.DockedTo.Id);
-          end
-          else
-          begin
-            Event.AddData(2);
-            Event.AddData(0);
-          end;
-          Event.AddTextData(GetPlayer.GetHull.GetDisplayName);
-          Event.AddTextData(GetPlayer.GetHull.GetCategoryConfigName);
-          GetPlayer.SetMoney(GetPlayer.Money - Galaxy.PendingEquipmentPurchasePrice);
-          GetPlayer.ScriptItemsAct(satOnPlayerChangeHull, Slot.Item, GetPlayer.GetHull, 0);
-          GetPlayer.Inventory.Delete(GetPlayer.Inventory.IndexOf(GetPlayer.GetHull));
-          GetPlayer.GetHull.Free;
-          GetPlayer.Inventory.Insert(0, Slot.Item);
-          GetPlayer.Hull := Slot.Item as THull;
-          GetPlayer.GetHull.OwnerShip := GetPlayer;
-          GetPlayer.GetHull.AssignedSlotData := 0;
-          if Slot.Item.ScriptItem <> nil then
-            TScriptItem(Slot.Item.ScriptItem).RunActionCode(satOnPlayerChangeHull, GetPlayer, Slot.Item, nil, 0);
-          Slot.Item := nil;
-          GetPlayer.RefreshAssignedItemSlots;
-          GetPlayer.RebuildEquipmentCache;
-          GetPlayer.RefreshDerivedStats(True);
-          if not GetPlayer.ScriptChameleon then
-          begin
-            ReleaseSpaceObject(GetPlayer.Graphic);
-            GetPlayer.RefreshGraphic;
-          end;
-          Destination := PtrInt(GetPlayer);
-        end
-        else
-        begin
-          GetPlayer.SetMoney(GetPlayer.Money - Slot.Item.GetConditionAdjustedCost);
-          if GetPlayer.IsOnPlanet then
-            GetPlayer.AddItemToPlayerStorage(Slot.Item, GetPlayer.CurrentPlanet, -1)
-          else
-            GetPlayer.AddItemToPlayerStorage(Slot.Item, GetPlayer.DockedTo, -1);
-          Slot.Item := nil;
-          ShowMessageBoxGI(Self, LanguageDataConfig.GetParamByPathOrMarker('FormShop.AfterBuyHull'), mbgOK);
-          if GetPlayer.CurrentPlanet <> nil then
-            Destination := PtrInt(GetPlayer.CurrentPlanet)
-          else
-            Destination := PtrInt(GetPlayer.DockedTo);
-        end;
-      end
-      else
-      begin
-        GetPlayer.SetMoney(GetPlayer.Money - Galaxy.PendingEquipmentPurchasePrice);
-        TEquipment(Slot.Item).EquippedFlag := 0;
-        if Slot.Item is TArtefact then
-          GetPlayer.Artefacts.Add(Slot.Item)
-        else
-          GetPlayer.Inventory.Add(Slot.Item);
-        Slot.Item := nil;
-        Destination := PtrInt(GetPlayer);
-      end;
-      GetPlayer.ScriptItemsAct(satOnPlayerBuyEq, PurchasedItem, nil, Destination);
-      GetPlayer.RefreshDerivedStats(True);
+      Slot.Item := nil;
+      // Co-op network client: the host repeats the purchase (CoopCommands).
+      CoopSendEquipmentPurchase(PurchasedItem, Galaxy.PendingEquipmentPurchasePrice);
+      BuyShopItem(PurchasedItem, Self);
       Galaxy.PrimeIntegrityChecksum(197);
       with Slot.SlotImage do
       begin

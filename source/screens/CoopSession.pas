@@ -2,7 +2,7 @@ unit CoopSession;
 
 {$I GameOptions.inc}
 
-// Co-op network session (checklists p3-tcp, p3-snapshot, p3-orders, p3-goods): the host sends every
+// Co-op network session (checklists p3-tcp, p3-snapshot, p3-orders, p3-goods, p3-equip): the host sends every
 // client a snapshot of the game whenever a new day is ready for orders; the client loads it
 // and plays on as its own ranger. The client computes no days: at the end of its turn it sends
 // its ship's orders (CoopOrders) and waits for the host's next snapshot (HotSeatPassTurn).
@@ -12,8 +12,10 @@ unit CoopSession;
 // applies them. What a client does in the screens besides orders travels as commands
 // (CoopCommands): the client does it on its own copy and sends a command at once; the host
 // repeats it for that human as soon as its galaxy is not being computed, in the order the
-// commands came, and answers whether it could. Trade at planets and stations goes so far;
-// equipment, the hangar, governments and talks are still lost with the next snapshot.
+// commands came, and answers whether it could. Trade at planets and stations, the equipment
+// shop, sales and the arrangement of the ship's items in the ship screen, and the hangar go so
+// far; the rest of the ship screen (storage, stacks, micromodules, ...), governments and talks
+// are still lost with the next snapshot.
 //
 // Start: --coop-host[=port] on the host, --coop-join=<address>[:port] on the client
 // (default port CoopDefaultPort). The host's game must have a human for every client: a
@@ -36,7 +38,9 @@ unit CoopSession;
 interface
 
 uses
-  EC_Buf;
+  EC_Buf,
+  aItem,
+  aShip;
 
 type
   TCoopRole = (crNone, crHost, crClient);
@@ -63,6 +67,21 @@ procedure CoopSendOrders;
 // single player.
 procedure CoopSendGoodsTrade(Buy: Boolean; Good: Byte; Count, UnitPrice: Integer);
 procedure CoopSendPriceNote(const Key, Text: WideString);
+
+// Client, equipment (CoopCommands): the active player buys Item from the equipment shop where
+// it is for Price; sells its Item (whole, Count 0, or Count of a stack) for Price, by "sell all"
+// when SellAll; pays Price for the hangar's hull repair (Repair) or refuelling; packs its
+// tranclucator Ship into an artefact. Sent as the change is made. Nothing on the host or
+// in single player.
+procedure CoopSendEquipmentPurchase(Item: TItem; Price: Integer);
+procedure CoopSendItemSale(Item: TItem; Count, Price: Integer; SellAll: Boolean);
+procedure CoopSendHangarService(Repair: Boolean; Price: Integer);
+procedure CoopSendStoreTranclucator(Ship: TShip);
+
+// Client: the active player's items are arranged as the ship screen left them (no item held);
+// the layout goes to the host when it differs from the last one sent or loaded. Also sent with
+// the orders.
+procedure CoopSendShipLayout;
 
 // fGameLoad: True when the load screen must load the snapshot that has arrived instead of
 // PendingLoadFileName; CoopLoadPendingSnapshot loads it (on the loader thread).
@@ -94,7 +113,6 @@ uses
   aGalaxy,
   aPlanet,
   aPlayer,
-  aShip,
   aSaveLoad,
   aScript,
   CoopCommands,
@@ -156,6 +174,9 @@ var
   OrdersSent, OrdersTaken: Integer;
   CommandSequence: Cardinal = 0;
   CommandsIssued, CommandsDone, CommandsDenied: Integer;
+  // The ship layout (CoopCommands.WriteShipLayout) the host has or will have: loaded with the
+  // snapshot or sent since.
+  KnownLayout: TBufEC = nil;
 
 function ParseCoopSessionArgument(const Argument: string): Boolean;
 var
@@ -647,15 +668,20 @@ var
   Command: TBufEC;
   Turn: Integer;
   Sequence: Cardinal;
-  Done: Boolean;
+  Done, Later: Boolean;
   Text: UnicodeString;
 begin
   if (Peers = nil) or not CommandsCanApply then
     Exit;
+  // A dialog over the host's screen may hold the shop grid; at the start of a day the screens
+  // have let it go.
+  ShopGridBusy := not AwaitingOrders
+      and (GetInnermostScreenLoop <> TMessageLoopGI(RegisteredScreens[CurrentScreenId]));
   for I := 0 to Peers.Count - 1 do
   begin
     Peer := TCoopPeer(Peers[I]);
-    while Peer.Commands.Count > 0 do
+    Later := False;
+    while (Peer.Commands.Count > 0) and not Later do
     begin
       Command := TBufEC(Peer.Commands[0]);
       Peer.Commands.Delete(0);
@@ -674,7 +700,15 @@ begin
           Text := WideFormat('made on day %d, the host is on day %d', [Turn, Galaxy.CurrentTurn]);
         end
         else
-          Done := ApplyHumanCommand(Human, Command, Text);
+          Done := ApplyHumanCommand(Human, Command, Text, Later);
+        if Later then
+        begin
+          // Again from the start, ahead of the client's later commands.
+          Command.SetPosition(0);
+          Peer.Commands.Insert(0, Command);
+          Command := nil;
+          Continue;
+        end;
         if Done then
         begin
           Inc(CommandsApplied);
@@ -823,6 +857,7 @@ begin
     LogGameMessage(gllWarning, 'net', 'The turn ended without a connection to the host; no orders sent');
     Exit;
   end;
+  CoopSendShipLayout;
   Payload := TBufEC.Create;
   try
     Payload.AddInt32(Galaxy.CurrentTurn);
@@ -890,6 +925,115 @@ begin
     SendCommand(Command, 'price note ' + UnicodeString(Key));
   finally
     Command.Free;
+  end;
+end;
+
+function CanSendCommand: Boolean;
+begin
+  Result := (CoopRole = crClient) and (Galaxy <> nil) and (GetPlayer <> nil);
+end;
+
+procedure CoopSendEquipmentPurchase(Item: TItem; Price: Integer);
+var
+  Command: TBufEC;
+begin
+  if not CanSendCommand then
+    Exit;
+  Command := TBufEC.Create;
+  try
+    WriteEquipmentPurchase(Command, GetPlayer, Item, Price);
+    SendCommand(Command, WideFormat('buy item %d for %d', [Item.Id, Price]));
+  finally
+    Command.Free;
+  end;
+end;
+
+procedure CoopSendItemSale(Item: TItem; Count, Price: Integer; SellAll: Boolean);
+var
+  Command: TBufEC;
+  Flags: Byte;
+begin
+  if not CanSendCommand then
+    Exit;
+  Flags := 0;
+  if SellAll then
+    Flags := sfSellAll;
+  Command := TBufEC.Create;
+  try
+    WriteItemSale(Command, GetPlayer, Item, Count, Price, Flags);
+    SendCommand(Command, WideFormat('sell item %d (count %d) for %d', [Item.Id, Count, Price]));
+  finally
+    Command.Free;
+  end;
+end;
+
+procedure CoopSendHangarService(Repair: Boolean; Price: Integer);
+var
+  Command: TBufEC;
+  What: UnicodeString;
+begin
+  if not CanSendCommand then
+    Exit;
+  if Repair then
+    What := 'hull repair'
+  else
+    What := 'refuelling';
+  Command := TBufEC.Create;
+  try
+    WriteHangarService(Command, GetPlayer, Repair, Price);
+    SendCommand(Command, WideFormat('%s for %d', [What, Price]));
+  finally
+    Command.Free;
+  end;
+end;
+
+procedure CoopSendStoreTranclucator(Ship: TShip);
+var
+  Command: TBufEC;
+begin
+  if not CanSendCommand then
+    Exit;
+  Command := TBufEC.Create;
+  try
+    WriteStoreTranclucator(Command, GetPlayer, Ship);
+    SendCommand(Command, WideFormat('pack tranclucator %d', [Ship.Id]));
+  finally
+    Command.Free;
+  end;
+end;
+
+function SameBuffers(A, B: TBufEC): Boolean;
+begin
+  Result := (A <> nil) and (B <> nil) and (A.DataSize = B.DataSize)
+      and ((A.DataSize = 0) or CompareMem(A.Data, B.Data, A.DataSize));
+end;
+
+procedure RememberLayout;
+begin
+  FreeAndNil(KnownLayout);
+  if (CoopRole <> crClient) or (GetPlayer = nil) then
+    Exit;
+  KnownLayout := TBufEC.Create;
+  WriteShipLayout(KnownLayout, GetPlayer);
+end;
+
+procedure CoopSendShipLayout;
+var
+  Layout: TBufEC;
+begin
+  if not CanSendCommand then
+    Exit;
+  Layout := TBufEC.Create;
+  try
+    WriteShipLayout(Layout, GetPlayer);
+    if SameBuffers(Layout, KnownLayout) then
+      Exit;
+    SendCommand(Layout, WideFormat('ship layout, %d items and %d artefacts', [GetPlayer.Inventory.Count, GetPlayer.Artefacts.Count]));
+    FreeAndNil(KnownLayout);
+    KnownLayout := Layout;
+    Layout := nil;
+  finally
+    Layout.Free;
   end;
 end;
 
@@ -967,6 +1111,7 @@ begin
       Galaxy.GenerateSpaceBackground(PlayerStar.BackgroundImage);
   end;
   PlayerHoldShip := GetPlayer;
+  RememberLayout;
   RefreshPlayerHoldView(False);
   StarMapWeaponPanelOpen := False;
   SpaceViewPosition := GetPlayer.Position;
@@ -1162,6 +1307,7 @@ begin
   Server := nil;
   FreeAndNil(Peers);
   FreeAndNil(Pending);
+  FreeAndNil(KnownLayout);
   Started := False;
   LogGameMessage(gllInfo, 'net', 'Co-op session stopped');
 end;

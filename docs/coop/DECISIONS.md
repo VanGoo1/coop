@@ -298,3 +298,17 @@ refused command is undone on the client by the next snapshot; until then the cli
 ahead of the host. Chosen over sending a human's changed state at the end of the turn, which
 would let a client overwrite what the host decided, and over asking the host first and waiting
 for its answer, which would make every click wait for the network.
+
+## 2026-11-23: The ship's items travel as a layout, the rest of equipment as commands
+
+Buying, selling, the hangar's services and packing a tranclucator are commands like trade:
+the host checks the place, the item and the price and repeats the game's own code for that
+human (the shop's purchase and the hangar's services are shared procedures now, so both sides
+run the same lines). Moving items between the ship's slots and its hold is different: the ship
+screen is a state machine with an item on the cursor, and repeating every click on the host
+would mean repeating that machine. Such moves change nothing anyone else sees and create or
+destroy nothing, so the client sends the result instead, the order and equipped slot of each
+item, and the host takes it only when the human has exactly the same items; anything else
+(storage, stacks, micromodules, ...) is refused until it gets commands of its own. A command
+that has to rebuild the host's shop grid waits while a dialog is open on the host, because the
+shop screen keeps a slot of that grid across its confirmation box.

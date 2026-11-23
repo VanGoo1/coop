@@ -312,6 +312,77 @@ PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
   host it would go to the host's UI, as the request is made while the client's human is the
   active player.
 
+### Network equipment (2026-11-23, checklist `p3-equip`)
+
+- Buying (`TfEquipmentShop.ItemMouseUp`): the price is `ShopItemPurchasePrice` (the item's
+  `GetConditionAdjustedCost`; a hull the ranger cannot pay for costs that less the resale value
+  of its own hull, at least 1), kept in `Galaxy.PendingEquipmentPurchasePrice`. A hull bought
+  that way replaces the ranger's hull (`Inventory[0]`, the old one is freed); a hull paid in
+  full goes to the ranger's storage there; anything else goes to the hold unequipped
+  (`Inventory`, artefacts to `Artefacts`). The purchase itself is now `BuyShopItem`, shared by
+  the screen and the host. The screen checks money and hold first, the hold only for non-hulls.
+- While a ranger is at a planet or station, the screens (planet, station, hangar, shop, ...)
+  keep that place's equipment shop in a global grid, `TemporaryShopSlots` with
+  `TemporaryShopPlanet`/`TemporaryShopStation`; the location's `EquipmentShop` list is empty
+  meanwhile. `RestoreTemporaryShopStock` puts the items back, `BuildTemporaryShopSlotGrid`
+  builds it again for `GetPlayer`'s place (saves and cheats do the same). Humans of a new
+  co-op game start at the same station, so the host's grid usually holds the client's shop:
+  the host takes the grid apart and builds it again around a command (`TakeShopGrid`), and
+  rebuilds the shop screen's controls if it is open (as the cheats do).
+  `TfEquipmentShop.ItemMouseUp` holds a `TShopSlot` across its confirmation box, so while any
+  dialog is open over the host's screen such a command waits (`ShopGridBusy`,
+  `ECommandLater`) and keeps its place in the client's queue; at the start of a day
+  (`AwaitRemoteOrders`) no screen holds the grid.
+- Selling happens in the ship screen (`fShip2`): picking an item up removes it from its list
+  (`Inventory`, `Artefacts`, or a `StorageEntries` entry of the storage there; an equipped
+  item is unequipped), and the item then rides the cursor (`SelectedHoldItem`,
+  `SelectedHoldKind`, `SelectedHoldOrigin` 0 ship, 1 storage). The sale slot is
+  `SC_Slot2_But` (`SpecialSlot2Clicked`): money `CalculateResaleValue(trading skill)`; a stack
+  of a `TCountableItem` can be split (`Split`, a new item id); a `PlayerSellsEquipment` event;
+  a race's or the pirates' hull or weapon (not `waNotSoldAndNodeRepair`) goes to the shop, the
+  rest is freed. "Sell all" (`SellAllItems`) sells the unequipped hold, artefacts and goods, or
+  the storage there, with the same rules but an event without the location. Goods picked up
+  from the hold leave `CargoGoods` and are put back before `SellGoodsToLocation`.
+- Equipping: `Inventory[0]` is the hull; an item is equipped by `EquippedFlag` and its slot by
+  `AssignedSlotData` (the save keeps only its low byte); `RebuildEquipmentCache` rebuilds the
+  slots and weapons from the list and unequips what the hull has no slot for. Artefacts have
+  the same fields in `Artefacts`. `TEquipment.Equip`/`Unequip` run the item's scripts
+  (`satOnItemEquip`/`satOnItemDeEquip`). The ship screen reopens itself after every change
+  (`ReopenRequested`), so `OnClose` runs often; a real close has `ReopenRequested` False.
+- `TObjectList` (aMyFunction) is a plain `TList`: `Delete` does not free. Item ids are saved,
+  and so is `Galaxy.NextItemId`; ids made on a client after a snapshot (a split, a packed
+  tranclucator) need not match the host's.
+- Hangar (`fHangar`): the repair (`RepairHull`) needs money above 0 and repairs the whole
+  hull, or as much as the money pays for (then all the money goes); refuelling
+  (`RefuelTanks`) needs the whole `GetFullRefuelCost`. Ctrl+right click on one's own
+  tranclucator in the hangar packs it into an artefact in the storage there
+  (`ConvertToStoredArtefact`).
+- Commands (`CoopCommands`): buy (location, item id, price), sell (location, item id, count or
+  whole, price, "sell all"), repair and refuel (location, price), pack a tranclucator (ship
+  id), and the ship's layout: the ids of `Inventory` and `Artefacts` in order with
+  `EquippedFlag` and `AssignedSlotData`. The layout goes when the ship screen really closes
+  with nothing held, and with the orders, if it differs from the one loaded or last sent; the
+  host takes it only when the human has exactly those items, unequips what comes off first,
+  orders the lists, equips what goes on and rebuilds the cache. Protocol version 4.
+- Not carried yet (lost with the next snapshot): storage moves, splitting and merging stacks,
+  micromodules, cisterns, dropping outside, rockets, configurations, the special slots'
+  repairs, training skills, a tranclucator's hold, goods from storage, the planet's other
+  services (`fPlanetNO`).
+- Tests (`run-net.ps1`, `net-equip-*.txt`; autotest `shopbuy [weapon]`, fields `hull`,
+  `fuel`, `equipped`, `artefacts`, `shop`, cheats `hull` and `fuel`): the client buys the
+  cheapest weapon at its station while the host's ranger has the same shop open (the host's
+  screen loses the item), then another item while the host has its ship screen open over the
+  shop (the command waits about 10 s until the host closes it), puts the weapon into a free
+  weapon slot, sells the other item and closes the ship screen (the layout); the host repeats
+  all four. The host damages the hull and drains the fuel, and the client repairs and refuels
+  in the hangar on the next day; every snapshot matches and keeps the client's state. Passed
+  with a 64-bit client (run `20261123-210115-net`) and a 32-bit client
+  (run `20261123-210318-net`).
+- The ship screen opens as a dialog over the screen it came from (`screen` stays, e.g.
+  `equipmentshop`); hold slots `S_0z..S_5z` keep their places (an item taken leaves a gap),
+  weapon slots `S_Weapon_0z..4z`, storage `Storage_Ni`, service buttons `SC_Slot1..3_But`,
+  hangar `ButRepair`, `ButRefuel`.
+
 ## 4. The FPC port: what matters for co-op
 
 - Same game logic as the decompilation, ported to FPC with an SDL2 platform layer

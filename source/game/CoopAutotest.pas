@@ -28,6 +28,9 @@ unit CoopAutotest;
 //   assert <condition>
 //   cheat money <human> <amount>   set the money
 //   cheat exp <human> <amount>     add experience
+//   cheat hull <human> <points>    set the hull's points; cheat fuel <human> <amount> the fuel
+//   shopbuy [weapon]               click the cheapest item (a weapon) of the open equipment
+//                                  shop that the active human can pay for and carry (not a hull)
 //   endturns <condition> [timeout=<s>]   until the condition holds (default 600 s): confirm
 //                                  a message box with ENTER, leave a talk with its last
 //                                  answer, else press "end turn"; e.g. endturns docked 1 == 1
@@ -45,7 +48,8 @@ unit CoopAutotest;
 // (day, human, humans, screen) or a human's field: money, cargo (free space), items,
 // exp, rank, place, messages, events (galaxy events about it), quests, journal (records),
 // news, star, docked, debt, planet (where it is landed), target (of its order), inrange (ships,
-// not stations, in the range of one of its weapons),
+// not stations, in the range of one of its weapons), hull (points), fuel, equipped (items
+// equipped besides the hull), artefacts, shop (items in the equipment shop where it is),
 // or label:<control>, the number a label on the screen shows, or net:<name>, a value of the
 // network session (CoopSessionValue: clients, sent, acked, connected, applied, day, ...).
 
@@ -58,7 +62,7 @@ implementation
 
 uses
   Classes, SysUtils, Types, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
-  GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aShip, ThreadCalc, CoopSession, fStarMap, fTalk;
+  GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aShip, ThreadCalc, CoopSession, fEquipmentShop, fStarMap, fTalk;
 
 type
   // The galaxy is not there: no game yet, or a co-op snapshot is being loaded. A condition
@@ -420,6 +424,69 @@ begin
   end;
 end;
 
+function EquippedItems(Human: TPlayer): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 1 to Human.Inventory.Count - 1 do
+    if TEquipment(Human.Inventory[I]).EquippedFlag <> 0 then
+      Inc(Result);
+end;
+
+// The items of the equipment shop where Human is; the screens keep those of the active human's
+// place in the shop grid meanwhile.
+function ShopItemCount(Human: TPlayer): Integer;
+var
+  Location: TObject;
+  I: Integer;
+begin
+  Result := 0;
+  if Human.IsOnPlanet then
+    Location := Human.CurrentPlanet
+  else if Human.DockedTo is TRuins then
+    Location := Human.DockedTo
+  else
+    Exit;
+  if (TemporaryShopSlots <> nil)
+      and ((Pointer(TemporaryShopPlanet) = Pointer(Location)) or (Pointer(TemporaryShopStation) = Pointer(Location))) then
+  begin
+    for I := 0 to TemporaryShopSlots.Count - 1 do
+      if TShopSlot(TemporaryShopSlots[I]).Item <> nil then
+        Inc(Result);
+  end
+  else if Location is TPlanet then
+    Result := TPlanet(Location).EquipmentShop.Count
+  else
+    Result := TRuins(Location).EquipmentShop.Count;
+end;
+
+// The slot of the open equipment shop with the cheapest item (not a hull) that the active human
+// can pay for and carry, in the columns shown.
+function CheapestShopSlot(WeaponOnly: Boolean): TShopSlot;
+var
+  I, Cost: Integer;
+  Slot: TShopSlot;
+begin
+  Result := nil;
+  if TemporaryShopSlots = nil then
+    Exit;
+  GetPlayer.GetCargoFreeSpace;
+  for I := 0 to TemporaryShopSlots.Count - 1 do
+  begin
+    Slot := TemporaryShopSlots[I];
+    if (Slot.Item = nil) or (Slot.Item is THull) or (Slot.SlotImage = nil) or (Slot.GridPoint.X >= ShopVisibleColumnCount) then
+      Continue;
+    if WeaponOnly and not (Slot.Item is TWeapon) then
+      Continue;
+    Cost := ShopItemPurchasePrice(Slot.Item);
+    if (Cost > GetPlayer.Money) or (Slot.Item.Weight > GetPlayer.CargoFreeSpace) then
+      Continue;
+    if (Result = nil) or (Cost < ShopItemPurchasePrice(Result.Item)) then
+      Result := Slot;
+  end;
+end;
+
 function HumanField(const Field: string; Human: TPlayer): Int64;
 begin
   if Field = 'money' then
@@ -462,6 +529,20 @@ begin
     if Human.CurrentPlanet <> nil then
       Result := Human.CurrentPlanet.Id;
   end
+  else if Field = 'hull' then
+    Result := Human.GetHull.HullPoints
+  else if Field = 'fuel' then
+  begin
+    Result := 0;
+    if Human.GetFuelTanks <> nil then
+      Result := Human.GetFuelTanks.Fuel;
+  end
+  else if Field = 'equipped' then
+    Result := EquippedItems(Human)
+  else if Field = 'artefacts' then
+    Result := Human.Artefacts.Count
+  else if Field = 'shop' then
+    Result := ShopItemCount(Human)
   else if Field = 'target' then
   begin
     Result := 0;
@@ -481,7 +562,8 @@ begin
   Result := (Field = 'money') or (Field = 'cargo') or (Field = 'items') or (Field = 'exp') or (Field = 'rank')
       or (Field = 'place') or (Field = 'messages') or (Field = 'events') or (Field = 'quests')
       or (Field = 'journal') or (Field = 'news') or (Field = 'star') or (Field = 'docked') or (Field = 'debt')
-      or (Field = 'planet') or (Field = 'target') or (Field = 'inrange');
+      or (Field = 'planet') or (Field = 'target') or (Field = 'inrange') or (Field = 'hull') or (Field = 'fuel')
+      or (Field = 'equipped') or (Field = 'artefacts') or (Field = 'shop');
 end;
 
 // Reads one value from Words starting at Index (a human field takes two words).
@@ -1033,6 +1115,7 @@ var
   Timeout: Integer;
   Weapon: TWeapon;
   Target: TShip;
+  Slot: TShopSlot;
 begin
   Words := TStringList.Create;
   try
@@ -1143,6 +1226,13 @@ begin
       else if LowerCase(Words[1]) = 'exp' then
         // As a battle or a delivered cargo gives it; the rating places follow on the next day.
         HumanAt(Words[2]).GainExperience(StrToInt(Words[3]), esUnscaled)
+      else if LowerCase(Words[1]) = 'hull' then
+        HumanAt(Words[2]).GetHull.HullPoints := StrToInt(Words[3])
+      else if LowerCase(Words[1]) = 'fuel' then
+      begin
+        HumanAt(Words[2]).GetFuelTanks.Fuel := StrToInt(Words[3]);
+        HumanAt(Words[2]).RefreshDerivedStats(True);
+      end
       else
         raise Exception.CreateFmt('unknown cheat %s', [Words[1]]);
     end
@@ -1162,6 +1252,17 @@ begin
     end
     else if Command = 'planets' then
       LogPlanets
+    else if Command = 'shopbuy' then
+    begin
+      if CurrentScreenId <> screenEquipmentShop then
+        raise Exception.Create('the equipment shop is not open');
+      Slot := CheapestShopSlot(LowerCase(Text) = 'weapon');
+      if Slot = nil then
+        raise Exception.Create('no item in the shop that the ranger can buy');
+      TestLogW(WideFormat('  buying %s (item %d) for %d', [Slot.Item.GetDisplayName, Slot.Item.Id, ShopItemPurchasePrice(Slot.Item)]));
+      Center := ControlCenter(Slot.SlotImage);
+      QueueClick(Center.X, Center.Y, False);
+    end
     else if Command = 'land' then
     begin
       // The order a click on the planet in the star map gives (TfStarMap).

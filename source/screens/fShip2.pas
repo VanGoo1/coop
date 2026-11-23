@@ -361,6 +361,7 @@ implementation
 
 uses
   GameDiagnostics,
+  CoopSession,
   GI_GI,
   aCalc,
   fCount2,
@@ -1631,6 +1632,9 @@ begin
     PlayerHoldShip.ScriptItemsAct(satOnLeavingForm, nil, nil, 0);
     if GetPlayer <> PlayerHoldShip then
       GetPlayer.ScriptItemsAct(satOnLeavingOtherShip, nil, nil, 0);
+    // Co-op network client: the host takes how the ship's items are arranged now.
+    if SelectedHoldKind = phkEmpty then
+      CoopSendShipLayout;
   end;
   BackgroundBuffer.GraphBuf.Clear;
   StopHoldScrolling;
@@ -6199,12 +6203,17 @@ begin
         Exit;
       Item := (SelectedHoldItem as TCountableItem).Split(Count);
       Price := Item.CalculateResaleValue(GetPlayer.GetEffectiveSkillLevel(psTrading));
+      // Co-op network client: the host repeats the sale (CoopCommands).
+      if PlayerHoldShip = GetPlayer then
+        CoopSendItemSale(SelectedHoldItem, Count, Price, False);
       GetPlayer.SetMoney(GetPlayer.Money + Price);
       Item.Free;
     end
     else
     begin
       Price := SelectedHoldItem.CalculateResaleValue(GetPlayer.GetEffectiveSkillLevel(psTrading));
+      if PlayerHoldShip = GetPlayer then
+        CoopSendItemSale(SelectedHoldItem, 0, Price, False);
       GetPlayer.SetMoney(GetPlayer.Money + Price);
       if SelectedHoldItem is TCountableItem then
         (SelectedHoldItem as TCountableItem).StackCount := 0;
@@ -6302,6 +6311,9 @@ begin
         Exit;
     ShipStateChanged := True;
     SoundManager.PlaySound('Sound.Sell');
+    // Co-op network client: goods of its own hold; the host has them there.
+    if (PlayerHoldShip = GetPlayer) and (SelectedHoldOrigin = 0) then
+      CoopSendGoodsTrade(False, SelectedGoodsIndex, Count, GetPlayer.ShopGoodsSellPrice(SelectedGoodsIndex, nil));
     Inc(GetPlayer.CargoGoods[SelectedGoodsIndex].Count, SelectedGoodsQuantity);
     Inc(GetPlayer.CargoGoods[SelectedGoodsIndex].TotalCost, SelectedGoodsCost);
     GetPlayer.SellGoodsToLocation(SelectedGoodsIndex, Count);
@@ -9481,6 +9493,9 @@ var
         Event.AddTextData(Item.GetCategoryConfigName);
       end;
       Price := Item.CalculateResaleValue(GetPlayer.GetEffectiveSkillLevel(psTrading));
+      // Co-op network client: the host repeats the sale (CoopCommands).
+      if PlayerHoldShip = GetPlayer then
+        CoopSendItemSale(Item, 0, Price, True);
       GetPlayer.SetMoney(GetPlayer.Money + Price);
       if Price <> 0 then
         PlaySaleSound := True;
@@ -9601,7 +9616,10 @@ begin
             Changed := True;
             PlaySaleSound := True;
             if GetPlayer = PlayerHoldShip then
-              GetPlayer.SellGoodsToLocation(Good, GetPlayer.CargoGoods[Good].Count)
+            begin
+              CoopSendGoodsTrade(False, Good, GetPlayer.CargoGoods[Good].Count, GetPlayer.ShopGoodsSellPrice(Good, nil));
+              GetPlayer.SellGoodsToLocation(Good, GetPlayer.CargoGoods[Good].Count);
+            end
             else
             begin
               SavedCount := GetPlayer.CargoGoods[Good].Count;

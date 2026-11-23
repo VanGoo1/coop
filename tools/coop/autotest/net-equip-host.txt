@@ -1,0 +1,64 @@
+# p3-equip, host side: a new game with two humans; the client (net-equip-client.txt) buys and
+# sells equipment, arranges its ship and uses the hangar at its station, and the host repeats
+# all of it for its ranger. Runs with:
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-equip-host.txt -ClientScript tools/coop/autotest/net-equip-client.txt -HostArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+set m0 money 2
+set i0 items 2
+set e0 equipped 2
+# Both rangers start at the same station. The host's ranger opens its shop there: the client's
+# purchase changes the shop the host's screen shows.
+click PR_Shop
+waitfor screen=equipmentshop
+waitfor idle
+set s0 shop 1
+waitfor net:commands >= 1 timeout=120      # the client bought a weapon here
+waitfor idle
+assert shop 1 < $s0
+shot host-shop
+# With a dialog over the shop (the ship screen) a screen routine may hold a slot of the shop:
+# the client's next purchase waits until the dialog is closed.
+click PM_Ship
+waitfor dialog
+wait 10000
+assert net:commands == 1
+key ESC
+waitfor nodialog
+waitfor net:commands >= 2 timeout=60
+waitfor idle
+click ButFormClose                         # back to the station, where snapshots are made
+waitfor screen=ruinstalk
+waitfor idle
+waitfor net:commands >= 4 timeout=300      # buy a weapon, buy another item, sell it, the layout
+assert net:refused == 0
+assert equipped 2 > $e0                    # the weapon bought went into a slot
+assert items 2 > $i0
+assert money 2 < $m0
+cheat hull 2 100                           # something for the hangar tomorrow
+cheat fuel 2 1
+set d0 day
+endturns day > $d0 timeout=300
+waitfor net:commands >= 6 timeout=300      # repair, refuel
+assert net:refused == 0
+assert hull 2 > 100                        # repaired
+assert fuel 2 > 1                          # refuelled
+endturns net:clients == 0 timeout=900      # until the client has checked the next day and left
+assert net:commands == 6
+assert net:refused == 0
+assert net:mismatched == 0
+waitfor idle
+shot host-last
+end

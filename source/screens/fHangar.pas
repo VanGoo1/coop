@@ -81,6 +81,13 @@ const
   HangarDominatorPortraitScales: array[TDominatorSeries] of array[TKlingType] of Single =
       ((1.0, 1.1, 1.1, 0.7, 0.7, 0.3, 1.0, 0.5), (1.0, 1.2, 0.9, 0.9, 0.8, 0.7, 1.0, 0.5), (1.0, 1.1, 0.9, 0.7, 0.6, 0.5, 1.0, 0.5));
 
+// The hangar's services for the active player, shared by the screen and the co-op host
+// (CoopCommands), which repeats a network client's repair or refuelling. RepairHull needs money
+// above 0: it repairs the whole hull, or as much of it as the money pays for; RefuelTanks needs
+// the full refuelling cost (GetFullRefuelCost). Both return what was paid.
+function RepairHull: Integer;
+function RefuelTanks: Integer;
+
 implementation
 
 uses
@@ -131,7 +138,35 @@ uses
   aMyFunction,
   EC_Struct,
   ThreadCalc,
-  aCalc;
+  aCalc,
+  CoopSession;
+
+function RepairHull: Integer;
+begin
+  if GetPlayer.GetHull.CalculateRepairCost > GetPlayer.Money then
+  begin
+    Inc(
+        GetPlayer.GetHull.HullPoints,
+        Round(GetPlayer.Money / GetPlayer.GetHull.CalculateRepairCost * (GetPlayer.GetHull.Weight - GetPlayer.GetHull.HullPoints))
+    );
+    Result := GetPlayer.Money;
+    GetPlayer.SetMoney(0);
+  end
+  else
+  begin
+    Result := GetPlayer.GetHull.CalculateRepairCost;
+    GetPlayer.SetMoney(GetPlayer.Money - GetPlayer.GetHull.CalculateRepairCost);
+    GetPlayer.GetHull.HullPoints := GetPlayer.GetHull.Weight;
+  end;
+end;
+
+function RefuelTanks: Integer;
+begin
+  Result := GetPlayer.GetFullRefuelCost;
+  GetPlayer.SetMoney(GetPlayer.Money - GetPlayer.GetFullRefuelCost);
+  GetPlayer.GetFuelTanks.Fuel := GetPlayer.GetFuelTanks.Capacity;
+  GetPlayer.RefreshDerivedStats(True);
+end;
 
 constructor TfHangar.Create;
 var
@@ -781,6 +816,8 @@ begin
 end;
 
 procedure TfHangar.RepairHullClicked(Sender: TObjectGI);
+var
+  Paid: Integer;
 begin
   if LoadPanel.IsAnimatingShutters or MainPanel.NavigationLocked or HasPendingScriptRequests then
     Exit;
@@ -802,25 +839,12 @@ begin
     MainPanel.FlashMoneyWarning;
     Exit;
   end;
-  if GetPlayer.GetHull.CalculateRepairCost > GetPlayer.Money then
-  begin
-    Galaxy.CheckIntegrityChecksum(217);
-    Inc(
-        GetPlayer.GetHull.HullPoints,
-        Round(GetPlayer.Money / GetPlayer.GetHull.CalculateRepairCost * (GetPlayer.GetHull.Weight - GetPlayer.GetHull.HullPoints))
-    );
-    GetPlayer.SetMoney(0);
-    Galaxy.PrimeIntegrityChecksum(218);
-    SoundManager.PlaySound('Sound.Repair');
-  end
-  else
-  begin
-    Galaxy.CheckIntegrityChecksum(219);
-    GetPlayer.SetMoney(GetPlayer.Money - GetPlayer.GetHull.CalculateRepairCost);
-    GetPlayer.GetHull.HullPoints := GetPlayer.GetHull.Weight;
-    Galaxy.PrimeIntegrityChecksum(220);
-    SoundManager.PlaySound('Sound.Repair');
-  end;
+  Galaxy.CheckIntegrityChecksum(217);
+  Paid := RepairHull;
+  Galaxy.PrimeIntegrityChecksum(218);
+  // Co-op network client: the host repeats the repair (CoopCommands).
+  CoopSendHangarService(True, Paid);
+  SoundManager.PlaySound('Sound.Repair');
   with GetByName('AnimRepair') as TgaiGI do
   begin
     SetActive(True);
@@ -834,6 +858,8 @@ begin
 end;
 
 procedure TfHangar.RefuelClicked(Sender: TObjectGI);
+var
+  Paid: Integer;
 begin
   if LoadPanel.IsAnimatingShutters or MainPanel.NavigationLocked or HasPendingScriptRequests then
     Exit;
@@ -853,10 +879,9 @@ begin
     Exit;
   end;
   Galaxy.CheckIntegrityChecksum(221);
-  GetPlayer.SetMoney(GetPlayer.Money - GetPlayer.GetFullRefuelCost);
-  GetPlayer.GetFuelTanks.Fuel := GetPlayer.GetFuelTanks.Capacity;
-  GetPlayer.RefreshDerivedStats(True);
+  Paid := RefuelTanks;
   Galaxy.PrimeIntegrityChecksum(222);
+  CoopSendHangarService(False, Paid);
   SoundManager.PlaySound('Sound.Sell');
   with GetByName('AnimFuel') as TgaiGI do
   begin
@@ -1391,6 +1416,7 @@ begin
         if IsVirtualKeyDown(VK_CONTROL) then
         begin
           Galaxy.CheckIntegrityChecksum(227);
+          CoopSendStoreTranclucator(Ship);
           (Ship as TTranclucator).ConvertToStoredArtefact;
           Galaxy.PrimeIntegrityChecksum(228);
           RefreshDockedShips;
