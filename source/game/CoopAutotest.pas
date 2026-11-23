@@ -20,6 +20,8 @@ unit CoopAutotest;
 //                                  or last enabled one, or the first enabled one containing
 //                                  the text; alternatives: "Отказаться|first" ("" for spaces)
 //   answeruntil <answer> <condition>   answer (up to 40 times) until the condition holds
+//   holdclick <goods|stack|item>  click the first hold slot of the open ship screen that shows
+//                                  goods, a stack (protoplasm, ...) or another item
 //   clickuntil <x> <y> <condition>   click there (up to 40 times) until the condition holds,
 //                                  e.g. the first answer of a dialogue until it can be closed
 //   shot <name>                    <user dir>\Autotest\<name>.png
@@ -29,6 +31,7 @@ unit CoopAutotest;
 //   cheat money <human> <amount>   set the money
 //   cheat exp <human> <amount>     add experience
 //   cheat hull <human> <points>    set the hull's points; cheat fuel <human> <amount> the fuel
+//   cheat protoplasm <human> <units>   a stack of protoplasm into the hold
 //   shopbuy [weapon]               click the cheapest item (a weapon) of the open equipment
 //                                  shop that the active human can pay for and carry (not a hull)
 //   endturns <condition> [timeout=<s>]   until the condition holds (default 600 s): confirm
@@ -50,6 +53,8 @@ unit CoopAutotest;
 // news, star, docked, debt, planet (where it is landed), target (of its order), inrange (ships,
 // not stations, in the range of one of its weapons), hull (points), fuel, equipped (items
 // equipped besides the hull), artefacts, shop (items in the equipment shop where it is),
+// stored (entries of its storage where it is), units (of stacks in its hold and that storage),
+// goods (units of goods in its hold),
 // or label:<control>, the number a label on the screen shows, or net:<name>, a value of the
 // network session (CoopSessionValue: clients, sent, acked, connected, applied, day, ...).
 
@@ -62,7 +67,7 @@ implementation
 
 uses
   Classes, SysUtils, Types, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
-  GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aShip, ThreadCalc, CoopSession, fEquipmentShop, fStarMap, fTalk;
+  GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aShip, ThreadCalc, CoopSession, fEquipmentShop, fShip2, fStarMap, fTalk;
 
 type
   // The galaxy is not there: no game yet, or a co-op snapshot is being loaded. A condition
@@ -434,6 +439,84 @@ begin
       Inc(Result);
 end;
 
+// The control of the first visible hold slot of the ship screen that shows What (goods, stack,
+// item).
+function HoldSlotControl(const What: string): string;
+var
+  I: Integer;
+  Entry: TPlayerHoldUnit;
+  Found: Boolean;
+begin
+  if (ShipScreen = nil) or (PlayerHoldEntries = nil) then
+    raise Exception.Create('no ship screen');
+  for I := 0 to 5 do
+  begin
+    if ShipScreen.HoldFirstIndex + I >= PlayerHoldEntries.Count then
+      Break;
+    Entry := TPlayerHoldUnit(PlayerHoldEntries[ShipScreen.HoldFirstIndex + I]);
+    if What = 'goods' then
+      Found := Entry.Kind = phkGoods
+    else if What = 'stack' then
+      Found := (Entry.Kind = phkEquipment) and (Entry.Item is TCountableItem)
+    else if What = 'item' then
+      Found := (Entry.Kind in [phkEquipment, phkArtefact]) and not (Entry.Item is TCountableItem)
+    else
+      raise Exception.CreateFmt('holdclick: goods, stack or item, not "%s"', [What]);
+    if Found then
+      Exit(Format('S_%dz', [I]));
+  end;
+  raise Exception.CreateFmt('no %s in the visible hold slots', [What]);
+end;
+
+// The entries of Human's storage where it is (Units: the units of stacks there and in its hold).
+function StoredHere(Human: TPlayer; Units: Boolean): Integer;
+var
+  Owner: TObject;
+  Entry: PStorageEntry;
+  I: Integer;
+begin
+  Result := 0;
+  if Human.IsOnPlanet then
+    Owner := Human.CurrentPlanet
+  else
+    Owner := Human.DockedTo;
+  if Units then
+    for I := 0 to Human.Inventory.Count - 1 do
+      if TObject(Human.Inventory[I]) is TCountableItem then
+        Inc(Result, TCountableItem(Human.Inventory[I]).StackCount);
+  if Owner <> nil then
+    for I := 0 to Human.StorageEntries.Count - 1 do
+    begin
+      Entry := Human.StorageEntries[I];
+      if Entry.LocationOwner <> Owner then
+        Continue;
+      if not Units then
+        Inc(Result)
+      else if Entry.Item is TCountableItem then
+        Inc(Result, TCountableItem(Entry.Item).StackCount);
+    end;
+end;
+
+function HoldGoods(Human: TPlayer): Integer;
+var
+  Good: TGoodsIndex;
+begin
+  Result := 0;
+  for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
+    Inc(Result, Human.CargoGoods[Good].Count);
+end;
+
+procedure AddProtoplasm(Human: TPlayer; Units: Integer);
+var
+  Stack: TProtoplasm;
+begin
+  Stack := TProtoplasm.Create;
+  Stack.Init(Units, 0);
+  Human.Inventory.Add(Stack);
+  Human.RefreshDerivedStats(True);
+  LogGameMessage(gllInfo, 'autotest', Format('Protoplasm %d (%d units) for %s', [Stack.Id, Units, string(Human.Name)]));
+end;
+
 // The items of the equipment shop where Human is; the screens keep those of the active human's
 // place in the shop grid meanwhile.
 function ShopItemCount(Human: TPlayer): Integer;
@@ -543,6 +626,12 @@ begin
     Result := Human.Artefacts.Count
   else if Field = 'shop' then
     Result := ShopItemCount(Human)
+  else if Field = 'stored' then
+    Result := StoredHere(Human, False)
+  else if Field = 'units' then
+    Result := StoredHere(Human, True)
+  else if Field = 'goods' then
+    Result := HoldGoods(Human)
   else if Field = 'target' then
   begin
     Result := 0;
@@ -563,7 +652,8 @@ begin
       or (Field = 'place') or (Field = 'messages') or (Field = 'events') or (Field = 'quests')
       or (Field = 'journal') or (Field = 'news') or (Field = 'star') or (Field = 'docked') or (Field = 'debt')
       or (Field = 'planet') or (Field = 'target') or (Field = 'inrange') or (Field = 'hull') or (Field = 'fuel')
-      or (Field = 'equipped') or (Field = 'artefacts') or (Field = 'shop');
+      or (Field = 'equipped') or (Field = 'artefacts') or (Field = 'shop')
+      or (Field = 'stored') or (Field = 'units') or (Field = 'goods');
 end;
 
 // Reads one value from Words starting at Index (a human field takes two words).
@@ -1172,6 +1262,14 @@ begin
         ClickAfterWaitRight := Command = 'rclick';
       end;
     end
+    else if Command = 'holdclick' then
+    begin
+      WaitCondition := 'control=' + HoldSlotControl(LowerCase(Words[1]));
+      WaitDeadline := GetTickCount64 + 10000;
+      Waiting := True;
+      ClickAfterWait := Copy(WaitCondition, 9, MaxInt);
+      ClickAfterWaitRight := False;
+    end
     else if Command = 'clickuntil' then
     begin
       RepeatPoint := Types.Point(StrToInt(Words[1]), StrToInt(Words[2]));
@@ -1233,6 +1331,8 @@ begin
         HumanAt(Words[2]).GetFuelTanks.Fuel := StrToInt(Words[3]);
         HumanAt(Words[2]).RefreshDerivedStats(True);
       end
+      else if LowerCase(Words[1]) = 'protoplasm' then
+        AddProtoplasm(HumanAt(Words[2]), StrToInt(Words[3]))
       else
         raise Exception.CreateFmt('unknown cheat %s', [Words[1]]);
     end

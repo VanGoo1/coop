@@ -383,6 +383,70 @@ PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
   weapon slots `S_Weapon_0z..4z`, storage `Storage_Ni`, service buttons `SC_Slot1..3_But`,
   hangar `ButRepair`, `ButRefuel`.
 
+### Network storage and stacks (2026-11-23, checklist `p3-ship`, first part)
+
+- Storage is `TPlayer.StorageEntries`, records of `LocationOwner`, `SlotIndex` and `Item`; the
+  ship screen's storage is that of `GetLocalStorageOwner`, the planet the ranger is on or the ship
+  it is docked to (`CanUseLocalStorage`: an inhabited planet, or a ship with `RuinsMode = 0`).
+  `CanAccessStoredItem` is always True. A new game's human has 2 entries at its start station.
+- Goods in storage are `TGoods` items (`Quantity`, `Weight` = quantity, `Cost`); putting goods
+  there merges into the location's entry of that good or makes a new `TGoods` (a new item id),
+  taking them out frees it. In the hold a good is `CargoGoods[g]`: the screen moves `Count` and
+  `TotalCost` (the cost goes along proportionally, rounded so the sum stays), `PurchasedCount`
+  and `PurchasedTotalCost` stay with the hold.
+- Stacks are `TCountableItem` (protoplasm `TProtoplasm`, and the scripts' countables).
+  `Split(n)` makes a new item (a new id; cost shared, `Max(1, ...)`), `Merge` adds units and
+  cost; two stacks merge when item type and `ConfigBlockName` agree, protoplasm also needs the
+  same `DominatorSeries`. Putting a stack into storage (`MergeItemIntoPlayerStorage`) splits off
+  the chosen count and merges it into a stack of that kind there (the split part is freed) or
+  stores it as a new entry.
+- Into storage (`AddItemToPlayerStorage`) runs `satOnMovingItemToStorage` for the item's config
+  code, its script item and the ship's script items. A packed tranclucator
+  (`TArtefactTranclucator`) put into storage has its ship's `OwnerShip` set to nil; taken into
+  the artefacts, to the ranger. Packing one in the hangar (`ConvertToStoredArtefact`) also moves
+  the tranclucator's unequipped cargo into the owner's storage (`StoreUnequippedCargoAt`).
+- Fuel moves between the ship's `TFuelTanks` and `TCistern` items in the ship screen (a cistern
+  dropped on tanks or on another cistern, tanks on a cistern).
+- The count dialog (`fCount2`): LEFT/RIGHT change the count by one, HOME/END go to the minimum
+  and maximum, ENTER accepts; its controls include `Sub` and `Add`. For the autotest the ship
+  screen is itself a dialog, so `waitfor dialog` does not see the count dialog.
+- Hold slots show `PlayerHoldEntries` (fShip2) from `HoldFirstIndex`: goods are inserted at the
+  front, equipment and artefacts appended, and a slot emptied by a pick-up keeps its place, so
+  which `S_Nz` shows what depends on the history; the autotest's `holdclick goods|stack|item`
+  finds it.
+- Item ids: a client that loaded a snapshot gave its first new item the host's next id plus one
+  (the load uses one id), so the two copies' ids for new items coincide or differ by chance.
+- The layout (protocol version 5) now carries everything the ship screen moves without money:
+  the equipment and artefacts (with a stack's kind and units, a tank's or cistern's fuel), the
+  hold's goods, and the storage entries at the storage owner. The host takes it when it adds up
+  (`CoopCommands.ApplyShipLayout`): the same items other than stacks, per kind of stack the same
+  units, per good the same quantity, the same fuel; the hull first; nothing equipped or
+  undroppable newly in storage; the hold not more overloaded than before. Stacks the client made
+  get stacks of the host (an unclaimed one of the kind or a new split), and the host notes the
+  client's id for them until that client loads its next snapshot (`NoteClientItemId`,
+  `HostItemId`); a sale of such a stack finds it. The pack-tranclucator command carries the id
+  of the client's artefact for the same reason. The cost of a kind of stack is shared out by
+  units; the goods' cost is taken from the client when its total matches the host's.
+- The client sends the layout whenever the ship screen closes with nothing on the cursor,
+  including the screen's own reopening after each change, so the host has it before the command
+  of the next click; and with the orders. After the host refuses a command the client sends no
+  layout until the next snapshot (the host would refuse it too).
+- Tests (`run-net.ps1`, `net-storage-*.txt`; autotest `holdclick`, `cheat protoplasm`, fields
+  `stored`, `units`, `goods`): the client buys goods and stores all but five, gets a stack of 30
+  protoplasm (the host gives it the same stack after three of its own, so the ids differ),
+  stores 20 of it (a new stack with an id the host has for another item) and sells those 20
+  from storage; every layout and the sale are taken, the sale finds the host's stack through the
+  noted id, and the next snapshot matches with the same units, goods and storage. Passed with a
+  64-bit client (runs `20261123-214103-net`, `20261123-215402-net`) and a 32-bit client
+  (run `20261123-214650-net`); `net-equip` (also with a 32-bit client) and `net-goods` pass
+  again, their command counts now including the layouts.
+- Not carried yet (lost with the next snapshot, and the layout after them is refused): a hull
+  taken from storage (`HullMouseDown`: scripts, the ship's graphic), micromodules, an item used
+  on another or on the hull (scripts), items used from the hold (`UseMouseUp`), the special slots'
+  repairs and "repair all", fuel bought into a cistern or tanks and missiles bought (special slot
+  3), training skills, equipment configurations, dropping outside or in the arcade, moves between
+  the ship and its tranclucator's hold, the planet's other services (`fPlanetNO`).
+
 ## 4. The FPC port: what matters for co-op
 
 - Same game logic as the decompilation, ported to FPC with an SDL2 platform layer

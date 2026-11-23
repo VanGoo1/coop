@@ -62,7 +62,7 @@ waitfor nodialog
 waitfor idle
 assert cargo 2 < $c1
 waitfor net:refused >= 1 timeout=60        # the host's ranger has no money
-assert net:commands == 4
+assert net:commands == 5                  # four trades and notes, the layout of the hold sent with the orders
 click PM_EndTurn
 waitfor net:taken >= 2 timeout=120
 waitfor net:applied >= 3 timeout=300

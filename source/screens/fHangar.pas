@@ -1416,8 +1416,8 @@ begin
         if IsVirtualKeyDown(VK_CONTROL) then
         begin
           Galaxy.CheckIntegrityChecksum(227);
-          CoopSendStoreTranclucator(Ship);
           (Ship as TTranclucator).ConvertToStoredArtefact;
+          CoopSendStoreTranclucator(Ship);
           Galaxy.PrimeIntegrityChecksum(228);
           RefreshDockedShips;
         end

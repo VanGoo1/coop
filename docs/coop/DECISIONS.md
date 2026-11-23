@@ -312,3 +312,18 @@ item, and the host takes it only when the human has exactly the same items; anyt
 (storage, stacks, micromodules, ...) is refused until it gets commands of its own. A command
 that has to rebuild the host's shop grid waits while a dialog is open on the host, because the
 shop screen keeps a slot of that grid across its confirmation box.
+
+## 2026-11-23: The layout covers the hold and storage; stacks are matched by kind
+
+The layout grew into everything the ship screen moves without money: equipment, artefacts, the
+hold's goods, the storage where the ranger is, the units of stacks and the fuel of tanks and
+cisterns. The host takes it when it adds up: every item that is not a stack is the same item,
+and each kind of stack, each good and the fuel total as before. Stacks are matched by kind and
+not by id, because splitting one on the client makes an id only the client has; the host makes
+or reuses a stack of its own for it and notes which id stands for which until that client loads
+the next snapshot, so a later command (a sale) still finds it. Chosen over commands per click
+(put into storage, take out, split, merge, pour fuel), which would repeat the ship screen's
+state machine and would still need the id notes for split stacks. The layout goes after every
+change the screen makes, so the host has it before the client's next command. After a refusal
+the client holds its layouts until the next snapshot instead of sending ones the host must
+refuse.

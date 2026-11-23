@@ -42,7 +42,7 @@ waitfor idle
 click ButFormClose                         # back to the station, where snapshots are made
 waitfor screen=ruinstalk
 waitfor idle
-waitfor net:commands >= 4 timeout=300      # buy a weapon, buy another item, sell it, the layout
+waitfor net:commands >= 5 timeout=300      # buy a weapon, another item, the layout, sell it, the layout
 assert net:refused == 0
 assert equipped 2 > $e0                    # the weapon bought went into a slot
 assert items 2 > $i0
@@ -51,12 +51,12 @@ cheat hull 2 100                           # something for the hangar tomorrow
 cheat fuel 2 1
 set d0 day
 endturns day > $d0 timeout=300
-waitfor net:commands >= 6 timeout=300      # repair, refuel
+waitfor hull 2 > 100 && fuel 2 > 1 timeout=300   # the client's repair and refuelling
 assert net:refused == 0
 assert hull 2 > 100                        # repaired
 assert fuel 2 > 1                          # refuelled
 endturns net:clients == 0 timeout=900      # until the client has checked the next day and left
-assert net:commands == 6
+assert net:commands >= 7                    # and layouts after changes (the fuel is in them)
 assert net:refused == 0
 assert net:mismatched == 0
 waitfor idle

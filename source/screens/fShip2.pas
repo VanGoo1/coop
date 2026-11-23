@@ -1632,10 +1632,11 @@ begin
     PlayerHoldShip.ScriptItemsAct(satOnLeavingForm, nil, nil, 0);
     if GetPlayer <> PlayerHoldShip then
       GetPlayer.ScriptItemsAct(satOnLeavingOtherShip, nil, nil, 0);
-    // Co-op network client: the host takes how the ship's items are arranged now.
-    if SelectedHoldKind = phkEmpty then
-      CoopSendShipLayout;
   end;
+  // Co-op network client: the host takes how the ship's items are arranged now, before any
+  // command the next click may send (the screen reopens itself after every change).
+  if SelectedHoldKind = phkEmpty then
+    CoopSendShipLayout;
   BackgroundBuffer.GraphBuf.Clear;
   StopHoldScrolling;
   StopScriptVideo;

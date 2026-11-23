@@ -1,0 +1,98 @@
+# p3-ship, client side (with net-storage-host.txt): the second human buys goods at its station,
+# puts part of them into its storage there, gets the stack of protoplasm the host also gave it,
+# stores part of the stack (a new stack with an id of the client's own) and sells that part from
+# storage. The host takes every layout and the sale, and the next snapshot keeps it all.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+assert docked 2 == 1
+set s0 stored 2
+click PR_Goods
+waitfor idle
+click Tov0                                 # as many as the money and the hold allow
+waitfor dialog
+click Ok
+waitfor nodialog
+waitfor idle
+waitfor net:commands >= 1 timeout=60
+set g0 goods 2
+assert $g0 > 5
+wait 5000                                  # the host has made the stack by now
+cheat protoplasm 2 30
+click PM_Ship
+waitfor dialog
+wait 1500
+dumpui
+shot client-ship
+holdclick goods
+wait 1000
+click Storage_0i                           # into storage: how many?
+waitfor control=Sub
+key LEFT
+key LEFT
+key LEFT
+key LEFT
+key LEFT
+key ENTER                                  # all but five
+wait 1500
+waitfor idle
+shot client-goods-stored
+assert goods 2 == 5
+set s1 stored 2
+assert $s1 > $s0
+waitfor net:commands >= 2 timeout=60       # the layout
+assert net:refused == 0
+holdclick stack                            # the protoplasm
+wait 1000
+click Storage_0i
+waitfor control=Sub
+key LEFT
+key LEFT
+key LEFT
+key LEFT
+key LEFT
+key LEFT
+key LEFT
+key LEFT
+key LEFT
+key LEFT
+key ENTER                                  # 20 of 30
+wait 1500
+waitfor idle
+shot client-stack-stored
+assert stored 2 > $s1
+assert units 2 == 30
+waitfor net:commands >= 3 timeout=60
+assert net:refused == 0
+click Storage_0i                           # the new stack
+wait 1000
+click SC_Slot2_But                         # sold: how many?
+waitfor control=Sub
+key ENTER                                  # all of it
+wait 1500
+waitfor idle
+shot client-stack-sold
+assert units 2 < 30
+assert stored 2 == $s1
+waitfor net:commands >= 5 timeout=60       # the sale and the layout after it
+assert net:refused == 0
+key ESC
+waitfor nodialog
+waitfor idle
+set m1 money 2
+set u1 units 2
+set g1 goods 2
+set t1 stored 2
+click PM_EndTurn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+assert net:mismatched == 0
+assert money 2 == $m1
+assert units 2 == $u1
+assert goods 2 == $g1
+assert stored 2 == $t1
+end

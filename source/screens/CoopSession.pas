@@ -177,6 +177,9 @@ var
   // The ship layout (CoopCommands.WriteShipLayout) the host has or will have: loaded with the
   // snapshot or sent since.
   KnownLayout: TBufEC = nil;
+  // The host refused a command: this copy is ahead of the host's galaxy until the next snapshot,
+  // and the host would refuse a layout made on it.
+  LayoutHeld: Boolean = False;
 
 function ParseCoopSessionArgument(const Argument: string): Boolean;
 var
@@ -443,6 +446,8 @@ begin
   LogGameMessage(gllInfo, 'net', Format('Peer %d loaded snapshot %d, no longer remembered', [Peer.Id, Sequence]));
 end;
 
+function PeerHuman(Peer: TCoopPeer): TPlayer; forward;
+
 procedure Publish(NewTurn: Boolean);
 var
   Header, Preview, SecondaryPreview, GameState, Films, Image, Payload: TBufEC;
@@ -489,6 +494,9 @@ begin
       begin
         Peer.Send(cmSnapshot, Payload);
         Peer.NeedsSnapshot := False;
+        // Ids of items that client made are its own no more once it loads this.
+        if PeerHuman(Peer) <> nil then
+          ForgetClientItemIds(PeerHuman(Peer));
         Peer.SentTurn := Galaxy.CurrentTurn;
         Inc(Count);
       end;
@@ -1011,6 +1019,7 @@ end;
 procedure RememberLayout;
 begin
   FreeAndNil(KnownLayout);
+  LayoutHeld := False;
   if (CoopRole <> crClient) or (GetPlayer = nil) then
     Exit;
   KnownLayout := TBufEC.Create;
@@ -1028,6 +1037,14 @@ begin
     WriteShipLayout(Layout, GetPlayer);
     if SameBuffers(Layout, KnownLayout) then
       Exit;
+    if LayoutHeld then
+    begin
+      LogGameMessage(gllInfo, 'net', 'The ship layout waits for the next snapshot: the host refused a command');
+      FreeAndNil(KnownLayout);
+      KnownLayout := Layout;
+      Layout := nil;
+      Exit;
+    end;
     SendCommand(Layout, WideFormat('ship layout, %d items and %d artefacts', [GetPlayer.Inventory.Count, GetPlayer.Artefacts.Count]));
     FreeAndNil(KnownLayout);
     KnownLayout := Layout;
@@ -1054,6 +1071,7 @@ begin
   else
   begin
     Inc(CommandsDenied);
+    LayoutHeld := True;
     LogGameMessage(gllWarning, 'net', WideFormat('The host refused command %d: %s', [Sequence, Text]));
   end;
 end;

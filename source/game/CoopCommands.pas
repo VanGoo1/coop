@@ -19,10 +19,17 @@ unit CoopCommands;
 //     i32 count (0: the whole item; else a stack is split and that many sold), i32 price got,
 //     u8 flags (1: sold by "sell all", whose galaxy event has no location)
 //   ckRepairHull, ckRefuel: location, i32 price paid
-//   ckStoreTranclucator: u32 ship id of the human's tranclucator docked or landed with it
-//   ckShipLayout: the human's items, u16 count and per item u32 id, u8 equipped,
-//     u32 assigned slot; first the hull and the equipment (Inventory), then the artefacts
-// A location is u8 kind (1 planet, 2 station, 0 none) and u32 id.
+//   ckStoreTranclucator: u32 ship id of the human's tranclucator docked or landed with it,
+//     u32 id of the artefact the client packed it into
+//   ckShipLayout: what the human has: the hull and the equipment (Inventory), the artefacts,
+//     each a u16 count and possessions; per good i32 count, i32 total cost in the hold; the
+//     storage's owner (u8 kind: 1 planet, 2 the ship docked to, 0 none; u32 id) and its
+//     entries there, u16 count and per entry i32 slot and a possession
+// A location is u8 kind (1 planet, 2 station, 0 none) and u32 id. A possession is u8 kind:
+//   pkGoods (storage only): u8 good, i32 quantity, i32 cost; else u32 item id, u8 equipped,
+//   u32 assigned slot, then for pkCountable u8 item type, str config block, i32 dominator
+//   series, i32 units, for pkFuel (tanks, cistern) i32 fuel, for pkPlain nothing.
+// Ids of items a client made since its snapshot are noted on the host (ForgetClientItemIds).
 
 interface
 
@@ -67,8 +74,12 @@ procedure WriteItemSale(Buffer: TBufEC; Human: TPlayer; Item: TItem; Count, Pric
 // The hangar's hull repair (Repair) or refuelling, Price paid.
 procedure WriteHangarService(Buffer: TBufEC; Human: TPlayer; Repair: Boolean; Price: Integer);
 
-// Human packs its tranclucator Ship into an artefact in its storage here.
+// Human has packed its tranclucator Ship into an artefact in its storage here.
 procedure WriteStoreTranclucator(Buffer: TBufEC; Human: TPlayer; Ship: TShip);
+
+// Human's client has loaded a snapshot (nil: every client): the ids of items it made before are
+// gone.
+procedure ForgetClientItemIds(Human: TPlayer);
 
 // How Human's items are arranged: which are equipped, in which slots, in which order. Changed in
 // the ship screen; the host takes it when Human has the same items.
@@ -82,6 +93,7 @@ implementation
 
 uses
   Classes,
+  Math,
   SysUtils,
   GameDiagnostics,
   aMyFunction,
@@ -211,42 +223,235 @@ begin
   Buffer.AddInt32(Price);
 end;
 
+// The packed tranclucator Ship in Human's storage, nil if there is none.
+function PackedTranclucator(Human: TPlayer; Ship: TObject): TItem;
+var
+  I: Integer;
+  Entry: PStorageEntry;
+begin
+  for I := 0 to Human.StorageEntries.Count - 1 do
+  begin
+    Entry := Human.StorageEntries[I];
+    if (Entry.Item is TArtefactTranclucator) and (TArtefactTranclucator(Entry.Item).Ship = Ship) then
+      Exit(Entry.Item);
+  end;
+  Result := nil;
+end;
+
 procedure WriteStoreTranclucator(Buffer: TBufEC; Human: TPlayer; Ship: TShip);
+var
+  Artefact: TItem;
 begin
   Buffer.AddByte(ckStoreTranclucator);
   Buffer.AddDWord(Human.Id);
   Buffer.AddDWord(Ship.Id);
+  Artefact := PackedTranclucator(Human, Ship);
+  if Artefact <> nil then
+    Buffer.AddDWord(Artefact.Id)
+  else
+    Buffer.AddDWord(0);
+end;
+
+{ Item ids made on a client }
+
+// A client makes items of its own between two snapshots (a stack split in the ship screen, a
+// packed tranclucator); their ids come from its copy of Galaxy.NextItemId and need not match the
+// host's. The host notes which of its items such an id stands for, until that client loads the
+// next snapshot.
+type
+  TItemAlias = record
+    HumanId, ClientId, HostId: Cardinal;
+  end;
+
+var
+  Aliases: array of TItemAlias;
+
+procedure ForgetClientItemIds(Human: TPlayer);
+var
+  I, Kept: Integer;
+begin
+  Kept := 0;
+  for I := 0 to High(Aliases) do
+    if (Human <> nil) and (Aliases[I].HumanId <> Human.Id) then
+    begin
+      Aliases[Kept] := Aliases[I];
+      Inc(Kept);
+    end;
+  SetLength(Aliases, Kept);
+end;
+
+procedure NoteClientItemId(Human: TPlayer; ClientId, HostId: Cardinal);
+var
+  I: Integer;
+begin
+  for I := 0 to High(Aliases) do
+    if (Aliases[I].HumanId = Human.Id) and (Aliases[I].ClientId = ClientId) then
+    begin
+      if Aliases[I].HostId <> HostId then
+        LogGameMessage(gllInfo, 'net', WideFormat('Item %d of %s''s client is now the host''s item %d', [ClientId, UnicodeString(Human.Name), HostId]));
+      Aliases[I].HostId := HostId;
+      Exit;
+    end;
+  LogGameMessage(gllInfo, 'net', WideFormat('Item %d of %s''s client is the host''s item %d', [ClientId, UnicodeString(Human.Name), HostId]));
+  SetLength(Aliases, Length(Aliases) + 1);
+  Aliases[High(Aliases)].HumanId := Human.Id;
+  Aliases[High(Aliases)].ClientId := ClientId;
+  Aliases[High(Aliases)].HostId := HostId;
+end;
+
+function HostItemId(Human: TPlayer; Id: Cardinal): Cardinal;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Aliases) do
+    if (Aliases[I].HumanId = Human.Id) and (Aliases[I].ClientId = Id) then
+      Exit(Aliases[I].HostId);
+  Result := Id;
+end;
+
+{ The ship's layout: writing }
+
+const
+  pkPlain = 0;
+  pkCountable = 1;
+  pkFuel = 2;
+  pkGoods = 3;
+
+  lpInventory = 0;
+  lpArtefacts = 1;
+  lpStorage = 2;
+
+  OwnerPlanet = 1;
+  OwnerDockedShip = 2;
+
+// Where Human's storage is open: the planet it is landed on or the ship it is docked to
+// (TfShip2.GetLocalStorageOwner).
+function StorageOwner(Human: TPlayer): TObject;
+begin
+  if Human.IsOnPlanet then
+    Result := Human.CurrentPlanet
+  else if Human.IsDockedToShip then
+    Result := Human.DockedTo
+  else
+    Result := nil;
+end;
+
+function PossessionKind(Item: TItem): Byte;
+begin
+  if Item is TGoods then
+    Result := pkGoods
+  else if Item is TCountableItem then
+    Result := pkCountable
+  else if (Item is TFuelTanks) or (Item is TCistern) then
+    Result := pkFuel
+  else
+    Result := pkPlain;
+end;
+
+function ItemFuel(Item: TItem): Integer;
+begin
+  if Item is TFuelTanks then
+    Result := TFuelTanks(Item).Fuel
+  else if Item is TCistern then
+    Result := TCistern(Item).Fuel
+  else
+    Result := 0;
+end;
+
+procedure WritePossession(Buffer: TBufEC; Item: TItem);
+var
+  Kind: Byte;
+begin
+  Kind := PossessionKind(Item);
+  Buffer.AddByte(Kind);
+  if Kind = pkGoods then
+  begin
+    Buffer.AddByte(Byte(Item.ItemType));
+    Buffer.AddInt32(TGoods(Item).Quantity);
+    Buffer.AddInt32(Item.Cost);
+    Exit;
+  end;
+  Buffer.AddDWord(Item.Id);
+  if Item is TEquipment then
+  begin
+    Buffer.AddByte(TEquipment(Item).EquippedFlag);
+    Buffer.AddDWord(TEquipment(Item).AssignedSlotData);
+  end
+  else
+  begin
+    Buffer.AddByte(0);
+    Buffer.AddDWord(0);
+  end;
+  case Kind of
+    pkCountable:
+      begin
+        Buffer.AddByte(Byte(Item.ItemType));
+        Buffer.AddWideStringZ(TCountableItem(Item).ConfigBlockName);
+        Buffer.AddInt32(Ord(TCountableItem(Item).DominatorSeries));
+        Buffer.AddInt32(TCountableItem(Item).StackCount);
+      end;
+    pkFuel:
+      Buffer.AddInt32(ItemFuel(Item));
+  end;
 end;
 
 procedure WriteItemList(Buffer: TBufEC; List: TObjectList);
 var
   I: Integer;
-  Item: TItem;
 begin
   Buffer.AddWord(List.Count);
   for I := 0 to List.Count - 1 do
-  begin
-    Item := List[I];
-    Buffer.AddDWord(Item.Id);
-    if Item is TEquipment then
-    begin
-      Buffer.AddByte(TEquipment(Item).EquippedFlag);
-      Buffer.AddDWord(TEquipment(Item).AssignedSlotData);
-    end
-    else
-    begin
-      Buffer.AddByte(0);
-      Buffer.AddDWord(0);
-    end;
-  end;
+    WritePossession(Buffer, List[I]);
 end;
 
 procedure WriteShipLayout(Buffer: TBufEC; Human: TPlayer);
+var
+  Good: TGoodsIndex;
+  Owner: TObject;
+  Entry: PStorageEntry;
+  I, Count: Integer;
 begin
   Buffer.AddByte(ckShipLayout);
   Buffer.AddDWord(Human.Id);
   WriteItemList(Buffer, Human.Inventory);
   WriteItemList(Buffer, Human.Artefacts);
+  for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
+  begin
+    Buffer.AddInt32(Human.CargoGoods[Good].Count);
+    Buffer.AddInt32(Human.CargoGoods[Good].TotalCost);
+  end;
+  Owner := StorageOwner(Human);
+  if Owner is TPlanet then
+  begin
+    Buffer.AddByte(OwnerPlanet);
+    Buffer.AddDWord(TPlanet(Owner).Id);
+  end
+  else if Owner is TShip then
+  begin
+    Buffer.AddByte(OwnerDockedShip);
+    Buffer.AddDWord(TShip(Owner).Id);
+  end
+  else
+  begin
+    Buffer.AddByte(0);
+    Buffer.AddDWord(0);
+  end;
+  Count := 0;
+  if Owner <> nil then
+    for I := 0 to Human.StorageEntries.Count - 1 do
+      if PStorageEntry(Human.StorageEntries[I]).LocationOwner = Owner then
+        Inc(Count);
+  Buffer.AddWord(Count);
+  if Owner <> nil then
+    for I := 0 to Human.StorageEntries.Count - 1 do
+    begin
+      Entry := Human.StorageEntries[I];
+      if Entry.LocationOwner = Owner then
+      begin
+        Buffer.AddInt32(Entry.SlotIndex);
+        WritePossession(Buffer, Entry.Item);
+      end;
+    end;
 end;
 
 function LocationName(Human: TPlayer): UnicodeString;
@@ -424,6 +629,7 @@ var
 begin
   Result := nil;
   Place := ipNone;
+  Id := HostItemId(Human, Id);
   Index := FindListItem(Human.Inventory, Id);
   if Index >= 0 then
   begin
@@ -650,9 +856,10 @@ begin
   Result := True;
 end;
 
-function StoreTranclucator(Human: TPlayer; ShipId: Cardinal; out Text: UnicodeString): Boolean;
+function StoreTranclucator(Human: TPlayer; ShipId, ClientArtefactId: Cardinal; out Text: UnicodeString): Boolean;
 var
   Ship: TObject;
+  Artefact: TItem;
 begin
   Result := False;
   Ship := TObject(Galaxy.IdToShip(ShipId, False));
@@ -666,98 +873,537 @@ begin
   else
   begin
     Text := WideFormat('tranclucator %d packed at %s', [ShipId, LocationName(Human)]);
+    Artefact := PackedTranclucator(Human, Ship);
+    if (Artefact <> nil) and (ClientArtefactId <> 0) then
+      NoteClientItemId(Human, ClientArtefactId, Artefact.Id);
     Result := True;
   end;
 end;
 
-{ The ship's layout }
+{ The ship's layout: taking it on the host }
 
+// What the client says it has: its hull and equipment (Inventory), its artefacts, its hold's
+// goods and its storage where it is. The host takes it when nothing is created or lost: every
+// item other than a stack is the same item, the units of each kind of stack, the goods of each
+// kind and the fuel of tanks and cisterns add up as before. Stacks are told apart only by kind
+// (TCountableItem.CanMerge), as the client splits and merges them with ids of its own.
 type
-  TLayoutEntry = record
-    Item: TEquipment;
+  TPossession = record
+    Kind, Place: Byte;
+    Slot: Integer;              // the storage slot
+    Id: Cardinal;
     Equipped: Byte;
     SlotData: Cardinal;
+    ItemType: Byte;             // a stack's or the goods' kind
+    Config: WideString;
+    Series: Integer;
+    Count: Integer;             // a stack's units, the goods' quantity
+    Fuel: Integer;
+    Cost: Integer;              // the goods' cost
+    Item: TItem;                // the host's item
+    Made: Boolean;              // a stack the host makes for it
   end;
-  TLayout = array of TLayoutEntry;
 
-// Reads a list of the layout and finds each item in List; '' when List holds exactly them.
-function ReadLayoutList(Buffer: TBufEC; List: TObjectList; out Layout: TLayout): UnicodeString;
-var
-  I, J, Count, Index: Integer;
-  Id: Cardinal;
-begin
-  Result := '';
-  Count := Buffer.GetWord;
-  SetLength(Layout, Count);
-  for I := 0 to Count - 1 do
-  begin
-    Id := Buffer.GetUInt32;
-    Layout[I].Equipped := Buffer.GetByte;
-    Layout[I].SlotData := Buffer.GetUInt32;
-    Index := FindListItem(List, Id);
-    if Index < 0 then
-      Result := WideFormat('the ranger has no item %d', [Id])
-    else if not (TObject(List[Index]) is TEquipment) then
-      Result := WideFormat('item %d is not equipment', [Id])
-    else
-    begin
-      Layout[I].Item := List[Index];
-      for J := 0 to I - 1 do
-        if Layout[J].Item = Layout[I].Item then
-          Result := WideFormat('item %d twice', [Id]);
-    end;
+  THeldItem = record
+    Item: TItem;
+    Place: Byte;
+    Claimed: Boolean;
   end;
-  if (Result = '') and (Count <> List.Count) then
-    Result := WideFormat('the client has %d items, the host %d', [Count, List.Count]);
+
+procedure ReadPossession(Buffer: TBufEC; Place: Byte; var P: TPossession);
+begin
+  P.Place := Place;
+  P.Kind := Buffer.GetByte;
+  if P.Kind > pkGoods then
+    raise Exception.CreateFmt('unknown possession kind %d', [P.Kind]);
+  if (P.Kind = pkGoods) and (Place <> lpStorage) then
+    raise Exception.Create('goods among the items');
+  P.Item := nil;
+  P.Made := False;
+  if P.Kind = pkGoods then
+  begin
+    P.ItemType := Buffer.GetByte;
+    P.Count := Buffer.GetInt32;
+    P.Cost := Buffer.GetInt32;
+    Exit;
+  end;
+  P.Id := Buffer.GetUInt32;
+  P.Equipped := Buffer.GetByte;
+  P.SlotData := Buffer.GetUInt32;
+  case P.Kind of
+    pkCountable:
+      begin
+        P.ItemType := Buffer.GetByte;
+        P.Config := Buffer.ReadWideString;
+        P.Series := Buffer.GetInt32;
+        P.Count := Buffer.GetInt32;
+      end;
+    pkFuel:
+      P.Fuel := Buffer.GetInt32;
+  end;
 end;
 
-// Arranges List as Layout says and returns how many items changed: those to be taken off are
-// taken off first, as in the ship screen (TfShip2.EquipmentSlotMouseDown, ArtefactSlotMouseDown).
-function ArrangeList(List: TObjectList; const Layout: TLayout): Integer;
-var
-  I: Integer;
-  Item: TEquipment;
+// The stack Item and the one described by P merge (TCountableItem.CanMerge).
+function SameStack(Item: TItem; const P: TPossession): Boolean;
 begin
-  Result := 0;
-  for I := 0 to High(Layout) do
-  begin
-    Item := Layout[I].Item;
-    if (List.IndexOf(Item) <> I) or (Item.EquippedFlag <> Layout[I].Equipped) or (Item.AssignedSlotData <> Layout[I].SlotData) then
-    begin
-      Inc(Result);
-      if Item is TWeapon then
-        TWeapon(Item).Target := nil;
-    end;
-    if (Item.EquippedFlag <> 0) and (Layout[I].Equipped = 0) then
-      Item.Unequip;
-  end;
-  for I := 0 to High(Layout) do
-  begin
-    List.Move(List.IndexOf(Layout[I].Item), I);
-    Layout[I].Item.AssignedSlotData := Layout[I].SlotData;
-  end;
-  for I := 0 to High(Layout) do
-    if (Layout[I].Item.EquippedFlag = 0) and (Layout[I].Equipped <> 0) then
-      Layout[I].Item.Equip;
+  Result := (Item is TCountableItem) and (Byte(Item.ItemType) = P.ItemType)
+      and (TCountableItem(Item).ConfigBlockName = P.Config)
+      and ((Item.ItemType <> t_Protoplasm) or (Ord(TCountableItem(Item).DominatorSeries) = P.Series));
+end;
+
+function SameStackItems(A, B: TItem): Boolean;
+begin
+  Result := (A is TCountableItem) and (B is TCountableItem) and (A.ItemType = B.ItemType)
+      and (TCountableItem(A).ConfigBlockName = TCountableItem(B).ConfigBlockName)
+      and ((A.ItemType <> t_Protoplasm) or (TCountableItem(A).DominatorSeries = TCountableItem(B).DominatorSeries));
+end;
+
+function PossessionWeight(const P: TPossession): Integer;
+begin
+  if P.Kind = pkCountable then
+    Result := TCountableItem(P.Item).GetUnitSize * P.Count
+  else
+    Result := P.Item.Weight;
 end;
 
 function ApplyShipLayout(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString): Boolean;
 var
-  Equipment, Artefacts: TLayout;
-  Changed: Integer;
+  Client: array of TPossession;
+  Held: array of THeldItem;
+  HeldGoods: array of TGoods;
+  HoldCount, HoldCost: array[TGoodsIndex] of Integer;
+  Owner: TObject;
+
+  procedure ReadList(Place: Byte);
+  var
+    I, Count, First: Integer;
+  begin
+    Count := Buffer.GetWord;
+    First := Length(Client);
+    SetLength(Client, First + Count);
+    for I := First to First + Count - 1 do
+    begin
+      if Place = lpStorage then
+        Client[I].Slot := Buffer.GetInt32
+      else
+        Client[I].Slot := -1;
+      ReadPossession(Buffer, Place, Client[I]);
+    end;
+  end;
+
+  procedure Hold(Item: TItem; Place: Byte);
+  begin
+    SetLength(Held, Length(Held) + 1);
+    Held[High(Held)].Item := Item;
+    Held[High(Held)].Place := Place;
+    Held[High(Held)].Claimed := False;
+  end;
+
+  // The held item with Id that nothing has claimed yet, -1 if none.
+  function FindHeld(Id: Cardinal): Integer;
+  begin
+    for Result := 0 to High(Held) do
+      if (Held[Result].Item.Id = Id) and not Held[Result].Claimed then
+        Exit;
+    Result := -1;
+  end;
+
+  function WasIn(Item: TItem; Place: Byte): Boolean;
+  var
+    I: Integer;
+  begin
+    for I := 0 to High(Held) do
+      if Held[I].Item = Item then
+        Exit(Held[I].Place = Place);
+    Result := False;
+  end;
+
+  // '' when the client's possessions can be the host's ones rearranged.
+  function Match: UnicodeString;
+  var
+    I, J, Index, ClientUnits, HostUnits, ClientFuel, HostFuel, Free, Inventory: Integer;
+    Good: TGoodsIndex;
+    ClientGoods, HostGoods: array[TGoodsIndex] of Integer;
+    Item: TItem;
+  begin
+    Result := '';
+    // Every item but a stack by its id.
+    for I := 0 to High(Client) do
+      if Client[I].Kind in [pkPlain, pkFuel, pkCountable] then
+      begin
+        Index := FindHeld(HostItemId(Human, Client[I].Id));
+        if (Index >= 0) and (Client[I].Kind = pkCountable) and not SameStack(Held[Index].Item, Client[I]) then
+          Index := -1;
+        if Client[I].Kind = pkCountable then
+        begin
+          if Client[I].Count < 1 then
+            Exit(WideFormat('a stack of %d units', [Client[I].Count]));
+          if Index < 0 then
+            Continue;
+        end
+        else if Index < 0 then
+          Exit(WideFormat('the ranger has no item %d', [Client[I].Id]))
+        else if (Held[Index].Item is TCountableItem) or ((Client[I].Kind = pkFuel) <> (PossessionKind(Held[Index].Item) = pkFuel)) then
+          Exit(WideFormat('item %d is not what the client says', [Client[I].Id]));
+        Held[Index].Claimed := True;
+        Client[I].Item := Held[Index].Item;
+      end;
+    for I := 0 to High(Held) do
+      if not Held[I].Claimed and not (Held[I].Item is TCountableItem) then
+        Exit(WideFormat('the client''s layout has no %s (%d)', [ItemName(Held[I].Item), Held[I].Item.Id]));
+    // Stacks by kind: an unknown id takes an unclaimed stack of its kind (one with a script
+    // first), or the host makes one.
+    for I := 0 to High(Client) do
+      if (Client[I].Kind = pkCountable) and (Client[I].Item = nil) then
+      begin
+        Index := -1;
+        for J := 0 to High(Held) do
+          if not Held[J].Claimed and SameStack(Held[J].Item, Client[I])
+              and ((Index < 0) or ((Held[Index].Item.ScriptItem = nil) and (Held[J].Item.ScriptItem <> nil))) then
+            Index := J;
+        if Index >= 0 then
+        begin
+          Held[Index].Claimed := True;
+          Client[I].Item := Held[Index].Item;
+        end
+        else
+        begin
+          for J := 0 to High(Held) do
+            if SameStack(Held[J].Item, Client[I]) then
+              Client[I].Item := Held[J].Item;
+          if Client[I].Item = nil then
+            Exit(WideFormat('the ranger has no stack of %s', [UnicodeString(Client[I].Config)]));
+          Client[I].Made := True;
+        end;
+      end;
+    for I := 0 to High(Held) do
+      if Held[I].Item is TCountableItem then
+      begin
+        HostUnits := 0;
+        for J := 0 to High(Held) do
+          if SameStackItems(Held[J].Item, Held[I].Item) then
+            Inc(HostUnits, TCountableItem(Held[J].Item).StackCount);
+        ClientUnits := 0;
+        for J := 0 to High(Client) do
+          if (Client[J].Kind = pkCountable) and SameStack(Held[I].Item, Client[J]) then
+            Inc(ClientUnits, Client[J].Count);
+        if ClientUnits <> HostUnits then
+          Exit(WideFormat('%s: the client has %d units, the host %d', [ItemName(Held[I].Item), ClientUnits, HostUnits]));
+      end;
+    // Goods.
+    for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
+    begin
+      if HoldCount[Good] < 0 then
+        Exit('a negative count of goods');
+      ClientGoods[Good] := HoldCount[Good];
+      HostGoods[Good] := Human.CargoGoods[Good].Count;
+    end;
+    for I := 0 to High(Client) do
+      if Client[I].Kind = pkGoods then
+      begin
+        if (Client[I].ItemType > High(TGoodsIndex)) or (Client[I].Count < 1) then
+          Exit(WideFormat('goods %d, quantity %d', [Client[I].ItemType, Client[I].Count]));
+        Inc(ClientGoods[Client[I].ItemType], Client[I].Count);
+      end;
+    for I := 0 to High(HeldGoods) do
+      Inc(HostGoods[Byte(HeldGoods[I].ItemType)], HeldGoods[I].Quantity);
+    for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
+      if ClientGoods[Good] <> HostGoods[Good] then
+        Exit(WideFormat('%s: the client has %d, the host %d', [UnicodeString(GoodsMarket[Good].TradeName), ClientGoods[Good], HostGoods[Good]]));
+    // Fuel.
+    ClientFuel := 0;
+    HostFuel := 0;
+    for I := 0 to High(Client) do
+      if Client[I].Kind = pkFuel then
+      begin
+        Item := Client[I].Item;
+        if (Client[I].Fuel < 0) or ((Item is TFuelTanks) and (Client[I].Fuel > TFuelTanks(Item).Capacity))
+            or ((Item is TCistern) and (Client[I].Fuel > TCistern(Item).Capacity)) then
+          Exit(WideFormat('%s cannot hold %d fuel', [ItemName(Item), Client[I].Fuel]));
+        Inc(ClientFuel, Client[I].Fuel);
+        Inc(HostFuel, ItemFuel(Item));
+      end;
+    if ClientFuel <> HostFuel then
+      Exit(WideFormat('fuel: the client has %d, the host %d', [ClientFuel, HostFuel]));
+    // Places: the hull first, artefacts in their list, nothing equipped or undroppable put into
+    // storage, the hold not overloaded more than it was.
+    Inventory := 0;
+    Free := Human.GetHull.Weight;
+    for I := 0 to High(Client) do
+    begin
+      Item := Client[I].Item;
+      case Client[I].Place of
+        lpInventory:
+          begin
+            if (Inventory = 0) <> (Item = Human.GetHull) then
+              Exit('the hull is not first');
+            if (Item is TArtefact) and not WasIn(Item, lpInventory) then
+              Exit(WideFormat('%s is an artefact', [ItemName(Item)]));
+            if Inventory > 0 then
+              Dec(Free, PossessionWeight(Client[I]));
+            Inc(Inventory);
+          end;
+        lpArtefacts:
+          begin
+            if not (Item is TArtefact) and not WasIn(Item, lpArtefacts) then
+              Exit(WideFormat('%s is not an artefact', [ItemName(Item)]));
+            Dec(Free, PossessionWeight(Client[I]));
+          end;
+        lpStorage:
+          if Client[I].Kind <> pkGoods then
+          begin
+            if Owner = nil then
+              Exit('the ranger has no storage here');
+            if Client[I].Equipped <> 0 then
+              Exit(WideFormat('%s is equipped in storage', [ItemName(Item)]));
+            if (Item.NoDropFlag > 0) and not WasIn(Item, lpStorage) then
+              Exit(WideFormat('%s cannot be dropped', [ItemName(Item)]));
+          end
+          else if Owner = nil then
+            Exit('the ranger has no storage here');
+      end;
+    end;
+    if Inventory = 0 then
+      Exit('the hull is not first');
+    for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
+      Dec(Free, HoldCount[Good]);
+    if (Free < 0) and (Free < Human.GetCargoFreeSpace) then
+      Exit(WideFormat('the hold would be %d over', [-Free]));
+  end;
+
+var
+  I, J, Kind, Changed, Units, Stored: Integer;
+  Id: Cardinal;
+  Good: TGoodsIndex;
+  Entry: PStorageEntry;
+  Item, Template: TItem;
+  Goods: TGoods;
+  StackCost: Int64;
+  ClientCost, HostCost: array[TGoodsIndex] of Int64;
+  OldCost: array of Integer;
 begin
   Result := False;
-  Text := ReadLayoutList(Buffer, Human.Inventory, Equipment);
-  if Text = '' then
-    Text := ReadLayoutList(Buffer, Human.Artefacts, Artefacts);
-  if (Text = '') and ((Length(Equipment) = 0) or (Equipment[0].Item <> Human.GetHull)) then
-    Text := 'the hull is not first';
+  Client := nil;
+  Held := nil;
+  HeldGoods := nil;
+  ReadList(lpInventory);
+  ReadList(lpArtefacts);
+  for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
+  begin
+    HoldCount[Good] := Buffer.GetInt32;
+    HoldCost[Good] := Buffer.GetInt32;
+  end;
+  Kind := Buffer.GetByte;
+  Id := Buffer.GetUInt32;
+  ReadList(lpStorage);
+  Owner := StorageOwner(Human);
+  if ((Kind = 0) and (Owner <> nil)) or ((Kind = OwnerPlanet) and not ((Owner is TPlanet) and (TPlanet(Owner).Id = Id)))
+      or ((Kind = OwnerDockedShip) and not ((Owner is TShip) and (TShip(Owner).Id = Id))) or (Kind > OwnerDockedShip) then
+  begin
+    Text := 'the ranger is not where the client says';
+    Exit;
+  end;
+  for I := 0 to Human.Inventory.Count - 1 do
+    Hold(Human.Inventory[I], lpInventory);
+  for I := 0 to Human.Artefacts.Count - 1 do
+    Hold(Human.Artefacts[I], lpArtefacts);
+  if Owner <> nil then
+    for I := 0 to Human.StorageEntries.Count - 1 do
+    begin
+      Entry := Human.StorageEntries[I];
+      if Entry.LocationOwner <> Owner then
+        Continue;
+      if Entry.Item is TGoods then
+      begin
+        SetLength(HeldGoods, Length(HeldGoods) + 1);
+        HeldGoods[High(HeldGoods)] := TGoods(Entry.Item);
+      end
+      else
+        Hold(Entry.Item, lpStorage);
+    end;
+  Text := Match;
   if Text <> '' then
     Exit;
-  Changed := ArrangeList(Human.Inventory, Equipment) + ArrangeList(Human.Artefacts, Artefacts);
+
+  // The stacks' cost is shared out by units, the kind's total kept.
+  SetLength(OldCost, Length(Held));
+  for I := 0 to High(Held) do
+    OldCost[I] := Held[I].Item.Cost;
+  // Taken off what comes off, out of every list.
+  Changed := 0;
+  for I := 0 to High(Client) do
+  begin
+    Item := Client[I].Item;
+    if (Item = nil) or Client[I].Made or not (Item is TEquipment) then
+      Continue;
+    if (TEquipment(Item).EquippedFlag <> Client[I].Equipped) or (TEquipment(Item).AssignedSlotData <> Client[I].SlotData)
+        or not WasIn(Item, Client[I].Place) then
+    begin
+      Inc(Changed);
+      if Item is TWeapon then
+        TWeapon(Item).Target := nil;
+    end;
+    if (TEquipment(Item).EquippedFlag <> 0) and ((Client[I].Equipped = 0) or (Client[I].Place = lpStorage)) then
+      TEquipment(Item).Unequip;
+  end;
+  for I := 0 to High(Held) do
+    if not Held[I].Claimed and (Held[I].Item is TEquipment) and (TEquipment(Held[I].Item).EquippedFlag <> 0) then
+      TEquipment(Held[I].Item).Unequip;
+  Human.Inventory.Clear;
+  Human.Artefacts.Clear;
+  if Owner <> nil then
+    for I := Human.StorageEntries.Count - 1 downto 0 do
+    begin
+      Entry := Human.StorageEntries[I];
+      if Entry.LocationOwner = Owner then
+      begin
+        Human.StorageEntries.Delete(I);
+        Entry.LocationOwner := nil;
+        Entry.Item := nil;
+        Dispose(Entry);
+      end;
+    end;
+  // Stacks: the host's own ones made where the client has new ones, the units and the cost.
+  for I := 0 to High(Client) do
+    if Client[I].Made then
+    begin
+      Template := Client[I].Item;
+      Client[I].Item := TCountableItem(Template).Split(1);
+      Inc(TCountableItem(Template).StackCount);
+      NoteClientItemId(Human, Client[I].Id, Client[I].Item.Id);
+    end
+    else if (Client[I].Kind = pkCountable) and (Client[I].Item.Id <> Client[I].Id) then
+      NoteClientItemId(Human, Client[I].Id, Client[I].Item.Id);
+  for I := 0 to High(Client) do
+    if Client[I].Kind = pkCountable then
+    begin
+      Units := 0;
+      StackCost := 0;
+      for J := 0 to High(Held) do
+        if SameStackItems(Held[J].Item, Client[I].Item) then
+        begin
+          Inc(Units, TCountableItem(Held[J].Item).StackCount);
+          Inc(StackCost, OldCost[J]);
+        end;
+      // Units is the client's total too (Match).
+      Client[I].Cost := Max(1, Round(StackCost * Client[I].Count / Max(1, Units)));
+    end;
+  for I := 0 to High(Client) do
+    if Client[I].Kind = pkCountable then
+    begin
+      TCountableItem(Client[I].Item).StackCount := Client[I].Count;
+      Client[I].Item.Weight := TCountableItem(Client[I].Item).GetUnitSize * Client[I].Count;
+      Client[I].Item.Cost := Client[I].Cost;
+    end;
+  for I := 0 to High(Held) do
+    if not Held[I].Claimed then
+    begin
+      LogGameMessage(gllInfo, 'net', WideFormat('Stack %d of %s merged into another', [Held[I].Item.Id, ItemName(Held[I].Item)]));
+      Held[I].Item.Free;
+      Held[I].Item := nil;
+    end;
+  // Goods: the client's split of them; their cost too when it adds up as the host's.
+  for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
+  begin
+    ClientCost[Good] := HoldCost[Good];
+    HostCost[Good] := Human.CargoGoods[Good].TotalCost;
+  end;
+  for I := 0 to High(Client) do
+    if Client[I].Kind = pkGoods then
+      Inc(ClientCost[Client[I].ItemType], Client[I].Cost);
+  for I := 0 to High(HeldGoods) do
+    Inc(HostCost[Byte(HeldGoods[I].ItemType)], HeldGoods[I].Cost);
+  for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
+    if (ClientCost[Good] <> HostCost[Good]) and (ClientCost[Good] > 0) then
+    begin
+      HoldCost[Good] := Round(HoldCost[Good] * HostCost[Good] / ClientCost[Good]);
+      for I := 0 to High(Client) do
+        if (Client[I].Kind = pkGoods) and (Client[I].ItemType = Good) then
+          Client[I].Cost := Round(Client[I].Cost * HostCost[Good] / ClientCost[Good]);
+    end;
+  for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
+  begin
+    Human.CargoGoods[Good].Count := HoldCount[Good];
+    Human.CargoGoods[Good].TotalCost := HoldCost[Good];
+  end;
+  // The lists in the client's order.
+  Stored := 0;
+  for I := 0 to High(Client) do
+  begin
+    case Client[I].Place of
+      lpInventory:
+        Human.Inventory.Add(Client[I].Item);
+      lpArtefacts:
+        Human.Artefacts.Add(Client[I].Item);
+      lpStorage:
+        begin
+          if Client[I].Kind = pkGoods then
+          begin
+            Goods := nil;
+            for J := 0 to High(HeldGoods) do
+              if (HeldGoods[J] <> nil) and (Byte(HeldGoods[J].ItemType) = Client[I].ItemType) then
+              begin
+                Goods := HeldGoods[J];
+                HeldGoods[J] := nil;
+                Break;
+              end;
+            if Goods = nil then
+            begin
+              Goods := TGoods.Create;
+              Goods.Init(TItemType(Client[I].ItemType), Client[I].Count);
+            end;
+            Goods.Quantity := Client[I].Count;
+            Goods.Weight := Client[I].Count;
+            Goods.Cost := Client[I].Cost;
+            Client[I].Item := Goods;
+          end;
+          New(Entry);
+          Entry.LocationOwner := Owner;
+          Entry.SlotIndex := Client[I].Slot;
+          Entry.Item := Client[I].Item;
+          Human.StorageEntries.Add(Entry);
+          Inc(Stored);
+        end;
+    end;
+    if Client[I].Item is TEquipment then
+      TEquipment(Client[I].Item).AssignedSlotData := Client[I].SlotData;
+    if Client[I].Kind = pkFuel then
+      if Client[I].Item is TFuelTanks then
+        TFuelTanks(Client[I].Item).Fuel := Client[I].Fuel
+      else
+        TCistern(Client[I].Item).Fuel := Client[I].Fuel;
+  end;
+  for I := 0 to High(HeldGoods) do
+    HeldGoods[I].Free;
+  // Put on what goes on; a packed tranclucator is the ranger's while it is carried.
+  for I := 0 to High(Client) do
+  begin
+    Item := Client[I].Item;
+    if (Client[I].Place <> lpStorage) and (Item is TEquipment) and (Client[I].Equipped <> 0)
+        and (TEquipment(Item).EquippedFlag = 0) then
+      TEquipment(Item).Equip;
+    if Item is TArtefactTranclucator then
+      if Client[I].Place = lpStorage then
+        TTranclucator(TArtefactTranclucator(Item).Ship).OwnerShip := nil
+      else
+        TTranclucator(TArtefactTranclucator(Item).Ship).OwnerShip := Human;
+  end;
+  // What went into storage hears of it, as with TShip.AddItemToPlayerStorage.
+  for I := 0 to High(Client) do
+  begin
+    Item := Client[I].Item;
+    if (Client[I].Place <> lpStorage) or (Client[I].Kind = pkGoods) or WasIn(Item, lpStorage) then
+      Continue;
+    if Item is TEquipmentWithActCode then
+      RunItemConfigActionCode(Item, satOnMovingItemToStorage, nil, Item, Owner, 0);
+    if Item.ScriptItem <> nil then
+      TScriptItem(Item.ScriptItem).RunActionCode(satOnMovingItemToStorage, nil, Item, Owner, 0);
+    Human.ScriptItemsAct(satOnMovingItemToStorage, Item, Owner, 0);
+  end;
   Human.RebuildEquipmentCache;
   Human.RefreshDerivedStats(True);
-  Text := WideFormat('layout of %d items and %d artefacts, %d changed', [Length(Equipment), Length(Artefacts), Changed]);
+  Text := WideFormat('layout of %d items and %d artefacts, %d in storage, %d changed',
+      [Human.Inventory.Count, Human.Artefacts.Count, Stored, Changed]);
   Result := True;
 end;
 
@@ -844,7 +1490,11 @@ begin
               Text := 'the ranger has no money';
           end;
         ckStoreTranclucator:
-          Result := StoreTranclucator(Human, Buffer.GetUInt32, Text);
+          begin
+            Id := Buffer.GetUInt32;
+            ItemId := Buffer.GetUInt32;
+            Result := StoreTranclucator(Human, Id, ItemId, Text);
+          end;
         ckShipLayout:
           Result := ApplyShipLayout(Human, Buffer, Text);
       else
