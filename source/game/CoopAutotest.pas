@@ -20,7 +20,9 @@ unit CoopAutotest;
 //                                  or last enabled one, or the first enabled one containing
 //                                  the text; alternatives: "Отказаться|first" ("" for spaces)
 //   answeruntil <answer> <condition>   answer (up to 40 times) until the condition holds
-//   holdclick <goods|stack|item>  click the first hold slot of the open ship screen that shows
+//   storageclick hull              click the first visible storage slot of the open ship screen
+//                                  that holds a hull
+//   holdclick <goods|stack|item|module>  click the first hold slot of the open ship screen that shows
 //                                  goods, a stack (protoplasm, ...) or another item
 //   clickuntil <x> <y> <condition>   click there (up to 40 times) until the condition holds,
 //                                  e.g. the first answer of a dialogue until it can be closed
@@ -32,6 +34,10 @@ unit CoopAutotest;
 //   cheat exp <human> <amount>     add experience
 //   cheat hull <human> <points>    set the hull's points; cheat fuel <human> <amount> the fuel
 //   cheat protoplasm <human> <units>   a stack of protoplasm into the hold
+//   cheat micromodule <human> <hull|engine>   a micromodule that fits there into the hold
+//   cheat storehull <human>        a copy of the hull into the storage where the human is
+//                                  (test items get the same ids on the host and the client
+//                                  when both make them in the same order)
 //   shopbuy [weapon]               click the cheapest item (a weapon) of the open equipment
 //                                  shop that the active human can pay for and carry (not a hull)
 //   endturns <condition> [timeout=<s>]   until the condition holds (default 600 s): confirm
@@ -54,7 +60,8 @@ unit CoopAutotest;
 // not stations, in the range of one of its weapons), hull (points), fuel, equipped (items
 // equipped besides the hull), artefacts, shop (items in the equipment shop where it is),
 // stored (entries of its storage where it is), units (of stacks in its hold and that storage),
-// goods (units of goods in its hold), skills (the sum of its skill levels), freeexp,
+// goods (units of goods in its hold), skills (the sum of its skill levels), freeexp, hullid
+// (the id of its hull), modules (its items with a micromodule built in),
 // or label:<control>, the number a label on the screen shows, or net:<name>, a value of the
 // network session (CoopSessionValue: clients, sent, acked, connected, applied, day, ...).
 
@@ -66,7 +73,7 @@ procedure StartCoopAutotest;
 implementation
 
 uses
-  Classes, SysUtils, Types, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
+  Classes, SysUtils, Types, EC_Buf, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
   GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aShip, ThreadCalc, CoopSession, fEquipmentShop, fShip2, fStarMap, fTalk;
 
 type
@@ -439,6 +446,26 @@ begin
       Inc(Result);
 end;
 
+// The control of the first visible storage slot of the ship screen that holds a hull.
+function StorageHullControl: string;
+var
+  I, Index: Integer;
+  Entry: PStorageEntry;
+begin
+  if ShipScreen = nil then
+    raise Exception.Create('no ship screen');
+  for I := 0 to ShipScreen.StorageVisibleCount - 1 do
+  begin
+    Index := GetPlayer.FindStorageIndexByLocationAndSlot(ShipScreen.GetLocalStorageOwner, ShipScreen.StorageFirstSlot + I);
+    if Index < 0 then
+      Continue;
+    Entry := GetPlayer.StorageEntries[Index];
+    if Entry.Item is THull then
+      Exit(Format('Storage_%di', [I]));
+  end;
+  raise Exception.Create('storageclick: no hull in the visible storage slots');
+end;
+
 // The control of the first visible hold slot of the ship screen that shows What (goods, stack,
 // item).
 function HoldSlotControl(const What: string): string;
@@ -460,8 +487,10 @@ begin
       Found := (Entry.Kind = phkEquipment) and (Entry.Item is TCountableItem)
     else if What = 'item' then
       Found := (Entry.Kind in [phkEquipment, phkArtefact]) and not (Entry.Item is TCountableItem)
+    else if What = 'module' then
+      Found := (Entry.Kind = phkEquipment) and (Entry.Item is TMicroModule)
     else
-      raise Exception.CreateFmt('holdclick: goods, stack or item, not "%s"', [What]);
+      raise Exception.CreateFmt('holdclick: goods, stack, item or module, not "%s"', [What]);
     if Found then
       Exit(Format('S_%dz', [I]));
   end;
@@ -579,6 +608,95 @@ begin
   end;
 end;
 
+// Test items get ids of their own, the same on the host's and the client's copy when both make
+// them in the same order (a loaded copy's next item id is one ahead of its source's).
+var
+  TestItemCount: Cardinal;
+
+function NextTestItemId: Cardinal;
+begin
+  Inc(TestItemCount);
+  Result := $40000000 + TestItemCount;
+end;
+
+// A micromodule that can be built into the hull ('hull') or the engine ('engine') of Human,
+// into its hold.
+procedure AddMicroModule(Human: TPlayer; const Where: string);
+var
+  Target: TEquipment;
+  Module: TMicroModule;
+  I: Integer;
+begin
+  if Where = 'engine' then
+    Target := Human.GetEngine
+  else
+    Target := Human.GetHull;
+  if Target = nil then
+    raise Exception.CreateFmt('the ranger has no %s', [Where]);
+  for I := 0 to High(MicroModuleTemplates) do
+    if CanInstallMicroModule(I, Target) then
+    begin
+      Module := TMicroModule.Create;
+      Module.Init(I);
+      Module.Id := NextTestItemId;
+      Human.Inventory.Add(Module);
+      Human.RefreshDerivedStats(True);
+      LogGameMessage(gllInfo, 'autotest', Format('Micromodule %d (template %d) for %s', [Module.Id, I, string(Human.Name)]));
+      Exit;
+    end;
+  raise Exception.CreateFmt('no micromodule fits the %s', [Where]);
+end;
+
+// A copy of Human's hull into its storage where it is.
+procedure StoreHullCopy(Human: TPlayer);
+var
+  Hull: TItem;
+  Buffer: TBufEC;
+  Owner: TObject;
+  Entry: PStorageEntry;
+begin
+  if Human.IsOnPlanet then
+    Owner := Human.CurrentPlanet
+  else if Human.IsDockedToShip then
+    Owner := Human.DockedTo
+  else
+    raise Exception.Create('the ranger has no storage here');
+  Buffer := TBufEC.Create;
+  try
+    Human.GetHull.SaveToBuffer(Buffer);
+    Buffer.SetPosition(0);
+    Hull := CreateItemByType(t_Hull);
+    LoadedSaveVersion := CurrentSaveVersion;
+    Hull.LoadFromBuffer(Buffer, Galaxy);
+  finally
+    Buffer.Free;
+  end;
+  Hull.Id := NextTestItemId;
+  TEquipment(Hull).EquippedFlag := 0;
+  // Not AddItemToPlayerStorage: it fills the active player's storage, whoever calls it.
+  New(Entry);
+  Entry.LocationOwner := Owner;
+  Entry.Item := Hull;
+  Entry.SlotIndex := Human.FindNextStorageSlot(Owner);
+  Human.StorageEntries.Add(Entry);
+  LogGameMessage(gllInfo, 'autotest', Format('Hull %d into the storage of %s', [Hull.Id, string(Human.Name)]));
+end;
+
+// Items of Human (ship and artefacts) with a micromodule built in.
+function ModulesBuiltIn(Human: TPlayer): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to Human.Inventory.Count - 1 do
+    if (TObject(Human.Inventory[I]) is TEquipment) and (TEquipment(Human.Inventory[I]).MicroModuleIndex > 0)
+        and not (TObject(Human.Inventory[I]) is TMicroModule) then
+      Inc(Result);
+  for I := 0 to Human.Artefacts.Count - 1 do
+    if TEquipment(Human.Artefacts[I]).MicroModuleIndex > 0 then
+      Inc(Result);
+end;
+
 function HumanField(const Field: string; Human: TPlayer): Int64;
 begin
   if Field = 'money' then
@@ -645,6 +763,10 @@ begin
     Result := SkillLevels(Human)
   else if Field = 'freeexp' then
     Result := Human.FreeExperience
+  else if Field = 'hullid' then
+    Result := Human.GetHull.Id
+  else if Field = 'modules' then
+    Result := ModulesBuiltIn(Human)
   else if Field = 'target' then
   begin
     Result := 0;
@@ -666,7 +788,8 @@ begin
       or (Field = 'journal') or (Field = 'news') or (Field = 'star') or (Field = 'docked') or (Field = 'debt')
       or (Field = 'planet') or (Field = 'target') or (Field = 'inrange') or (Field = 'hull') or (Field = 'fuel')
       or (Field = 'equipped') or (Field = 'artefacts') or (Field = 'shop')
-      or (Field = 'stored') or (Field = 'units') or (Field = 'goods') or (Field = 'skills') or (Field = 'freeexp');
+      or (Field = 'stored') or (Field = 'units') or (Field = 'goods') or (Field = 'skills') or (Field = 'freeexp')
+      or (Field = 'hullid') or (Field = 'modules');
 end;
 
 // Reads one value from Words starting at Index (a human field takes two words).
@@ -1275,6 +1398,16 @@ begin
         ClickAfterWaitRight := Command = 'rclick';
       end;
     end
+    else if Command = 'storageclick' then
+    begin
+      if LowerCase(Words[1]) <> 'hull' then
+        raise Exception.CreateFmt('storageclick: hull, not "%s"', [Words[1]]);
+      WaitCondition := 'control=' + StorageHullControl;
+      WaitDeadline := GetTickCount64 + 10000;
+      Waiting := True;
+      ClickAfterWait := Copy(WaitCondition, 9, MaxInt);
+      ClickAfterWaitRight := False;
+    end
     else if Command = 'holdclick' then
     begin
       WaitCondition := 'control=' + HoldSlotControl(LowerCase(Words[1]));
@@ -1346,6 +1479,10 @@ begin
       end
       else if LowerCase(Words[1]) = 'protoplasm' then
         AddProtoplasm(HumanAt(Words[2]), StrToInt(Words[3]))
+      else if LowerCase(Words[1]) = 'micromodule' then
+        AddMicroModule(HumanAt(Words[2]), LowerCase(Words[3]))
+      else if LowerCase(Words[1]) = 'storehull' then
+        StoreHullCopy(HumanAt(Words[2]))
       else
         raise Exception.CreateFmt('unknown cheat %s', [Words[1]]);
     end

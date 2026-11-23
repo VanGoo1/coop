@@ -5,7 +5,7 @@ rediscovered. Each item says how it was established. The plan, phases and checkl
 live on the plan page (https://claude.ai/artifact/NcD24KQJktizgNW5Sd7YWo); decisions and
 their reasons are in [DECISIONS.md](DECISIONS.md).
 
-Last updated: 2026-11-23 (network commands, p3-goods).
+Last updated: 2026-11-23 (network item actions, p3-ship).
 
 ## 1. Workspace
 
@@ -477,6 +477,49 @@ PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
   training, and the next snapshot matches. Passed with a 64-bit client (run
   `20261123-221229-net`) and a 32-bit client (run `20261123-221341-net`). Not tested: special
   slot 1, nodes, missiles, a cistern.
+
+### Network item actions (2026-11-23, checklist `p3-ship`, third part)
+
+- What the ship screen does with an item taken up, besides moving it: build a micromodule into
+  the hull, an equipped item or a hold item (`ApplyMicroModule` after `satOnPlayerUseMM`, the
+  module freed; a confirmation box first); use an item on another (the hull, an equipment or
+  artefact slot, a hold item): the used item's script (`satOnAnotherItem`) and action code, then
+  the target's (`satOnAnotherItem2`); a result of 1 or 3 frees the used item, 3 closes the screen;
+  use goods on an item (`satOnAnotherGoods`, the target's script, else its action code; the
+  absolute result is how many units it took, a negative one closes the screen); "use"
+  (`UseMouseUp`, `RunItemUseCode`: the script item's `OnUseText`, a useless item's or an
+  artefact's use code); a treasure map's "use" adds a `pmUserNote` bubble.
+- The screen's variants of the item-on-item calls differ only in `if X is TEquipmentWithActCode`
+  guards. `RunItemConfigActionCode` runs code only for `TArtefact` and `TUselessItem` (the two
+  `TEquipmentWithActCode` classes), so every variant comes to the same four calls.
+- The hull taken up with nothing held stays in `Inventory[0]` (only `SelectedHoldItem` points to
+  it). A hull taken from storage (`HullMouseDown`, origin 1): `satOnPlayerChangeHull`, it becomes
+  `Inventory[0]` and `Hull`, the old hull goes to that storage with its `EquippedFlag` still 1,
+  the hull's own script, `RefreshAssignedItemSlots`, `RebuildEquipmentCache`, a new ship graphic
+  unless `ScriptChameleon`.
+- `TShip.AddItemToPlayerStorage` and `MergeItemIntoPlayerStorage` fill **`GetPlayer`'s** storage,
+  whatever ship they are called on; for another human it must be the active player
+  (`SetActivePlayer`), as in a command.
+- Command `ckItemAction` (`CoopCommands`, protocol version 7): action (`iaMicroModule`,
+  `iaOnItem`, `iaGoodsOnItem`, `iaUse`, `iaHullFromStorage`), the item (or the good, the units
+  offered and taken up), the target item, the client's result. The host still has the item where
+  it was (the layout goes only with nothing held), takes it out as the pick-up does, repeats the
+  calls and frees it, or puts it back unequipped for the client's next layout. A use is sent
+  before the client runs the code (it may use the item up). Item-on-item and goods are sent only
+  when one of the items has a script or action code; actions on another ship's hold are not sent.
+  The treasure map's note goes as `ckPriceNote`. The layout now accepts an item that was already
+  equipped in storage (the old hull).
+- Tests (`run-net.ps1`, `net-items-*.txt`; autotest `cheat micromodule <human> hull|engine`,
+  `cheat storehull <human>`, `holdclick module`, `storageclick hull`, fields `hullid`, `modules`;
+  test items get ids from `$40000001` in the order made, the same on both copies): the client
+  builds a module into its hull and one into its engine and flies a copy of its hull from
+  storage; the host repeats all three and the next snapshot matches. Passed with a 64-bit client
+  (run `20261123-225628-net`) and a 32-bit client (run `20261123-230142-net`); `net-storage`, `net-equip`
+  and `net-service` pass again. Not tested: item-on-item and goods scripts and "use" (no vanilla
+  item to drive them from a script yet); a script that asks for a dialog or a screen would ask
+  the host's UI (logged).
+- Still not carried: equipment configurations, dropping outside or in the arcade, the
+  tranclucator's hold, the planet's other services (`fPlanetNO`).
 
 ## 4. The FPC port: what matters for co-op
 

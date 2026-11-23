@@ -1,0 +1,71 @@
+# p3-ship, client side (with net-items-host.txt): the second human gets two micromodules and a
+# copy of its hull in storage on both copies, builds one module into its hull and the other into
+# its engine, then flies the stored hull (the old one, with its module, goes into storage); the
+# host repeats each, and the next snapshot keeps the hull, the modules and the storage.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+assert docked 2 == 1
+wait 5000                                  # the host has made its test items by now
+cheat micromodule 2 hull
+cheat micromodule 2 engine
+cheat storehull 2
+set d0 modules 2
+set h0 hullid 2
+set s0 stored 2
+click PM_Ship
+waitfor dialog
+wait 1500
+dumpui
+holdclick module                           # the hull's module
+wait 1000
+click S_Hull_0z
+wait 1000
+key ENTER                                  # "build it in?"
+wait 1500
+waitfor idle
+shot client-hull-module
+assert modules 2 > $d0
+waitfor net:commands >= 1 timeout=60
+assert net:refused == 0
+set d1 modules 2
+holdclick module                           # the engine's
+wait 1000
+click S_Engine_0z
+wait 1000
+key ENTER
+wait 1500
+waitfor idle
+shot client-engine-module
+assert modules 2 > $d1
+waitfor net:commands >= 2 timeout=60
+assert net:refused == 0
+storageclick hull
+wait 1000
+click S_Hull_0z                            # flown; the screen reopens
+wait 2500
+waitfor idle
+shot client-hull-changed
+assert hullid 2 != $h0
+assert stored 2 == $s0
+waitfor net:commands >= 4 timeout=60       # the hull and the layout after it
+assert net:refused == 0
+key ESC
+waitfor nodialog
+waitfor idle
+set m1 modules 2
+set h1 hullid 2
+set t1 stored 2
+click PM_EndTurn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+assert net:mismatched == 0
+assert net:refused == 0
+assert modules 2 == $m1
+assert hullid 2 == $h1
+assert stored 2 == $t1
+end

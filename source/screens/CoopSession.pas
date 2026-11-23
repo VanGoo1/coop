@@ -82,6 +82,12 @@ procedure CoopSendFuelPurchase(Item: TItem; Units, Price: Integer);
 procedure CoopSendMissilePurchase(Weapon: TItem; Count, Price: Integer);
 procedure CoopSendSkillTraining(Skill: Byte);
 
+// Client, the ship screen of Ship (only the active player's own ship counts): an item taken up
+// was used (CoopCommands ia*): Source on Target, or Count of Held units of Good on Target;
+// Outcome is what the scripts answered. Sent after the client made the change.
+procedure CoopSendItemAction(Ship: TShip; Action: Byte; Source: TItem; Good: Byte; Count, Held: Integer;
+    Target: TItem; Outcome: Integer);
+
 // Client: the active player's items are arranged as the ship screen left them (no item held);
 // the layout goes to the host when it differs from the last one sent or loaded. Also sent with
 // the orders.
@@ -1069,6 +1075,36 @@ begin
   try
     WriteSkillTraining(Command, GetPlayer, Skill);
     SendCommand(Command, WideFormat('train skill %d', [Skill]));
+  finally
+    Command.Free;
+  end;
+end;
+
+procedure CoopSendItemAction(Ship: TShip; Action: Byte; Source: TItem; Good: Byte; Count, Held: Integer;
+    Target: TItem; Outcome: Integer);
+var
+  Command: TBufEC;
+  SourceId, TargetId: Cardinal;
+begin
+  if not CanSendCommand or (Ship <> GetPlayer) then
+    Exit;
+  SourceId := Good;
+  if Source <> nil then
+    SourceId := Source.Id;
+  TargetId := 0;
+  if Target <> nil then
+    TargetId := Target.Id;
+  if (Target <> nil) and (GetPlayer.Inventory.IndexOf(Target) < 0) and (GetPlayer.Artefacts.IndexOf(Target) < 0) then
+  begin
+    // An item in another ship's hold (a tranclucator's) is not carried yet.
+    LogGameMessage(gllWarning, 'net', WideFormat('Item action %d on item %d of another ship not sent', [Action, TargetId]));
+    Exit;
+  end;
+  Command := TBufEC.Create;
+  try
+    WriteItemAction(Command, GetPlayer, Action, Source, Good, Count, Held, Target, Outcome);
+    SendCommand(Command, WideFormat('item action %d: %d (count %d of %d) on item %d, outcome %d',
+        [Action, SourceId, Count, Held, TargetId, Outcome]));
   finally
     Command.Free;
   end;

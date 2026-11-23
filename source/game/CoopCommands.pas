@@ -30,6 +30,10 @@ unit CoopCommands;
 //   ckBuyFuel: location, u32 id of the human's tanks or cistern, i32 units, i32 price paid
 //   ckBuyMissiles: location, u32 id of the human's weapon, i32 missiles, i32 price paid
 //   ckTrainSkill: u8 skill (TPilotSkill)
+//   ckItemAction: u8 action (ia*), u32 source (an item id; for iaGoodsOnItem the good), i32 count
+//     (iaGoodsOnItem: the units offered to the target), i32 held (iaGoodsOnItem: the units taken
+//     up), u32 target item id (0 none), i32 the result the client's scripts gave (iaUse: sent
+//     before the item's code runs, 0)
 // A location is u8 kind (1 planet, 2 station, 0 none) and u32 id. A possession is u8 kind:
 //   pkGoods (storage only): u8 good, i32 quantity, i32 cost; else u32 item id, u8 equipped,
 //   u32 assigned slot, then for pkCountable u8 item type, str config block, i32 dominator
@@ -58,8 +62,16 @@ const
   ckBuyFuel = 11;
   ckBuyMissiles = 12;
   ckTrainSkill = 13;
+  ckItemAction = 14;
 
   sfSellAll = 1;
+
+  // What the ship screen did with an item taken up (ckItemAction).
+  iaMicroModule = 1;      // a micromodule built into the target
+  iaOnItem = 2;           // the item used on the target: the two items' scripts
+  iaGoodsOnItem = 3;      // goods used on the target: its script
+  iaUse = 4;              // the item's "use" code
+  iaHullFromStorage = 5;  // a hull from the storage here replaces the ship's hull
 
 var
   // Set by the session while a dialog is open over the host's screen: a screen routine of the
@@ -95,6 +107,16 @@ procedure WriteMissilePurchase(Buffer: TBufEC; Human: TPlayer; Weapon: TItem; Co
 // Human trained Skill with its free experience.
 procedure WriteSkillTraining(Buffer: TBufEC; Human: TPlayer; Skill: Byte);
 
+// Something the ship screen did with an item taken up (ia*): Source is the item (nil for goods),
+// Good, Count and Held the goods, Target the item it was used on (nil none), Outcome the result of
+// the client's scripts.
+procedure WriteItemAction(Buffer: TBufEC; Human: TPlayer; Action: Byte; Source: TItem; Good: Byte;
+    Count, Held: Integer; Target: TItem; Outcome: Integer);
+
+// Item has a script that may answer being used on another item or having one used on it (its
+// script item, or an artefact's or useless item's action code).
+function ItemHasActionCode(Item: TItem): Boolean;
+
 // Human has packed its tranclucator Ship into an artefact in its storage here.
 procedure WriteStoreTranclucator(Buffer: TBufEC; Human: TPlayer; Ship: TShip);
 
@@ -128,6 +150,7 @@ uses
   aRuins,
   aScript,
   aTranclucator,
+  SE_Space,
   fEquipmentShop,
   fHangar;
 
@@ -283,6 +306,33 @@ begin
   Buffer.AddByte(ckTrainSkill);
   Buffer.AddDWord(Human.Id);
   Buffer.AddByte(Skill);
+end;
+
+procedure WriteItemAction(Buffer: TBufEC; Human: TPlayer; Action: Byte; Source: TItem; Good: Byte;
+    Count, Held: Integer; Target: TItem; Outcome: Integer);
+begin
+  Buffer.AddByte(ckItemAction);
+  Buffer.AddDWord(Human.Id);
+  Buffer.AddByte(Action);
+  if Source <> nil then
+    Buffer.AddDWord(Source.Id)
+  else
+    Buffer.AddDWord(Good);
+  Buffer.AddInt32(Count);
+  Buffer.AddInt32(Held);
+  if Target <> nil then
+    Buffer.AddDWord(Target.Id)
+  else
+    Buffer.AddDWord(0);
+  Buffer.AddInt32(Outcome);
+end;
+
+function ItemHasActionCode(Item: TItem): Boolean;
+begin
+  Result := (Item <> nil)
+      and ((Item.ScriptItem <> nil)
+          or ((Item is TArtefact) and (TArtefact(Item).GetActionCode <> nil))
+          or ((Item is TUselessItem) and (TUselessItem(Item).GetActionCode <> nil)));
 end;
 
 // The packed tranclucator Ship in Human's storage, nil if there is none.
@@ -1120,6 +1170,218 @@ begin
   end;
 end;
 
+{ Items used in the ship screen }
+
+// The item goes back where TakeOutItem took it from, unequipped: the client still holds it, and
+// its next layout says where it goes.
+procedure PutBackItem(Human: TPlayer; Item: TItem; Place: TItemPlace; Index: Integer; Owner: TObject; Slot: Integer);
+var
+  Entry: PStorageEntry;
+begin
+  case Place of
+    ipInventory:
+      begin
+        Human.Inventory.Insert(Min(Index, Human.Inventory.Count), Item);
+        Human.RebuildEquipmentCache;
+        Human.RefreshDerivedStats(True);
+      end;
+    ipArtefacts:
+      begin
+        Human.Artefacts.Insert(Min(Index, Human.Artefacts.Count), Item);
+        Human.RefreshDerivedStats(True);
+      end;
+    ipStorage:
+      begin
+        New(Entry);
+        Entry.LocationOwner := Owner;
+        Entry.SlotIndex := Slot;
+        Entry.Item := Item;
+        Human.StorageEntries.Insert(Min(Index, Human.StorageEntries.Count), Entry);
+      end;
+  end;
+end;
+
+// The scripts of TfShip2's item-on-item clicks (hull, equipment slot, artefact slot, hold): the
+// used item's, then the target's. An action code runs only for artefacts and useless items, so
+// the screen's variants come to the same calls.
+function RunItemOnItem(Human: TPlayer; Source, Target: TItem): Integer;
+begin
+  Result := 0;
+  if Source.ScriptItem <> nil then
+    Result := TScriptItem(Source.ScriptItem).RunActionCode(satOnAnotherItem, Human, Target, nil, Result);
+  Result := RunItemConfigActionCode(Source, satOnAnotherItem, Human, Target, nil, Result);
+  if Target.ScriptItem <> nil then
+    Result := TScriptItem(Target.ScriptItem).RunActionCode(satOnAnotherItem2, Human, Source, nil, Result);
+  Result := RunItemConfigActionCode(Target, satOnAnotherItem2, Human, Source, nil, Result);
+end;
+
+// Goods used on Target (TfShip2: the hull, a slot, a hold item): how many the target took.
+function RunGoodsOnItem(Human: TPlayer; Good: Byte; Count: Integer; Target: TItem): Integer;
+begin
+  if Target.ScriptItem <> nil then
+    Result := TScriptItem(Target.ScriptItem).RunActionCode(satOnAnotherGoods, Human, TObject(PtrInt(Good)), TObject(PtrInt(Count)), 0)
+  else
+    Result := RunItemConfigActionCode(Target, satOnAnotherGoods, Human, TObject(PtrInt(Good)), TObject(PtrInt(Count)), 0);
+end;
+
+// A hull from the storage here becomes the ship's hull, the old one goes into that storage
+// (TfShip2.HullMouseDown).
+function ChangeHull(Human: TPlayer; Hull: THull; Place: TItemPlace; Index: Integer; out Text: UnicodeString): Boolean;
+var
+  Owner: TObject;
+  OldHull: THull;
+begin
+  Result := False;
+  Owner := StorageOwner(Human);
+  if Place <> ipStorage then
+    Text := WideFormat('%s is not in the storage here', [ItemName(Hull)])
+  else if (Human.GetHull <> nil) and (Human.GetHull.NoDropFlag > 0) then
+    Text := WideFormat('%s cannot be taken off', [ItemName(Human.GetHull)])
+  else
+  begin
+    TakeOutItem(Human, Hull, Place, Index);
+    Human.ScriptItemsAct(satOnPlayerChangeHull, Hull, Human.GetHull, 0);
+    OldHull := Human.GetHull;
+    Human.Inventory.Insert(0, Hull);
+    Human.Hull := Hull;
+    Hull.OwnerShip := Human;
+    Hull.AssignedSlotData := 0;
+    Hull.EquippedFlag := 1;
+    if OldHull <> nil then
+    begin
+      OldHull.OwnerShip := nil;
+      Human.Inventory.Delete(Human.Inventory.IndexOf(OldHull));
+      Human.AddItemToPlayerStorage(OldHull, Owner, -1);
+    end;
+    if Hull.ScriptItem <> nil then
+      TScriptItem(Hull.ScriptItem).RunActionCode(satOnPlayerChangeHull, Human, Hull, OldHull, 0);
+    Human.RefreshAssignedItemSlots;
+    Human.RebuildEquipmentCache;
+    Human.RefreshDerivedStats(True);
+    if not Human.ScriptChameleon then
+    begin
+      ReleaseSpaceObject(Human.Graphic);
+      Human.RefreshGraphic;
+    end;
+    Text := WideFormat('hull %s taken from the storage at %s', [ItemName(Hull), LocationName(Human)]);
+    Result := True;
+  end;
+end;
+
+function ItemAction(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString): Boolean;
+var
+  Action: Byte;
+  SourceId, TargetId: Cardinal;
+  Count, Held, Outcome, Got, Index, TargetIndex, Slot, Taken: Integer;
+  Owner: TObject;
+  Source, Target: TItem;
+  Place, TargetPlace: TItemPlace;
+  Hull: Boolean;
+begin
+  Result := False;
+  Action := Buffer.GetByte;
+  SourceId := Buffer.GetUInt32;
+  Count := Buffer.GetInt32;
+  Held := Buffer.GetInt32;
+  TargetId := Buffer.GetUInt32;
+  Outcome := Buffer.GetInt32;
+  Owner := StorageOwner(Human);
+  Target := nil;
+  if TargetId <> 0 then
+  begin
+    Target := FindHumanItem(Human, Owner, TargetId, TargetPlace, TargetIndex);
+    if (Target = nil) or (TargetPlace = ipStorage) then
+    begin
+      Text := WideFormat('the ranger has no item %d on its ship', [TargetId]);
+      Exit;
+    end;
+  end;
+  if Action = iaGoodsOnItem then
+  begin
+    if (SourceId > Ord(High(TGoodsIndex))) or (Target = nil) or (Count < 1) or (Held < Count)
+        or (Human.CargoGoods[SourceId].Count < Held) then
+    begin
+      Text := WideFormat('the ranger has not %d of good %d in the hold', [Held, SourceId]);
+      Exit;
+    end;
+    Got := RunGoodsOnItem(Human, SourceId, Count, Target);
+    Taken := Min(Count, Abs(Got));
+    if Taken > 0 then
+    begin
+      Dec(Human.CargoGoods[SourceId].TotalCost,
+          Round(Taken / Human.CargoGoods[SourceId].Count * Human.CargoGoods[SourceId].TotalCost));
+      Dec(Human.CargoGoods[SourceId].Count, Taken);
+      Human.RefreshDerivedStats(True);
+    end;
+    Text := WideFormat('%d of good %d used on %s, %d taken (the client''s scripts said %d)',
+        [Count, SourceId, ItemName(Target), Taken, Outcome]);
+    Exit(True);
+  end;
+  Source := FindHumanItem(Human, Owner, SourceId, Place, Index);
+  if Source = nil then
+  begin
+    Text := WideFormat('the ranger has no item %d here', [SourceId]);
+    Exit;
+  end;
+  if (Target = Source) or ((Action in [iaMicroModule, iaOnItem]) and (Target = nil)) then
+  begin
+    Text := WideFormat('%s: no item to use it on', [ItemName(Source)]);
+    Exit;
+  end;
+  Slot := -1;
+  if Place = ipStorage then
+    Slot := PStorageEntry(Human.StorageEntries[Index]).SlotIndex;
+  // The ship screen takes the hull up without taking it out of the ship.
+  Hull := (Place = ipInventory) and (Index = 0);
+  case Action of
+    iaMicroModule:
+      begin
+        if not (Source is TMicroModule) or not (Target is TEquipment)
+            or not TMicroModule(Source).CanInstallOn(TEquipment(Target)) then
+        begin
+          Text := WideFormat('%s cannot be built into %s', [ItemName(Source), ItemName(Target)]);
+          Exit;
+        end;
+        TakeOutItem(Human, Source, Place, Index);
+        Human.ScriptItemsAct(satOnPlayerUseMM, Target, Source, 0);
+        ApplyMicroModule(TMicroModule(Source).MicroModuleIndex - 1, TEquipment(Target));
+        Text := WideFormat('%s built into %s', [ItemName(Source), ItemName(Target)]);
+        Source.Free;
+        Human.RefreshDerivedStats(True);
+        Result := True;
+      end;
+    iaOnItem:
+      begin
+        if not Hull then
+          TakeOutItem(Human, Source, Place, Index);
+        Got := RunItemOnItem(Human, Source, Target);
+        Text := WideFormat('%s used on %s: %d (the client''s scripts said %d)', [ItemName(Source), ItemName(Target), Got, Outcome]);
+        if (Got in [1, 3]) and not Hull then
+          Source.Free
+        else if not Hull then
+          PutBackItem(Human, Source, Place, Index, Owner, Slot);
+        Human.RefreshDerivedStats(True);
+        Result := True;
+      end;
+    iaUse:
+      begin
+        Got := RunItemUseCode(Source, Human);
+        Text := WideFormat('%s used: %d', [ItemName(Source), Got]);
+        if HasPendingScriptRequests then
+          Text := Text + '; its script asks the host''s screen for something';
+        Human.RefreshDerivedStats(True);
+        Result := True;
+      end;
+    iaHullFromStorage:
+      if not (Source is THull) then
+        Text := WideFormat('%s is not a hull', [ItemName(Source)])
+      else
+        Result := ChangeHull(Human, THull(Source), Place, Index, Text);
+  else
+    Text := WideFormat('unknown item action %d', [Action]);
+  end;
+end;
+
 { The ship's layout: taking it on the host }
 
 // What the client says it has: its hull and equipment (Inventory), its artefacts, its hold's
@@ -1394,7 +1656,9 @@ var
           begin
             if Owner = nil then
               Exit('the ranger has no storage here');
-            if Client[I].Equipped <> 0 then
+            // A hull taken off for one from storage keeps its flag there (TfShip2.HullMouseDown;
+            // the host's ckItemAction stored it already).
+            if (Client[I].Equipped <> 0) and not WasIn(Item, lpStorage) then
               Exit(WideFormat('%s is equipped in storage', [ItemName(Item)]));
             if (Item.NoDropFlag > 0) and not WasIn(Item, lpStorage) then
               Exit(WideFormat('%s cannot be dropped', [ItemName(Item)]));
@@ -1743,6 +2007,8 @@ begin
           Result := BuyFuelOrMissiles(Human, Kind = ckBuyMissiles, Buffer, Text);
         ckTrainSkill:
           Result := TrainSkill(Human, Buffer.GetByte, Text);
+        ckItemAction:
+          Result := ItemAction(Human, Buffer, Text);
       else
         raise Exception.CreateFmt('unknown command %d', [Kind]);
       end;

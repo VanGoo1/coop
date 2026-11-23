@@ -361,6 +361,7 @@ implementation
 
 uses
   GameDiagnostics,
+  CoopCommands,
   CoopSession,
   GI_GI,
   aCalc,
@@ -3183,6 +3184,8 @@ begin
       begin
         PlayerHoldShip.ScriptItemsAct(satOnPlayerUseMM, Item, SelectedHoldItem, 0);
         ApplyMicroModule((SelectedHoldItem as TMicroModule).MicroModuleIndex - 1, Item);
+        // Co-op network client: the host builds it in too (CoopCommands).
+        CoopSendItemAction(PlayerHoldShip, iaMicroModule, SelectedHoldItem, 0, 0, 0, Item, 0);
         SelectedHoldItem.Free;
         SelectedHoldKind := phkEmpty;
         SelectedHoldItem := nil;
@@ -3250,6 +3253,9 @@ begin
         ActionResult :=
             TScriptItem(Item.ScriptItem)
                 .RunActionCode(satOnAnotherGoods, PlayerHoldShip, TObject(SelectedGoodsIndex), TObject(SelectedGoodsQuantity), 0);
+      // Co-op network client: the host runs the script too (CoopCommands).
+      if ItemHasActionCode(Item) then
+        CoopSendItemAction(PlayerHoldShip, iaGoodsOnItem, nil, SelectedGoodsIndex, SelectedGoodsQuantity, SelectedGoodsQuantity, Item, ActionResult);
       if ActionResult <> 0 then
       begin
         Quantity := Abs(ActionResult);
@@ -3283,6 +3289,9 @@ begin
         ActionResult := TScriptItem(Item.ScriptItem).RunActionCode(satOnAnotherItem2, PlayerHoldShip, SelectedHoldItem, nil, ActionResult);
       if Item is TEquipmentWithActCode then
         ActionResult := RunItemConfigActionCode(Item, satOnAnotherItem2, PlayerHoldShip, SelectedHoldItem, nil, ActionResult);
+      // Co-op network client: the host runs the scripts too (CoopCommands).
+      if ItemHasActionCode(SelectedHoldItem) or ItemHasActionCode(Item) then
+        CoopSendItemAction(PlayerHoldShip, iaOnItem, SelectedHoldItem, 0, 0, 0, Item, ActionResult);
       if ActionResult in [1, 3] then
       begin
         SelectedHoldItem.Free;
@@ -3392,6 +3401,9 @@ begin
     else
       ActionResult :=
           RunItemConfigActionCode(Item, satOnAnotherGoods, PlayerHoldShip, TObject(SelectedGoodsIndex), TObject(SelectedGoodsQuantity), 0);
+    // Co-op network client: the host runs the script too (CoopCommands).
+    if ItemHasActionCode(Item) then
+      CoopSendItemAction(PlayerHoldShip, iaGoodsOnItem, nil, SelectedGoodsIndex, SelectedGoodsQuantity, SelectedGoodsQuantity, Item, ActionResult);
     if ActionResult <> 0 then
     begin
       Quantity := Abs(ActionResult);
@@ -3423,6 +3435,9 @@ begin
     if Item.ScriptItem <> nil then
       ActionResult := TScriptItem(Item.ScriptItem).RunActionCode(satOnAnotherItem2, PlayerHoldShip, SelectedHoldItem, nil, ActionResult);
     ActionResult := RunItemConfigActionCode(Item, satOnAnotherItem2, PlayerHoldShip, SelectedHoldItem, nil, ActionResult);
+    // Co-op network client: the host runs the scripts too (CoopCommands).
+    if ItemHasActionCode(SelectedHoldItem) or ItemHasActionCode(Item) then
+      CoopSendItemAction(PlayerHoldShip, iaOnItem, SelectedHoldItem, 0, 0, 0, Item, ActionResult);
     if ActionResult in [1, 3] then
     begin
       SelectedHoldItem.Free;
@@ -3566,6 +3581,9 @@ begin
       else
         ActionResult :=
             RunItemConfigActionCode(Entry.Item, satOnAnotherGoods, PlayerHoldShip, TObject(SelectedGoodsIndex), TObject(Count), 0);
+      // Co-op network client: the host runs the script too (CoopCommands).
+      if ItemHasActionCode(Entry.Item) then
+        CoopSendItemAction(PlayerHoldShip, iaGoodsOnItem, nil, SelectedGoodsIndex, Count, SelectedGoodsQuantity, Entry.Item, ActionResult);
       if ActionResult <> 0 then
       begin
         Count := Min(Count, Abs(ActionResult));
@@ -3733,6 +3751,9 @@ begin
               TScriptItem(Entry.Item.ScriptItem).RunActionCode(satOnAnotherItem2, PlayerHoldShip, SelectedHoldItem, nil, ActionResult);
         if Entry.Item is TEquipmentWithActCode then
           ActionResult := RunItemConfigActionCode(Entry.Item, satOnAnotherItem2, PlayerHoldShip, SelectedHoldItem, nil, ActionResult);
+        // Co-op network client: the host runs the scripts too (CoopCommands).
+        if ItemHasActionCode(SelectedHoldItem) or ItemHasActionCode(Entry.Item) then
+          CoopSendItemAction(PlayerHoldShip, iaOnItem, SelectedHoldItem, 0, 0, 0, Entry.Item, ActionResult);
         if ActionResult in [1, 3] then
         begin
           SelectedHoldItem.Free;
@@ -3968,6 +3989,8 @@ begin
           Equipment := TEquipment(Entry.Item);
           PlayerHoldShip.ScriptItemsAct(satOnPlayerUseMM, Equipment, SelectedHoldItem, 0);
           ApplyMicroModule((SelectedHoldItem as TMicroModule).MicroModuleIndex - 1, Equipment);
+          // Co-op network client: the host builds it in too (CoopCommands).
+          CoopSendItemAction(PlayerHoldShip, iaMicroModule, SelectedHoldItem, 0, 0, 0, Equipment, 0);
           SelectedHoldItem.Free;
           SelectedHoldKind := phkEmpty;
           SelectedHoldItem := nil;
@@ -3995,6 +4018,9 @@ begin
               TScriptItem(Entry.Item.ScriptItem).RunActionCode(satOnAnotherItem2, PlayerHoldShip, SelectedHoldItem, nil, ActionResult);
         if Entry.Item is TEquipmentWithActCode then
           ActionResult := RunItemConfigActionCode(Entry.Item, satOnAnotherItem2, PlayerHoldShip, SelectedHoldItem, nil, ActionResult);
+        // Co-op network client: the host runs the scripts too (CoopCommands).
+        if ItemHasActionCode(SelectedHoldItem) or ItemHasActionCode(Entry.Item) then
+          CoopSendItemAction(PlayerHoldShip, iaOnItem, SelectedHoldItem, 0, 0, 0, Entry.Item, ActionResult);
         if ActionResult in [1, 3] then
         begin
           SelectedHoldItem.Free;
@@ -4104,6 +4130,9 @@ begin
             TScriptItem(Entry.Item.ScriptItem).RunActionCode(satOnAnotherItem2, PlayerHoldShip, SelectedHoldItem, nil, ActionResult);
       if Entry.Item is TEquipmentWithActCode then
         ActionResult := RunItemConfigActionCode(Entry.Item, satOnAnotherItem2, PlayerHoldShip, SelectedHoldItem, nil, ActionResult);
+      // Co-op network client: the host runs the scripts too (CoopCommands).
+      if ItemHasActionCode(SelectedHoldItem) or ItemHasActionCode(Entry.Item) then
+        CoopSendItemAction(PlayerHoldShip, iaOnItem, SelectedHoldItem, 0, 0, 0, Entry.Item, ActionResult);
       if ActionResult in [1, 3] then
       begin
         SelectedHoldItem.Free;
@@ -4268,6 +4297,8 @@ begin
     begin
       PlayerHoldShip.ScriptItemsAct(satOnPlayerUseMM, PlayerHoldShip.GetHull, SelectedHoldItem, 0);
       ApplyMicroModule((SelectedHoldItem as TMicroModule).MicroModuleIndex - 1, PlayerHoldShip.GetHull);
+      // Co-op network client: the host builds it in too (CoopCommands).
+      CoopSendItemAction(PlayerHoldShip, iaMicroModule, SelectedHoldItem, 0, 0, 0, PlayerHoldShip.GetHull, 0);
       SelectedHoldItem.Free;
       SelectedHoldKind := phkEmpty;
       SelectedHoldItem := nil;
@@ -4285,6 +4316,9 @@ begin
       ActionResult :=
           TScriptItem(PlayerHoldShip.GetHull.ScriptItem)
               .RunActionCode(satOnAnotherGoods, PlayerHoldShip, TObject(SelectedGoodsIndex), TObject(SelectedGoodsQuantity), 0);
+    // Co-op network client: the host runs the script too (CoopCommands).
+    if ItemHasActionCode(PlayerHoldShip.GetHull) then
+      CoopSendItemAction(PlayerHoldShip, iaGoodsOnItem, nil, SelectedGoodsIndex, SelectedGoodsQuantity, SelectedGoodsQuantity, PlayerHoldShip.GetHull, ActionResult);
     if ActionResult <> 0 then
     begin
       Quantity := Abs(ActionResult);
@@ -4322,6 +4356,9 @@ begin
       ActionResult :=
           TScriptItem(PlayerHoldShip.GetHull.ScriptItem)
               .RunActionCode(satOnAnotherItem2, PlayerHoldShip, SelectedHoldItem, nil, ActionResult);
+    // Co-op network client: the host runs the scripts too (CoopCommands).
+    if ItemHasActionCode(SelectedHoldItem) or ItemHasActionCode(PlayerHoldShip.GetHull) then
+      CoopSendItemAction(PlayerHoldShip, iaOnItem, SelectedHoldItem, 0, 0, 0, PlayerHoldShip.GetHull, ActionResult);
     if ActionResult in [1, 3] then
     begin
       SelectedHoldItem.Free;
@@ -4360,6 +4397,8 @@ begin
     ReturnSelectedHoldEntry
   else if (SelectedHoldKind = phkEquipment) and (SelectedHoldItem.ItemType = t_Hull) and (SelectedHoldOrigin = 1) and IsHoldNormalShip then
   begin
+    // Co-op network client: the host changes the hull too (CoopCommands).
+    CoopSendItemAction(PlayerHoldShip, iaHullFromStorage, SelectedHoldItem, 0, 0, 0, nil, 0);
     PlayerHoldShip.ScriptItemsAct(satOnPlayerChangeHull, SelectedHoldItem, PlayerHoldShip.GetHull, 0);
     OldHull := PlayerHoldShip.GetHull;
     PlayerHoldShip.Inventory.Insert(0, SelectedHoldItem);
@@ -6389,6 +6428,9 @@ begin
     Galaxy.CheckIntegrityChecksum1(521);
     Galaxy.CheckIntegrityChecksum2(522);
     ReturnSelectedHoldEntry;
+    // Co-op network client: the host runs the code too (CoopCommands); sent first, as the
+    // code may use the item up.
+    CoopSendItemAction(PlayerHoldShip, iaUse, Item, 0, 0, 0, nil, 0);
     ActionResult := RunItemUseCode(Item, PlayerHoldShip);
     if not HasPendingScriptRequests and (ExitCode = 0) then
     begin
@@ -6417,6 +6459,9 @@ begin
     Galaxy.CheckIntegrityChecksum1(521);
     Galaxy.CheckIntegrityChecksum2(522);
     ReturnSelectedHoldEntry;
+    // Co-op network client: the host runs the code too (CoopCommands); sent first, as the
+    // code may use the item up.
+    CoopSendItemAction(PlayerHoldShip, iaUse, Item, 0, 0, 0, nil, 0);
     ActionResult := RunItemUseCode(Item, PlayerHoldShip);
     if not HasPendingScriptRequests and (ExitCode = 0) then
     begin
@@ -6447,6 +6492,9 @@ begin
         Text := (SelectedHoldItem as TTreasureMap).PreviewTablePage2;
       Galaxy.CheckIntegrityChecksum1(520);
       AddOrUpdatePlayerBubble(pmUserNote, Galaxy.CurrentTurn, Text, (SelectedHoldItem as TTreasureMap).GetTargetPlanetName);
+      // Co-op network client: the note is kept on the host too (CoopCommands).
+      if GetPlayer = PlayerHoldShip then
+        CoopSendPriceNote((SelectedHoldItem as TTreasureMap).GetTargetPlanetName, Text);
       MainPanel.RebuildMessageButtons(False);
       ReturnSelectedHoldEntry;
       ReopenRequested := True;
@@ -6462,6 +6510,9 @@ begin
       Galaxy.CheckIntegrityChecksum1(521);
       Galaxy.CheckIntegrityChecksum2(522);
       ReturnSelectedHoldEntry;
+      // Co-op network client: the host runs the code too (CoopCommands); sent first, as the
+      // code may use the item up.
+      CoopSendItemAction(PlayerHoldShip, iaUse, Item, 0, 0, 0, nil, 0);
       ActionResult := RunItemUseCode(Item, PlayerHoldShip);
       if not HasPendingScriptRequests and (ExitCode = 0) then
       begin
