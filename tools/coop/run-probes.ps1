@@ -27,9 +27,12 @@ foreach ($mode in $Modes) {
     if ($null -eq $vars) { throw "Unknown mode $mode" }
     foreach ($k in $vars.Keys) { Set-Item "Env:$k" $vars[$k] }
     try {
+        # A failing probe writes to stderr; that must not stop the other modes.
+        $ErrorActionPreference = 'Continue'
         $out = & python (Join-Path $repo 'tools\coop\run-save-probe.py') 2>&1
         $code = $LASTEXITCODE
     } finally {
+        $ErrorActionPreference = 'Stop'
         foreach ($k in $vars.Keys) { Remove-Item "Env:$k" }
     }
     $run = [string]($out | Select-Object -First 1)

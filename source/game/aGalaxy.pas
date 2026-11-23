@@ -367,6 +367,7 @@ type
     function HasOtherHuman(Star: TObject): Boolean;
     function HasOtherHumanInSpace(Star: TObject): Boolean;
     procedure RunDeferredHumanStars(SkipStar: TObject);
+    function TakePendingStarFilm(Star: TObject; out View: TPointF): Boolean;
     function HasHuman(Star: TObject): Boolean;
     function IsHumanBusy(Human: TObject): Boolean;
     function HotSeatOtherCanAct: Boolean;
@@ -704,6 +705,8 @@ type
     // PrimaryFilm as in the original.
     CoopTurnFilm: TObject;
     CoopTurnFilmPending: Boolean;
+    // Where its viewer was when the film starts: the star map opens there to play it.
+    CoopTurnFilmView: TPointF;
     PlayerCombatOccurred: Boolean;
     InterruptLongTravel: Boolean;
     KeepFilmRunning: Boolean;
@@ -3684,6 +3687,7 @@ begin
               CoopStarFilms.Add(Star.CoopTurnFilm);
             end;
             TEFilm(Star.CoopTurnFilm).Clear;
+            Star.CoopTurnFilmView := Viewer.Position;
             PrimaryFilm := TEFilm(Star.CoopTurnFilm);
             Star.NextDay(True);
             Star.CoopTurnFilmPending := True;
@@ -3700,6 +3704,32 @@ begin
     DeferredHumanStars.Clear;
     PreparedDeferredStars.Clear;
   end;
+end;
+
+// Co-op hot-seat (checklist p2-film): a human who gets the turn first watches the film of its
+// star's last day, if nobody has (two humans in one star share it). The film becomes
+// PrimaryFilm, where the star map's StartTurnFilm takes it from as from a computed day; the
+// star keeps the old PrimaryFilm as its next buffer. False when there is nothing to watch: no
+// film, or one of an older day (its human left the star before it was watched).
+function TGalaxy.TakePendingStarFilm(Star: TObject; out View: TPointF): Boolean;
+var
+  Film: TEFilm;
+begin
+  Result := False;
+  View := MakePointF(0, 0);
+  if (Star = nil) or (TStar(Star).CoopTurnFilm = nil) or not TStar(Star).CoopTurnFilmPending then
+    Exit;
+  TStar(Star).CoopTurnFilmPending := False;
+  Film := TEFilm(TStar(Star).CoopTurnFilm);
+  if Film.Turn + 1 <> CurrentTurn then
+    Exit;
+  CoopStarFilms.Remove(Film);
+  TStar(Star).CoopTurnFilm := PrimaryFilm;
+  CoopStarFilms.Add(PrimaryFilm);
+  PrimaryFilm := Film;
+  TFilmFile(FilmHistory).AddFilm(PrimaryFilm);
+  View := TStar(Star).CoopTurnFilmView;
+  Result := True;
 end;
 
 function TGalaxy.HasHuman(Star: TObject): Boolean;

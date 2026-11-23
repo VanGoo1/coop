@@ -1,0 +1,29 @@
+# Phase 2 (checklist p2-film): a human whose star is not the one computed last watches the
+# film of its own star's last day when it gets the turn. Needs a save with a human in normal
+# space in another star than the first human, e.g. a busy-mode probe save from day 15 on:
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/replay.txt -Load <probe run>\day-20.sav
+# The log says "<name> watches the film of day <n> in <star>" for each replay.
+pause 300
+waitfor idle timeout=120
+assert humans >= 2
+shot h1-start
+set d day
+endturns day > $d && nodialog && idle
+# the next hand-over to human 2 replays its star's film: catch it on screen
+endturns human == 2
+key ENTER
+wait 1200
+shot h2-replay-early
+wait 1500
+shot h2-replay-late
+waitfor idle timeout=60
+shot h2-orders
+set d day
+endturns day > $d && nodialog && idle
+set d day
+endturns day > $d && nodialog && idle
+set d day
+endturns day > $d && nodialog && idle
+endturns human == 1 && nodialog && idle
+shot h1-after
+end

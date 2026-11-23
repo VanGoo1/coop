@@ -221,3 +221,14 @@ protects one: PvP is the host's choice (off by default), not a government's. Eve
 counts in the forces that hold or take a star, as the player did; when the kills are even,
 the first human found in the star decides for its side. Ship chatter reaches every human
 within the ship's radar range, each with a text chosen for that human.
+
+## 2026-11-23: Hot-seat replays a human's own star film when it gets the turn
+
+Every star with a human now records its own film of the day (phase 2). In hot-seat the
+day is computed after the last human of the round, who sees its film at once; every other
+human sees the film of its star's day when it gets the turn, before its orders. Two humans
+in one star share one film, and only the first of them to get the turn sees it, so nobody
+on the same screen watches a day twice. Chosen over showing all films at the end of the
+day (the others would watch films of stars that are not theirs) and over no films for the
+others (the phase 2 goal). Films are not saved. In the network phase every client plays the
+film of its own star, so the replay is a hot-seat matter only.

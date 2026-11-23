@@ -23,6 +23,9 @@ uses
   GR_DX,
   Globals,
   GlobalsV,
+  EC_Struct,
+  GameDiagnostics,
+  SysUtils,
   ThreadCalc,
   aConst,
   aGalaxy,
@@ -61,8 +64,9 @@ end;
 procedure HotSeatPassTurn(CloseScreen: Boolean);
 var
   Screen: TMessageLoopGI;
-  NeedsPreparation: Boolean;
+  NeedsPreparation, Replay: Boolean;
   Target: TGameScreenId;
+  FilmView: TPointF;
 begin
   Screen := TMessageLoopGI(RegisteredScreens[CurrentScreenId]);
   if IsTurnCalculationRunning then
@@ -76,9 +80,27 @@ begin
   Target := PlayerScreen(GetPlayer);
   // The star map opens centred on the new player's ship, as after a jump (fJump).
   SpaceViewPosition := GetPlayer.Position;
+  // Checklist p2-film: the new player first watches what happened in its star on the last
+  // day (its star ran after the others' orders, into a film of its own). The star map plays
+  // it as the film of a computed day; at its end the star prepares the next day and the
+  // orders begin, as after any film (TfStarMap.ProcessTurnFilm). The day was computed
+  // already, so the replay must not start one (TfStarMap.CoopReplayingFilm).
+  Replay := NeedsPreparation and Galaxy.TakePendingStarFilm(GetPlayer.CurrentStar, FilmView);
+  if Replay then
+  begin
+    SpaceViewPosition := FilmView;
+    Target := screenStarMap;
+    LogGameMessage(gllInfo, 'hotseat', WideFormat('%s watches the film of day %d in %s: %d commands',
+        [GetPlayer.Name, PrimaryFilm.Turn, GetPlayer.CurrentStar.Name, PrimaryFilm.CommandCount]));
+  end;
   // The text names the new active player (<Player>).
   ShowMessageBoxGI(Screen, LocalizedText('Coop.HotSeat.Turn'), mbgOK);
-  if NeedsPreparation then
+  if Replay then
+  begin
+    StarMapScreen.ResumeMode := smrTurnFilm;
+    StarMapScreen.CoopReplayingFilm := True;
+  end
+  else if NeedsPreparation then
   begin
     // As at the end of a turn film: in space, planets and ships may ask for a talk while
     // the day is prepared, so the star map waits for it (smrWaitForTurn); elsewhere they

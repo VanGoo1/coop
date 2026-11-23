@@ -955,6 +955,30 @@ Scripts are in `tools/coop/autotest/` (UTF-8).
     (`tools/coop/run-probes.ps1`, new) pass; UI autotests `space.txt`, `separate.txt` and the new
     `rounds.txt` (6 days from a busy-mode save with 3 humans, one in another star) pass with no
     warnings. Nothing plays these films yet (step C).
+- Phase 2, step C: hot-seat shows each human its own star's day (2026-11-23, checklist
+  `p2-film`). The day is computed after the last human of the round, who watches its star's
+  film as before; every other human's star recorded its own film then
+  (step B). When `HotSeatPassTurn` hands the turn to a human whose star still has to prepare
+  its day and holds a pending film of the last day (`TGalaxy.TakePendingStarFilm`: film turn
+  + 1 = current turn), that film becomes `PrimaryFilm` (the star keeps the old one as its next
+  buffer), goes into the film history, and the star map opens in film mode
+  (`smrTurnFilm`) centred where the viewer was at the start of the day. `StartTurnFilm`
+  swaps it into `SecondaryFilm` and plays it like any day's film; at its end
+  `ProcessTurnFilm` prepares the star's next day and starts the orders (or opens the planet
+  or station the human landed on that day, or the Terron battle if it docked with it).
+  - `TfStarMap.CoopReplayingFilm` (cleared by `StopTurnFilm`): during such a replay
+    `UpdateTurnCalculation` never continues the day and the end of the film never queues
+    the galaxy half nor asks `ShouldContinuePlayerTravel` (`KeepFilmRunning` of a script would
+    otherwise compute a day in the middle of a round).
+  - Two humans in one star share the film; the first of them to get the turn watches it.
+    Films are not saved: after loading a save the first round shows no replays.
+  - Verified: UI autotest `replay.txt` on a busy-mode probe save (3 humans, the second in
+    another star, Cephron): each time the second human gets the turn in the middle of a
+    round the log says "CoopProbe 2 watches the film of day 322 in Cephron: 3649 commands"
+    (then day 323), the film plays and the orders follow; when it is the last of a round it
+    sees its film as the computed day. No warnings. Probe modes, seed (identical) and the
+    autotests `space.txt`, `separate.txt` pass. A probe run once failed with the known
+    `day-N.sav` race of the viewer (opened while the host wrote it); the rerun passed.
 - UI screens that change game state (2026-11-21): [UI_WRITES.md](UI_WRITES.md). 22 of 45
   screens write; the heaviest are `fRuinsTalk`, `fTalk`, `fShip2`, `fStarMap`, `fGov`
   (~200 routines). Dialogs run game scripts inside the screen (`ExecuteDialogAnswer`,

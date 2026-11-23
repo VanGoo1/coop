@@ -64,6 +64,10 @@ type
     LoadPanel: TfPanelLoad;
     Mode: TStarMapMode;
     ResumeMode: TStarMapResumeMode;
+    // Co-op hot-seat (checklist p2-film): the film playing is a day already computed, of the
+    // star of a human who has just got the turn (CoopHotSeat.HotSeatPassTurn); it must not
+    // start or continue any day. Cleared when the film stops.
+    CoopReplayingFilm: Boolean;
     ScrollLeftHeld: Boolean;
     ScrollRightHeld: Boolean;
     ScrollUpHeld: Boolean;
@@ -6890,6 +6894,7 @@ end;
 
 procedure TfStarMap.StopTurnFilm(StopTurnProcessing: Boolean);
 begin
+  CoopReplayingFilm := False;
   DisplayedFilmObject := nil;
   Mode := smmInactive;
   (GetByName('PM_Break') as TGraphButtonGI).SetDisabled(True);
@@ -6961,6 +6966,7 @@ var
   Index: Integer;
   Request: PScriptABRequest;
   Stage: Integer;
+  Replaying: Boolean;
 begin
   Stage := 0;
   try
@@ -7035,6 +7041,7 @@ begin
     else if NextFilmCommand = nil then
     begin
       Stage := 11;
+      Replaying := CoopReplayingFilm;
       if (GetPlayer = nil) and (SecondaryFilm.Turn >= Galaxy.CurrentTurn) then
         TrailingEffectSteps := 200
       else if (GetPlayer <> nil) and GetPlayer.InHyperspace and not GetPlayer.Graphic.IsAttachedToSpace then
@@ -7087,7 +7094,7 @@ begin
       begin
         Stage := 17;
         StopTurnFilm(True);
-        if not IsTurnCalculationRunningUI and (TurnCalculationPhase = tcpPlayerStarFinished) then
+        if not IsTurnCalculationRunningUI and (TurnCalculationPhase = tcpPlayerStarFinished) and not Replaying then
           QueueGalaxyTurnCalculation;
         if GetPlayer.CurrentPlanet.OwnerId = oiUninhabited then
         begin
@@ -7109,7 +7116,7 @@ begin
       begin
         Stage := 18;
         StopTurnFilm(True);
-        if not IsTurnCalculationRunningUI and (TurnCalculationPhase = tcpPlayerStarFinished) then
+        if not IsTurnCalculationRunningUI and (TurnCalculationPhase = tcpPlayerStarFinished) and not Replaying then
           QueueGalaxyTurnCalculation;
         if GetPlayer.DockedTo = TerronShip then
         begin
@@ -7142,7 +7149,7 @@ begin
       else
       begin
         Stage := 21;
-        if not ContinueTurnCalculation and ShouldContinuePlayerTravel then
+        if not ContinueTurnCalculation and not Replaying and ShouldContinuePlayerTravel then
           if not BreakRequested or (GetPlayer = nil) or GetPlayer.IsOnPlanet then
           begin
             WaitForTurnCalculationUI;
@@ -7261,7 +7268,9 @@ end;
 
 procedure TfStarMap.UpdateTurnCalculation(Timer: PCallbackTimerGI; UserData: PtrInt);
 begin
-  if BreakRequested and (GetPlayer <> nil) and not GetPlayer.IsOnPlanet then
+  if CoopReplayingFilm then
+    ContinueTurnCalculation := False
+  else if BreakRequested and (GetPlayer <> nil) and not GetPlayer.IsOnPlanet then
     ContinueTurnCalculation := False
   else if not IsTurnCalculationRunningUI
       and (((BeginCalcNextTurn < 1.0) and (FilmStepIndex > Round(BeginCalcNextTurn * 200.0)))
