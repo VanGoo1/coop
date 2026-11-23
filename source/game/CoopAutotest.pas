@@ -34,6 +34,9 @@ unit CoopAutotest;
 //   planets                        log the planets of the active human's star
 //   land <n|name>                  order the active human to land there (as a click on the
 //                                  planet in the star map does)
+//   aim                            every weapon of the active human at the nearest ship (not a
+//                                  station) in its range, as selecting weapons and clicking a
+//                                  ship does
 //   log <text>
 //   end                            exit code 0; a failed command exits with 3
 // Conditions: idle, dialog, nodialog, screen=<name|id>, screen!=<name|id>, control=<name>, or
@@ -41,7 +44,8 @@ unit CoopAutotest;
 // (|| binds looser, no brackets). A value is a number, $<var>, a global
 // (day, human, humans, screen) or a human's field: money, cargo (free space), items,
 // exp, rank, place, messages, events (galaxy events about it), quests, journal (records),
-// news, star, docked, debt,
+// news, star, docked, debt, planet (where it is landed), target (of its order), inrange (ships,
+// not stations, in the range of one of its weapons),
 // or label:<control>, the number a label on the screen shows, or net:<name>, a value of the
 // network session (CoopSessionValue: clients, sent, acked, connected, applied, day, ...).
 
@@ -54,7 +58,12 @@ implementation
 
 uses
   Classes, SysUtils, Types, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
-  GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aGalaxy, aGalaxyEvent, aGalaxyStruct, aPlanet, aPlayer, aShip, ThreadCalc, CoopSession, fStarMap, fTalk;
+  GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aShip, ThreadCalc, CoopSession, fStarMap, fTalk;
+
+type
+  // The galaxy is not there: no game yet, or a co-op snapshot is being loaded. A condition
+  // that is waited for is then not reached yet; an assert fails.
+  ENoGalaxy = class(Exception);
 
 const
   ResultRunning = -1;
@@ -340,8 +349,8 @@ function HumanAt(const Text: string): TPlayer;
 var
   Index: Integer;
 begin
-  if Galaxy = nil then
-    raise Exception.Create('no galaxy');
+  if (Galaxy = nil) or CoopSnapshotLoadPending then
+    raise ENoGalaxy.Create('no galaxy');
   Index := StrToInt(Text);
   if (Index < 1) or (Index > Galaxy.HumanPlayers.Count) then
     raise Exception.CreateFmt('no human %d', [Index]);
@@ -356,6 +365,59 @@ begin
   for I := 0 to Galaxy.GalaxyEvents.Count - 1 do
     if TGalaxyEvent(Galaxy.GalaxyEvents[I]).PlayerId = Human.Id then
       Inc(Result);
+end;
+
+// The ship of Human's star nearest to it within Weapon's range, nil if none. Stations
+// (TRuins) are left out.
+function NearestShipInRange(Human: TPlayer; Weapon: TWeapon): TShip;
+var
+  I: Integer;
+  Ship: TShip;
+  Distance, Best: Double;
+begin
+  Result := nil;
+  Best := 0;
+  if (Weapon = nil) or not Human.InNormalSpace or (Human.CurrentStar = nil) then
+    Exit;
+  for I := 0 to Human.CurrentStar.Ships.Count - 1 do
+  begin
+    Ship := Human.CurrentStar.Ships[I];
+    if (Ship = Human) or not Ship.InNormalSpace or (Ship is TRuins) then
+      Continue;
+    Distance := PointDistance(Human.Position, Ship.Position);
+    if (Distance <= Human.GetWeaponActionRange(Weapon)) and ((Result = nil) or (Distance < Best)) then
+    begin
+      Result := Ship;
+      Best := Distance;
+    end;
+  end;
+end;
+
+function ShipsInWeaponRange(Human: TPlayer): Integer;
+var
+  I, Slot: Integer;
+  Ship: TShip;
+  Weapon: TWeapon;
+  InRange: Boolean;
+begin
+  Result := 0;
+  if not Human.InNormalSpace or (Human.CurrentStar = nil) then
+    Exit;
+  for I := 0 to Human.CurrentStar.Ships.Count - 1 do
+  begin
+    Ship := Human.CurrentStar.Ships[I];
+    if (Ship = Human) or not Ship.InNormalSpace or (Ship is TRuins) then
+      Continue;
+    InRange := False;
+    for Slot := 0 to 4 do
+    begin
+      Weapon := Human.FindEquippedItemInSlot(WeaponCategoryItemType, Slot) as TWeapon;
+      if (Weapon <> nil) and (PointDistance(Human.Position, Ship.Position) <= Human.GetWeaponActionRange(Weapon)) then
+        InRange := True;
+    end;
+    if InRange then
+      Inc(Result);
+  end;
 end;
 
 function HumanField(const Field: string; Human: TPlayer): Int64;
@@ -392,6 +454,24 @@ begin
     Result := Ord(not Human.InNormalSpace)
   else if Field = 'debt' then
     Result := Human.TimeDebt
+  else if Field = 'inrange' then
+    Result := ShipsInWeaponRange(Human)
+  else if Field = 'planet' then
+  begin
+    Result := 0;
+    if Human.CurrentPlanet <> nil then
+      Result := Human.CurrentPlanet.Id;
+  end
+  else if Field = 'target' then
+  begin
+    Result := 0;
+    if Human.OrderTarget is TPlanet then
+      Result := TPlanet(Human.OrderTarget).Id
+    else if Human.OrderTarget is TShip then
+      Result := TShip(Human.OrderTarget).Id
+    else if Human.OrderTarget is TStar then
+      Result := TStar(Human.OrderTarget).Id;
+  end
   else
     raise Exception.CreateFmt('unknown field "%s"', [Field]);
 end;
@@ -400,7 +480,8 @@ function IsHumanField(const Field: string): Boolean;
 begin
   Result := (Field = 'money') or (Field = 'cargo') or (Field = 'items') or (Field = 'exp') or (Field = 'rank')
       or (Field = 'place') or (Field = 'messages') or (Field = 'events') or (Field = 'quests')
-      or (Field = 'journal') or (Field = 'news') or (Field = 'star') or (Field = 'docked') or (Field = 'debt');
+      or (Field = 'journal') or (Field = 'news') or (Field = 'star') or (Field = 'docked') or (Field = 'debt')
+      or (Field = 'planet') or (Field = 'target') or (Field = 'inrange');
 end;
 
 // Reads one value from Words starting at Index (a human field takes two words).
@@ -487,6 +568,8 @@ begin
   end;
   if (Word <> '') and (Word[1] in ['-', '0'..'9']) then
     Exit(StrToInt64(Word));
+  if ((Word = 'day') or (Word = 'human') or (Word = 'humans')) and ((Galaxy = nil) or CoopSnapshotLoadPending) then
+    raise ENoGalaxy.Create('no galaxy');
   if Word = 'day' then
     Exit(Galaxy.CurrentTurn);
   if Word = 'human' then
@@ -945,9 +1028,11 @@ var
   Command, Text, Detail: string;
   Control: TObjectGI;
   Center: TPoint;
-  Index, I: Integer;
+  Index, I, Aimed: Integer;
   Value: Int64;
   Timeout: Integer;
+  Weapon: TWeapon;
+  Target: TShip;
 begin
   Words := TStringList.Create;
   try
@@ -1088,6 +1173,23 @@ begin
       GetPlayer.OrderLanding(StarPlanet(Text), False);
       TestLogW('  landing on ' + StarPlanet(Text).Name);
     end
+    else if Command = 'aim' then
+    begin
+      Aimed := 0;
+      for Index := 0 to 4 do
+      begin
+        Weapon := GetPlayer.FindEquippedItemInSlot(WeaponCategoryItemType, Index) as TWeapon;
+        Target := NearestShipInRange(GetPlayer, Weapon);
+        if Target <> nil then
+        begin
+          Weapon.Target := Target;
+          Inc(Aimed);
+          TestLogW(WideFormat('  weapon %d at %s', [Index + 1, Target.Name]));
+        end;
+      end;
+      if Aimed = 0 then
+        raise Exception.Create('no ship in the range of a weapon');
+    end
     else if Command = 'log' then
       TestLog('  ' + Text)
     else if Command = 'end' then
@@ -1096,6 +1198,20 @@ begin
       raise Exception.CreateFmt('unknown command "%s"', [Command]);
   finally
     Words.Free;
+  end;
+end;
+
+// Evaluate for the conditions that are waited for: without a galaxy they are not reached yet.
+function EvaluateWaiting(const Condition: string; out Detail: string): Boolean;
+begin
+  try
+    Result := Evaluate(Condition, Detail);
+  except
+    on E: ENoGalaxy do
+    begin
+      Result := False;
+      Detail := 'no galaxy yet';
+    end;
   end;
 end;
 
@@ -1155,7 +1271,7 @@ begin
       end;
       if TurnsActive then
       begin
-        if Evaluate(TurnsCondition, Detail) then
+        if EvaluateWaiting(TurnsCondition, Detail) then
         begin
           TurnsActive := False;
           TestLog(Format('  reached after %d turns: %s', [TurnsEnded, TurnsCondition]));
@@ -1192,7 +1308,7 @@ begin
       end;
       if RepeatLeft > 0 then
       begin
-        if Evaluate(RepeatCondition, Detail) then
+        if EvaluateWaiting(RepeatCondition, Detail) then
         begin
           RepeatLeft := 0;
           TestLog('  reached: ' + RepeatCondition);
@@ -1216,7 +1332,7 @@ begin
       end;
       if Waiting then
       begin
-        if Evaluate(WaitCondition, Detail) then
+        if EvaluateWaiting(WaitCondition, Detail) then
         begin
           Waiting := False;
           NextTime := Now + 100;

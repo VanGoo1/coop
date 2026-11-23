@@ -24,7 +24,7 @@ uses
   CoopSocket;
 
 const
-  CoopProtocolVersion = 1;
+  CoopProtocolVersion = 2;
   CoopDefaultPort = 47100;
   CoopFrameMagic = $50435253;   // "SRCP"
   CoopFrameHeaderSize = 12;
@@ -36,6 +36,8 @@ const
   cmReject = 3;
   cmSnapshot = 10;
   cmSnapshotAck = 11;
+  cmOrders = 20;
+  cmOrdersTaken = 21;
 
   // Inbox events, never sent.
   cmConnected = $FF00;
@@ -70,6 +72,9 @@ type
     Slot: Integer;
     PlayerName: UnicodeString;
     NeedsSnapshot: Boolean;
+    SentTurn: Integer;    // the day of the last snapshot sent, -1 none
+    OrdersTurn: Integer;  // the day of Orders, -1 none
+    Orders: TBufEC;       // the client's last orders (CoopOrders), owned
     constructor Create(ASocket: TCoopSocket; const AAddress: string);
     destructor Destroy; override;
     // Queues one frame with a copy of Payload (nil: empty); any thread. Dropped once closed.
@@ -187,6 +192,8 @@ begin
   Address := AAddress;
   Id := InterLockedIncrement(NextPeerId);
   Slot := -1;
+  SentTurn := -1;
+  OrdersTurn := -1;
   FLock := TCriticalSection.Create;
   FOutbox := TList.Create;
   FWake := TEvent.Create(nil, False, False, '');
@@ -216,6 +223,7 @@ begin
   FOutbox.Free;
   FWake.Free;
   FLock.Free;
+  Orders.Free;
   inherited Destroy;
 end;
 

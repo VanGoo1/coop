@@ -371,6 +371,7 @@ type
     procedure NoteHyperspaceEntries(DayStart: Boolean);
     function HasHuman(Star: TObject): Boolean;
     function IsHumanBusy(Human: TObject): Boolean;
+    function IsRemoteHuman(Human: TObject): Boolean;
     function HotSeatOtherCanAct: Boolean;
     function HotSeatActiveWaits: Boolean;
     procedure PayTimeDebts;
@@ -827,6 +828,11 @@ var
   ModuleCrcFailureValue: Integer = 0;
 
   Galaxy: TGalaxy;
+
+  // Co-op network host (checklist p3-orders, CoopSession): every human but the first is
+  // played on a client. Such a human gets no turn in the host's hot-seat round; its orders
+  // come over the network before the day (TGalaxy.IsRemoteHuman).
+  CoopNetworkHost: Boolean = False;
 
   // Test hook (save probe, SR_COOP_PROBE_SEED): a new galaxy seeds the RNG with this
   // instead of Randomize, so two runs generate and simulate the same campaign.
@@ -3771,6 +3777,11 @@ begin
       and ((TPlayer(Human).InHyperspace and not TPlayer(Human).CoopEnteredHyperspace) or (TPlayer(Human).TimeDebt > 0));
 end;
 
+function TGalaxy.IsRemoteHuman(Human: TObject): Boolean;
+begin
+  Result := CoopNetworkHost and (HumanPlayers.IndexOf(Human) > 0);
+end;
+
 // Checklist p2-jump: ProcessPlayerStarTurn calls this before the day of the humans' stars
 // (DayStart) and after it. A human whose ship went into hyperspace meanwhile owes the
 // arrival scripts; one that was not the active human is also owed its departure turn.
@@ -3797,7 +3808,8 @@ begin
     else if Human.InHyperspace and not Human.CoopInHyperspaceAtDayStart then
     begin
       Human.CoopArrivalScriptsDue := True;
-      if Human <> GetPlayer then
+      // A client plays its own departure; the host has no turn to give.
+      if (Human <> GetPlayer) and not IsRemoteHuman(Human) then
       begin
         Human.CoopEnteredHyperspace := True;
         LogGameMessage(gllInfo, 'hotseat', WideFormat('%s went into hyperspace on day %d while not active',
@@ -3813,7 +3825,8 @@ var
   I: Integer;
 begin
   for I := 0 to HumanPlayers.Count - 1 do
-    if (HumanPlayers[I] <> Pointer(GetPlayer)) and not IsHumanBusy(HumanPlayers[I]) then
+    if (HumanPlayers[I] <> Pointer(GetPlayer)) and not IsHumanBusy(HumanPlayers[I])
+        and not IsRemoteHuman(HumanPlayers[I]) then
     begin
       Result := True;
       Exit;
@@ -3859,7 +3872,8 @@ begin
 end;
 
 // The next human of the round who can give orders, nil if none; Skipped counts the busy
-// humans passed over on the way (they count as having ended the turn).
+// humans passed over on the way (they count as having ended the turn), and on a network host
+// the humans of the clients, who give their orders on their own computers.
 function TGalaxy.HotSeatNextHuman(out Skipped: Integer): TObject;
 var
   Index, Step: Integer;
@@ -3872,7 +3886,7 @@ begin
   for Step := 1 to HumanPlayers.Count - 1 - HotSeatPassed do
   begin
     Result := TObject(HumanPlayers[(Index + Step) mod HumanPlayers.Count]);
-    if not IsHumanBusy(Result) then
+    if not IsHumanBusy(Result) and not IsRemoteHuman(Result) then
       Exit;
     Inc(Skipped);
   end;

@@ -269,3 +269,17 @@ reopens its screen, and the next snapshot replaces whatever it did. The client a
 snapshot with a fingerprint of the world it loaded; galaxy bookkeeping that a load changes by
 itself (counters, constellation outlines, addresses, message bubbles) is left out of it, so a
 mismatch means a real difference.
+
+## 2026-11-23: Network orders travel as the ship's order fields, applied when the day starts
+
+A client gives its orders in the ordinary screens on its copy of the galaxy and sends the
+order fields of its ship (order, target, destination, follow and interceptor targets, weapon
+targets, afterburner) when it ends the turn. Both copies were the same when it gave them, so
+the fields mean the same on the host; the host only checks that the objects named still
+exist and that no script holds the ship. Chosen over a command per click on the star map,
+which would repeat the star map's rules on the host for no gain while the snapshot keeps the
+copies equal. The host keeps the latest orders of each client and applies them when its own
+end of turn starts the day, so a client may change its mind until then. On the host the
+clients' humans get no hot-seat turn; the day waits for every client that got this day's
+snapshot and can act, and a client that leaves stops the wait. A client that never ends its
+turn holds the day; the ready indicator and the turn timer of phase 4 address that.

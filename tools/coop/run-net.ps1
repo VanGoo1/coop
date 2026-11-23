@@ -1,7 +1,7 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-A co-op network host and client on one PC (checklists p3-tcp, p3-snapshot).
+A co-op network host and client on one PC (checklists p3-tcp, p3-snapshot, p3-orders).
 .DESCRIPTION
 Starts two copies of the port, each with its own profile in a new run folder: the host with
 --coop-host=<port>, the client with --coop-join=127.0.0.1:<port>. With -HostScript and

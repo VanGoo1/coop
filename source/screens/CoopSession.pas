@@ -2,11 +2,15 @@ unit CoopSession;
 
 {$I GameOptions.inc}
 
-// Co-op network session, first step (checklists p3-tcp, p3-snapshot): the host sends every
+// Co-op network session (checklists p3-tcp, p3-snapshot, p3-orders): the host sends every
 // client a snapshot of the game whenever a new day is ready for orders; the client loads it
-// and plays on as its own ranger. The client is a spectator for now: it computes no days
-// (its end of turn waits for the host, HotSeatPassTurn), and what it does between snapshots
-// is lost with the next one. Orders and commands come with p3-msgs and p3-orders.
+// and plays on as its own ranger. The client computes no days: at the end of its turn it sends
+// its ship's orders (CoopOrders) and waits for the host's next snapshot (HotSeatPassTurn).
+// The host's humans of the clients get no turn in its hot-seat round (TGalaxy.IsRemoteHuman);
+// before the day starts (StartPlayerStarTurnCalculation) the host waits for the orders of
+// every client it sent this day's snapshot to, unless that client's human cannot act, and
+// applies them. What a client does besides orders (trade, equipment, talks) is still lost
+// with the next snapshot: the commands for those come with p3-goods and the next items.
 //
 // Start: --coop-host[=port] on the host, --coop-join=<address>[:port] on the client
 // (default port CoopDefaultPort). The host's game must have a human for every client: a
@@ -18,6 +22,8 @@ unit CoopSession;
 //   Reject    host -> client  u16 reason, str text; the client stops trying
 //   Snapshot  host -> client  u32 sequence, u32 day, u32 fingerprint, save file bytes
 //   SnapshotAck client -> host  u32 sequence, u32 day, u32 fingerprint, u32 load ms
+//   Orders    client -> host  u32 day, the orders (CoopOrders); the client is ready for the day
+//   OrdersTaken host -> client  u32 day, u8 1 taken / 0 too late, str text
 // The fingerprint is a CRC32 of the world as serialized when the snapshot was taken
 // (StateFingerprint); the client computes it after loading, before it switches to its own
 // ranger, so equal values mean the client holds the host's stars, ships and humans.
@@ -44,13 +50,17 @@ procedure StopCoopSession;
 
 function CoopIsNetworkClient: Boolean;
 
+// Client: the active player ended its turn; its orders go to the host.
+procedure CoopSendOrders;
+
 // fGameLoad: True when the load screen must load the snapshot that has arrived instead of
 // PendingLoadFileName; CoopLoadPendingSnapshot loads it (on the loader thread).
 function CoopSnapshotLoadPending: Boolean;
 function CoopLoadPendingSnapshot: Boolean;
 
-// Autotest values net:<name>: clients, sent, acked, mismatched (host); connected, applied,
-// day, matched, mismatched (client). False for an unknown name.
+// Autotest values net:<name>: clients, sent, acked, mismatched, orders (applied), rejected,
+// aimed (orders with weapon targets) (host); connected, applied, day, matched, mismatched, ready (orders sent), taken (client).
+// False for an unknown name.
 function CoopSessionValue(const Name: string; out Value: Int64): Boolean;
 
 implementation
@@ -76,6 +86,7 @@ uses
   aScript,
   CoopHotSeat,
   CoopNet,
+  CoopOrders,
   fPanelLoad,
   fPanelMain,
   fShip2,
@@ -108,6 +119,8 @@ var
   PublishedTurn: Integer = -1;
   Sent: array[0..15] of TSentSnapshot;
   SentCount, AcksMatched, AcksMismatched: Integer;
+  OrdersApplied, OrdersRejected, OrdersAimed: Integer;
+  AwaitingOrders: Boolean = False;
 
   // Client.
   Server: TCoopPeer = nil;
@@ -125,6 +138,7 @@ var
   AckSequence, AckFingerprint, AckMs: Cardinal;
   AckTurn: Integer;
   Applied, AppliedTurn, Matched, Mismatched: Integer;
+  OrdersSent, OrdersTaken: Integer;
 
 function ParseCoopSessionArgument(const Argument: string): Boolean;
 var
@@ -437,6 +451,7 @@ begin
       begin
         Peer.Send(cmSnapshot, Payload);
         Peer.NeedsSnapshot := False;
+        Peer.SentTurn := Galaxy.CurrentTurn;
         Inc(Count);
       end;
     end;
@@ -464,13 +479,151 @@ begin
       if TCoopPeer(Peers[I]).NeedsSnapshot then
         Waiting := True;
     end;
-  if not Welcomed or (Galaxy = nil) then
+  if not Welcomed or (Galaxy = nil) or AwaitingOrders then
     Exit;
   if (Galaxy.CurrentTurn = PublishedTurn) and not Waiting then
     Exit;
   if not OrdersAtRest then
     Exit;
   Publish(Galaxy.CurrentTurn <> PublishedTurn);
+end;
+
+// The human a client plays, nil if the host's game has none for its slot.
+function PeerHuman(Peer: TCoopPeer): TPlayer;
+begin
+  Result := nil;
+  if Peer.Welcomed and (Galaxy <> nil) and (Peer.Slot >= 0) and (Peer.Slot < Galaxy.HumanPlayers.Count) then
+    Result := TPlayer(Galaxy.HumanPlayers[Peer.Slot]);
+end;
+
+procedure SendOrdersTaken(Peer: TCoopPeer; Turn: Integer; Taken: Boolean; const Text: UnicodeString);
+var
+  Reply: TBufEC;
+begin
+  Reply := TBufEC.Create;
+  try
+    Reply.AddInt32(Turn);
+    Reply.AddByte(Ord(Taken));
+    Reply.AddWideStringZ(Text);
+    Peer.Send(cmOrdersTaken, Reply);
+  finally
+    Reply.Free;
+  end;
+end;
+
+// A client is ready for the day: its orders are kept until the day starts (a newer message
+// replaces them) and applied then (AwaitRemoteOrders).
+procedure HostOrders(Peer: TCoopPeer; Payload: TBufEC);
+var
+  Turn, Size: Integer;
+  Human: TPlayer;
+begin
+  Turn := Payload.GetInt32;
+  Human := PeerHuman(Peer);
+  if Human = nil then
+    Exit;
+  if Turn <> Galaxy.CurrentTurn then
+  begin
+    LogGameMessage(gllInfo, 'net', WideFormat('Orders of %s for day %d came on day %d; dropped',
+        [Human.Name, Turn, Galaxy.CurrentTurn]));
+    SendOrdersTaken(Peer, Turn, False, 'too late');
+    Exit;
+  end;
+  Size := Payload.DataSize - Payload.Position;
+  FreeAndNil(Peer.Orders);
+  Peer.Orders := TBufEC.Create;
+  Peer.Orders.SetSize(Size);
+  if Size > 0 then
+    Payload.ReadBytes(Peer.Orders.Data, Size);
+  Peer.Orders.SetPosition(0);
+  Peer.OrdersTurn := Turn;
+  LogGameMessage(gllInfo, 'net', WideFormat('%s (peer %d) is ready for day %d', [Human.Name, Peer.Id, Turn]));
+  SendOrdersTaken(Peer, Turn, True, '');
+end;
+
+// The day waits for this client: it has this day's snapshot, it has not sent its orders yet,
+// and its human can act (not in hyperspace, not sitting out quest days).
+function PeerOwesOrders(Peer: TCoopPeer): Boolean;
+var
+  Human: TPlayer;
+begin
+  Human := PeerHuman(Peer);
+  Result := (Human <> nil) and not Peer.IsClosed and (Peer.SentTurn = Galaxy.CurrentTurn)
+      and (Peer.OrdersTurn <> Galaxy.CurrentTurn) and not Galaxy.IsHumanBusy(Human);
+end;
+
+procedure ApplyRemoteOrders;
+var
+  I: Integer;
+  Peer: TCoopPeer;
+  Human: TPlayer;
+  Text: UnicodeString;
+  Aimed: Integer;
+begin
+  for I := 0 to Peers.Count - 1 do
+  begin
+    Peer := TCoopPeer(Peers[I]);
+    Human := PeerHuman(Peer);
+    if (Human = nil) or (Peer.Orders = nil) or (Peer.OrdersTurn <> Galaxy.CurrentTurn) then
+      Continue;
+    Peer.Orders.SetPosition(0);
+    if ApplyHumanOrders(Human, Peer.Orders, Text, Aimed) then
+    begin
+      Inc(OrdersApplied);
+      if Aimed > 0 then
+        Inc(OrdersAimed);
+      LogGameMessage(gllInfo, 'net', WideFormat('Orders of %s for day %d: %s', [Human.Name, Galaxy.CurrentTurn, Text]));
+    end
+    else
+    begin
+      Inc(OrdersRejected);
+      LogGameMessage(gllWarning, 'net', WideFormat('Orders of %s for day %d not applied: %s',
+          [Human.Name, Galaxy.CurrentTurn, Text]));
+    end;
+    FreeAndNil(Peer.Orders);
+  end;
+end;
+
+// CoopBeforePlayerStarTurn on the host: the day starts when every client that owes orders
+// has sent them (or left). The window keeps answering meanwhile; the screens get no input.
+procedure AwaitRemoteOrders;
+var
+  I: Integer;
+  Missing: UnicodeString;
+  Logged: Boolean;
+  StartedAt: QWord;
+begin
+  if (CoopRole <> crHost) or (Peers = nil) or (Galaxy = nil) or AwaitingOrders then
+    Exit;
+  AwaitingOrders := True;
+  try
+    Logged := False;
+    StartedAt := GetTickCount64;
+    repeat
+      Missing := '';
+      for I := 0 to Peers.Count - 1 do
+        if PeerOwesOrders(TCoopPeer(Peers[I])) then
+          Missing := Missing + ', ' + PeerHuman(TCoopPeer(Peers[I])).Name;
+      if Missing = '' then
+        Break;
+      if not Logged then
+      begin
+        LogGameMessage(gllInfo, 'net', WideFormat('Day %d waits for the orders of %s',
+            [Galaxy.CurrentTurn, Copy(Missing, 3, MaxInt)]));
+        Logged := True;
+      end;
+      if GR_WinMessage(nil) = 0 then
+        ExitScreenLoop := True;
+      if ExitScreenLoop then
+        Exit;
+      Sleep(5);
+    until False;
+    if Logged then
+      LogGameMessage(gllInfo, 'net', Format('Day %d waited %d ms for orders', [Galaxy.CurrentTurn, GetTickCount64 - StartedAt]));
+    ApplyRemoteOrders;
+  finally
+    AwaitingOrders := False;
+  end;
 end;
 
 { client }
@@ -546,6 +699,47 @@ begin
   finally
     Payload.Free;
   end;
+end;
+
+procedure CoopSendOrders;
+var
+  Payload: TBufEC;
+begin
+  if CoopRole <> crClient then
+    Exit;
+  if (Server = nil) or (Slot < 0) or (Galaxy = nil) or (GetPlayer = nil) then
+  begin
+    LogGameMessage(gllWarning, 'net', 'The turn ended without a connection to the host; no orders sent');
+    Exit;
+  end;
+  Payload := TBufEC.Create;
+  try
+    Payload.AddInt32(Galaxy.CurrentTurn);
+    WriteHumanOrders(GetPlayer, Payload);
+    Server.Send(cmOrders, Payload);
+  finally
+    Payload.Free;
+  end;
+  Inc(OrdersSent);
+  LogGameMessage(gllInfo, 'net', WideFormat('Orders of %s for day %d sent', [GetPlayer.Name, Galaxy.CurrentTurn]));
+end;
+
+procedure ClientOrdersTaken(Payload: TBufEC);
+var
+  Turn: Integer;
+  Taken: Boolean;
+  Text: UnicodeString;
+begin
+  Turn := Payload.GetInt32;
+  Taken := Payload.GetByte <> 0;
+  Text := Payload.ReadWideString;
+  if Taken then
+  begin
+    Inc(OrdersTaken);
+    LogGameMessage(gllInfo, 'net', Format('The host took the orders for day %d', [Turn]));
+  end
+  else
+    LogGameMessage(gllWarning, 'net', WideFormat('The host did not take the orders for day %d: %s', [Turn, Text]));
 end;
 
 procedure ClientTick;
@@ -694,6 +888,12 @@ begin
         cmSnapshot:
           if CoopRole = crClient then
             ClientSnapshot(Message.Payload);
+        cmOrders:
+          if CoopRole = crHost then
+            HostOrders(Peer, Message.Payload);
+        cmOrdersTaken:
+          if CoopRole = crClient then
+            ClientOrdersTaken(Message.Payload);
       else
         LogGameMessage(gllWarning, 'net', Format('Peer %d: unknown message %d', [Peer.Id, Message.Kind]));
       end;
@@ -740,6 +940,8 @@ begin
   Peers := TList.Create;
   if CoopRole = crHost then
   begin
+    CoopNetworkHost := True;
+    CoopBeforePlayerStarTurn := AwaitRemoteOrders;
     if CoopStartListening(Port, Error) then
       LogGameMessage(gllInfo, 'net', Format('Co-op host: listening on port %d, protocol %d', [Port, CoopProtocolVersion]))
     else
@@ -755,6 +957,8 @@ begin
   if not Started then
     Exit;
   GameNetworkTick := nil;
+  CoopBeforePlayerStarTurn := nil;
+  CoopNetworkHost := False;
   CoopStopNetwork(Peers);
   Server := nil;
   FreeAndNil(Peers);
@@ -790,6 +994,16 @@ begin
     Value := AppliedTurn
   else if Name = 'matched' then
     Value := Matched
+  else if Name = 'orders' then
+    Value := OrdersApplied
+  else if Name = 'rejected' then
+    Value := OrdersRejected
+  else if Name = 'aimed' then
+    Value := OrdersAimed
+  else if Name = 'ready' then
+    Value := OrdersSent
+  else if Name = 'taken' then
+    Value := OrdersTaken
   else
     Result := False;
 end;

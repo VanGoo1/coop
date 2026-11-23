@@ -309,6 +309,7 @@ implementation
 
 uses
   CoopHotSeat,
+  CoopSession,
   GameDiagnostics,
   GameWindow,
   GameGraphics,
@@ -1472,7 +1473,8 @@ begin
       BreakOnNextFilm := IsVirtualKeyDown(VK_SHIFT);
       GetPlayer.AutomaticControl := False;
       FilmCameraFollow := ViewFollowShip;
-      if not PlayerStarDayPrepared then
+      // A network client prepares no days: the host computes them.
+      if not PlayerStarDayPrepared and not CoopIsNetworkClient then
         LogGameMessage(gllWarning, 'simulation', 'Player star turn was not prepared');
       GetPlayer.NextDay;
       if HotSeatTurnPasses then

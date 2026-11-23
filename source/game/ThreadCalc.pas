@@ -47,6 +47,11 @@ var
 
 procedure StartGalaxyTurnCalculation;
 
+// Co-op network host (checklist p3-orders): called on the UI thread before every day of the
+// player star starts, to wait for the network clients' orders and apply them (CoopSession).
+var
+  CoopBeforePlayerStarTurn: procedure = nil;
+
 procedure StartPlayerStarTurnCalculation;
 
 procedure StartPlayerStarPreparation;
@@ -82,6 +87,8 @@ end;
 
 procedure StartPlayerStarTurnCalculation;
 begin
+  if Assigned(CoopBeforePlayerStarTurn) then
+    CoopBeforePlayerStarTurn;
   TurnCalculationThread.Job := tcjPlayerStar;
   TurnCalculationThread.Start;
 end;

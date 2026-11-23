@@ -239,6 +239,42 @@ PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
   carry `16:41:15.000`, while the host logged 16:42-16:43). The 64-bit build is not
   affected; not investigated yet.
 
+### Network orders (2026-11-23, checklist `p3-orders`)
+
+- A ship's orders are its fields `Order`, `OrderStateData`, `OrderTarget`,
+  `OrderDestination`, `OrderAbsolute`, plus the player's `FollowTarget`, the hull's
+  `InterceptorTarget`, every weapon's `Target` (slots 0-4 of `WeaponCategoryItemType`) and
+  `AfterburnerActive`. The star map writes them directly (`OrderMove`, `OrderLanding`,
+  `OrderJumpHole`, ..., `Weapon.Target := ...`); the save writes the target by order kind
+  (star, hole, planet or ship with `OrderTargetShipFlag`), and `CoopOrders` does the same.
+  A take-off (`TShip.OrderTakeoff`, the hangar's `TryTakeOff`) also moves the ship and
+  sets its heading from seeds, so it travels as a flag and the host calls `OrderTakeoff`.
+- Every way to end the turn on the client goes through `CoopHotSeat.HotSeatPassTurn`
+  (star map, main panel, hangar, planet, station, hyperspace), and every day of the
+  player star starts in `ThreadCalc.StartPlayerStarTurnCalculation`; the host waits for the
+  clients' orders there (hook `CoopBeforePlayerStarTurn`).
+- The star map's end of turn (`TfStarMap.EndTurnClicked`) leaves order mode
+  (`StopOrderMode`) and calls `GetPlayer.NextDay` before the hot-seat hand-over. The star
+  map must open again (through `screenLoad`) or the client never gets back to rest and
+  never applies the next snapshot. `TPlayer.NextDay` runs once a day
+  (`LastProcessedTurn`) and the host runs it anyway for every ship of a computed star
+  (`TStar.NextDay`), so the client's call needs no counterpart on the host.
+- While it waits the host pumps `GR_WinMessage(nil)`: the window and the network stay
+  alive, the screens get no input (the callback delivers it). An inactive window still
+  halts the game, as everywhere in `GR_WinMessage`.
+- A network client prepares no day of its star; the star map's warning "Player star turn
+  was not prepared" is left out for it.
+- Tests (`run-net.ps1`): `net-orders-*.txt`, the client takes off from its station and
+  lands on the first planet, which the host's galaxy shows (64-bit client: 9 orders over 10
+  days, run `20261123-173303-net`; 32-bit client: run `20261123-174352-net`);
+  `net-attack-*.txt` with `--coop-test-pirates`, the client aims a weapon at a ship in range
+  and the host applies the target (run `20261123-173807-net`). The host waited 0.2-4.3 s
+  a day for the scripted client.
+- Not carried yet: a long flight to another star (`QueuedTravelTarget`), the arrival
+  scripts of a remote human after hyperspace (`CoopArrivalScriptsDue` is set but runs only
+  in the host's hot-seat hand-over), and talks that the preparation of a remote human's
+  star asks for (that star is prepared after the orders, so they go to the radio).
+
 ## 4. The FPC port: what matters for co-op
 
 - Same game logic as the decompilation, ported to FPC with an SDL2 platform layer

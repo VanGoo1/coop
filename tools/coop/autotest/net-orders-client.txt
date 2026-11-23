@@ -1,0 +1,28 @@
+# p3-orders, client side (with net-orders-host.txt): the second human takes off from its
+# station, orders a landing on the first planet of its star and ends turns until the host's
+# snapshots show it landed there.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+assert docked 2 == 1
+shot client-start
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn: the take-off goes to the host
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+assert docked 2 == 0                       # in space: the host applied the take-off
+planets
+land 1
+set p target 2
+endturns planet 2 == $p timeout=600
+waitfor idle
+assert net:mismatched == 0
+assert net:ready >= 3
+shot client-landed
+end

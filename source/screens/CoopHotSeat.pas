@@ -13,8 +13,8 @@ unit CoopHotSeat;
 // (checklist p2-jump): its departure film, then the hyperspace screen or the hole's arcade
 // battle, as the active human would after its film.
 
-// A network client (CoopSession) computes no days: every end of turn "passes" and only
-// reopens the client's screen; the host's next snapshot brings the day.
+// A network client (CoopSession) computes no days: every end of turn "passes", sends the
+// client's orders and reopens its screen; the host's next snapshot brings the day.
 
 interface
 
@@ -84,11 +84,14 @@ begin
   Screen := TMessageLoopGI(RegisteredScreens[CurrentScreenId]);
   if CoopIsNetworkClient then
   begin
-    // Checklist p3-snapshot: the client waits for the host's day on the screen of its ship.
+    // Checklists p3-snapshot, p3-orders: the client sends its orders and waits for the
+    // host's day on the screen of its ship.
+    CoopSendOrders;
     Target := PlayerScreen(GetPlayer);
     LogGameMessage(gllInfo, 'net', WideFormat('%s ends the turn on a client; the host computes the day',
         [GetPlayer.Name]));
-    if CloseScreen and (Target = CurrentScreenId) then
+    // The star map's end of turn has left its order mode, so the star map opens again.
+    if CloseScreen and (Target = CurrentScreenId) and (Target <> screenStarMap) then
       Exit;
     if Target = screenStarMap then
     begin
