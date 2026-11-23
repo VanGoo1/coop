@@ -9,6 +9,9 @@ unit CoopHotSeat;
 // own end-of-turn work and call HotSeatPassTurn instead of computing the day.
 // Humans who cannot act (hyperspace, days of a text quest: TGalaxy.IsHumanBusy) are skipped
 // by the round; the hyperspace screen (fJump) hands the turn over while its human flies.
+// A human who went into hyperspace while another one was active gets one turn in hyperspace
+// (checklist p2-jump): its departure film, then the hyperspace screen or the hole's arcade
+// battle, as the active human would after its film.
 
 interface
 
@@ -33,6 +36,7 @@ uses
   aPlanet,
   aPlayer,
   aScript,
+  aShip,
   fEquipmentShop,
   fPanelLoad,
   fShip2,
@@ -64,16 +68,33 @@ end;
 procedure HotSeatPassTurn(CloseScreen: Boolean);
 var
   Screen: TMessageLoopGI;
-  NeedsPreparation, Replay: Boolean;
+  NeedsPreparation, Replay, Departure: Boolean;
   Target: TGameScreenId;
   FilmView: TPointF;
+  OldStar, FilmStar: TStar;
 begin
   Screen := TMessageLoopGI(RegisteredScreens[CurrentScreenId]);
   if IsTurnCalculationRunning then
     WaitForTurnCalculation;
   // The temporary shop grid belongs to the planet or station of the player who leaves.
   RestoreTemporaryShopStock;
+  OldStar := PlayerStar;
   NeedsPreparation := Galaxy.HotSeatHandOver;
+  // Busy humans never get the turn: one in hyperspace is owed its departure turn.
+  Departure := GetPlayer.InHyperspace;
+  // The space background is made for the player star (the original makes it on a jump).
+  if PlayerStar <> OldStar then
+    Galaxy.GenerateSpaceBackground(PlayerStar.BackgroundImage);
+  // The hyperspace screen runs the arrival scripts a day before the landing, while its human
+  // is active; one that handed the turn over in hyperspace gets them now, before its orders.
+  if not Departure and GetPlayer.CoopArrivalScriptsDue then
+  begin
+    GetPlayer.CoopArrivalScriptsDue := False;
+    LogGameMessage(gllInfo, 'hotseat', WideFormat('%s arrived in %s: arrival scripts',
+        [GetPlayer.Name, GetPlayer.CurrentStar.Name]));
+    PruneExpiredPersistentPlayerMessages;
+    RunGlobalScriptsForContext(GetPlayer.CurrentStar, 3);
+  end;
   PlayerHoldShip := GetPlayer;
   RefreshPlayerHoldView(False);
   StarMapWeaponPanelOpen := False;
@@ -85,13 +106,39 @@ begin
   // it as the film of a computed day; at its end the star prepares the next day and the
   // orders begin, as after any film (TfStarMap.ProcessTurnFilm). The day was computed
   // already, so the replay must not start one (TfStarMap.CoopReplayingFilm).
-  Replay := NeedsPreparation and Galaxy.TakePendingStarFilm(GetPlayer.CurrentStar, FilmView);
+  // A departure was filmed in the star the ship left (TransitOriginStar), if this human was
+  // the film's viewer; it plays with that star as the player star (the star map shows the
+  // player star), which becomes the destination again when the film stops
+  // (TfStarMap.CoopDepartureReplay). Without such a film (another human watched it, or the
+  // star was the active player's) the hyperspace screen comes at once, as after the film.
+  if Departure then
+  begin
+    FilmStar := GetPlayer.TransitOriginStar;
+    Replay := Galaxy.TakePendingStarFilm(FilmStar, GetPlayer, FilmView);
+  end
+  else
+  begin
+    FilmStar := GetPlayer.CurrentStar;
+    Replay := NeedsPreparation and Galaxy.TakePendingStarFilm(FilmStar, nil, FilmView);
+  end;
   if Replay then
   begin
     SpaceViewPosition := FilmView;
     Target := screenStarMap;
     LogGameMessage(gllInfo, 'hotseat', WideFormat('%s watches the film of day %d in %s: %d commands',
-        [GetPlayer.Name, PrimaryFilm.Turn, GetPlayer.CurrentStar.Name, PrimaryFilm.CommandCount]));
+        [GetPlayer.Name, PrimaryFilm.Turn, FilmStar.Name, PrimaryFilm.CommandCount]));
+    if Departure then
+    begin
+      PlayerStar := FilmStar;
+      Galaxy.GenerateSpaceBackground(PlayerStar.BackgroundImage);
+    end;
+  end
+  else if Departure then
+  begin
+    StarMapScreen.RequestHyperspaceScreen(Ord(screenStarMap));
+    Target := RequestedScreenId;
+    LogGameMessage(gllInfo, 'hotseat', WideFormat('%s is in hyperspace to %s: screen %d',
+        [GetPlayer.Name, GetPlayer.CurrentStar.Name, Ord(Target)]));
   end;
   // The text names the new active player (<Player>).
   ShowMessageBoxGI(Screen, LocalizedText('Coop.HotSeat.Turn'), mbgOK);
@@ -99,6 +146,12 @@ begin
   begin
     StarMapScreen.ResumeMode := smrTurnFilm;
     StarMapScreen.CoopReplayingFilm := True;
+    StarMapScreen.CoopDepartureReplay := Departure;
+  end
+  else if Departure then
+  begin
+    // As after a film that ends in hyperspace: the arcade battle or the hyperspace screen
+    // goes on with the days (the star is not prepared: the ship waits in hyperspace).
   end
   else if NeedsPreparation then
   begin
@@ -128,7 +181,15 @@ begin
     Exit;
   if ActiveLoadPanel <> nil then
   begin
-    ActiveLoadPanel.SelectBackgroundStyle(0);
+    if Departure and not Replay then
+    begin
+      if GetPlayer.Order = soJumpHole then
+        ActiveLoadPanel.SelectBackgroundStyle(2)
+      else
+        ActiveLoadPanel.SelectBackgroundStyle(1);
+    end
+    else
+      ActiveLoadPanel.SelectBackgroundStyle(0);
     ActiveLoadPanel.RefreshBackgroundImages;
     ActiveLoadPanel.StartClosingShutters;
   end

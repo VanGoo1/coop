@@ -45,10 +45,12 @@ def main():
                 [binary, f"--game-dir={game}", f"--user-dir={profile}", "--coop-save-probe"],
                 cwd=binary.parent, env=env, startupinfo=startup)
         busy = os.environ.get("SR_COOP_PROBE_BUSY") == "1" and int(os.environ.get("SR_COOP_PROBE_PLAYERS") or 0) >= 3
-        quest = not busy and os.environ.get("SR_COOP_PROBE_QUEST") == "1" and int(os.environ.get("SR_COOP_PROBE_PLAYERS") or 0) >= 2
-        pirates = not busy and not quest and os.environ.get("SR_COOP_PROBE_PIRATES") == "1"             and int(os.environ.get("SR_COOP_PROBE_PLAYERS") or 0) >= 2
-        days = 25 if busy else 20 if quest or pirates else 5
-        deadline = time.monotonic() + (480 if busy else 180)
+        # Hole mode (checklist p2-jump) runs as long as busy mode.
+        hole = not busy and os.environ.get("SR_COOP_PROBE_HOLE") == "1" and int(os.environ.get("SR_COOP_PROBE_PLAYERS") or 0) >= 3
+        quest = not busy and not hole and os.environ.get("SR_COOP_PROBE_QUEST") == "1" and int(os.environ.get("SR_COOP_PROBE_PLAYERS") or 0) >= 2
+        pirates = not busy and not hole and not quest and os.environ.get("SR_COOP_PROBE_PIRATES") == "1"             and int(os.environ.get("SR_COOP_PROBE_PLAYERS") or 0) >= 2
+        days = 25 if busy or hole else 20 if quest or pirates else 5
+        deadline = time.monotonic() + (480 if busy or hole else 180)
         while any(p.poll() is None for p in processes.values()):
             for role, p in processes.items():
                 if p.poll() not in (None, 0):
@@ -90,6 +92,9 @@ def main():
             # Humans who cannot act are skipped by the round (checklist p1-hotseat, step D).
             if role == "host" and log.count("Busy humans ok") != (days if busy else 0):
                 raise RuntimeError(f"Busy human checks missing. See {run / role}")
+            # The last day's check raises unless the dive is over (CheckHoleDive).
+            if role == "host" and log.count(f"Hole dive ok on day {days}:") != (1 if hole else 0):
+                raise RuntimeError(f"Hole dive check missing. See {run / role}")
             if role == "host" and log.count("Test quest offer ok") != (1 if quest else 0):
                 raise RuntimeError(f"Test quest offer check missing. See {run / role}")
             if role == "host" and log.count("Test battle offer ok") != (1 if quest else 0):

@@ -164,6 +164,17 @@ type
     // (TimeDebtFresh). Saved for every human in the co-op block.
     TimeDebt: Integer;
     TimeDebtFresh: Boolean;
+    // Co-op hot-seat (checklist p2-jump): the ship went into hyperspace (a jump or a hole) on
+    // the last day while another human was active. It gets one turn anyway, to watch its
+    // departure and see the hyperspace screen or the hole's arcade battle, as the active
+    // human would (TGalaxy.IsHumanBusy, CoopHotSeat.HotSeatPassTurn).
+    CoopEnteredHyperspace: Boolean;
+    // The scripts of an arrival through hyperspace (RunGlobalScriptsForContext, 3) have not
+    // run: the hyperspace screen runs them a day before the landing, but only for a human who
+    // is still active then. Done when the human next gets the turn. Both saved.
+    CoopArrivalScriptsDue: Boolean;
+    // Not saved: InHyperspace when the day's computation began (TGalaxy.NoteHyperspaceEntries).
+    CoopInHyperspaceAtDayStart: Boolean;
     procedure ClearOldQuests;
     procedure SaveToBuffer(Buffer: TBufEC); override;
     procedure LoadFromBuffer(Buffer: TBufEC; Galaxy: TGalaxy); override;

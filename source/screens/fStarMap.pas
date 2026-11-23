@@ -68,6 +68,10 @@ type
     // star of a human who has just got the turn (CoopHotSeat.HotSeatPassTurn); it must not
     // start or continue any day. Cleared when the film stops.
     CoopReplayingFilm: Boolean;
+    // Checklist p2-jump: the film replayed is the departure of a human who went into
+    // hyperspace while not active. PlayerStar is the film's star while it plays and becomes
+    // the human's own (the hyperspace destination) again when it stops.
+    CoopDepartureReplay: Boolean;
     ScrollLeftHeld: Boolean;
     ScrollRightHeld: Boolean;
     ScrollUpHeld: Boolean;
@@ -271,6 +275,7 @@ type
     procedure AdvanceSpacePanel(Timer: PCallbackTimerGI; UserData: PtrInt);
     procedure StartTurnFilm;
     procedure StopTurnFilm(StopTurnProcessing: Boolean);
+    procedure RequestHyperspaceScreen(ReturnScreen: Integer);
     procedure RestartTurnFilm;
     procedure ProcessTurnFilm;
     procedure AdvanceFilmFrame(Timer: PCallbackTimerGI; UserData: PtrInt);
@@ -6895,6 +6900,12 @@ end;
 procedure TfStarMap.StopTurnFilm(StopTurnProcessing: Boolean);
 begin
   CoopReplayingFilm := False;
+  if CoopDepartureReplay then
+  begin
+    CoopDepartureReplay := False;
+    PlayerStar := GetPlayer.CurrentStar;
+    Galaxy.GenerateSpaceBackground(PlayerStar.BackgroundImage);
+  end;
   DisplayedFilmObject := nil;
   Mode := smmInactive;
   (GetByName('PM_Break') as TGraphButtonGI).SetDisabled(True);
@@ -6914,6 +6925,44 @@ begin
   MapControls.MouseMoveCallback := nil;
   MainPanel.ClearMessageButtons;
   MainPanel.Hide;
+end;
+
+// The screen after a film that ends with the player in hyperspace: the arcade battle of a
+// hole (or of a script, or of the old hyperspace) or the hyperspace screen. ReturnScreen (a
+// TGameScreenId) is where a script's arcade battle returns to. Co-op hot-seat (checklist p2-jump): also for a
+// human who went into hyperspace while another one was active (CoopHotSeat.HotSeatPassTurn).
+procedure TfStarMap.RequestHyperspaceScreen(ReturnScreen: Integer);
+var
+  Index: Integer;
+  Request: PScriptABRequest;
+begin
+  if GetPlayer.Order = soJumpHole then
+  begin
+    if GetPlayer.OrderTarget is THole then
+      ArcadeBattleScreen.SelectedMapName := (GetPlayer.OrderTarget as THole).ArcadeMapName
+    else
+      ArcadeBattleScreen.SelectedMapName := '';
+    if Pos('SkipAB', ArcadeBattleScreen.SelectedMapName) <> 1 then
+      RequestedScreenId := screenArcadeBattle
+    else
+    begin
+      RequestedScreenId := screenJump;
+      ArcadeBattleScreen.SelectedMapName := '';
+    end;
+    for Index := 0 to Galaxy.Scripts.Count - 1 do
+      TScript(Galaxy.Scripts[Index]).RunTurnCode;
+    if QueuedArcadeBattles.Count > 0 then
+    begin
+      Request := PScriptABRequest(QueuedArcadeBattles[0]);
+      RequestedScreenId := screenArcadeBattle;
+      ArcadeBattleScreen.SelectedMapName := Request.MapName;
+      ScriptArcadeReturnScreenId := ReturnScreen;
+    end;
+  end
+  else if (Galaxy <> nil) and Galaxy.IsOldHyperspaceEnabled and (GetPlayer.Order <> soTeleport) then
+    RequestedScreenId := screenArcadeBattle
+  else
+    RequestedScreenId := screenJump;
 end;
 
 procedure TfStarMap.RestartTurnFilm;
@@ -6964,7 +7013,6 @@ var
   Events: array[0..1] of TGameEventHandle;
   EventList: Pointer;
   Index: Integer;
-  Request: PScriptABRequest;
   Stage: Integer;
   Replaying: Boolean;
 begin
@@ -7048,39 +7096,8 @@ begin
       begin
         Stage := 12;
         StopTurnFilm(True);
-        if GetPlayer.Order = soJumpHole then
-        begin
-          Stage := 13;
-          if GetPlayer.OrderTarget is THole then
-            ArcadeBattleScreen.SelectedMapName := (GetPlayer.OrderTarget as THole).ArcadeMapName
-          else
-            ArcadeBattleScreen.SelectedMapName := '';
-          if Pos('SkipAB', ArcadeBattleScreen.SelectedMapName) <> 1 then
-            RequestedScreenId := screenArcadeBattle
-          else
-          begin
-            RequestedScreenId := screenJump;
-            ArcadeBattleScreen.SelectedMapName := '';
-          end;
-          for Index := 0 to Galaxy.Scripts.Count - 1 do
-            TScript(Galaxy.Scripts[Index]).RunTurnCode;
-          if QueuedArcadeBattles.Count > 0 then
-          begin
-            Stage := 14;
-            Request := PScriptABRequest(QueuedArcadeBattles[0]);
-            RequestedScreenId := screenArcadeBattle;
-            ArcadeBattleScreen.SelectedMapName := Request.MapName;
-            ScriptArcadeReturnScreenId := Ord(CurrentScreenId);
-          end;
-        end
-        else
-        begin
-          Stage := 15;
-          if (Galaxy <> nil) and Galaxy.IsOldHyperspaceEnabled and (GetPlayer.Order <> soTeleport) then
-            RequestedScreenId := screenArcadeBattle
-          else
-            RequestedScreenId := screenJump;
-        end;
+        Stage := 13;
+        RequestHyperspaceScreen(Ord(CurrentScreenId));
         Stage := 16;
         if GetPlayer.Order = soJumpHole then
           LoadPanel.SelectBackgroundStyle(2)

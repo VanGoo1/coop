@@ -3552,6 +3552,7 @@ begin
         begin
           PruneExpiredPersistentPlayerMessages;
           RunGlobalScriptsForContext(GetPlayer.CurrentStar, 3);
+          GetPlayer.CoopArrivalScriptsDue := False;
         end;
         Galaxy.GenerateSpaceBackground(GetPlayer.CurrentStar.BackgroundImage);
         GetPlayer.InHyperspace := True;

@@ -12049,7 +12049,7 @@ begin
           if CurrentStar.IsDetailed then
           begin
             Distance := PointDistance(Position, OrderDestination);
-            Gate := Galaxy.CreateJumpGate(AbductedByPirateClan or ((GetPlayer = Self) and (GetPlayer.QueuedTravelTarget <> nil)));
+            Gate := Galaxy.CreateJumpGate(AbductedByPirateClan or (IsHumanPlayer(Self) and (TPlayer(Self).QueuedTravelTarget <> nil)));
             if GiResourceVariant = 2 then
               Gate.Gate.SetSize(Classes.Point(Round(Graphic.Size.X * 1.5), Round(Graphic.Size.Y * 1.5)))
             else
@@ -12205,11 +12205,13 @@ begin
         PrimaryFilm.SetCameraAnchor(StartStepIndex, Position, False);
       end;
     end;
-    if (GetPlayer = Self) and (GetPlayer.QueuedTravelTarget <> nil) then
+    // Co-op (checklist p2-jump): the Coalition's paid jump of any human, not only the active
+    // one (a human who bought it and took off on its turn leaves when its star's day runs).
+    if IsHumanPlayer(Self) and (TPlayer(Self).QueuedTravelTarget <> nil) then
     begin
       FilmAlphaStep := 5.1;
       OrderNone(True);
-      MovementDirection := PointBearingDegrees(CurrentStar.Position, GetPlayer.QueuedTravelTarget.Position);
+      MovementDirection := PointBearingDegrees(CurrentStar.Position, TPlayer(Self).QueuedTravelTarget.Position);
       AppendHyperspaceTransitionPath(-1);
       if MovementPath.ActiveTail <> nil then
         OrderDestination := MovementPath.ActiveTail.Position
@@ -12312,7 +12314,7 @@ begin
   end
   else
     raise Exception.Create('Error in TShip.StepDayStart');
-  if RecordFilm and IsHumanPlayer(Self) then
+  if RecordFilm and (FilmHuman = Self) then
     PrimaryFilm.SetRadarCenter(StartStepIndex, Position);
 end;
 
@@ -12347,7 +12349,7 @@ var
       PrimaryFilm.SetObjectPosition(StepIndex, FilmObject, Position);
       if AuxiliaryFilmObject <> nil then
         PrimaryFilm.SetObjectPosition(StepIndex, AuxiliaryFilmObject, Position);
-      if GetPlayer = Self then
+      if FilmHuman = Self then
         PrimaryFilm.SetRadarCenter(StepIndex, Position);
       if FilmAlphaStep <> 0 then
       begin
@@ -12508,11 +12510,11 @@ begin
             PrimaryFilm.DetachObject(StepIndex, AuxiliaryFilmObject);
         end;
         ClearMovementPath;
-        if ((GetPlayer = Self)
+        if (IsHumanPlayer(Self)
                 or (TypeId <> stRanger)
                 or (PartnerShip = nil)
                 or ((TStar(OrderTarget).ControlFaction <> sfDominators) and (TStar(OrderTarget).Status.CustomFaction = '')))
-            and ((GetPlayer <> Self) or ((Galaxy.AmmoModEnabled <> 1) and (GetPlayer.QueuedTravelTarget = nil))) then
+            and (not IsHumanPlayer(Self) or ((Galaxy.AmmoModEnabled <> 1) and (TPlayer(Self).QueuedTravelTarget = nil))) then
         begin
           Fuel := GetFuelTanks.Fuel - Integer(Round(PointDistance((OrderTarget as TStar).Position, CurrentStar.Position)));
           GetFuelTanks.Fuel := Fuel;

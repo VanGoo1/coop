@@ -1,0 +1,24 @@
+# Phase 2 (checklist p2-jump): a human who flies into a black hole while another human is
+# active gets one turn in hyperspace: the film of its departure (its own star's film), then
+# the hole's arcade battle, as the active human would after its film. Needs a hole3 probe
+# save of the day the third human got its hole order (the probe log says "flies into the
+# hole" on that day):
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/departure.txt -Load <probe run>\day-<n>.sav
+# The log says "<name> went into hyperspace on day <n> while not active", then
+# "<name> watches the film of day <n> in <star>".
+pause 300
+waitfor idle timeout=120
+assert humans >= 3
+shot h1-start
+# The second human computes the day in its own star; the third one enters the hole meanwhile.
+endturns human == 3 timeout=600
+shot h3-turn
+key ENTER
+wait 1500
+shot h3-departure-early
+wait 2000
+shot h3-departure-late
+waitfor screen=arcade timeout=120
+wait 3000
+shot h3-arcade
+end

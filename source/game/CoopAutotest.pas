@@ -307,7 +307,10 @@ begin
   Result := False;
   if IsTurnCalculationRunning then
     Exit;
-  if CurrentScreenId in [screenNone, screenLoad, screenFilm, screenJump, screenGameLoad] then
+  // The hyperspace screen waits for the days, except for a hot-seat hand-over's message box
+  // ("Ход рейнджера ...", CoopHotSeat.HotSeatPassTurn) shown over it.
+  if (CurrentScreenId in [screenNone, screenLoad, screenFilm, screenJump, screenGameLoad])
+      and not ((CurrentScreenId = screenJump) and DialogOpen) then
     Exit;
   if CurrentScreenId = screenStarMap then
   begin

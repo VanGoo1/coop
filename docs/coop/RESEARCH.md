@@ -693,10 +693,10 @@ Scripts are in `tools/coop/autotest/` (UTF-8).
   - Black hole: after the arcade battle `TfAB.FinishCampaignTransition` loops days like
     fJump; at `tcpGalaxyFinished` with `HotSeatTurnPasses` it now requests `screenJump`
     instead, and fJump hands over.
-  - Known gap: a human who enters a jump or a hole while not active (its star has no film)
-    never sees the arcade battle of a hole or the old-hyperspace arcade; it flies through
-    like an AI ranger. Same for a multi-jump `QueuedTravelTarget` route of a non-active human,
-    which does not continue by itself.
+  - Known gap, closed by phase 2 step D (`p2-jump`, below): a human who entered a jump or a
+    hole while not active never saw the arcade battle of a hole or the old-hyperspace arcade;
+    it flew through like an AI ranger. A non-active human's Coalition paid jump
+    (`QueuedTravelTarget`) did not start.
   - Text quests: `TTextQuestPlayerInterface.AdvanceDays` (`fPlanetQuest.pas`) computes the
     quest's days in the galaxy only while no other human can act
     (`TGalaxy.HotSeatOtherCanAct`). Otherwise each day becomes `Inc(TimeDebt)` and
@@ -979,6 +979,80 @@ Scripts are in `tools/coop/autotest/` (UTF-8).
     sees its film as the computed day. No warnings. Probe modes, seed (identical) and the
     autotests `space.txt`, `separate.txt` pass. A probe run once failed with the known
     `day-N.sav` race of the viewer (opened while the host wrote it); the rerun passed.
+- Phase 2, step D: jumps and holes of a human who is not active (2026-11-23, checklist
+  `p2-jump`). Closes the known gap of p1-hotseat step D (no arcade, no departure).
+  - A ship that goes into hyperspace is moved to its destination star at the end of the same
+    day (`TGalaxy.TransferShipsInTransit` in `ProcessPlayerStarTurn`; `TransitOriginStar` keeps
+    the star it left). The active human sees its departure in its film; the star map then
+    opens the arcade (hole, script arcade, old hyperspace) or `fJump`
+    (`TfStarMap.RequestHyperspaceScreen`, taken out of `ProcessTurnFilm` stage 12 with the
+    same order of assignments and `RunTurnCode`). A human whose star was deferred went into
+    hyperspace in its own star's film, and as a busy human it never got the turn.
+  - `TGalaxy.NoteHyperspaceEntries`, called by `ProcessPlayerStarTurn` before the player
+    star's day and after the deferred stars: a human not in hyperspace at the start and in
+    it at the end gets `CoopArrivalScriptsDue`; one that is not the active human also gets
+    `CoopEnteredHyperspace`, which makes `IsHumanBusy` False until `HotSeatHandOver` gives it
+    the turn. Every human who can act gets the turn in the next round, so a flag left at the
+    next day's start is a bug (logged as a warning and cleared). Both flags are saved after
+    the jump gates.
+  - `HotSeatPassTurn`: a new active human in hyperspace is on its departure turn. If the star
+    it left holds a pending film of the last day that follows it
+    (`TakePendingStarFilm(Star, Viewer)`, `TStar.CoopTurnFilmViewer`; a film that follows
+    another human of that star is left to that one), the film plays with that star as
+    `PlayerStar` (the star map shows the player star; the single-player film of a jump plays
+    the same way, the ship already in the new star's list) and `StopTurnFilm` sets
+    `PlayerStar` back to the human's star (`TfStarMap.CoopDepartureReplay`). Otherwise (its
+    star was the active player's, whose film showed the departure, or the film follows
+    another human) the hyperspace screen opens at once. Nothing is prepared: as after the
+    active human's film, the arcade's `FinishCampaignTransition` and `fJump.AdvanceTravel`
+    find the galaxy half done and hand the turn over or compute the day.
+  - Arrival scripts (`RunGlobalScriptsForContext(Star, 3)` with
+    `PruneExpiredPersistentPlayerMessages`): `fJump` and the arcade run them when the ship
+    has one day of hyperspace left, only while the human is active. A human who handed the
+    turn over in hyperspace, active or not when it jumped, never got them. Now they run in
+    `HotSeatPassTurn` when it next gets the turn out of hyperspace (a day later than in single
+    play: their effects come with the day after the landing); `fJump` and the arcade clear
+    `CoopArrivalScriptsDue` when they run them.
+  - `HotSeatPassTurn` also makes the space background again when the player star changes
+    (`TGalaxy.GenerateSpaceBackground`, made once per jump in the original, so every human
+    saw the background of the star of the last jump; it uses `System.Random`, not the game's
+    random state).
+  - Coalition paid jump (`QueuedTravelTarget`, bought at an `rstDominion` station): the
+    takeoff turning into a jump (`aShip`, takeoff branch of `PrepareTurnMovement`), its gate
+    and the fuel rule now hold for every human, not only the active one. Before, a human who
+    bought it and took off on its turn just took off, kept the queued target and paid fuel.
+    Not tested: no probe docks at a Coalition station.
+  - The film's radar centre (`SetRadarCenter`, at the start of the day and every step) follows
+    `FilmHuman`; it followed every human at the start and the active one at each step.
+  - The long-travel flags of a star (`InterruptLongTravel`, `PlayerCombatOccurred`) are read
+    only by `ShouldContinuePlayerTravel` and `EstimatePlayerTravelTurns`; with several humans
+    a day never goes on by itself unless nobody else can act, so they stay per star. A script's
+    `KeepFilmRunning` in a non-active human's star does not continue the replay (replays never
+    compute a day): left as it is.
+  - Probe: `HandOverTurn` accepts a human in hyperspace only when it is owed a departure turn;
+    the round count adds the departure turns carried into the next round. `CheckStarFilms`
+    checks that the star each owed human left has the day's film that follows it (or is the
+    active player's star). New mode `hole3` (`SR_COOP_PROBE_HOLE=1`, 3 humans, test hole): the
+    second human jumps to the nearest star; the third flies next to the hole and gets the hole
+    order on a day when the second one will compute the next day from its new star
+    (`NextComputingHuman`), so it enters while not active and its star records the film; it
+    must get the departure turn and come out at the hole's other star. If it does not reach
+    the hole within the day, the order is cancelled and given again later. The viewer now
+    waits until a save opens without other writers (the `day-N.sav` race of step C).
+  - Verified: fixed seed 5 days identical; all probe modes pass with no warnings, `busy3` and
+    `hole3` twice each. `busy3`: the jumper went into hyperspace while not active in the
+    active player's star (departure turn without a film). `hole3`: "departure film of human 3
+    in star 3, 6176 commands", departure turn, out at the other star two days later. UI
+    autotests: the new `departure.txt` on the `hole3` save of the order day: "CoopProbe 3 went
+    into hyperspace on day 320 while not active", its turn "(departure turn)", "watches the
+    film of day 320 in Sol: 6176 commands" (the ship by the hole), then the arcade battle
+    opens. `rounds.txt` on a `busy3` save: departure turn, the hyperspace screen hands the
+    turn on, days later "CoopProbe 2 arrived in Cephron: arrival scripts" and its arrival
+    film. The autotest did not confirm a message box over the hyperspace screen (`GameIdle`
+    was always False on `screenJump`); it does now. `replay.txt`, `separate.txt`, `space.txt`
+    pass, no warnings. Not covered: the hand-over after the departure's arcade battle (the
+    autotest cannot win the battle; it is the state of the active human's hole in the
+    p1-hotseat playtest) and the Coalition jump.
 - UI screens that change game state (2026-11-21): [UI_WRITES.md](UI_WRITES.md). 22 of 45
   screens write; the heaviest are `fRuinsTalk`, `fTalk`, `fShip2`, `fStarMap`, `fGov`
   (~200 routines). Dialogs run game scripts inside the screen (`ExecuteDialogAnswer`,

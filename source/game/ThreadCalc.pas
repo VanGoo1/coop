@@ -114,9 +114,11 @@ begin
       PrimaryFilm.Clear;
     Stage := 1;
     RecordFilm := IsHumanFilmed(GetPlayer);
+    Galaxy.NoteHyperspaceEntries(True);
     PlayerStar.NextDay(RecordFilm);
     // Co-op: the stars of the other humans, now that their orders are in.
     Galaxy.RunDeferredHumanStars(PlayerStar);
+    Galaxy.NoteHyperspaceEntries(False);
     // The day is computed: a new hot-seat round starts with the active player.
     Galaxy.HotSeatPassed := 0;
     Galaxy.PayTimeDebts;

@@ -34,6 +34,20 @@ begin
       raise Exception.Create('Timed out waiting for ' + Path);
     Sleep(10);
   end;
+  // The file can be there while the host still writes or a scanner holds it: wait until it
+  // opens without other writers ("Cannot open file" otherwise, seen in step C runs).
+  Started := GetTickCount64;
+  repeat
+    try
+      TFileStream.Create(Path, fmOpenRead or fmShareDenyWrite).Free;
+      Exit;
+    except
+      on EFOpenError do
+        if GetTickCount64 - Started > 10000 then
+          raise;
+    end;
+    Sleep(20);
+  until False;
 end;
 
 procedure GenerateCampaign;
@@ -365,6 +379,25 @@ var
   CarriedHandOvers: Integer = 0;
   // The human who starts that round cannot act (it has just jumped): it hands over too.
   CarriedStarterBusy: Boolean = False;
+  // SR_COOP_PROBE_HOLE=1 with 3 or more new-game humans (checklist p2-jump): the second human
+  // jumps to the nearest star; the third flies next to the test hole of the start star and
+  // enters it on a day the second one computes from its new star, so it goes into hyperspace
+  // while not active. It must get a departure turn (with its own film of the start star) and
+  // come out at the hole's other star.
+  HoleMode: Boolean = False;
+  DiveHole: THole = nil;
+  DiveExitStar: TStar = nil;
+  DiveOrderDay: Integer = 0;
+  DiveEnteredDay: Integer = 0;
+  DiveArrivedDay: Integer = 0;
+  // Turns given to humans in hyperspace who are owed one (TPlayer.CoopEnteredHyperspace): all
+  // of them, and those of the hand-overs carried into the next round, whose humans are busy
+  // by the time that round's humans are counted.
+  DepartureTurns: Integer = 0;
+  CarriedDepartures: Integer = 0;
+  LastDepartureHuman: TObject = nil;
+  // The human whose End Turn computed the last day.
+  LastComputingHuman: TObject = nil;
 
 // The human that gets a move order and must fly it without any AI help.
 function OrderedHuman: TPlayer;
@@ -710,17 +743,63 @@ begin
     Inc(Own);
     Inc(Commands, Film.CommandCount);
   end;
+  // Checklist p2-jump: a human who went into hyperspace while not active is owed a turn; the
+  // star it left has the film of its departure, unless that was the active player's star
+  // (its film shows it) or the film follows another human of that star.
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+  begin
+    Human := TPlayer(Galaxy.HumanPlayers[I]);
+    if not Human.CoopEnteredHyperspace then
+      Continue;
+    if (Human = GetPlayer) or not Human.InHyperspace then
+      raise Exception.CreateFmt('Day %d: human %d is owed a departure turn out of hyperspace', [Sequence, Human.Id]);
+    Star := Human.TransitOriginStar;
+    if (Star = nil) or (Star = PlayerStar) then
+    begin
+      LogGameMessage(gllInfo, 'probe', Format('Day %d: human %d went into hyperspace in the active player''s star', [Sequence, Human.Id]));
+      Continue;
+    end;
+    Film := TEFilm(Star.CoopTurnFilm);
+    if (Film = nil) or not Star.CoopTurnFilmPending or (Film.Turn <> DayTurn) then
+      raise Exception.CreateFmt('Day %d: star %d left by human %d has no film of the day', [Sequence, Star.Id, Human.Id]);
+    if Star.CoopTurnFilmViewer = Human then
+    begin
+      if Film.FindObjectById('Ship2', Human.Id) = nil then
+        raise Exception.CreateFmt('Day %d: the departure film of star %d does not show human %d', [Sequence, Star.Id, Human.Id]);
+      LogGameMessage(gllInfo, 'probe', Format('Day %d: departure film of human %d in star %d, %d commands',
+          [Sequence, Human.Id, Star.Id, Film.CommandCount]));
+    end
+    else
+      LogGameMessage(gllInfo, 'probe', Format('Day %d: human %d left star %d, whose film follows human %d',
+          [Sequence, Human.Id, Star.Id, TPlayer(Star.CoopTurnFilmViewer).Id]));
+  end;
   LogGameMessage(gllInfo, 'probe', Format('Star films ok on day %d: %d films of other humans'' stars with %d commands, %d commands in the active one''s',
       [Sequence, Own, Commands, PrimaryFilm.CommandCount]));
 end;
 
 // What the screens do (CoopHotSeat.HotSeatPassTurn) without the screens. A human who
-// cannot act must never get the turn.
-procedure HandOverTurn;
+// cannot act must never get the turn; one in hyperspace only when it is owed its departure
+// turn (True), which prepares nothing: the hyperspace screen goes on from there (fJump).
+function HandOverTurn: Boolean;
 var
-  NeedsPreparation: Boolean;
+  NeedsPreparation, Owed: Boolean;
+  Next: TPlayer;
+  Skipped: Integer;
 begin
+  Next := TPlayer(Galaxy.HotSeatNextHuman(Skipped));
+  Owed := (Next <> nil) and Next.CoopEnteredHyperspace;
   NeedsPreparation := Galaxy.HotSeatHandOver;
+  Result := GetPlayer.InHyperspace;
+  if Result then
+  begin
+    if not Owed or GetPlayer.CoopEnteredHyperspace then
+      raise Exception.CreateFmt('A human in hyperspace got the turn without a departure: %d', [GetPlayer.Id]);
+    Inc(DepartureTurns);
+    LastDepartureHuman := GetPlayer;
+    LogGameMessage(gllInfo, 'probe', Format('Departure turn of human %d, in hyperspace to star %d',
+        [GetPlayer.Id, GetPlayer.CurrentStar.Id]));
+    Exit;
+  end;
   if Galaxy.IsHumanBusy(GetPlayer) then
     raise Exception.CreateFmt('A busy human got the turn: %d', [GetPlayer.Id]);
   if NeedsPreparation then
@@ -730,12 +809,26 @@ begin
   end;
 end;
 
+// The human whose End Turn will compute the next day: the last one of the round that starts
+// with LastComputingHuman who can act (TGalaxy.HotSeatNextHuman), if all are free so far.
+function NextComputingHuman: TObject;
+var
+  Index, Step, Count: Integer;
+begin
+  Count := Galaxy.HumanPlayers.Count;
+  Index := Galaxy.HumanPlayers.IndexOf(LastComputingHuman);
+  Result := LastComputingHuman;
+  for Step := 1 to Count - 1 do
+    if not Galaxy.IsHumanBusy(Galaxy.HumanPlayers[(Index + Step) mod Count]) then
+      Result := Galaxy.HumanPlayers[(Index + Step) mod Count];
+end;
+
 // One hot-seat day as the UI plays it: the humans of the round hand the turn over, the
 // last one's end of turn computes the day, its star prepares the next one (end of the
 // film), and the turn goes round until the first human is active again for the save.
 procedure PlayHotSeatDay(Sequence: Integer);
 var
-  HandOvers, I, Free, DayTurn: Integer;
+  HandOvers, I, Free, DayTurn, Departures: Integer;
   First: TObject;
   Jumped: Boolean;
   OldStar: TStar;
@@ -752,10 +845,12 @@ begin
     Inc(HandOvers);
   end;
   // Every human who can act gets the turn once a round (the first human never is busy).
-  if HandOvers <> Free - 1 + Ord(CarriedStarterBusy) then
+  if HandOvers <> Free - 1 + Ord(CarriedStarterBusy) + CarriedDepartures then
     raise Exception.CreateFmt('Day %d: %d hand-overs for %d humans who can act', [Sequence, HandOvers, Free]);
   HandOvers := 0;
+  Departures := 0;
   DayTurn := Galaxy.CurrentTurn;
+  LastComputingHuman := GetPlayer;
   CalculatePlayerStarTurnAndWait;
   CheckStarFilms(Sequence, DayTurn);
   // As fJump.AdvanceTravel when the active human has just jumped: its new star becomes the
@@ -782,10 +877,12 @@ begin
   CarriedStarterBusy := Galaxy.IsHumanBusy(GetPlayer);
   while GetPlayer <> First do
   begin
-    HandOverTurn;
+    if HandOverTurn then
+      Inc(Departures);
     Inc(HandOvers);
   end;
   CarriedHandOvers := HandOvers;
+  CarriedDepartures := Departures;
   LogGameMessage(gllInfo, 'probe', Format('Hot-seat round ok on day %d: %d humans could act, %d hand-overs of the next round, %d of %d humans passed',
       [Sequence, Free, HandOvers, Galaxy.HotSeatPassed, Galaxy.HumanPlayers.Count]));
 end;
@@ -886,6 +983,98 @@ begin
         [Sequence, Debtor.TimeDebt, BoolToStr(Debtor.TimeDebtFresh, True), ExpectedDebt]);
   LogGameMessage(gllInfo, 'probe', Format('Busy humans ok on day %d: jumper in hyperspace %s at star %d, time debt %d',
       [Sequence, BoolToStr(Jumper.InHyperspace, True), Jumper.CurrentStar.Id, Debtor.TimeDebt]));
+end;
+
+// Checklist p2-jump (HoleMode): see HoleMode. Final: the last day of the run.
+procedure CheckHoleDive(Sequence: Integer; Final: Boolean);
+var
+  Jumper, Diver: TPlayer;
+  I: Integer;
+  Distance: Double;
+  Target: TPointF;
+begin
+  Jumper := TPlayer(Galaxy.HumanPlayers[1]);
+  Diver := TPlayer(Galaxy.HumanPlayers[2]);
+  if (JumpTarget = nil) and Jumper.InNormalSpace and (Jumper.Order = soNone) then
+  begin
+    JumpTarget := NearestReachableStar(Jumper);
+    Jumper.OrderJump(JumpTarget, True);
+    LogGameMessage(gllInfo, 'probe', Format('Day %d: human %d jumps from star %d to star %d',
+        [Sequence, Jumper.Id, Jumper.CurrentStar.Id, JumpTarget.Id]));
+  end
+  else if (JumpTarget <> nil) and (JumpArrivedDay = 0) and not Jumper.InHyperspace and (Jumper.CurrentStar = JumpTarget) then
+  begin
+    JumpArrivedDay := Sequence;
+    LogGameMessage(gllInfo, 'probe', Format('Day %d: human %d arrived at star %d', [Sequence, Jumper.Id, JumpTarget.Id]));
+  end;
+  if DiveOrderDay = 0 then
+  begin
+    if DiveHole = nil then
+    begin
+      for I := 0 to Galaxy.Holes.Count - 1 do
+        if (THole(Galaxy.Holes[I]).HoleType = 1) and (THole(Galaxy.Holes[I]).Star1 = Diver.CurrentStar) then
+          DiveHole := THole(Galaxy.Holes[I]);
+      if DiveHole = nil then
+        raise Exception.CreateFmt('Day %d: no test hole in star %d of the diving human', [Sequence, Diver.CurrentStar.Id]);
+    end
+    else if Galaxy.Holes.IndexOf(DiveHole) < 0 then
+      raise Exception.CreateFmt('Day %d: the test hole closed before the human entered it', [Sequence]);
+    if not Diver.InNormalSpace or (Diver.Order <> soNone) then
+      Exit;
+    Distance := PointDistance(Diver.Position, DiveHole.Position1);
+    if Distance > 200 then
+    begin
+      // Next to the hole first, so that the dive itself takes less than a day.
+      Target.X := DiveHole.Position1.X + (Diver.Position.X - DiveHole.Position1.X) / Distance * 100;
+      Target.Y := DiveHole.Position1.Y + (Diver.Position.Y - DiveHole.Position1.Y) / Distance * 100;
+      Diver.OrderMove(Target, True);
+      Exit;
+    end;
+    // The next day is computed by the jumper in its new star: the diver's star waits for it
+    // and records its own film, and the diver is not active when it enters.
+    if (JumpArrivedDay = 0) or (NextComputingHuman <> Jumper) then
+      Exit;
+    DiveExitStar := DiveHole.Star2;
+    Diver.OrderJumpHole(DiveHole, True);
+    if Diver.Order <> soJumpHole then
+      raise Exception.Create('The diving human did not take the hole order');
+    DiveOrderDay := Sequence;
+    LogGameMessage(gllInfo, 'probe', Format('Day %d: human %d flies into the hole of star %d to star %d, %.0f away',
+        [Sequence, Diver.Id, Diver.CurrentStar.Id, DiveExitStar.Id, Distance]));
+  end
+  else if DiveEnteredDay = 0 then
+  begin
+    if not Diver.InHyperspace then
+    begin
+      if Diver.Order <> soJumpHole then
+        raise Exception.CreateFmt('Day %d: the diving human lost the hole order (order %d)', [Sequence, Ord(Diver.Order)]);
+      // Not there within the day: it goes on only while it will not be active when it enters.
+      if NextComputingHuman <> Jumper then
+      begin
+        Diver.OrderNone(False);
+        DiveOrderDay := 0;
+        LogGameMessage(gllInfo, 'probe', Format('Day %d: human %d did not reach the hole yet: the dive waits', [Sequence, Diver.Id]));
+      end;
+      Exit;
+    end;
+    // Owed its turn, or given it already when the round turned back to the first human.
+    if not Diver.CoopEnteredHyperspace and (LastDepartureHuman <> Diver) then
+      raise Exception.CreateFmt('Day %d: the diving human entered the hole while active', [Sequence]);
+    DiveEnteredDay := Sequence;
+    LogGameMessage(gllInfo, 'probe', Format('Day %d: human %d entered the hole while not active', [Sequence, Diver.Id]));
+  end
+  else if (DiveArrivedDay = 0) and not Diver.InHyperspace then
+  begin
+    if Diver.CurrentStar <> DiveExitStar then
+      raise Exception.CreateFmt('Day %d: the diving human came out at star %d, not %d', [Sequence, Diver.CurrentStar.Id, DiveExitStar.Id]);
+    DiveArrivedDay := Sequence;
+    LogGameMessage(gllInfo, 'probe', Format('Day %d: human %d came out of the hole at star %d', [Sequence, Diver.Id, DiveExitStar.Id]));
+  end;
+  if Final and ((DiveArrivedDay = 0) or (DepartureTurns = 0)) then
+    raise Exception.CreateFmt('The dive did not finish: ordered on day %d, entered %d, arrived %d, %d departure turns',
+        [DiveOrderDay, DiveEnteredDay, DiveArrivedDay, DepartureTurns]);
+  LogGameMessage(gllInfo, 'probe', Format('Hole dive ok on day %d: ordered %d, entered %d, arrived %d, %d departure turns',
+      [Sequence, DiveOrderDay, DiveEnteredDay, DiveArrivedDay, DepartureTurns]));
 end;
 
 // Test aid --coop-test-quests (CoopTestQuests): once the second human is on its home planet,
@@ -1252,10 +1441,11 @@ begin
     Seeded := GetEnvironmentVariable('SR_COOP_PROBE_SEED') <> '';
     NewGameHumans := StrToIntDef(GetEnvironmentVariable('SR_COOP_PROBE_PLAYERS'), 0);
     BusyMode := not Seeded and (NewGameHumans >= 3) and (GetEnvironmentVariable('SR_COOP_PROBE_BUSY') = '1');
-    QuestMode := not Seeded and not BusyMode and (NewGameHumans >= 2) and (GetEnvironmentVariable('SR_COOP_PROBE_QUEST') = '1');
-    PiratesMode := not Seeded and not BusyMode and not QuestMode and (NewGameHumans >= 2)
+    HoleMode := not Seeded and not BusyMode and (NewGameHumans >= 3) and (GetEnvironmentVariable('SR_COOP_PROBE_HOLE') = '1');
+    QuestMode := not Seeded and not BusyMode and not HoleMode and (NewGameHumans >= 2) and (GetEnvironmentVariable('SR_COOP_PROBE_QUEST') = '1');
+    PiratesMode := not Seeded and not BusyMode and not HoleMode and not QuestMode and (NewGameHumans >= 2)
         and (GetEnvironmentVariable('SR_COOP_PROBE_PIRATES') = '1');
-    if BusyMode then
+    if BusyMode or HoleMode then
       Days := 25
     else if QuestMode or PiratesMode then
       Days := 20
@@ -1272,7 +1462,7 @@ begin
       if NewGameHumans > 1 then
         CoopNewGamePlayers := NewGameHumans;
       CoopTestTerron := QuestMode;
-      CoopTestHole := QuestMode;
+      CoopTestHole := QuestMode or HoleMode;
       CoopTestPirates := PiratesMode;
       GenerateCampaign;
       if QuestMode then
@@ -1291,6 +1481,8 @@ begin
             if Galaxy.HumanPlayers[I] <> Pointer(OrderedHuman) then
               TPlayer(Galaxy.HumanPlayers[I]).OrderTakeoff;
         end;
+        if HoleMode then
+          TPlayer(Galaxy.HumanPlayers[2]).OrderTakeoff;
         if BusyMode then
         begin
           // As TTextQuestPlayerInterface.AdvanceDays leaves it after a 3-day quest played
@@ -1343,6 +1535,8 @@ begin
             CheckDeferredStar(Sequence);
           if BusyMode then
             CheckBusyHumans(Sequence)
+          else if HoleMode then
+            CheckHoleDive(Sequence, Sequence = Days)
           else if QuestMode then
             CheckTestQuestOffer(Sequence)
           else if PiratesMode then
@@ -1358,7 +1552,7 @@ begin
         // after the comparison, so it does not steer the second human.
         // Not in busy mode: the jumping human's saves are also played in the UI, where the
         // follow target would turn into an order at its End Turn.
-        if not Seeded and not BusyMode and not QuestMode and not PiratesMode then
+        if not Seeded and not BusyMode and not HoleMode and not QuestMode and not PiratesMode then
           OrderedHuman.FollowTarget := GetPlayer;
         SaveManagerReturnScreenId := CurrentScreenId;
         Started := GetTickCount64;
@@ -1410,7 +1604,7 @@ begin
         until False;
         if Trim(Observer.Text) <> State then
           raise Exception.Create('Viewer state differs on ' + Path);
-        if not Seeded and not BusyMode and not QuestMode and not PiratesMode then
+        if not Seeded and not BusyMode and not HoleMode and not QuestMode and not PiratesMode then
           OrderedHuman.FollowTarget := nil;
       end
       else
@@ -1435,7 +1629,7 @@ begin
     else
       LogGameMessage(gllInfo, 'probe', Format('Test pirates ok: a non-active human picked %d times, hit %d times',
           [CoopTestPiratePicksOfInactive, CoopTestPirateHitsOfInactive]));
-  if (Role = 'host') and not Seeded and (NewGameHumans > 1) and not BusyMode and not QuestMode and not PiratesMode
+  if (Role = 'host') and not Seeded and (NewGameHumans > 1) and not BusyMode and not HoleMode and not QuestMode and not PiratesMode
       and (BookkeepingDay = 0) then
     raise Exception.Create('The radio and bank check never ran');
   if BusyMode and (Role = 'host') and (JumpArrivedDay = 0) then

@@ -232,3 +232,15 @@ on the same screen watches a day twice. Chosen over showing all films at the end
 day (the others would watch films of stars that are not theirs) and over no films for the
 others (the phase 2 goal). Films are not saved. In the network phase every client plays the
 film of its own star, so the replay is a hot-seat matter only.
+
+## 2026-11-23: A human who goes into hyperspace while not active gets one turn in it
+
+A human whose ship enters a jump or a black hole while another human is active gets one turn
+in the next round although it cannot give orders: it watches its departure (the film of the
+star it left, if that film follows it) and then gets the hole's arcade battle or the
+hyperspace screen, as the active human does after its film. Chosen over letting it fly
+through like an AI ranger (no arcade battle, its loot and risk lost) and over showing the
+arcade to whoever is active (not that player's ship). The arrival scripts of such a human
+run when it next gets the turn after the landing, a day later than in single play; running
+them earlier would need that human active while it is in hyperspace. In the network phase
+each client plays its own arcade, so only the hot-seat turn order is specific.

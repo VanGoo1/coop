@@ -367,7 +367,8 @@ type
     function HasOtherHuman(Star: TObject): Boolean;
     function HasOtherHumanInSpace(Star: TObject): Boolean;
     procedure RunDeferredHumanStars(SkipStar: TObject);
-    function TakePendingStarFilm(Star: TObject; out View: TPointF): Boolean;
+    function TakePendingStarFilm(Star, Viewer: TObject; out View: TPointF): Boolean;
+    procedure NoteHyperspaceEntries(DayStart: Boolean);
     function HasHuman(Star: TObject): Boolean;
     function IsHumanBusy(Human: TObject): Boolean;
     function HotSeatOtherCanAct: Boolean;
@@ -707,6 +708,8 @@ type
     CoopTurnFilmPending: Boolean;
     // Where its viewer was when the film starts: the star map opens there to play it.
     CoopTurnFilmView: TPointF;
+    // The human the film follows (a TPlayer, not owned).
+    CoopTurnFilmViewer: TObject;
     PlayerCombatOccurred: Boolean;
     InterruptLongTravel: Boolean;
     KeepFilmRunning: Boolean;
@@ -3597,6 +3600,13 @@ begin
   Buffer.AddWideChar(WideChar(JumpGates.Count));
   for I := 0 to JumpGates.Count - 1 do
     Buffer.AddDWord(TStar(PJumpGateEntry(JumpGates[I]).Star).Id);
+  // Checklist p2-jump: the turns owed to humans who went into hyperspace while not active.
+  for I := 0 to HumanPlayers.Count - 1 do
+  begin
+    Player := TPlayer(HumanPlayers[I]);
+    Buffer.AddBoolean(Player.CoopEnteredHyperspace);
+    Buffer.AddBoolean(Player.CoopArrivalScriptsDue);
+  end;
 end;
 
 // A human other than the active one is in Star and not on a planet, or taking off from it:
@@ -3688,6 +3698,7 @@ begin
             end;
             TEFilm(Star.CoopTurnFilm).Clear;
             Star.CoopTurnFilmView := Viewer.Position;
+            Star.CoopTurnFilmViewer := Viewer;
             PrimaryFilm := TEFilm(Star.CoopTurnFilm);
             Star.NextDay(True);
             Star.CoopTurnFilmPending := True;
@@ -3710,14 +3721,18 @@ end;
 // star's last day, if nobody has (two humans in one star share it). The film becomes
 // PrimaryFilm, where the star map's StartTurnFilm takes it from as from a computed day; the
 // star keeps the old PrimaryFilm as its next buffer. False when there is nothing to watch: no
-// film, or one of an older day (its human left the star before it was watched).
-function TGalaxy.TakePendingStarFilm(Star: TObject; out View: TPointF): Boolean;
+// film, or one of an older day (its human left the star before it was watched). With a
+// Viewer, only a film that follows that human (a departure, checklist p2-jump): another
+// human of the star keeps it for its own turn.
+function TGalaxy.TakePendingStarFilm(Star, Viewer: TObject; out View: TPointF): Boolean;
 var
   Film: TEFilm;
 begin
   Result := False;
   View := MakePointF(0, 0);
   if (Star = nil) or (TStar(Star).CoopTurnFilm = nil) or not TStar(Star).CoopTurnFilmPending then
+    Exit;
+  if (Viewer <> nil) and (TStar(Star).CoopTurnFilmViewer <> Viewer) then
     Exit;
   TStar(Star).CoopTurnFilmPending := False;
   Film := TEFilm(TStar(Star).CoopTurnFilm);
@@ -3748,9 +3763,48 @@ end;
 // Co-op hot-seat (checklist p1-hotseat, step D): a human who cannot give orders now is
 // "auto-ready": its ship is in hyperspace (it flies on by itself, like any ranger's), or it
 // sits out the days of a text quest (TPlayer.TimeDebt). The round skips it.
+// A human who went into hyperspace on the last day while another one was active is owed one
+// turn first (TPlayer.CoopEnteredHyperspace, checklist p2-jump).
 function TGalaxy.IsHumanBusy(Human: TObject): Boolean;
 begin
-  Result := (Human <> nil) and ((TPlayer(Human).InHyperspace) or (TPlayer(Human).TimeDebt > 0));
+  Result := (Human <> nil)
+      and ((TPlayer(Human).InHyperspace and not TPlayer(Human).CoopEnteredHyperspace) or (TPlayer(Human).TimeDebt > 0));
+end;
+
+// Checklist p2-jump: ProcessPlayerStarTurn calls this before the day of the humans' stars
+// (DayStart) and after it. A human whose ship went into hyperspace meanwhile owes the
+// arrival scripts; one that was not the active human is also owed its departure turn.
+procedure TGalaxy.NoteHyperspaceEntries(DayStart: Boolean);
+var
+  I: Integer;
+  Human: TPlayer;
+begin
+  if HumanPlayers.Count < 2 then
+    Exit;
+  for I := 0 to HumanPlayers.Count - 1 do
+  begin
+    Human := TPlayer(HumanPlayers[I]);
+    if DayStart then
+    begin
+      Human.CoopInHyperspaceAtDayStart := Human.InHyperspace;
+      // Every human who can act gets the turn in a round, so the turn was given.
+      if Human.CoopEnteredHyperspace then
+      begin
+        LogGameMessage(gllWarning, 'hotseat', WideFormat('%s did not get its departure turn', [Human.Name]));
+        Human.CoopEnteredHyperspace := False;
+      end;
+    end
+    else if Human.InHyperspace and not Human.CoopInHyperspaceAtDayStart then
+    begin
+      Human.CoopArrivalScriptsDue := True;
+      if Human <> GetPlayer then
+      begin
+        Human.CoopEnteredHyperspace := True;
+        LogGameMessage(gllInfo, 'hotseat', WideFormat('%s went into hyperspace on day %d while not active',
+            [Human.Name, CurrentTurn]));
+      end;
+    end;
+  end;
 end;
 
 // Another human could give orders (this round or later): days must not pass over it.
@@ -3888,12 +3942,15 @@ begin
     Humans := Humans + WideFormat('; %s: money %d, cargo free %d', [Human.Name, Human.Money, Human.GetCargoFreeSpace]);
     if Human.InHyperspace then
       Humans := Humans + ', in hyperspace';
+    if Human.CoopEnteredHyperspace then
+      Humans := Humans + ' (departure turn)';
     if Human.TimeDebt > 0 then
       Humans := Humans + WideFormat(', time debt %d', [Human.TimeDebt]);
   end;
   LogGameMessage(gllInfo, 'hotseat', WideFormat('Turn of %s (%d of %d, %d busy skipped) on day %d',
       [Next.Name, HotSeatPassed + 1, HumanPlayers.Count, Skipped, CurrentTurn]) + Humans);
   SetActivePlayer(Next);
+  Next.CoopEnteredHyperspace := False;
   Result := HandOverPlayerStar(Next.CurrentStar);
 end;
 
@@ -3962,6 +4019,13 @@ begin
     for I := 0 to Count - 1 do
       PJumpGateEntry(JumpGates[I]).Star := IdToStar(Buffer.GetUInt32);
   end;
+  if not Buffer.IsAtEnd then
+    for I := 0 to HumanPlayers.Count - 1 do
+    begin
+      Player := TPlayer(HumanPlayers[I]);
+      Player.CoopEnteredHyperspace := Buffer.GetBoolean;
+      Player.CoopArrivalScriptsDue := Buffer.GetBoolean;
+    end;
   // Stage 48 refreshed only the active player's star (the global Galaxy is not set during
   // the load, so TStar.RefreshMovementStepParameters cannot see the other humans).
   for I := 0 to HumanPlayers.Count - 1 do
