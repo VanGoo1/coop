@@ -1,0 +1,74 @@
+# p3-goods, client side (with net-goods-host.txt): the second human trades at the market of its
+# station (buys the first good, sells it back, buys the second one, saves the prices as a
+# note), ends the turn there and checks that the host's next snapshot kept every trade. Then
+# it buys with money that only its own copy has (a cheat): the host refuses and the next
+# snapshot takes the purchase back.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+assert docked 2 == 1
+set m0 money 2
+set c0 cargo 2
+click PR_Goods
+waitfor idle
+click Tov0                                 # buy as many as the money and the hold allow
+waitfor dialog
+click Ok
+waitfor nodialog
+waitfor idle
+assert money 2 < $m0
+assert cargo 2 < $c0
+waitfor net:commands >= 1 timeout=60       # the host repeated the purchase
+click Tov10                                # sell the whole lot back
+waitfor dialog
+click Ok
+waitfor nodialog
+waitfor idle
+assert cargo 2 == $c0
+waitfor net:commands >= 2 timeout=60
+click Tov1
+waitfor dialog
+click Ok
+waitfor nodialog
+waitfor idle
+waitfor net:commands >= 3 timeout=60
+click UserMsgAdd                           # the prices as a note
+waitfor idle
+waitfor net:commands >= 4 timeout=60
+assert net:refused == 0
+set m1 money 2
+set c1 cargo 2
+assert $m1 != $m0
+assert $c1 < $c0
+shot client-traded
+click PM_EndTurn                           # the orders go; the client waits on its station
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+assert net:mismatched == 0
+assert money 2 == $m1                      # the host's galaxy has the client's trades
+assert cargo 2 == $c1
+shot client-next-day
+wait 3000                                  # the host takes the money meanwhile
+click PR_Goods
+waitfor idle
+click Tov0
+waitfor dialog
+click Ok
+waitfor nodialog
+waitfor idle
+assert cargo 2 < $c1
+waitfor net:refused >= 1 timeout=60        # the host's ranger has no money
+assert net:commands == 4
+click PM_EndTurn
+waitfor net:taken >= 2 timeout=120
+waitfor net:applied >= 3 timeout=300
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+assert net:mismatched == 0
+assert money 2 == 0                        # the snapshot took the refused purchase back
+assert cargo 2 == $c1
+end

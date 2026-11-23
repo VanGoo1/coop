@@ -130,7 +130,8 @@ uses
   aPlanet,
   aPlayer,
   aRuins,
-  aShip;
+  aShip,
+  CoopSession;
 
 var
   OutOfStockColor: WideString;
@@ -952,11 +953,18 @@ begin
           if DraggedGoodsIndex < 10 then
           begin
             SoundManager.PlaySound('Sound.Buy');
+            // Co-op network client: the host repeats the trade (CoopCommands).
+            if not GetPlayer.InNormalSpace then
+              CoopSendGoodsTrade(True, ShopGoodsOrder[DraggedGoodsIndex], Count,
+                  GetPlayer.ShopGoodsPurchasePrice(ShopGoodsOrder[DraggedGoodsIndex], nil));
             GetPlayer.BuyGoodsFromLocation(ShopGoodsOrder[DraggedGoodsIndex], Count);
           end
           else
           begin
             SoundManager.PlaySound('Sound.Sell');
+            if not GetPlayer.InNormalSpace then
+              CoopSendGoodsTrade(False, ShopGoodsOrder[DraggedGoodsIndex - 10], Count,
+                  GetPlayer.ShopGoodsSellPrice(ShopGoodsOrder[DraggedGoodsIndex - 10], nil));
             GetPlayer.SellGoodsToLocation(ShopGoodsOrder[DraggedGoodsIndex - 10], Count);
           end;
           if not GetPlayer.InNormalSpace then
@@ -1307,6 +1315,7 @@ end;
 procedure TfGoodsShop2.SavePricesClicked(Sender: TObjectGI);
 var
   Location: TObject;
+  Text, Key: WideString;
 begin
   (GetByName('UserMsgAdd') as TGraphButtonGI).SetDisabled(True);
   SoundManager.PlaySound('Sound.UserMsgAdd');
@@ -1318,7 +1327,12 @@ begin
     Location := TalkShip
   else
     Location := nil;
-  AddOrUpdatePlayerBubble(pmUserNote, Galaxy.CurrentTurn, BuildPriceText(Location), StarMapScreen.GetPriceSnapshotKey(Location));
+  Text := BuildPriceText(Location);
+  Key := StarMapScreen.GetPriceSnapshotKey(Location);
+  AddOrUpdatePlayerBubble(pmUserNote, Galaxy.CurrentTurn, Text, Key);
+  // Co-op network client: the note is kept on the host too (CoopCommands).
+  if (Location is TPlanet) or (Location is TRuins) then
+    CoopSendPriceNote(Key, Text);
   MainPanel.RebuildMessageButtons(False);
   FinishModalTrade;
 end;

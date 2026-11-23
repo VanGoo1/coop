@@ -283,3 +283,18 @@ end of turn starts the day, so a client may change its mind until then. On the h
 clients' humans get no hot-seat turn; the day waits for every client that got this day's
 snapshot and can act, and a client that leaves stops the wait. A client that never ends its
 turn holds the day; the ready indicator and the turn timer of phase 4 address that.
+
+## 2026-11-23: Client commands are made at once on the client and repeated by the host
+
+What a client's human does in a screen besides its ship's orders (trade first, then equipment,
+the hangar, governments, talks) is done on the client's copy as in single player, so the
+screens stay unchanged and answer at once, and a command describing it goes to the host
+immediately. The host checks the command against its own galaxy, which may have changed
+meanwhile, and repeats it for that human with the same game functions, as the active player
+for the moment. The command carries what the human agreed to (a trade's unit price): if the
+host's value differs, the command is refused rather than made on other terms. The host applies
+commands in the order they come, so the first of two buyers of the last units gets them. A
+refused command is undone on the client by the next snapshot; until then the client's copy is
+ahead of the host. Chosen over sending a human's changed state at the end of the turn, which
+would let a client overwrite what the host decided, and over asking the host first and waiting
+for its answer, which would make every click wait for the network.

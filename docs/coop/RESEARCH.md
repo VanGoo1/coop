@@ -5,7 +5,7 @@ rediscovered. Each item says how it was established. The plan, phases and checkl
 live on the plan page (https://claude.ai/artifact/NcD24KQJktizgNW5Sd7YWo); decisions and
 their reasons are in [DECISIONS.md](DECISIONS.md).
 
-Last updated: 2026-11-23.
+Last updated: 2026-11-23 (network commands, p3-goods).
 
 ## 1. Workspace
 
@@ -274,6 +274,43 @@ PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
   scripts of a remote human after hyperspace (`CoopArrivalScriptsDue` is set but runs only
   in the host's hot-seat hand-over), and talks that the preparation of a remote human's
   star asks for (that star is prepared after the orders, so they go to the radio).
+
+### Network commands (2026-11-23, checklist `p3-goods`)
+
+- The goods shop (`TfGoodsShop2.GoodsMouseUp`) trades through `TShip.BuyGoodsFromLocation`
+  and `TShip.SellGoodsToLocation`; the market is `GetLocationGoodsEntry` (the planet's
+  `Goods`, a station's `TRuins.ShopGoods`, or the screen's own `TradeRows` for a ship met in
+  space). `BuyGoodsFromLocation` checks only stock and money (it shows a dialog when they are
+  short); the free hold space is checked by the screen (`GetMaximumTradeCount`). Both ask
+  `GetPlayer = Self` for the planet's galaxy event and the achievements, and run the items'
+  scripts (`satOnShipBuysGoods`/`satOnShipSellsGoods`). The anti-tamper checksum
+  (`ComputeIntegrityChecksum`) is a constant 0 in this version, so the screen's
+  `CheckIntegrityChecksum`/`PrimeIntegrityChecksum` around a trade change nothing.
+- With a ship in space the screen moves the partner's goods and money itself
+  (`TalkShip`), so that trade is a talk's business and is not carried yet (`p3-gov`).
+- The "save prices" button (`UserMsgAdd`) adds a `pmUserNote` bubble with the market's
+  prices to the active player's messages; other humans' bubbles are part of the save
+  (`TGalaxy.SaveHumanPlayers`), so the host keeps such a note with
+  `AddOrUpdatePlayerBubbleFor`.
+- A client's trade is made on its copy and sent at once as a command (`CoopCommands`):
+  the market (planet or station id), the good, the count and the unit price the client saw.
+  The host checks where the ranger is, the price, the stock, the money and the hold, then
+  makes the trade with the client's human as the active player (`SetActivePlayer`, only the
+  active pointer and the message box) and answers with `CommandResult`. Commands wait in a
+  queue while the host's galaxy is computed or freed for a battle; a command of a day that is
+  over is refused. `AwaitRemoteOrders` applies the queue before the orders, and TCP keeps a
+  client's commands ahead of its orders.
+- Tests (`run-net.ps1`, `net-goods-*.txt`): the client buys, sells back, buys another good and
+  saves the prices at its station; the host repeats all four, and the next snapshot shows the
+  client's money and hold as it left them. Then the host takes the ranger's money in its own
+  galaxy (`cheat money 2 0` right after sending the day's snapshot), the client buys with what
+  its copy still shows, the host refuses ("10 units cost 330, the ranger has 0") and the next
+  snapshot takes the purchase back. Passed with a 64-bit client (run `20261123-184202-net`)
+  and a 32-bit client (run `20261123-184537-net`). A refused command is only logged on the
+  client so far; showing it is `p3-reject`.
+- Not checked: an item script that answers a trade with a talk or a screen request. On the
+  host it would go to the host's UI, as the request is made while the client's human is the
+  active player.
 
 ## 4. The FPC port: what matters for co-op
 
