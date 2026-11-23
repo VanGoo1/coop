@@ -794,6 +794,11 @@ begin
   begin
     if not Owed or GetPlayer.CoopEnteredHyperspace then
       raise Exception.CreateFmt('A human in hyperspace got the turn without a departure: %d', [GetPlayer.Id]);
+    // fJump and the arcade compute the player star's day only from tcpGalaxyFinished; the
+    // probe's last job was the preparation of the previous human's star.
+    if TurnCalculationPhase <> tcpGalaxyFinished then
+      raise Exception.CreateFmt('Departure turn of human %d: its star waits %s, phase %d',
+          [GetPlayer.Id, BoolToStr(NeedsPreparation, True), Ord(TurnCalculationPhase)]);
     Inc(DepartureTurns);
     LastDepartureHuman := GetPlayer;
     LogGameMessage(gllInfo, 'probe', Format('Departure turn of human %d, in hyperspace to star %d',

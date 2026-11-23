@@ -3952,6 +3952,15 @@ begin
   SetActivePlayer(Next);
   Next.CoopEnteredHyperspace := False;
   Result := HandOverPlayerStar(Next.CurrentStar);
+  // A departure turn (checklist p2-jump): the arcade battle and the hyperspace screen go on
+  // from the phase, which must say that the galaxy half of the day is done (it always is at a
+  // hand-over) and the player star's day comes next. The last job may have been the
+  // preparation of the previous human's star (it was in space), and the new star may be
+  // that one (the hole led there); from tcpPlayerStarPrepared they start another galaxy half
+  // of the same day (found in a playtest: "Running 1 human stars left over", the galaxy
+  // computed twice in a day, the other human's turn lost).
+  if Next.InHyperspace then
+    TurnCalculationPhase := tcpGalaxyFinished;
 end;
 
 // Runs after all ships, planets and the active player are loaded (SetPlayer at stage 16),

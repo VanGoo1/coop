@@ -1053,6 +1053,20 @@ Scripts are in `tools/coop/autotest/` (UTF-8).
     pass, no warnings. Not covered: the hand-over after the departure's arcade battle (the
     autotest cannot win the battle; it is the state of the active human's hole in the
     p1-hotseat playtest) and the Coalition jump.
+  - Playtest fix (2026-11-23, run `20261123-125250-game`, 2 humans, `--coop-test-pirates`):
+    the second human jumped while not active in the first one's star; on its departure turn
+    `fJump` logged "Running 1 human stars left over from the previous day" and the first
+    human lost a turn. `TurnCalculationPhase` is the last job's phase: after the film of a
+    human in space its star is prepared (`tcpPlayerStarPrepared`), on a planet it is not
+    (`tcpGalaxyFinished` stays). `fJump.AdvanceTravel` and `TfAB.FinishCampaignTransition`
+    hand over or compute the player star's day only at `tcpGalaxyFinished`; at any other
+    phase they take the day as computed, switch the star and queue another galaxy half of
+    the same day. `HotSeatHandOver` now sets `tcpGalaxyFinished` for a human in hyperspace
+    (the galaxy half is always done at a hand-over; the new star may even be the previous
+    human's prepared star, when a hole leads there). The autotests missed it: the human
+    before the departure was on a planet. The probe now checks the phase on a departure
+    turn (its previous job is always a preparation): without the fix `busy3` and `hole3`
+    fail ("phase 6"), with it all modes pass.
 - UI screens that change game state (2026-11-21): [UI_WRITES.md](UI_WRITES.md). 22 of 45
   screens write; the heaviest are `fRuinsTalk`, `fTalk`, `fShip2`, `fStarMap`, `fGov`
   (~200 routines). Dialogs run game scripts inside the screen (`ExecuteDialogAnswer`,
