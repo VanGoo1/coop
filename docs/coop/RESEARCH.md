@@ -900,7 +900,8 @@ PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
   client invests, buys trade advice, improves a hull, repairs, buys a satellite at the science
   base, is promoted, takes the earned programs and orders a liberation operation at the military
   base, buys a program and the chameleon and changes sides at the pirate base. The host refused
-  nothing and every snapshot matched (run `20261124-204421-net`).
+  nothing and every snapshot matched (run `20261124-204421-net`; again after the trace fix, no item
+  note: `20261124-215206-net`; `net-stations` still passes: `20261124-215555-net`).
 - The bridge mode is left out (DECISIONS 2026-11-24): only mods' capital ships have it
   (`CustomBridges`; `EnterRuinsMode` swaps `DockedTo` to a proxy station outside the star). The
   military base's travel with the base (`DepartWithStation`) only shows the jump screen while
