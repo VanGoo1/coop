@@ -32,7 +32,12 @@ def main():
     run = Path(tempfile.mkdtemp(prefix=datetime.now().strftime("%Y%m%d-%H%M%S-save-probe-"), dir=runs))
     print(run, flush=True)
     config = (game / "CFG.TXT").read_bytes()
-    config = config.replace(b"Window=False", b"Window=True").replace(b"VideoMode=0,0", b"VideoMode=1024,768")
+    # MultiThread=True: the two copies are not both pinned to CPU 0 (the original's default).
+    # Without CurrentVersion the game takes the profile for a first run and resets MultiThread.
+    config = (config.replace(b"Window=False", b"Window=True").replace(b"VideoMode=0,0", b"VideoMode=1024,768")
+              .replace(b"MultiThread=False", b"MultiThread=True"))
+    if b"\nCurrentVersion=" not in config:
+        config = config.rstrip() + b"\r\nCurrentVersion=2.1.2500\r\n"
     processes = {}
     try:
         for role in ("viewer", "host"):

@@ -36,7 +36,10 @@ $run = New-RunDirectory 'ui-hotseat'
 $profileDir = Join-Path $run 'profile'
 New-Item -ItemType Directory $profileDir | Out-Null
 $cfg = [System.IO.File]::ReadAllText((Join-Path $Game 'CFG.TXT'))
-$cfg = $cfg.Replace('Window=False', 'Window=True').Replace('VideoMode=0,0', 'VideoMode=1024,768')
+# MultiThread=True: the game's threads are not pinned to CPU 0 (the original's default). Without
+# CurrentVersion the game takes the profile for a first run and resets MultiThread to False.
+$cfg = $cfg.Replace('Window=False', 'Window=True').Replace('VideoMode=0,0', 'VideoMode=1024,768').Replace('MultiThread=False', 'MultiThread=True')
+if ($cfg -notmatch '(?m)^CurrentVersion=') { $cfg = $cfg.TrimEnd() + "`r`nCurrentVersion=2.1.2500`r`n" }
 [System.IO.File]::WriteAllText((Join-Path $profileDir 'CFG.TXT'), $cfg)
 $userBefore = Test-Path $UserDir
 

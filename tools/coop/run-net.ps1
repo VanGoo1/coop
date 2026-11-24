@@ -42,7 +42,11 @@ $y = $area.Top + 40
 function New-Profile([string]$Name, [int]$X, [bool]$Muted) {
     $dir = Join-Path $run $Name
     New-Item -ItemType Directory $dir | Out-Null
-    $set = [ordered]@{ Window = 'True'; VideoMode = "$Width,$Height"; OverrideWindowPosition = "$X,$y" }
+    # MultiThread=True: otherwise each copy pins itself to CPU 0 (the original's default), and
+    # the two copies share one core; the game itself runs the same either way. Without
+    # CurrentVersion the game takes the profile for a first run and resets MultiThread to False.
+    $set = [ordered]@{ Window = 'True'; VideoMode = "$Width,$Height"; OverrideWindowPosition = "$X,$y"
+                       MultiThread = 'True'; CurrentVersion = '2.1.2500' }
     if ($Muted) { $set.Sound = 'False'; $set.Music = 'False' }
     $lines = [System.Collections.Generic.List[string]](Get-Content (Join-Path $Game 'CFG.TXT'))
     foreach ($key in $set.Keys) {

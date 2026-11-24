@@ -198,6 +198,25 @@ Scripts are in `tools/coop/autotest/` (UTF-8).
 - `separate.txt` is the p1-separate check: two humans, purchases at the ranger center,
   experience for one, the rating, journal notes, the panel values after each hand-over.
 
+### Test profiles and CPU pinning (2026-11-24)
+
+- `MultiThread=False` in `CFG.TXT` (the game's "multithreading" option, also the value in
+  `game\CFG.TXT`) makes `ApplyProcessAffinity` (`GR_Main.pas`) pin the whole process to
+  CPU 0, as the original does. The option changes nothing else. Two copies on one PC then
+  share one logical CPU: together they never went above one core, and a new galaxy took
+  20-113 s in `run-net.ps1` runs against 6-10 s alone. A second copy idling in the main
+  menu was enough (33-40 s); `--coop-host` alone was not (8-11 s).
+- A profile without `CurrentVersion` is a first run for the game (`GR_Main.pas`, user
+  configuration update): it writes `HardwareRender=True` and `MultiThread=False` over what
+  is there. `game\CFG.TXT` has no `CurrentVersion`.
+- So the launchers (`run-net.ps1`, `run-two.ps1`, `autotest.ps1`, `ui-steps.ps1`,
+  `run-save-probe.py`) write `MultiThread=True` and `CurrentVersion=2.1.2500` into their
+  profiles; `HardwareRender` is True in `game\CFG.TXT` already, so the profile is the same
+  otherwise. Effect: a new galaxy in 5-8 s in every network run, the main menu 2 s after the
+  start instead of 6-23 s, the 11 network tests in 639 s instead of 1273 s (13 with the
+  64-bit `net-tranc`/`net-planet`: 789 s); all passed (runs `20261124-120555-net` ...
+  `20261124-121733-net`), as did `separate.txt` and a 2-player save probe.
+
 ### Network snapshots (2026-11-23, checklists `p3-tcp`, `p3-snapshot`)
 
 `--coop-host[=port]` (default 47100) and `--coop-join=address[:port]` start a session
