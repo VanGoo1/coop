@@ -99,6 +99,10 @@ type
     procedure ShowGoodsInfoPopup(Item: TGoods);
     procedure HideItemInfoPopup(Timer: PCallbackTimerGI; UserData: PtrInt);
     procedure MainPanelKeyDown(Sender: TObjectGI; Key: Cardinal);
+    procedure SendSatelliteLayout;
+    // Autotest: a logical point to click on the research map; Index 0..5 a trajectory, -1 the
+    // first item found that can be picked up. False when there is none.
+    function AutotestMapPoint(Index: Integer; out Point: TPoint): Boolean;
   end;
 
 const
@@ -109,6 +113,7 @@ implementation
 
 uses
   CoopHotSeat,
+  CoopSession,
   GameDiagnostics,
   fGalaxy2,
   GameInput,
@@ -546,6 +551,7 @@ begin
     Galaxy.CheckIntegrityChecksum(777);
     GetPlayer.AssignSatelliteIndicesFromHoldOrder;
     Galaxy.PrimeIntegrityChecksum(774);
+    SendSatelliteLayout;
     RefreshResearchPanel;
   end;
 end;
@@ -593,6 +599,7 @@ begin
   GetPlayer.CompactSatelliteTrajectoryIndices;
   GetPlayer.AssignSatelliteIndicesFromHoldOrder;
   Galaxy.PrimeIntegrityChecksum(118);
+  SendSatelliteLayout;
   ResearchPanelVisible := True;
   if GameMobileUiEnabled then
     GetByName('PanelInfo').SetActive(False);
@@ -1344,6 +1351,7 @@ begin
     PostMouseMoveMessage;
   end;
   Galaxy.PrimeIntegrityChecksum(122);
+  SendSatelliteLayout;
   GetPlayer.RefreshStorageBubbles;
   MainPanel.RefreshMoneyAndCargo;
   MainPanel.RebuildMessageButtons(False);
@@ -1376,6 +1384,8 @@ begin
               Exit;
             end;
             SoundManager.PlaySound('Sound.PlanetGet');
+            // Co-op network client: the host picks it up too (CoopCommands).
+            CoopSendPlanetLoot(Entry.Item);
             Galaxy.CheckIntegrityChecksum(123);
             if Entry.Item is TArtefactTranclucator then
               ((Entry.Item as TArtefactTranclucator).Ship as TTranclucator).OwnerShip := GetPlayer;
@@ -1398,6 +1408,7 @@ begin
             Entry.Item := nil;
             Dispose(Entry);
             Galaxy.PrimeIntegrityChecksum(124);
+            SendSatelliteLayout;
             UpdateActionCursor(False);
             RefreshResearchPanel;
             PostMouseMoveMessage;
@@ -1431,6 +1442,7 @@ begin
     if Item <> nil then
       HeldSatellite := Item;
     SelectedTrajectoryIndex := -1;
+    SendSatelliteLayout;
     UpdateActionCursor(False);
     RefreshResearchPanel;
     PostMouseMoveMessage;
@@ -1493,6 +1505,68 @@ begin
     PostMouseMoveMessage;
   end;
   Galaxy.PrimeIntegrityChecksum(128);
+  SendSatelliteLayout;
+end;
+
+// Co-op network client: the host takes where the satellites are (in the hold, on which
+// trajectory of which planet) whenever none is held (CoopCommands' layout).
+procedure TfPlanetNO.SendSatelliteLayout;
+begin
+  if HeldSatellite = nil then
+    CoopSendShipLayout(GetPlayer);
+end;
+
+function TfPlanetNO.AutotestMapPoint(Index: Integer; out Point: TPoint): Boolean;
+var
+  I, J, K: Integer;
+  Entry: PPlanetSurfaceLootEntry;
+  Clear: Boolean;
+  Local: TPoint;
+begin
+  Result := False;
+  Point := Classes.Point(0, 0);
+  if not ResearchPanelVisible or (GetPlayer = nil) or not GetPlayer.IsOnPlanet then
+    Exit;
+  if Index < 0 then
+  begin
+    if GetPlayer.CurrentPlanet.SurfaceLootEntries = nil then
+      Exit;
+    for I := 0 to GetPlayer.CurrentPlanet.SurfaceLootEntries.Count - 1 do
+    begin
+      Entry := GetPlayer.CurrentPlanet.SurfaceLootEntries[I];
+      if not Entry.Unavailable
+          and (((Entry.TerrainKind = ptWater) and (GetPlayer.CurrentPlanet.WaterExplored >= Entry.SurfaceTileIndex))
+              or ((Entry.TerrainKind = ptLand) and (GetPlayer.CurrentPlanet.LandExplored >= Entry.SurfaceTileIndex))
+              or ((Entry.TerrainKind = ptHill) and (GetPlayer.CurrentPlanet.HillExplored >= Entry.SurfaceTileIndex))) then
+      begin
+        Local := Classes.Point(
+            Entry.GridX * GiScalePixelsEx(36, 28) + GiScalePixelsEx(36, 28) div 2,
+            Entry.GridY * GiScalePixelsEx(36, 28) + GiScalePixelsEx(36, 28) div 2);
+        Point := GetByName('PanelItems').ToAbsolutePoint(Local);
+        Exit(True);
+      end;
+    end;
+    Exit;
+  end;
+  if (Index > 5) or (Index >= GetPlayer.CurrentPlanet.ProbeOrbitCount) or (TrajectoryPointCounts[Index] < 2) then
+    Exit;
+  // A point of the trajectory away from the ones before it (FindTrajectoryAtCursor takes the
+  // first one near the cursor).
+  for J := TrajectoryPointCounts[Index] div 2 to TrajectoryPointCounts[Index] - 2 do
+  begin
+    Clear := True;
+    for I := 0 to Index - 1 do
+      for K := 0 to TrajectoryPointCounts[I] - 2 do
+        if Sqr(Trajectories[I][K].Position.X - Trajectories[Index][J].Position.X)
+            + Sqr(Trajectories[I][K].Position.Y - Trajectories[Index][J].Position.Y) < 4 * ProbeTrajectoryHitRadiusSquared then
+          Clear := False;
+    if Clear then
+    begin
+      Local := Classes.Point(Round(Trajectories[Index][J].Position.X), Round(Trajectories[Index][J].Position.Y));
+      Point := GetByName('PanelPath').ToAbsolutePoint(Local);
+      Exit(True);
+    end;
+  end;
 end;
 
 function TfPlanetNO.FindDeployedSatellite(TrajectoryIndex: Integer): TSatellite;

@@ -65,8 +65,12 @@ procedure CoopSendOrders;
 // Client: the active player trades at the market where it is (before the trade is made), or
 // saves the market's prices as a note; the command goes to the host. Nothing on the host or in
 // single player.
-procedure CoopSendGoodsTrade(Buy: Boolean; Good: Byte; Count, UnitPrice: Integer);
+procedure CoopSendGoodsTrade(Buy: Boolean; Good: Byte; Count, UnitPrice: Integer; FromShip: TShip = nil);
 procedure CoopSendPriceNote(const Key, Text: WideString);
+
+// Ship is the active player's or its own tranclucator's where it is: the ship screen's changes
+// to it are carried (CoopCommands); other ships' are not (a station sponsored in a talk).
+function CoopCarriesShip(Ship: TObject): Boolean;
 
 // Client, equipment (CoopCommands): the active player buys Item from the equipment shop where
 // it is for Price; sells its Item (whole, Count 0, or Count of a stack) for Price, by "sell all"
@@ -80,9 +84,13 @@ procedure CoopSendStoreTranclucator(Ship: TShip);
 procedure CoopSendRepair(const Items: array of TItem; Price, Nodes: Integer);
 procedure CoopSendFuelPurchase(Item: TItem; Units, Price: Integer);
 procedure CoopSendMissilePurchase(Weapon: TItem; Count, Price: Integer);
-procedure CoopSendSkillTraining(Skill: Byte);
+procedure CoopSendSkillTraining(Ship: TShip; Skill: Byte);
 
-// Client, the ship screen of Ship (only the active player's own ship counts): an item taken up
+// Client, the uninhabited planet's screen: the active player picks up Item that its satellites
+// found there (before it is taken).
+procedure CoopSendPlanetLoot(Item: TItem);
+
+// Client, the ship screen of Ship (CoopCarriesShip): an item taken up
 // was used (CoopCommands ia*): Source on Target, or Count of Held units of Good on Target;
 // Outcome is what the scripts answered. Sent after the client made the change.
 procedure CoopSendItemAction(Ship: TShip; Action: Byte; Source: TItem; Good: Byte; Count, Held: Integer;
@@ -91,10 +99,11 @@ procedure CoopSendItemAction(Ship: TShip; Action: Byte; Source: TItem; Good: Byt
 // Client, the ship screen: equipment configuration Index chosen or kept (CoopCommands ec*).
 procedure CoopSendEquipmentSet(Index, Flags: Byte);
 
-// Client: the active player's items are arranged as the ship screen left them (no item held);
-// the layout goes to the host when it differs from the last one sent or loaded. Also sent with
-// the orders.
-procedure CoopSendShipLayout;
+// Client: the active player's items are arranged as the ship screen (or the uninhabited planet's
+// satellites panel) left them, no item held; Hold the ship the screen shows, the active player's
+// tranclucator with its hold too (else nil). The layout goes to the host when it differs from the
+// last one sent or loaded. Also sent with the orders.
+procedure CoopSendShipLayout(Hold: TShip = nil);
 
 // fGameLoad: True when the load screen must load the snapshot that has arrived instead of
 // PendingLoadFileName; CoopLoadPendingSnapshot loads it (on the loader thread).
@@ -914,7 +923,7 @@ begin
   LogGameMessage(gllInfo, 'net', WideFormat('Command %d sent: %s', [CommandSequence, What]));
 end;
 
-procedure CoopSendGoodsTrade(Buy: Boolean; Good: Byte; Count, UnitPrice: Integer);
+procedure CoopSendGoodsTrade(Buy: Boolean; Good: Byte; Count, UnitPrice: Integer; FromShip: TShip);
 var
   Command: TBufEC;
   What: UnicodeString;
@@ -927,7 +936,14 @@ begin
     What := 'sell';
   Command := TBufEC.Create;
   try
-    WriteGoodsTrade(Command, GetPlayer, Buy, Good, Count, UnitPrice);
+    if FromShip = GetPlayer then
+      FromShip := nil;
+    if (FromShip <> nil) and not CoopCarriesShip(FromShip) then
+    begin
+      LogGameMessage(gllWarning, 'net', WideFormat('Goods of ship %d not sent', [FromShip.Id]));
+      Exit;
+    end;
+    WriteGoodsTrade(Command, GetPlayer, Buy, Good, Count, UnitPrice, FromShip);
     SendCommand(Command, WideFormat('%s %d of good %d for %d each', [What, Count, Good, UnitPrice]));
   finally
     Command.Free;
@@ -952,6 +968,11 @@ end;
 function CanSendCommand: Boolean;
 begin
   Result := (CoopRole = crClient) and (Galaxy <> nil) and (GetPlayer <> nil);
+end;
+
+function CoopCarriesShip(Ship: TObject): Boolean;
+begin
+  Result := (GetPlayer <> nil) and ((Ship = GetPlayer) or IsHumanTranclucatorHere(GetPlayer, Ship));
 end;
 
 procedure CoopSendEquipmentPurchase(Item: TItem; Price: Integer);
@@ -1068,7 +1089,27 @@ begin
   end;
 end;
 
-procedure CoopSendSkillTraining(Skill: Byte);
+procedure CoopSendSkillTraining(Ship: TShip; Skill: Byte);
+var
+  Command: TBufEC;
+begin
+  if not CanSendCommand then
+    Exit;
+  if not CoopCarriesShip(Ship) then
+  begin
+    LogGameMessage(gllWarning, 'net', WideFormat('Training of ship %d not sent', [Ship.Id]));
+    Exit;
+  end;
+  Command := TBufEC.Create;
+  try
+    WriteSkillTraining(Command, GetPlayer, Ship, Skill);
+    SendCommand(Command, WideFormat('train skill %d of ship %d', [Skill, Ship.Id]));
+  finally
+    Command.Free;
+  end;
+end;
+
+procedure CoopSendPlanetLoot(Item: TItem);
 var
   Command: TBufEC;
 begin
@@ -1076,8 +1117,8 @@ begin
     Exit;
   Command := TBufEC.Create;
   try
-    WriteSkillTraining(Command, GetPlayer, Skill);
-    SendCommand(Command, WideFormat('train skill %d', [Skill]));
+    WritePlanetLoot(Command, GetPlayer, Item);
+    SendCommand(Command, WideFormat('pick up item %d found on the planet', [Item.Id]));
   finally
     Command.Free;
   end;
@@ -1089,17 +1130,24 @@ var
   Command: TBufEC;
   SourceId, TargetId: Cardinal;
 begin
-  if not CanSendCommand or (Ship <> GetPlayer) then
+  if not CanSendCommand then
     Exit;
+  if not CoopCarriesShip(Ship) then
+  begin
+    LogGameMessage(gllWarning, 'net', WideFormat('Item action %d on ship %d not sent', [Action, Ship.Id]));
+    Exit;
+  end;
+  // Goods of a tranclucator's hold: its hull tells the host which hold.
+  if (Action = iaDropGoods) and (Ship <> GetPlayer) then
+    Target := Ship.GetHull;
   SourceId := Good;
   if Source <> nil then
     SourceId := Source.Id;
   TargetId := 0;
   if Target <> nil then
     TargetId := Target.Id;
-  if (Target <> nil) and (GetPlayer.Inventory.IndexOf(Target) < 0) and (GetPlayer.Artefacts.IndexOf(Target) < 0) then
+  if (Target <> nil) and (Ship.Inventory.IndexOf(Target) < 0) and (Ship.Artefacts.IndexOf(Target) < 0) then
   begin
-    // An item in another ship's hold (a tranclucator's) is not carried yet.
     LogGameMessage(gllWarning, 'net', WideFormat('Item action %d on item %d of another ship not sent', [Action, TargetId]));
     Exit;
   end;
@@ -1144,15 +1192,20 @@ begin
   WriteShipLayout(KnownLayout, GetPlayer);
 end;
 
-procedure CoopSendShipLayout;
+procedure CoopSendShipLayout(Hold: TShip);
 var
   Layout: TBufEC;
 begin
   if not CanSendCommand then
     Exit;
+  if (Hold <> nil) and (Hold <> GetPlayer) and not CoopCarriesShip(Hold) then
+  begin
+    LogGameMessage(gllInfo, 'net', WideFormat('The hold of ship %d is not carried; only the ranger''s layout goes', [Hold.Id]));
+    Hold := nil;
+  end;
   Layout := TBufEC.Create;
   try
-    WriteShipLayout(Layout, GetPlayer);
+    WriteShipLayout(Layout, GetPlayer, Hold);
     if SameBuffers(Layout, KnownLayout) then
       Exit;
     if LayoutHeld then
@@ -1163,7 +1216,11 @@ begin
       Layout := nil;
       Exit;
     end;
-    SendCommand(Layout, WideFormat('ship layout, %d items and %d artefacts', [GetPlayer.Inventory.Count, GetPlayer.Artefacts.Count]));
+    if (Hold <> nil) and (Hold <> GetPlayer) then
+      SendCommand(Layout, WideFormat('ship layout, %d items and %d artefacts, with the hold of ship %d',
+          [GetPlayer.Inventory.Count, GetPlayer.Artefacts.Count, Hold.Id]))
+    else
+      SendCommand(Layout, WideFormat('ship layout, %d items and %d artefacts', [GetPlayer.Inventory.Count, GetPlayer.Artefacts.Count]));
     FreeAndNil(KnownLayout);
     KnownLayout := Layout;
     Layout := nil;

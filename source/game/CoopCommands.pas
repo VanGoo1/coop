@@ -12,7 +12,8 @@ unit CoopCommands;
 // Format (little-endian; strings UTF-16 with a zero terminator):
 //   u8 kind, u32 ship id of the human, then by kind
 //   ckBuyGoods, ckSellGoods: location, u8 good (TGoodsIndex), i32 count, i32 unit price the
-//     client saw
+//     client saw, u32 ship id whose hold the goods are sold from (0: the human's own; else its
+//     tranclucator there, the ship screen's "sell all" of that hold)
 //   ckPriceNote: str key, str text (the market's prices as a note on the main panel)
 //   ckBuyEquipment: location, u32 item id (in the location's equipment shop), i32 price paid
 //   ckSellItem: location, u32 item id (in the human's hull, hold, artefacts or storage here),
@@ -24,21 +25,31 @@ unit CoopCommands;
 //   ckShipLayout: what the human has: the hull and the equipment (Inventory), the artefacts,
 //     each a u16 count and possessions; per good i32 count, i32 total cost in the hold; the
 //     storage's owner (u8 kind: 1 planet, 2 the ship docked to, 0 none; u32 id) and its
-//     entries there, u16 count and per entry i32 slot and a possession
+//     entries there, u16 count and per entry i32 slot and a possession; the satellites out of
+//     the hold (TPlayer.Satellites), u16 count and possessions; u32 id of the human's
+//     tranclucator whose hold the ship screen shows (0 none) and, if one, its equipment,
+//     artefacts and goods as for the human
 //   ckRepairItems: location, i32 money paid, i32 nodes (protoplasm) used, u16 count and u32 ids
 //     of the items repaired (the ship screen's special slot 1 or its "repair all")
 //   ckBuyFuel: location, u32 id of the human's tanks or cistern, i32 units, i32 price paid
 //   ckBuyMissiles: location, u32 id of the human's weapon, i32 missiles, i32 price paid
-//   ckTrainSkill: u8 skill (TPilotSkill)
+//   ckTrainSkill: u8 skill (TPilotSkill), u32 ship id (0: the human; else its tranclucator
+//     there, trained with the human's free experience)
 //   ckItemAction: u8 action (ia*), u32 source (an item id; for iaGoodsOnItem the good), i32 count
 //     (iaGoodsOnItem: the units offered to the target), i32 held (iaGoodsOnItem: the units taken
 //     up), u32 target item id (0 none), i32 the result the client's scripts gave (iaUse: sent
 //     before the item's code runs, 0)
 //   ckEquipmentSet: u8 configuration (0..9), u8 flags (ec*)
+//   ckPlanetLoot: u32 planet id, u32 id of the item the human picks up from what its satellites
+//     found there (fPlanetNO)
 // A location is u8 kind (1 planet, 2 station, 0 none) and u32 id. A possession is u8 kind:
 //   pkGoods (storage only): u8 good, i32 quantity, i32 cost; else u32 item id, u8 equipped,
 //   u32 assigned slot, then for pkCountable u8 item type, str config block, i32 dominator
-//   series, i32 units, for pkFuel (tanks, cistern) i32 fuel, for pkPlain nothing.
+//   series, i32 units, for pkFuel (tanks, cistern) i32 fuel, for pkSatellite u32 target planet
+//   id (0 none), i32 trajectory index, for pkPlain nothing.
+// The items a command names are looked for on the human's ship, on its tranclucators where it
+// is (the ship screen shows their holds from the hangar) and in its storage there; iaDropGoods
+// names the hull of the ship whose goods are thrown out as its target.
 // Ids of items a client made since its snapshot are noted on the host (ForgetClientItemIds).
 
 interface
@@ -65,6 +76,7 @@ const
   ckTrainSkill = 13;
   ckItemAction = 14;
   ckEquipmentSet = 15;
+  ckPlanetLoot = 16;
 
   sfSellAll = 1;
 
@@ -88,8 +100,10 @@ var
   ShopGridBusy: Boolean = False;
 
 // A purchase (Buy) or sale of Count units of Good at the market where Human is (a planet or
-// a station), at UnitPrice each; written before the trade is made.
-procedure WriteGoodsTrade(Buffer: TBufEC; Human: TPlayer; Buy: Boolean; Good: Byte; Count, UnitPrice: Integer);
+// a station), at UnitPrice each; written before the trade is made. FromShip: Human's
+// tranclucator whose hold the goods are sold from (nil: Human's own hold).
+procedure WriteGoodsTrade(Buffer: TBufEC; Human: TPlayer; Buy: Boolean; Good: Byte; Count, UnitPrice: Integer;
+    FromShip: TShip = nil);
 
 // The prices of a market saved as a note (the goods shop's "save prices" button).
 procedure WritePriceNote(Buffer: TBufEC; Human: TPlayer; const Key, Text: WideString);
@@ -112,8 +126,15 @@ procedure WriteFuelPurchase(Buffer: TBufEC; Human: TPlayer; Item: TItem; Units, 
 // Missiles bought for Weapon for Price.
 procedure WriteMissilePurchase(Buffer: TBufEC; Human: TPlayer; Weapon: TItem; Count, Price: Integer);
 
-// Human trained Skill with its free experience.
-procedure WriteSkillTraining(Buffer: TBufEC; Human: TPlayer; Skill: Byte);
+// Human trained Skill of Ship (Human or its tranclucator) with its free experience.
+procedure WriteSkillTraining(Buffer: TBufEC; Human: TPlayer; Ship: TShip; Skill: Byte);
+
+// Human picks up Item, found by its satellites on the planet where it is.
+procedure WritePlanetLoot(Buffer: TBufEC; Human: TPlayer; Item: TItem);
+
+// Ship is Human's tranclucator where Human is, whose hold the ship screen can show and the
+// commands carry.
+function IsHumanTranclucatorHere(Human: TPlayer; Ship: TObject): Boolean;
 
 // Something the ship screen did with an item taken up (ia*): Source is the item (nil for goods),
 // Good, Count and Held the goods, Target the item it was used on (nil none), Outcome the result of
@@ -135,9 +156,11 @@ procedure WriteStoreTranclucator(Buffer: TBufEC; Human: TPlayer; Ship: TShip);
 // gone.
 procedure ForgetClientItemIds(Human: TPlayer);
 
-// How Human's items are arranged: which are equipped, in which slots, in which order. Changed in
-// the ship screen; the host takes it when Human has the same items.
-procedure WriteShipLayout(Buffer: TBufEC; Human: TPlayer);
+// How Human's items are arranged: which are equipped, in which slots, in which order, which
+// satellites are out at a planet; with Other (Human's tranclucator where it is, else nil) that
+// ship's too. Changed in the ship screen and the uninhabited planet's screen; the host takes it
+// when Human has the same items.
+procedure WriteShipLayout(Buffer: TBufEC; Human: TPlayer; Other: TShip = nil);
 
 // Repeats a command for Human. False (and nothing changed) when it cannot apply; Text says
 // what was done or why not. Later: nothing done, the command has to be tried again (ShopGridBusy).
@@ -226,7 +249,8 @@ begin
   end;
 end;
 
-procedure WriteGoodsTrade(Buffer: TBufEC; Human: TPlayer; Buy: Boolean; Good: Byte; Count, UnitPrice: Integer);
+procedure WriteGoodsTrade(Buffer: TBufEC; Human: TPlayer; Buy: Boolean; Good: Byte; Count, UnitPrice: Integer;
+    FromShip: TShip);
 begin
   if Buy then
     Buffer.AddByte(ckBuyGoods)
@@ -237,6 +261,10 @@ begin
   Buffer.AddByte(Good);
   Buffer.AddInt32(Count);
   Buffer.AddInt32(UnitPrice);
+  if (FromShip <> nil) and (FromShip <> Human) then
+    Buffer.AddDWord(FromShip.Id)
+  else
+    Buffer.AddDWord(0);
 end;
 
 procedure WritePriceNote(Buffer: TBufEC; Human: TPlayer; const Key, Text: WideString);
@@ -312,11 +340,26 @@ begin
   Buffer.AddInt32(Price);
 end;
 
-procedure WriteSkillTraining(Buffer: TBufEC; Human: TPlayer; Skill: Byte);
+procedure WriteSkillTraining(Buffer: TBufEC; Human: TPlayer; Ship: TShip; Skill: Byte);
 begin
   Buffer.AddByte(ckTrainSkill);
   Buffer.AddDWord(Human.Id);
   Buffer.AddByte(Skill);
+  if (Ship <> nil) and (Ship <> Human) then
+    Buffer.AddDWord(Ship.Id)
+  else
+    Buffer.AddDWord(0);
+end;
+
+procedure WritePlanetLoot(Buffer: TBufEC; Human: TPlayer; Item: TItem);
+begin
+  Buffer.AddByte(ckPlanetLoot);
+  Buffer.AddDWord(Human.Id);
+  if Human.CurrentPlanet <> nil then
+    Buffer.AddDWord(Human.CurrentPlanet.Id)
+  else
+    Buffer.AddDWord(0);
+  Buffer.AddDWord(Item.Id);
 end;
 
 procedure WriteItemAction(Buffer: TBufEC; Human: TPlayer; Action: Byte; Source: TItem; Good: Byte;
@@ -447,10 +490,14 @@ const
   pkCountable = 1;
   pkFuel = 2;
   pkGoods = 3;
+  pkSatellite = 4;
 
   lpInventory = 0;
   lpArtefacts = 1;
   lpStorage = 2;
+  lpSatellites = 3;       // out of the hold, at a planet (TPlayer.Satellites)
+  lpOtherInventory = 4;   // the tranclucator's equipment and hold
+  lpOtherArtefacts = 5;
 
   OwnerPlanet = 1;
   OwnerDockedShip = 2;
@@ -467,6 +514,14 @@ begin
     Result := nil;
 end;
 
+function IsHumanTranclucatorHere(Human: TPlayer; Ship: TObject): Boolean;
+begin
+  Result := (Ship is TTranclucator) and (TTranclucator(Ship).OwnerShip = Human) and (StorageOwner(Human) <> nil)
+      and (TTranclucator(Ship).CurrentStar = Human.CurrentStar)
+      and ((Human.IsOnPlanet and TTranclucator(Ship).IsOnPlanet and (TTranclucator(Ship).CurrentPlanet = Human.CurrentPlanet))
+          or (Human.IsDockedToShip and TTranclucator(Ship).IsDockedToShip and (TTranclucator(Ship).DockedTo = Human.DockedTo)));
+end;
+
 function PossessionKind(Item: TItem): Byte;
 begin
   if Item is TGoods then
@@ -475,8 +530,18 @@ begin
     Result := pkCountable
   else if (Item is TFuelTanks) or (Item is TCistern) then
     Result := pkFuel
+  else if Item is TSatellite then
+    Result := pkSatellite
   else
     Result := pkPlain;
+end;
+
+function SatelliteTargetId(Item: TItem): Cardinal;
+begin
+  if (Item is TSatellite) and (TSatellite(Item).TargetPlanet is TPlanet) then
+    Result := TPlanet(TSatellite(Item).TargetPlanet).Id
+  else
+    Result := 0;
 end;
 
 function ItemFuel(Item: TItem): Integer;
@@ -523,6 +588,11 @@ begin
       end;
     pkFuel:
       Buffer.AddInt32(ItemFuel(Item));
+    pkSatellite:
+      begin
+        Buffer.AddDWord(SatelliteTargetId(Item));
+        Buffer.AddInt32(TSatellite(Item).TrajectoryIndex);
+      end;
   end;
 end;
 
@@ -535,22 +605,28 @@ begin
     WritePossession(Buffer, List[I]);
 end;
 
-procedure WriteShipLayout(Buffer: TBufEC; Human: TPlayer);
+procedure WriteShipItems(Buffer: TBufEC; Ship: TShip);
 var
   Good: TGoodsIndex;
+begin
+  WriteItemList(Buffer, Ship.Inventory);
+  WriteItemList(Buffer, Ship.Artefacts);
+  for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
+  begin
+    Buffer.AddInt32(Ship.CargoGoods[Good].Count);
+    Buffer.AddInt32(Ship.CargoGoods[Good].TotalCost);
+  end;
+end;
+
+procedure WriteShipLayout(Buffer: TBufEC; Human: TPlayer; Other: TShip);
+var
   Owner: TObject;
   Entry: PStorageEntry;
   I, Count: Integer;
 begin
   Buffer.AddByte(ckShipLayout);
   Buffer.AddDWord(Human.Id);
-  WriteItemList(Buffer, Human.Inventory);
-  WriteItemList(Buffer, Human.Artefacts);
-  for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
-  begin
-    Buffer.AddInt32(Human.CargoGoods[Good].Count);
-    Buffer.AddInt32(Human.CargoGoods[Good].TotalCost);
-  end;
+  WriteShipItems(Buffer, Human);
   Owner := StorageOwner(Human);
   if Owner is TPlanet then
   begin
@@ -583,6 +659,14 @@ begin
         WritePossession(Buffer, Entry.Item);
       end;
     end;
+  WriteItemList(Buffer, Human.Satellites);
+  if (Other <> nil) and (Other <> Human) then
+  begin
+    Buffer.AddDWord(Other.Id);
+    WriteShipItems(Buffer, Other);
+  end
+  else
+    Buffer.AddDWord(0);
 end;
 
 function LocationName(Human: TPlayer): UnicodeString;
@@ -751,28 +835,54 @@ end;
 type
   TItemPlace = (ipNone, ipInventory, ipArtefacts, ipStorage);
 
-// Where Human keeps the item with Id: its hull and equipment, its artefacts, or its storage at
-// Location.
-function FindHumanItem(Human: TPlayer; Location: TObject; Id: Cardinal; out Place: TItemPlace; out Index: Integer): TItem;
+// Human's tranclucators where it is (IsHumanTranclucatorHere).
+function TranclucatorsHere(Human: TPlayer): TList;
+var
+  I: Integer;
+begin
+  Result := TList.Create;
+  if Human.CurrentStar <> nil then
+    for I := 0 to Human.CurrentStar.Ships.Count - 1 do
+      if IsHumanTranclucatorHere(Human, Human.CurrentStar.Ships[I]) then
+        Result.Add(Human.CurrentStar.Ships[I]);
+end;
+
+// Where Human keeps the item with Id: on Ship (Human or its tranclucator here) among the hull
+// and equipment or the artefacts, or in its storage at Location (Ship Human).
+function FindHumanItem(Human: TPlayer; Location: TObject; Id: Cardinal; out Ship: TShip; out Place: TItemPlace;
+    out Index: Integer): TItem;
 var
   I: Integer;
   Entry: PStorageEntry;
+  Ships: TList;
 begin
   Result := nil;
   Place := ipNone;
+  Ship := Human;
   Id := HostItemId(Human, Id);
-  Index := FindListItem(Human.Inventory, Id);
-  if Index >= 0 then
-  begin
-    Place := ipInventory;
-    Exit(Human.Inventory[Index]);
+  Ships := TranclucatorsHere(Human);
+  try
+    Ships.Insert(0, Human);
+    for I := 0 to Ships.Count - 1 do
+    begin
+      Ship := TShip(Ships[I]);
+      Index := FindListItem(Ship.Inventory, Id);
+      if Index >= 0 then
+      begin
+        Place := ipInventory;
+        Exit(Ship.Inventory[Index]);
+      end;
+      Index := FindListItem(Ship.Artefacts, Id);
+      if Index >= 0 then
+      begin
+        Place := ipArtefacts;
+        Exit(Ship.Artefacts[Index]);
+      end;
+    end;
+  finally
+    Ships.Free;
   end;
-  Index := FindListItem(Human.Artefacts, Id);
-  if Index >= 0 then
-  begin
-    Place := ipArtefacts;
-    Exit(Human.Artefacts[Index]);
-  end;
+  Ship := Human;
   for I := 0 to Human.StorageEntries.Count - 1 do
   begin
     Entry := Human.StorageEntries[I];
@@ -786,8 +896,9 @@ begin
   Index := -1;
 end;
 
-// The item leaves the place where the host keeps it, as the ship screen's pick-up does.
-procedure TakeOutItem(Human: TPlayer; Item: TItem; Place: TItemPlace; Index: Integer);
+// The item leaves the place where the host keeps it, as the ship screen's pick-up does: Ship's
+// lists, or Human's storage.
+procedure TakeOutItem(Human: TPlayer; Ship: TShip; Item: TItem; Place: TItemPlace; Index: Integer);
 var
   Entry: PStorageEntry;
 begin
@@ -795,17 +906,17 @@ begin
     ipInventory:
       begin
         if TEquipment(Item).EquippedFlag <> 0 then
-          Human.UnequipItem(TEquipment(Item));
-        Human.Inventory.Delete(Index);
-        Human.RebuildEquipmentCache;
-        Human.RefreshDerivedStats(True);
+          Ship.UnequipItem(TEquipment(Item));
+        Ship.Inventory.Delete(Index);
+        Ship.RebuildEquipmentCache;
+        Ship.RefreshDerivedStats(True);
       end;
     ipArtefacts:
       begin
         if TEquipment(Item).EquippedFlag <> 0 then
           TEquipment(Item).Unequip;
-        Human.Artefacts.Delete(Index);
-        Human.RefreshDerivedStats(True);
+        Ship.Artefacts.Delete(Index);
+        Ship.RefreshDerivedStats(True);
       end;
     ipStorage:
       begin
@@ -825,6 +936,7 @@ var
   Location: TObject;
   Item: TItem;
   Part: TCountableItem;
+  Ship: TShip;
   Place: TItemPlace;
   Index, Got: Integer;
   Event: TGalaxyEvent;
@@ -839,7 +951,7 @@ begin
     Text := 'the planet does not trade with the ranger';
     Exit;
   end;
-  Item := FindHumanItem(Human, Location, ItemId, Place, Index);
+  Item := FindHumanItem(Human, Location, ItemId, Ship, Place, Index);
   if Item = nil then
   begin
     Text := WideFormat('the ranger has no item %d here', [ItemId]);
@@ -848,6 +960,13 @@ begin
   if (Place = ipInventory) and (Index = 0) then
   begin
     Text := 'the ranger cannot sell the hull it flies';
+    Exit;
+  end;
+  // A tranclucator keeps its only engine and tanks (TfShip2.SpecialSlot2Clicked).
+  if (Flags and sfSellAll = 0) and (Ship is TTranclucator) and (Item.ItemType in [t_FuelTanks, t_Engine])
+      and (Ship.CountCarriedEquipmentByType(Item.ItemType) <= 1) then
+  begin
+    Text := WideFormat('%s cannot do without %s', [UnicodeString(Ship.GetName), ItemName(Item)]);
     Exit;
   end;
   if Item.NoDropFlag > 0 then
@@ -883,7 +1002,7 @@ begin
     Text := WideFormat('sold %d of %s at %s for %d', [Count, ItemName(Item), LocationName(Human), Got]);
     if TCountableItem(Item).StackCount > 0 then
       Exit(True);
-    TakeOutItem(Human, Item, Place, Index);
+    TakeOutItem(Human, Ship, Item, Place, Index);
     Item.Free;
     Exit(True);
   end;
@@ -893,7 +1012,7 @@ begin
     Text := WideFormat('%s fetches %d, the client got %d', [ItemName(Item), Got, Price]);
     Exit;
   end;
-  TakeOutItem(Human, Item, Place, Index);
+  TakeOutItem(Human, Ship, Item, Place, Index);
   Human.SetMoney(Human.Money + Got);
   if Item is TCountableItem then
     TCountableItem(Item).StackCount := 0;
@@ -1033,6 +1152,7 @@ var
   Price, Nodes, Count, I, Index, Cost, NodeCost, Expected: Integer;
   Items: array of TEquipment;
   Item: TItem;
+  Ship, Hold: TShip;
   Place: TItemPlace;
 begin
   Result := False;
@@ -1042,13 +1162,22 @@ begin
   Count := Buffer.GetWord;
   SetLength(Items, Count);
   Location := HumanLocation(Human);
+  // The ship screen mends the items of the ship it shows; its protoplasm pays for node weapons.
+  Hold := nil;
   for I := 0 to Count - 1 do
   begin
-    Item := FindHumanItem(Human, Location, Buffer.GetUInt32, Place, Index);
+    Item := FindHumanItem(Human, Location, Buffer.GetUInt32, Ship, Place, Index);
     if (Text = '') and not (Item is TEquipment) then
       Text := 'the ranger has no such item here';
+    if (Item <> nil) and (Place <> ipStorage) then
+      if Hold = nil then
+        Hold := Ship
+      else if (Hold <> Ship) and (Text = '') then
+        Text := 'the items are on two ships';
     Items[I] := TEquipment(Item);
   end;
+  if Hold = nil then
+    Hold := Human;
   if Text <> '' then
     Exit;
   if PlanetRefuses(Human) then
@@ -1082,15 +1211,17 @@ begin
     Text := WideFormat('the repair needs %d nodes, the client used %d', [Expected, Nodes])
   else if Human.Money < Price then
     Text := WideFormat('the repair costs %d, the ranger has %d', [Price, Human.Money])
-  else if Human.GetAvailableNodeCount(Human) < Nodes then
-    Text := WideFormat('the repair needs %d nodes, the ranger has %d', [Nodes, Human.GetAvailableNodeCount(Human)]);
+  else if Human.GetAvailableNodeCount(Hold) < Nodes then
+    Text := WideFormat('the repair needs %d nodes, the ranger has %d', [Nodes, Human.GetAvailableNodeCount(Hold)]);
   if Text <> '' then
     Exit;
-  Human.ConsumeAvailableNodes(Nodes, Human);
+  Human.ConsumeAvailableNodes(Nodes, Hold);
   Human.SetMoney(Human.Money - Price);
   for I := 0 to Count - 1 do
     Items[I].Repair;
-  Human.RefreshDerivedStats(True);
+  Hold.RefreshDerivedStats(True);
+  if Hold <> Human then
+    Human.RefreshDerivedStats(True);
   Text := WideFormat('%d items repaired at %s for %d and %d nodes', [Count, LocationName(Human), Price, Nodes]);
   Result := True;
 end;
@@ -1099,6 +1230,7 @@ end;
 function BuyFuelOrMissiles(Human: TPlayer; Missiles: Boolean; Buffer: TBufEC; out Text: UnicodeString): Boolean;
 var
   Item: TItem;
+  Ship: TShip;
   Place: TItemPlace;
   Index, Units, Price, Cost, Room: Integer;
   UnitPrice: Single;
@@ -1106,7 +1238,7 @@ var
 begin
   Result := False;
   Text := ReadLocation(Buffer, Human);
-  Item := FindHumanItem(Human, HumanLocation(Human), Buffer.GetUInt32, Place, Index);
+  Item := FindHumanItem(Human, HumanLocation(Human), Buffer.GetUInt32, Ship, Place, Index);
   Units := Buffer.GetInt32;
   Price := Buffer.GetInt32;
   if Text <> '' then
@@ -1164,7 +1296,7 @@ begin
     Inc(TFuelTanks(Item).Fuel, Units)
   else
     Inc(TCistern(Item).Fuel, Units);
-  Human.RefreshDerivedStats(True);
+  Ship.RefreshDerivedStats(True);
   if Missiles then
     Text := 'missiles'
   else
@@ -1173,18 +1305,45 @@ begin
   Result := True;
 end;
 
-function TrainSkill(Human: TPlayer; Skill: Byte; out Text: UnicodeString): Boolean;
+// Ship is Human or its tranclucator here; the ship screen trains a tranclucator with its owner's
+// free experience (TfShip2.CanUsePlayerExperience).
+function TrainSkill(Human: TPlayer; ShipId: Cardinal; Skill: Byte; out Text: UnicodeString): Boolean;
+var
+  Ship: TShip;
+  Saved: Integer;
+  Trained: Boolean;
 begin
   Result := False;
+  Ship := Human;
+  if ShipId <> 0 then
+  begin
+    Ship := TShip(Galaxy.IdToShip(ShipId, False));
+    if not IsHumanTranclucatorHere(Human, Ship) then
+    begin
+      Text := WideFormat('ship %d is not the ranger''s tranclucator here', [ShipId]);
+      Exit;
+    end;
+  end;
   if Skill > Ord(High(TPilotSkill)) then
-    Text := WideFormat('unknown skill %d', [Skill])
-  else if not Human.TrainSkill(TPilotSkill(Skill)) then
-    Text := WideFormat('skill %d: level %d, free experience %d', [Skill, Human.BaseSkills[TPilotSkill(Skill)], Human.FreeExperience])
+  begin
+    Text := WideFormat('unknown skill %d', [Skill]);
+    Exit;
+  end;
+  Saved := Ship.FreeExperience;
+  Ship.FreeExperience := Human.FreeExperience;
+  Trained := Ship.TrainSkill(TPilotSkill(Skill));
+  Human.FreeExperience := Ship.FreeExperience;
+  if Ship <> Human then
+    Ship.FreeExperience := Saved;
+  if not Trained then
+    Text := WideFormat('skill %d of %s: level %d, free experience %d',
+        [Skill, UnicodeString(Ship.GetName), Ship.BaseSkills[TPilotSkill(Skill)], Human.FreeExperience])
   else
   begin
-    Human.ScriptItemsAct(satOnPlayerSkillIncrease, nil, nil, 0);
-    Human.RefreshDerivedStats(True);
-    Text := WideFormat('skill %d trained to %d, free experience %d', [Skill, Human.BaseSkills[TPilotSkill(Skill)], Human.FreeExperience]);
+    Ship.ScriptItemsAct(satOnPlayerSkillIncrease, nil, nil, 0);
+    Ship.RefreshDerivedStats(True);
+    Text := WideFormat('skill %d of %s trained to %d, free experience %d',
+        [Skill, UnicodeString(Ship.GetName), Ship.BaseSkills[TPilotSkill(Skill)], Human.FreeExperience]);
     Result := True;
   end;
 end;
@@ -1193,21 +1352,22 @@ end;
 
 // The item goes back where TakeOutItem took it from, unequipped: the client still holds it, and
 // its next layout says where it goes.
-procedure PutBackItem(Human: TPlayer; Item: TItem; Place: TItemPlace; Index: Integer; Owner: TObject; Slot: Integer);
+procedure PutBackItem(Human: TPlayer; Ship: TShip; Item: TItem; Place: TItemPlace; Index: Integer; Owner: TObject;
+    Slot: Integer);
 var
   Entry: PStorageEntry;
 begin
   case Place of
     ipInventory:
       begin
-        Human.Inventory.Insert(Min(Index, Human.Inventory.Count), Item);
-        Human.RebuildEquipmentCache;
-        Human.RefreshDerivedStats(True);
+        Ship.Inventory.Insert(Min(Index, Ship.Inventory.Count), Item);
+        Ship.RebuildEquipmentCache;
+        Ship.RefreshDerivedStats(True);
       end;
     ipArtefacts:
       begin
-        Human.Artefacts.Insert(Min(Index, Human.Artefacts.Count), Item);
-        Human.RefreshDerivedStats(True);
+        Ship.Artefacts.Insert(Min(Index, Ship.Artefacts.Count), Item);
+        Ship.RefreshDerivedStats(True);
       end;
     ipStorage:
       begin
@@ -1222,25 +1382,25 @@ end;
 
 // The scripts of TfShip2's item-on-item clicks (hull, equipment slot, artefact slot, hold): the
 // used item's, then the target's. An action code runs only for artefacts and useless items, so
-// the screen's variants come to the same calls.
-function RunItemOnItem(Human: TPlayer; Source, Target: TItem): Integer;
+// the screen's variants come to the same calls. Ship is the ship the screen shows.
+function RunItemOnItem(Ship: TShip; Source, Target: TItem): Integer;
 begin
   Result := 0;
   if Source.ScriptItem <> nil then
-    Result := TScriptItem(Source.ScriptItem).RunActionCode(satOnAnotherItem, Human, Target, nil, Result);
-  Result := RunItemConfigActionCode(Source, satOnAnotherItem, Human, Target, nil, Result);
+    Result := TScriptItem(Source.ScriptItem).RunActionCode(satOnAnotherItem, Ship, Target, nil, Result);
+  Result := RunItemConfigActionCode(Source, satOnAnotherItem, Ship, Target, nil, Result);
   if Target.ScriptItem <> nil then
-    Result := TScriptItem(Target.ScriptItem).RunActionCode(satOnAnotherItem2, Human, Source, nil, Result);
-  Result := RunItemConfigActionCode(Target, satOnAnotherItem2, Human, Source, nil, Result);
+    Result := TScriptItem(Target.ScriptItem).RunActionCode(satOnAnotherItem2, Ship, Source, nil, Result);
+  Result := RunItemConfigActionCode(Target, satOnAnotherItem2, Ship, Source, nil, Result);
 end;
 
 // Goods used on Target (TfShip2: the hull, a slot, a hold item): how many the target took.
-function RunGoodsOnItem(Human: TPlayer; Good: Byte; Count: Integer; Target: TItem): Integer;
+function RunGoodsOnItem(Ship: TShip; Good: Byte; Count: Integer; Target: TItem): Integer;
 begin
   if Target.ScriptItem <> nil then
-    Result := TScriptItem(Target.ScriptItem).RunActionCode(satOnAnotherGoods, Human, TObject(PtrInt(Good)), TObject(PtrInt(Count)), 0)
+    Result := TScriptItem(Target.ScriptItem).RunActionCode(satOnAnotherGoods, Ship, TObject(PtrInt(Good)), TObject(PtrInt(Count)), 0)
   else
-    Result := RunItemConfigActionCode(Target, satOnAnotherGoods, Human, TObject(PtrInt(Good)), TObject(PtrInt(Count)), 0);
+    Result := RunItemConfigActionCode(Target, satOnAnotherGoods, Ship, TObject(PtrInt(Good)), TObject(PtrInt(Count)), 0);
 end;
 
 // A hull from the storage here becomes the ship's hull, the old one goes into that storage
@@ -1258,7 +1418,7 @@ begin
     Text := WideFormat('%s cannot be taken off', [ItemName(Human.GetHull)])
   else
   begin
-    TakeOutItem(Human, Hull, Place, Index);
+    TakeOutItem(Human, Human, Hull, Place, Index);
     Human.ScriptItemsAct(satOnPlayerChangeHull, Hull, Human.GetHull, 0);
     OldHull := Human.GetHull;
     Human.Inventory.Insert(0, Hull);
@@ -1325,13 +1485,15 @@ function DropItem(Human: TPlayer; ItemId: Cardinal; Count: Integer; out Text: Un
 var
   Owner: TObject;
   Item, Part: TItem;
+  Ship: TShip;
   Place: TItemPlace;
   Index, Outcome, Slot: Integer;
   Star: TStar;
+  Needed: Boolean;
 begin
   Result := False;
   Owner := StorageOwner(Human);
-  Item := FindHumanItem(Human, Owner, ItemId, Place, Index);
+  Item := FindHumanItem(Human, Owner, ItemId, Ship, Place, Index);
   if Item = nil then
   begin
     Text := WideFormat('the ranger has no item %d here', [ItemId]);
@@ -1354,7 +1516,7 @@ begin
     Part := TCountableItem(Item).Split(Count);
     if TCountableItem(Item).StackCount < 1 then
     begin
-      TakeOutItem(Human, Item, Place, Index);
+      TakeOutItem(Human, Ship, Item, Place, Index);
       Item.Free;
     end;
     Text := WideFormat('%d of %s thrown out', [Count, ItemName(Part)]);
@@ -1367,17 +1529,23 @@ begin
     end
     else
       Part.Free;
-    Human.RefreshDerivedStats(True);
+    Ship.RefreshDerivedStats(True);
     Exit(True);
   end;
   Slot := -1;
   if Place = ipStorage then
     Slot := PStorageEntry(Human.StorageEntries[Index]).SlotIndex;
-  TakeOutItem(Human, Item, Place, Index);
-  if ((Item.ItemType = t_FuelTanks) and (Human.GetFuelTanks = nil))
-      or ((Item.ItemType = t_Engine) and (Human.GetEngine = nil)) then
+  TakeOutItem(Human, Ship, Item, Place, Index);
+  if Place = ipStorage then
+    Needed := False
+  else if Ship is TTranclucator then
+    Needed := (Item.ItemType in [t_FuelTanks, t_Engine]) and Ship.NeedsEquipmentType(Item.ItemType)
+  else
+    Needed := ((Item.ItemType = t_FuelTanks) and (Ship.GetFuelTanks = nil))
+        or ((Item.ItemType = t_Engine) and (Ship.GetEngine = nil));
+  if Needed then
   begin
-    PutBackItem(Human, Item, Place, Index, Owner, Slot);
+    PutBackItem(Human, Ship, Item, Place, Index, Owner, Slot);
     Text := WideFormat('the ship cannot do without %s', [ItemName(Item)]);
     Exit;
   end;
@@ -1409,12 +1577,12 @@ begin
         Item.Free;
     end;
   end;
-  Human.RefreshDerivedStats(True);
+  Ship.RefreshDerivedStats(True);
   Result := True;
 end;
 
-// Count units of Good thrown out, taken up from the hold or (FromStorage) from the storage here.
-function DropGoods(Human: TPlayer; Good: Cardinal; Count: Integer; FromStorage: Boolean; out Text: UnicodeString): Boolean;
+// Count units of Good thrown out, taken up from Ship's hold or (FromStorage) from the storage here.
+function DropGoods(Human: TPlayer; Ship: TShip; Good: Cardinal; Count: Integer; FromStorage: Boolean; out Text: UnicodeString): Boolean;
 var
   Goods, Stored: TGoods;
   Entry: PStorageEntry;
@@ -1439,7 +1607,7 @@ begin
     end;
   if (Good > Ord(High(TGoodsIndex))) or (Count < 1)
       or (FromStorage and ((Stored = nil) or (Stored.Quantity < Count)))
-      or (not FromStorage and (Human.CargoGoods[Good].Count < Count)) then
+      or (not FromStorage and (Ship.CargoGoods[Good].Count < Count)) then
   begin
     Text := WideFormat('the ranger has not %d of good %d here', [Count, Good]);
     Exit;
@@ -1449,7 +1617,7 @@ begin
     Cost := Round(Count / Stored.Quantity * Stored.Cost);
     if Count = Stored.Quantity then
     begin
-      TakeOutItem(Human, Stored, ipStorage, Index);
+      TakeOutItem(Human, Human, Stored, ipStorage, Index);
       Stored.Free;
     end
     else
@@ -1461,10 +1629,10 @@ begin
   end
   else
   begin
-    Cost := Round(Count / Human.CargoGoods[Good].Count * Human.CargoGoods[Good].TotalCost);
-    Dec(Human.CargoGoods[Good].TotalCost, Cost);
-    Dec(Human.CargoGoods[Good].Count, Count);
-    Human.RefreshDerivedStats(True);
+    Cost := Round(Count / Ship.CargoGoods[Good].Count * Ship.CargoGoods[Good].TotalCost);
+    Dec(Ship.CargoGoods[Good].TotalCost, Cost);
+    Dec(Ship.CargoGoods[Good].Count, Count);
+    Ship.RefreshDerivedStats(True);
   end;
   Text := WideFormat('%d of good %d thrown out', [Count, Good]);
   if not DropsIntoSpace(Human) then
@@ -1536,6 +1704,7 @@ var
   Count, Held, Outcome, Got, Index, TargetIndex, Slot, Taken: Integer;
   Owner: TObject;
   Source, Target: TItem;
+  Ship, SourceShip: TShip;
   Place, TargetPlace: TItemPlace;
   Hull: Boolean;
 begin
@@ -1548,9 +1717,12 @@ begin
   Outcome := Buffer.GetInt32;
   Owner := StorageOwner(Human);
   Target := nil;
+  // The ship the client's screen shows: the target's (for goods thrown out its hull), else the
+  // item's.
+  Ship := Human;
   if TargetId <> 0 then
   begin
-    Target := FindHumanItem(Human, Owner, TargetId, TargetPlace, TargetIndex);
+    Target := FindHumanItem(Human, Owner, TargetId, Ship, TargetPlace, TargetIndex);
     if (Target = nil) or (TargetPlace = ipStorage) then
     begin
       Text := WideFormat('the ranger has no item %d on its ship', [TargetId]);
@@ -1558,34 +1730,42 @@ begin
     end;
   end;
   if Action = iaDropGoods then
-    Exit(DropGoods(Human, SourceId, Count, Held <> 0, Text));
+    Exit(DropGoods(Human, Ship, SourceId, Count, Held <> 0, Text));
   if Action = iaGoodsOnItem then
   begin
     if (SourceId > Ord(High(TGoodsIndex))) or (Target = nil) or (Count < 1) or (Held < Count)
-        or (Human.CargoGoods[SourceId].Count < Held) then
+        or (Ship.CargoGoods[SourceId].Count < Held) then
     begin
       Text := WideFormat('the ranger has not %d of good %d in the hold', [Held, SourceId]);
       Exit;
     end;
-    Got := RunGoodsOnItem(Human, SourceId, Count, Target);
+    Got := RunGoodsOnItem(Ship, SourceId, Count, Target);
     Taken := Min(Count, Abs(Got));
     if Taken > 0 then
     begin
-      Dec(Human.CargoGoods[SourceId].TotalCost,
-          Round(Taken / Human.CargoGoods[SourceId].Count * Human.CargoGoods[SourceId].TotalCost));
-      Dec(Human.CargoGoods[SourceId].Count, Taken);
-      Human.RefreshDerivedStats(True);
+      Dec(Ship.CargoGoods[SourceId].TotalCost,
+          Round(Taken / Ship.CargoGoods[SourceId].Count * Ship.CargoGoods[SourceId].TotalCost));
+      Dec(Ship.CargoGoods[SourceId].Count, Taken);
+      Ship.RefreshDerivedStats(True);
     end;
     Text := WideFormat('%d of good %d used on %s, %d taken (the client''s scripts said %d)',
         [Count, SourceId, ItemName(Target), Taken, Outcome]);
     Exit(True);
   end;
-  Source := FindHumanItem(Human, Owner, SourceId, Place, Index);
+  Source := FindHumanItem(Human, Owner, SourceId, SourceShip, Place, Index);
   if Source = nil then
   begin
     Text := WideFormat('the ranger has no item %d here', [SourceId]);
     Exit;
   end;
+  if Place <> ipStorage then
+    if Target = nil then
+      Ship := SourceShip
+    else if SourceShip <> Ship then
+    begin
+      Text := WideFormat('%s and %s are on two ships', [ItemName(Source), ItemName(Target)]);
+      Exit;
+    end;
   if (Target = Source) or ((Action in [iaMicroModule, iaOnItem]) and (Target = nil)) then
   begin
     Text := WideFormat('%s: no item to use it on', [ItemName(Source)]);
@@ -1605,29 +1785,35 @@ begin
           Text := WideFormat('%s cannot be built into %s', [ItemName(Source), ItemName(Target)]);
           Exit;
         end;
-        TakeOutItem(Human, Source, Place, Index);
-        Human.ScriptItemsAct(satOnPlayerUseMM, Target, Source, 0);
+        TakeOutItem(Human, SourceShip, Source, Place, Index);
+        Ship.ScriptItemsAct(satOnPlayerUseMM, Target, Source, 0);
         ApplyMicroModule(TMicroModule(Source).MicroModuleIndex - 1, TEquipment(Target));
         Text := WideFormat('%s built into %s', [ItemName(Source), ItemName(Target)]);
         Source.Free;
-        Human.RefreshDerivedStats(True);
+        Ship.RefreshDerivedStats(True);
         Result := True;
       end;
     iaOnItem:
       begin
         if not Hull then
-          TakeOutItem(Human, Source, Place, Index);
-        Got := RunItemOnItem(Human, Source, Target);
+          TakeOutItem(Human, SourceShip, Source, Place, Index);
+        Got := RunItemOnItem(Ship, Source, Target);
         Text := WideFormat('%s used on %s: %d (the client''s scripts said %d)', [ItemName(Source), ItemName(Target), Got, Outcome]);
         if (Got in [1, 3]) and not Hull then
           Source.Free
         else if not Hull then
-          PutBackItem(Human, Source, Place, Index, Owner, Slot);
-        Human.RefreshDerivedStats(True);
+          PutBackItem(Human, SourceShip, Source, Place, Index, Owner, Slot);
+        Ship.RefreshDerivedStats(True);
         Result := True;
       end;
     iaUse:
       begin
+        // The ship screen uses items of the human's own ship only.
+        if Ship <> Human then
+        begin
+          Text := WideFormat('%s is not on the ranger''s ship', [ItemName(Source)]);
+          Exit;
+        end;
         Got := RunItemUseCode(Source, Human);
         Text := WideFormat('%s used: %d', [ItemName(Source), Got]);
         if HasPendingScriptRequests then
@@ -1640,6 +1826,8 @@ begin
     iaHullFromStorage:
       if not (Source is THull) then
         Text := WideFormat('%s is not a hull', [ItemName(Source)])
+      else if Ship <> Human then
+        Text := WideFormat('%s can fly only the ranger''s ship', [ItemName(Source)])
       else
         Result := ChangeHull(Human, THull(Source), Place, Index, Text);
   else
@@ -1650,10 +1838,12 @@ end;
 { The ship's layout: taking it on the host }
 
 // What the client says it has: its hull and equipment (Inventory), its artefacts, its hold's
-// goods and its storage where it is. The host takes it when nothing is created or lost: every
+// goods, its storage where it is, its satellites out at planets, and the same of its tranclucator
+// whose hold the ship screen shows. The host takes it when nothing is created or lost: every
 // item other than a stack is the same item, the units of each kind of stack, the goods of each
 // kind and the fuel of tanks and cisterns add up as before. Stacks are told apart only by kind
-// (TCountableItem.CanMerge), as the client splits and merges them with ids of its own.
+// (TCountableItem.CanMerge), as the client splits and merges them with ids of its own. Items go
+// from one ship to the other only through the storage.
 type
   TPossession = record
     Kind, Place: Byte;
@@ -1667,6 +1857,8 @@ type
     Count: Integer;             // a stack's units, the goods' quantity
     Fuel: Integer;
     Cost: Integer;              // the goods' cost
+    Target: Cardinal;           // a satellite's planet
+    Trajectory: Integer;        // a satellite's trajectory
     Item: TItem;                // the host's item
     Made: Boolean;              // a stack the host makes for it
   end;
@@ -1677,16 +1869,20 @@ type
     Claimed: Boolean;
   end;
 
+  TGoodsCounts = array[TGoodsIndex] of Integer;
+
 procedure ReadPossession(Buffer: TBufEC; Place: Byte; var P: TPossession);
 begin
   P.Place := Place;
   P.Kind := Buffer.GetByte;
-  if P.Kind > pkGoods then
+  if P.Kind > pkSatellite then
     raise Exception.CreateFmt('unknown possession kind %d', [P.Kind]);
   if (P.Kind = pkGoods) and (Place <> lpStorage) then
     raise Exception.Create('goods among the items');
   P.Item := nil;
   P.Made := False;
+  P.Target := 0;
+  P.Trajectory := 0;
   if P.Kind = pkGoods then
   begin
     P.ItemType := Buffer.GetByte;
@@ -1707,6 +1903,11 @@ begin
       end;
     pkFuel:
       P.Fuel := Buffer.GetInt32;
+    pkSatellite:
+      begin
+        P.Target := Buffer.GetUInt32;
+        P.Trajectory := Buffer.GetInt32;
+      end;
   end;
 end;
 
@@ -1733,13 +1934,34 @@ begin
     Result := P.Item.Weight;
 end;
 
+// 0 the human's ship (and its satellites), 1 its tranclucator, 2 the storage.
+function PlaceShip(Place: Byte): Integer;
+begin
+  case Place of
+    lpOtherInventory, lpOtherArtefacts:
+      Result := 1;
+    lpStorage:
+      Result := 2;
+  else
+    Result := 0;
+  end;
+end;
+
+// An item can go from Before to After: on the same ship, or into or out of the storage.
+function CanMove(Before, After: Byte): Boolean;
+begin
+  Result := (PlaceShip(Before) = PlaceShip(After)) or (PlaceShip(Before) = 2) or (PlaceShip(After) = 2);
+end;
+
 function ApplyShipLayout(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString): Boolean;
 var
   Client: array of TPossession;
   Held: array of THeldItem;
   HeldGoods: array of TGoods;
-  HoldCount, HoldCost: array[TGoodsIndex] of Integer;
+  HoldCount, HoldCost, OtherCount, OtherCost: TGoodsCounts;
   Owner: TObject;
+  Other: TShip;
+  Ships: array[0..1] of TShip;
 
   procedure ReadList(Place: Byte);
   var
@@ -1758,12 +1980,31 @@ var
     end;
   end;
 
+  procedure ReadGoods(var Count, Cost: TGoodsCounts);
+  var
+    Good: TGoodsIndex;
+  begin
+    for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
+    begin
+      Count[Good] := Buffer.GetInt32;
+      Cost[Good] := Buffer.GetInt32;
+    end;
+  end;
+
   procedure Hold(Item: TItem; Place: Byte);
   begin
     SetLength(Held, Length(Held) + 1);
     Held[High(Held)].Item := Item;
     Held[High(Held)].Place := Place;
     Held[High(Held)].Claimed := False;
+  end;
+
+  procedure HoldList(List: TObjectList; Place: Byte);
+  var
+    I: Integer;
+  begin
+    for I := 0 to List.Count - 1 do
+      Hold(List[I], Place);
   end;
 
   // The held item with Id that nothing has claimed yet, -1 if none.
@@ -1775,28 +2016,36 @@ var
     Result := -1;
   end;
 
-  function WasIn(Item: TItem; Place: Byte): Boolean;
+  function HeldPlace(Item: TItem): Integer;
   var
     I: Integer;
   begin
     for I := 0 to High(Held) do
       if Held[I].Item = Item then
-        Exit(Held[I].Place = Place);
-    Result := False;
+        Exit(Held[I].Place);
+    Result := -1;
+  end;
+
+  function WasIn(Item: TItem; Place: Byte): Boolean;
+  begin
+    Result := HeldPlace(Item) = Place;
   end;
 
   // '' when the client's possessions can be the host's ones rearranged.
   function Match: UnicodeString;
   var
-    I, J, Index, ClientUnits, HostUnits, ClientFuel, HostFuel, Free, Inventory: Integer;
+    I, J, Index, ClientUnits, HostUnits, ClientFuel, HostFuel, ShipIndex, Before: Integer;
+    Free: array[0..1] of Integer;
+    Inventory: array[0..1] of Integer;
     Good: TGoodsIndex;
-    ClientGoods, HostGoods: array[TGoodsIndex] of Integer;
+    ClientGoods, HostGoods: TGoodsCounts;
     Item: TItem;
+    Satellite: TSatellite;
   begin
     Result := '';
     // Every item but a stack by its id.
     for I := 0 to High(Client) do
-      if Client[I].Kind in [pkPlain, pkFuel, pkCountable] then
+      if Client[I].Kind <> pkGoods then
       begin
         Index := FindHeld(HostItemId(Human, Client[I].Id));
         if (Index >= 0) and (Client[I].Kind = pkCountable) and not SameStack(Held[Index].Item, Client[I]) then
@@ -1810,22 +2059,24 @@ var
         end
         else if Index < 0 then
           Exit(WideFormat('the ranger has no item %d', [Client[I].Id]))
-        else if (Held[Index].Item is TCountableItem) or ((Client[I].Kind = pkFuel) <> (PossessionKind(Held[Index].Item) = pkFuel)) then
-          Exit(WideFormat('item %d is not what the client says', [Client[I].Id]));
+        else if PossessionKind(Held[Index].Item) <> Client[I].Kind then
+          Exit(WideFormat('item %d is not what the client says', [Client[I].Id]))
+        else if not CanMove(Held[Index].Place, Client[I].Place) then
+          Exit(WideFormat('%s went to another ship', [ItemName(Held[Index].Item)]));
         Held[Index].Claimed := True;
         Client[I].Item := Held[Index].Item;
       end;
     for I := 0 to High(Held) do
       if not Held[I].Claimed and not (Held[I].Item is TCountableItem) then
         Exit(WideFormat('the client''s layout has no %s (%d)', [ItemName(Held[I].Item), Held[I].Item.Id]));
-    // Stacks by kind: an unknown id takes an unclaimed stack of its kind (one with a script
-    // first), or the host makes one.
+    // Stacks by kind: an unknown id takes an unclaimed stack of its kind that can be where the
+    // client has it (one with a script first), or the host makes one.
     for I := 0 to High(Client) do
       if (Client[I].Kind = pkCountable) and (Client[I].Item = nil) then
       begin
         Index := -1;
         for J := 0 to High(Held) do
-          if not Held[J].Claimed and SameStack(Held[J].Item, Client[I])
+          if not Held[J].Claimed and SameStack(Held[J].Item, Client[I]) and CanMove(Held[J].Place, Client[I].Place)
               and ((Index < 0) or ((Held[Index].Item.ScriptItem = nil) and (Held[J].Item.ScriptItem <> nil))) then
             Index := J;
         if Index >= 0 then
@@ -1857,13 +2108,15 @@ var
         if ClientUnits <> HostUnits then
           Exit(WideFormat('%s: the client has %d units, the host %d', [ItemName(Held[I].Item), ClientUnits, HostUnits]));
       end;
-    // Goods.
+    // Goods, of both holds and the storage together.
     for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
     begin
-      if HoldCount[Good] < 0 then
+      if (HoldCount[Good] < 0) or (OtherCount[Good] < 0) then
         Exit('a negative count of goods');
-      ClientGoods[Good] := HoldCount[Good];
+      ClientGoods[Good] := HoldCount[Good] + OtherCount[Good];
       HostGoods[Good] := Human.CargoGoods[Good].Count;
+      if Other <> nil then
+        Inc(HostGoods[Good], Other.CargoGoods[Good].Count);
     end;
     for I := 0 to High(Client) do
       if Client[I].Kind = pkGoods then
@@ -1892,30 +2145,51 @@ var
       end;
     if ClientFuel <> HostFuel then
       Exit(WideFormat('fuel: the client has %d, the host %d', [ClientFuel, HostFuel]));
-    // Places: the hull first, artefacts in their list, nothing equipped or undroppable put into
-    // storage, the hold not overloaded more than it was.
-    Inventory := 0;
-    Free := Human.GetHull.Weight;
+    // Satellites: one sent out goes to the planet the ranger is on; the others keep theirs.
+    for I := 0 to High(Client) do
+      if Client[I].Kind = pkSatellite then
+      begin
+        Satellite := TSatellite(Client[I].Item);
+        if (Client[I].Target <> 0) and (Client[I].Target <> SatelliteTargetId(Satellite))
+            and not (Human.IsOnPlanet and (Client[I].Place = lpSatellites) and (Human.CurrentPlanet.Id = Client[I].Target)) then
+          Exit(WideFormat('%s cannot go to planet %d', [ItemName(Satellite), Client[I].Target]));
+      end;
+    // Places: the hull first, artefacts in their list, satellites out only from the ranger's
+    // ship, nothing equipped or undroppable put into storage, no hold overloaded more than it was.
+    for ShipIndex := 0 to 1 do
+    begin
+      Inventory[ShipIndex] := 0;
+      Free[ShipIndex] := 0;
+      if Ships[ShipIndex] <> nil then
+        Free[ShipIndex] := Ships[ShipIndex].GetHull.Weight;
+    end;
     for I := 0 to High(Client) do
     begin
       Item := Client[I].Item;
+      Before := HeldPlace(Item);
       case Client[I].Place of
-        lpInventory:
+        lpInventory, lpOtherInventory:
           begin
-            if (Inventory = 0) <> (Item = Human.GetHull) then
+            ShipIndex := PlaceShip(Client[I].Place);
+            if (Inventory[ShipIndex] = 0) <> (Item = Ships[ShipIndex].GetHull) then
               Exit('the hull is not first');
-            if (Item is TArtefact) and not WasIn(Item, lpInventory) then
+            if (Item is TArtefact) and (Before <> Client[I].Place) then
               Exit(WideFormat('%s is an artefact', [ItemName(Item)]));
-            if Inventory > 0 then
-              Dec(Free, PossessionWeight(Client[I]));
-            Inc(Inventory);
+            if Inventory[ShipIndex] > 0 then
+              Dec(Free[ShipIndex], PossessionWeight(Client[I]));
+            Inc(Inventory[ShipIndex]);
           end;
-        lpArtefacts:
+        lpArtefacts, lpOtherArtefacts:
           begin
-            if not (Item is TArtefact) and not WasIn(Item, lpArtefacts) then
+            if not (Item is TArtefact) and (Before <> Client[I].Place) then
               Exit(WideFormat('%s is not an artefact', [ItemName(Item)]));
-            Dec(Free, PossessionWeight(Client[I]));
+            Dec(Free[PlaceShip(Client[I].Place)], PossessionWeight(Client[I]));
           end;
+        lpSatellites:
+          if not (Item is TSatellite) then
+            Exit(WideFormat('%s is not a satellite', [ItemName(Item)]))
+          else if (Before <> lpSatellites) and (Before <> lpInventory) then
+            Exit(WideFormat('%s is sent out from elsewhere than the ranger''s hold', [ItemName(Item)]));
         lpStorage:
           if Client[I].Kind <> pkGoods then
           begin
@@ -1923,26 +2197,38 @@ var
               Exit('the ranger has no storage here');
             // A hull taken off for one from storage keeps its flag there (TfShip2.HullMouseDown;
             // the host's ckItemAction stored it already).
-            if (Client[I].Equipped <> 0) and not WasIn(Item, lpStorage) then
+            if (Client[I].Equipped <> 0) and (Before <> lpStorage) then
               Exit(WideFormat('%s is equipped in storage', [ItemName(Item)]));
-            if (Item.NoDropFlag > 0) and not WasIn(Item, lpStorage) then
+            if (Item.NoDropFlag > 0) and (Before <> lpStorage) then
               Exit(WideFormat('%s cannot be dropped', [ItemName(Item)]));
           end
           else if Owner = nil then
             Exit('the ranger has no storage here');
       end;
     end;
-    if Inventory = 0 then
-      Exit('the hull is not first');
     for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
-      Dec(Free, HoldCount[Good]);
-    if (Free < 0) and (Free < Human.GetCargoFreeSpace) then
-      Exit(WideFormat('the hold would be %d over', [-Free]));
+    begin
+      Dec(Free[0], HoldCount[Good]);
+      Dec(Free[1], OtherCount[Good]);
+    end;
+    for ShipIndex := 0 to 1 do
+      if Ships[ShipIndex] <> nil then
+      begin
+        if Inventory[ShipIndex] = 0 then
+          Exit('the hull is not first');
+        if (Free[ShipIndex] < 0) and (Free[ShipIndex] < Ships[ShipIndex].GetCargoFreeSpace) then
+          Exit(WideFormat('the hold of %s would be %d over', [UnicodeString(Ships[ShipIndex].GetName), -Free[ShipIndex]]));
+      end;
+  end;
+
+  procedure ScaleGoodsCost(var Cost: TGoodsCounts; Good: TGoodsIndex; HostCost, ClientCost: Int64);
+  begin
+    Cost[Good] := Round(Cost[Good] * HostCost / ClientCost);
   end;
 
 var
-  I, J, Kind, Changed, Units, Stored: Integer;
-  Id: Cardinal;
+  I, J, Kind, Changed, Units, Stored, ShipIndex: Integer;
+  Id, OtherId: Cardinal;
   Good: TGoodsIndex;
   Entry: PStorageEntry;
   Item, Template: TItem;
@@ -1957,14 +2243,29 @@ begin
   HeldGoods := nil;
   ReadList(lpInventory);
   ReadList(lpArtefacts);
-  for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
-  begin
-    HoldCount[Good] := Buffer.GetInt32;
-    HoldCost[Good] := Buffer.GetInt32;
-  end;
+  ReadGoods(HoldCount, HoldCost);
   Kind := Buffer.GetByte;
   Id := Buffer.GetUInt32;
   ReadList(lpStorage);
+  ReadList(lpSatellites);
+  OtherId := Buffer.GetUInt32;
+  Other := nil;
+  FillChar(OtherCount, SizeOf(OtherCount), 0);
+  FillChar(OtherCost, SizeOf(OtherCost), 0);
+  if OtherId <> 0 then
+  begin
+    Other := TShip(Galaxy.IdToShip(OtherId, False));
+    if not IsHumanTranclucatorHere(Human, Other) then
+    begin
+      Text := WideFormat('ship %d is not the ranger''s tranclucator here', [OtherId]);
+      Exit;
+    end;
+    ReadList(lpOtherInventory);
+    ReadList(lpOtherArtefacts);
+    ReadGoods(OtherCount, OtherCost);
+  end;
+  Ships[0] := Human;
+  Ships[1] := Other;
   Owner := StorageOwner(Human);
   if ((Kind = 0) and (Owner <> nil)) or ((Kind = OwnerPlanet) and not ((Owner is TPlanet) and (TPlanet(Owner).Id = Id)))
       or ((Kind = OwnerDockedShip) and not ((Owner is TShip) and (TShip(Owner).Id = Id))) or (Kind > OwnerDockedShip) then
@@ -1972,10 +2273,14 @@ begin
     Text := 'the ranger is not where the client says';
     Exit;
   end;
-  for I := 0 to Human.Inventory.Count - 1 do
-    Hold(Human.Inventory[I], lpInventory);
-  for I := 0 to Human.Artefacts.Count - 1 do
-    Hold(Human.Artefacts[I], lpArtefacts);
+  HoldList(Human.Inventory, lpInventory);
+  HoldList(Human.Artefacts, lpArtefacts);
+  HoldList(Human.Satellites, lpSatellites);
+  if Other <> nil then
+  begin
+    HoldList(Other.Inventory, lpOtherInventory);
+    HoldList(Other.Artefacts, lpOtherArtefacts);
+  end;
   if Owner <> nil then
     for I := 0 to Human.StorageEntries.Count - 1 do
     begin
@@ -2012,7 +2317,7 @@ begin
       if Item is TWeapon then
         TWeapon(Item).Target := nil;
     end;
-    if (TEquipment(Item).EquippedFlag <> 0) and ((Client[I].Equipped = 0) or (Client[I].Place = lpStorage)) then
+    if (TEquipment(Item).EquippedFlag <> 0) and ((Client[I].Equipped = 0) or (Client[I].Place in [lpStorage, lpSatellites])) then
       TEquipment(Item).Unequip;
   end;
   for I := 0 to High(Held) do
@@ -2020,6 +2325,12 @@ begin
       TEquipment(Held[I].Item).Unequip;
   Human.Inventory.Clear;
   Human.Artefacts.Clear;
+  Human.Satellites.Clear;
+  if Other <> nil then
+  begin
+    Other.Inventory.Clear;
+    Other.Artefacts.Clear;
+  end;
   if Owner <> nil then
     for I := Human.StorageEntries.Count - 1 downto 0 do
     begin
@@ -2074,8 +2385,10 @@ begin
   // Goods: the client's split of them; their cost too when it adds up as the host's.
   for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
   begin
-    ClientCost[Good] := HoldCost[Good];
+    ClientCost[Good] := Int64(HoldCost[Good]) + OtherCost[Good];
     HostCost[Good] := Human.CargoGoods[Good].TotalCost;
+    if Other <> nil then
+      Inc(HostCost[Good], Other.CargoGoods[Good].TotalCost);
   end;
   for I := 0 to High(Client) do
     if Client[I].Kind = pkGoods then
@@ -2085,7 +2398,8 @@ begin
   for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
     if (ClientCost[Good] <> HostCost[Good]) and (ClientCost[Good] > 0) then
     begin
-      HoldCost[Good] := Round(HoldCost[Good] * HostCost[Good] / ClientCost[Good]);
+      ScaleGoodsCost(HoldCost, Good, HostCost[Good], ClientCost[Good]);
+      ScaleGoodsCost(OtherCost, Good, HostCost[Good], ClientCost[Good]);
       for I := 0 to High(Client) do
         if (Client[I].Kind = pkGoods) and (Client[I].ItemType = Good) then
           Client[I].Cost := Round(Client[I].Cost * HostCost[Good] / ClientCost[Good]);
@@ -2094,6 +2408,11 @@ begin
   begin
     Human.CargoGoods[Good].Count := HoldCount[Good];
     Human.CargoGoods[Good].TotalCost := HoldCost[Good];
+    if Other <> nil then
+    begin
+      Other.CargoGoods[Good].Count := OtherCount[Good];
+      Other.CargoGoods[Good].TotalCost := OtherCost[Good];
+    end;
   end;
   // The lists in the client's order.
   Stored := 0;
@@ -2104,6 +2423,12 @@ begin
         Human.Inventory.Add(Client[I].Item);
       lpArtefacts:
         Human.Artefacts.Add(Client[I].Item);
+      lpSatellites:
+        Human.Satellites.Add(Client[I].Item);
+      lpOtherInventory:
+        Other.Inventory.Add(Client[I].Item);
+      lpOtherArtefacts:
+        Other.Artefacts.Add(Client[I].Item);
       lpStorage:
         begin
           if Client[I].Kind = pkGoods then
@@ -2141,6 +2466,14 @@ begin
         TFuelTanks(Client[I].Item).Fuel := Client[I].Fuel
       else
         TCistern(Client[I].Item).Fuel := Client[I].Fuel;
+    if Client[I].Kind = pkSatellite then
+    begin
+      TSatellite(Client[I].Item).TrajectoryIndex := Client[I].Trajectory;
+      if Client[I].Target = 0 then
+        TSatellite(Client[I].Item).TargetPlanet := nil
+      else if Client[I].Target <> SatelliteTargetId(Client[I].Item) then
+        TSatellite(Client[I].Item).TargetPlanet := Human.CurrentPlanet;
+    end;
   end;
   for I := 0 to High(HeldGoods) do
     HeldGoods[I].Free;
@@ -2148,7 +2481,7 @@ begin
   for I := 0 to High(Client) do
   begin
     Item := Client[I].Item;
-    if (Client[I].Place <> lpStorage) and (Item is TEquipment) and (Client[I].Equipped <> 0)
+    if not (Client[I].Place in [lpStorage, lpSatellites]) and (Item is TEquipment) and (Client[I].Equipped <> 0)
         and (TEquipment(Item).EquippedFlag = 0) then
       TEquipment(Item).Equip;
     if Item is TArtefactTranclucator then
@@ -2169,11 +2502,120 @@ begin
       TScriptItem(Item.ScriptItem).RunActionCode(satOnMovingItemToStorage, nil, Item, Owner, 0);
     Human.ScriptItemsAct(satOnMovingItemToStorage, Item, Owner, 0);
   end;
-  Human.RebuildEquipmentCache;
-  Human.RefreshDerivedStats(True);
-  Text := WideFormat('layout of %d items and %d artefacts, %d in storage, %d changed',
-      [Human.Inventory.Count, Human.Artefacts.Count, Stored, Changed]);
+  for ShipIndex := 0 to 1 do
+    if Ships[ShipIndex] <> nil then
+    begin
+      Ships[ShipIndex].RebuildEquipmentCache;
+      Ships[ShipIndex].RefreshDerivedStats(True);
+    end;
+  Text := WideFormat('layout of %d items and %d artefacts, %d in storage, %d satellites out, %d changed',
+      [Human.Inventory.Count, Human.Artefacts.Count, Stored, Human.Satellites.Count, Changed]);
+  if Other <> nil then
+    Text := Text + WideFormat('; %s: %d items and %d artefacts', [UnicodeString(Other.GetName), Other.Inventory.Count, Other.Artefacts.Count]);
   Result := True;
+end;
+
+{ The uninhabited planet's screen }
+
+// Found on the surface where Human is landed and explored far enough (TfPlanetNO.ResearchMapMouseDown).
+function PlanetLoot(Human: TPlayer; PlanetId, ItemId: Cardinal; out Text: UnicodeString): Boolean;
+var
+  Planet: TPlanet;
+  Entry: PPlanetSurfaceLootEntry;
+  Item: TItem;
+  I, Explored: Integer;
+begin
+  Result := False;
+  if not Human.IsOnPlanet or (Human.CurrentPlanet.Id <> PlanetId) then
+  begin
+    Text := WideFormat('the ranger is not on planet %d', [PlanetId]);
+    Exit;
+  end;
+  Planet := Human.CurrentPlanet;
+  if Planet.SurfaceLootEntries <> nil then
+    for I := 0 to Planet.SurfaceLootEntries.Count - 1 do
+    begin
+      Entry := Planet.SurfaceLootEntries[I];
+      if (Entry.Item = nil) or (Entry.Item.Id <> ItemId) then
+        Continue;
+      case Entry.TerrainKind of
+        ptWater: Explored := Planet.WaterExplored;
+        ptLand: Explored := Planet.LandExplored;
+      else
+        Explored := Planet.HillExplored;
+      end;
+      Item := Entry.Item;
+      if Entry.Unavailable or (Explored < Entry.SurfaceTileIndex) then
+        Text := WideFormat('%s is not found yet', [ItemName(Item)])
+      else if Human.GetCargoFreeSpace < Item.Weight then
+        Text := WideFormat('%s weighs %d, the hold has %d free', [ItemName(Item), Item.Weight, Human.GetCargoFreeSpace])
+      else
+      begin
+        Text := WideFormat('%s picked up on %s', [ItemName(Item), UnicodeString(Planet.Name)]);
+        if Item is TArtefactTranclucator then
+          TTranclucator(TArtefactTranclucator(Item).Ship).OwnerShip := Human;
+        if Item is TGoods then
+        begin
+          Inc(Human.CargoGoods[Ord(Item.ItemType)].Count, TGoods(Item).Quantity);
+          Item.Free;
+        end
+        else if Item is TArtefact then
+          Human.Artefacts.Add(Item)
+        else
+          Human.Inventory.Add(Item);
+        Human.RefreshDerivedStats(True);
+        Planet.SurfaceLootEntries.Delete(I);
+        if Planet.SurfaceLootEntries.Count <= 0 then
+        begin
+          Planet.SurfaceLootEntries.Free;
+          Planet.SurfaceLootEntries := nil;
+        end;
+        Entry.Item := nil;
+        Dispose(Entry);
+        Result := True;
+      end;
+      Exit;
+    end;
+  Text := WideFormat('nothing %d lies on %s', [ItemId, UnicodeString(Planet.Name)]);
+end;
+
+// The ship screen's "sell all" of a tranclucator's hold (TfShip2.SellAllItems): the goods are
+// put into the owner's hold in place of its own for the sale.
+function SellGoodsFromShip(Human: TPlayer; ShipId: Cardinal; Good: Byte; Count, UnitPrice: Integer; out Text: UnicodeString): Boolean;
+var
+  Ship: TShip;
+  Saved: TCargoGoodsEntry;
+  Price: Integer;
+begin
+  Result := False;
+  Ship := TShip(Galaxy.IdToShip(ShipId, False));
+  if not IsHumanTranclucatorHere(Human, Ship) then
+    Text := WideFormat('ship %d is not the ranger''s tranclucator here', [ShipId])
+  else if Good > High(TGoodsIndex) then
+    Text := WideFormat('unknown good %d', [Good])
+  else
+  begin
+    Price := Human.ShopGoodsSellPrice(Good, nil);
+    if Price <> UnitPrice then
+      Text := WideFormat('the price is %d, the client saw %d', [Price, UnitPrice])
+    else if (Count <= 0) or (Ship.CargoGoods[Good].Count <> Count) then
+      Text := WideFormat('%s has %d, the client sold %d', [UnicodeString(Ship.GetName), Ship.CargoGoods[Good].Count, Count])
+    else
+    begin
+      Saved := Human.CargoGoods[Good];
+      Human.CargoGoods[Good].Count := Ship.CargoGoods[Good].Count;
+      Human.CargoGoods[Good].TotalCost := Ship.CargoGoods[Good].TotalCost;
+      Ship.CargoGoods[Good].Count := 0;
+      Ship.CargoGoods[Good].TotalCost := 0;
+      Human.SellGoodsToLocation(Good, Human.CargoGoods[Good].Count);
+      Human.CargoGoods[Good].Count := Saved.Count;
+      Human.CargoGoods[Good].TotalCost := Saved.TotalCost;
+      Ship.RefreshDerivedStats(True);
+      Text := WideFormat('sold %d of %s from %s at %s for %d each', [Count,
+          UnicodeString(GoodsMarket[Good].TradeName), UnicodeString(Ship.GetName), LocationName(Human), UnitPrice]);
+      Result := True;
+    end;
+  end;
 end;
 
 function ApplyHumanCommand(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString; out Later: Boolean): Boolean;
@@ -2206,6 +2648,15 @@ begin
             Good := Buffer.GetByte;
             Count := Buffer.GetInt32;
             UnitPrice := Buffer.GetInt32;
+            ItemId := Buffer.GetUInt32;
+            if (Text = '') and (ItemId <> 0) then
+            begin
+              if Buy then
+                Text := 'goods are bought into the ranger''s own hold'
+              else
+                Result := SellGoodsFromShip(Human, ItemId, Good, Count, UnitPrice, Text);
+              Exit;
+            end;
             if Text = '' then
               Text := CheckGoodsTrade(Human, Buy, Good, Count, UnitPrice);
             if Text <> '' then
@@ -2271,7 +2722,16 @@ begin
         ckBuyFuel, ckBuyMissiles:
           Result := BuyFuelOrMissiles(Human, Kind = ckBuyMissiles, Buffer, Text);
         ckTrainSkill:
-          Result := TrainSkill(Human, Buffer.GetByte, Text);
+          begin
+            Good := Buffer.GetByte;
+            Result := TrainSkill(Human, Buffer.GetUInt32, Good, Text);
+          end;
+        ckPlanetLoot:
+          begin
+            Id := Buffer.GetUInt32;
+            ItemId := Buffer.GetUInt32;
+            Result := PlanetLoot(Human, Id, ItemId, Text);
+          end;
         ckItemAction:
           Result := ItemAction(Human, Buffer, Text);
         ckEquipmentSet:

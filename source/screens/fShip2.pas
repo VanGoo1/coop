@@ -1635,9 +1635,10 @@ begin
       GetPlayer.ScriptItemsAct(satOnLeavingOtherShip, nil, nil, 0);
   end;
   // Co-op network client: the host takes how the ship's items are arranged now, before any
-  // command the next click may send (the screen reopens itself after every change).
+  // command the next click may send (the screen reopens itself after every change); with the
+  // hold of the ranger's tranclucator when the screen shows it.
   if SelectedHoldKind = phkEmpty then
-    CoopSendShipLayout;
+    CoopSendShipLayout(PlayerHoldShip);
   BackgroundBuffer.GraphBuf.Clear;
   StopHoldScrolling;
   StopScriptVideo;
@@ -3076,8 +3077,8 @@ procedure TfShip2.TrainSkillClicked(Sender: TObjectGI);
 begin
   Galaxy.CheckIntegrityChecksum1(434);
   // Co-op network client: the host repeats the training (CoopCommands).
-  if PlayerHoldShip.TrainSkill(TPilotSkill(Sender.UserValue)) and (PlayerHoldShip = GetPlayer) then
-    CoopSendSkillTraining(Byte(Sender.UserValue));
+  if PlayerHoldShip.TrainSkill(TPilotSkill(Sender.UserValue)) and CoopCarriesShip(PlayerHoldShip) then
+    CoopSendSkillTraining(PlayerHoldShip, Byte(Sender.UserValue));
   if CanUsePlayerExperience then
     GetPlayer.FreeExperience := PlayerHoldShip.FreeExperience;
   Galaxy.PrimeIntegrityChecksum1(435);
@@ -6260,7 +6261,7 @@ begin
       Item := (SelectedHoldItem as TCountableItem).Split(Count);
       Price := Item.CalculateResaleValue(GetPlayer.GetEffectiveSkillLevel(psTrading));
       // Co-op network client: the host repeats the sale (CoopCommands).
-      if PlayerHoldShip = GetPlayer then
+      if CoopCarriesShip(PlayerHoldShip) then
         CoopSendItemSale(SelectedHoldItem, Count, Price, False);
       GetPlayer.SetMoney(GetPlayer.Money + Price);
       Item.Free;
@@ -6268,7 +6269,7 @@ begin
     else
     begin
       Price := SelectedHoldItem.CalculateResaleValue(GetPlayer.GetEffectiveSkillLevel(psTrading));
-      if PlayerHoldShip = GetPlayer then
+      if CoopCarriesShip(PlayerHoldShip) then
         CoopSendItemSale(SelectedHoldItem, 0, Price, False);
       GetPlayer.SetMoney(GetPlayer.Money + Price);
       if SelectedHoldItem is TCountableItem then
@@ -6367,11 +6368,14 @@ begin
         Exit;
     ShipStateChanged := True;
     SoundManager.PlaySound('Sound.Sell');
-    // Co-op network client: goods of its own hold; the host has them there.
-    if (PlayerHoldShip = GetPlayer) and (SelectedHoldOrigin = 0) then
-      CoopSendGoodsTrade(False, SelectedGoodsIndex, Count, GetPlayer.ShopGoodsSellPrice(SelectedGoodsIndex, nil));
+    Price := GetPlayer.ShopGoodsSellPrice(SelectedGoodsIndex, nil);
     Inc(GetPlayer.CargoGoods[SelectedGoodsIndex].Count, SelectedGoodsQuantity);
     Inc(GetPlayer.CargoGoods[SelectedGoodsIndex].TotalCost, SelectedGoodsCost);
+    // Co-op network client: goods taken from the storage or a tranclucator's hold are in the
+    // ranger's hold now, and what is not sold stays there; the host hears of that first.
+    if (PlayerHoldShip <> GetPlayer) or (SelectedHoldOrigin <> 0) then
+      CoopSendShipLayout(PlayerHoldShip);
+    CoopSendGoodsTrade(False, SelectedGoodsIndex, Count, Price);
     GetPlayer.SellGoodsToLocation(SelectedGoodsIndex, Count);
     SelectedHoldKind := phkEmpty;
     Galaxy.PrimeIntegrityChecksum1(497);
@@ -9570,7 +9574,7 @@ var
       end;
       Price := Item.CalculateResaleValue(GetPlayer.GetEffectiveSkillLevel(psTrading));
       // Co-op network client: the host repeats the sale (CoopCommands).
-      if PlayerHoldShip = GetPlayer then
+      if CoopCarriesShip(PlayerHoldShip) then
         CoopSendItemSale(Item, 0, Price, True);
       GetPlayer.SetMoney(GetPlayer.Money + Price);
       if Price <> 0 then
@@ -9698,6 +9702,8 @@ begin
             end
             else
             begin
+              // Co-op network client: the host makes the same swap (CoopCommands).
+              CoopSendGoodsTrade(False, Good, PlayerHoldShip.CargoGoods[Good].Count, GetPlayer.ShopGoodsSellPrice(Good, nil), PlayerHoldShip);
               SavedCount := GetPlayer.CargoGoods[Good].Count;
               SavedCost := GetPlayer.CargoGoods[Good].TotalCost;
               GetPlayer.CargoGoods[Good].Count := PlayerHoldShip.CargoGoods[Good].Count;

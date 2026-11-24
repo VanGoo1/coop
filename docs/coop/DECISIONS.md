@@ -327,3 +327,17 @@ state machine and would still need the id notes for split stacks. The layout goe
 change the screen makes, so the host has it before the client's next command. After a refusal
 the client holds its layouts until the next snapshot instead of sending ones the host must
 refuse.
+
+## 2026-11-24: A tranclucator's hold and the satellites ride on the same layout
+
+The ship screen of one's own tranclucator moves items just as the ranger's own does, and the
+satellites panel of an uninhabited planet moves satellites between the hold and the planet's
+trajectories, again with nothing created or lost. Both are added to the layout instead of new
+commands: the tranclucator's items and goods follow the ranger's, the satellites carry their
+planet and trajectory. Items stay on their ship or go through the storage (the game has no other
+way between the two), goods add up over both holds and the storage, and a satellite may only go
+out to the planet the ranger is on. Selling from the tranclucator's hold puts the goods into the
+ranger's hold first, as the game does, so the client sends that layout and then the ordinary
+sale; only "sell all", which swaps the goods in and out within one call, names the tranclucator
+in the sale. Picking up a find on a planet does create an item in the ranger's possession, so it
+is a command of its own that the host checks (explored far enough, room in the hold).

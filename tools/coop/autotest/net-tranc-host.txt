@@ -1,0 +1,54 @@
+# p3-ship, host side: a new game with two humans; the client (net-tranc-client.txt) opens the
+# ship screen of its own tranclucator from the hangar at its station, puts the tranclucator's
+# stack into storage, trains the tranclucator's skill with its own experience, sells part of its
+# goods one way and the rest with "sell all"; the host takes each layout and command. Runs with:
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-tranc-host.txt -ClientScript tools/coop/autotest/net-tranc-client.txt -HostArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+# The client does the same on its copy a little later; the test items get the same ids.
+cheat tranclucator 2
+cheat exp 2 3000
+assert tranc 2 == 5
+assert trancgoods 2 == 20
+set s0 stored 2
+set m0 money 2
+set g0 goods 2
+set k0 trancskills 2
+set x0 freeexp 2
+waitfor stored 2 > $s0 timeout=240         # the stack went into storage
+assert tranc 2 == 4
+assert net:refused == 0
+waitfor trancskills 2 > $k0 timeout=180    # trained with the owner's experience
+assert freeexp 2 < $x0
+assert net:refused == 0
+waitfor goods 2 > $g0 timeout=180          # five sold, five into the ranger's own hold
+assert trancgoods 2 == 10
+assert money 2 > $m0
+assert net:refused == 0
+set m1 money 2
+waitfor tranc 2 == 3 timeout=180           # "sell all": the engine and the other goods
+assert trancgoods 2 == 0
+assert money 2 > $m1
+assert net:refused == 0
+set m2 money 2
+set g2 goods 2
+endturns net:clients == 0 timeout=900      # until the client has checked the next day and left
+assert net:refused == 0
+assert net:mismatched == 0
+assert money 2 == $m2
+assert goods 2 == $g2
+waitfor idle
+shot host-last
+end

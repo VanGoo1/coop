@@ -554,7 +554,59 @@ PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
   `net-items`, `net-storage`, `net-equip`, `net-service` and `net-goods` pass again. From the star map the ship screen is the screen
   `ship`, not a dialog.
 - Still not carried: the tranclucator's hold, the planet's other services (`fPlanetNO`); the
-  arcade's drops belong to the arcade (`p5-arcade`).
+  arcade's drops belong to the arcade (`p5-arcade`) (the first two: next section).
+
+### Network tranclucator hold and uninhabited planets (2026-11-24, checklist `p3-ship`, fifth part)
+
+- The ship screen of one's own tranclucator: a right click on it in the hangar
+  (`TfHangar.MainRightButtonDown`, Ctrl packs it) opens `TfShip2` with `PlayerHoldShip` = the
+  tranclucator; the storage is still the player's there. What differs from one's own ship:
+  - the sale slot (`SpecialSlot2`) sells goods through the player's hold (the selected goods are
+    added to `GetPlayer.CargoGoods`, `SellGoodsToLocation` sells the count asked, the rest stays
+    in the player's hold); "sell all" (`SellHoldClicked`, the button `SellAllFromHold` on the
+    large hold panel `PanelRH`, opened with `ToRH`) swaps the tranclucator's goods into the
+    player's hold for each kind and back;
+  - training (`TrainSkill`) raises the tranclucator's `BaseSkills` with the owner's
+    `FreeExperience` (`CanUsePlayerExperience`);
+  - it may not give up its only engine or tanks (`NeedsEquipmentType`); a hull from storage and
+    items "used" from the hold work only on the player's ship (`IsHoldNormalShip`);
+  - repair nodes: `GetPlayer.GetAvailableNodeCount(PlayerHoldShip)`,
+    `ConsumeAvailableNodes(Nodes, PlayerHoldShip)`.
+  Items move between the two ships only through the storage.
+- `fPlanetNO` (an uninhabited planet): the research panel (`ButResearch`, `ButClose`) shows the
+  satellites in the hold (`Slot_0i..5i`, ordered by `TSatellite.TrajectoryIndex`, renumbered
+  when the panel opens: `AssignSatelliteIndicesFromHoldOrder`) and up to six trajectories
+  (`ProbeOrbitCount`). A satellite taken up (`HeldSatellite`, origin 0 hold, 1 trajectory) and
+  put on a trajectory goes into `TPlayer.Satellites` with `TargetPlanet` and `TrajectoryIndex`;
+  exploring is the host's day (`ProcessHumanSatelliteExploration`, per human). Items found
+  (`TPlanet.SurfaceLootEntries`: grid cell, terrain, `SurfaceTileIndex` against
+  `Water/Land/HillExplored`, `Unavailable`) are picked up with a click
+  (`ResearchMapMouseDown`): goods into the hold, artefacts into `Artefacts`, the rest into
+  `Inventory`, a packed tranclucator becomes the player's; the hold must have room. The
+  entries are in the planet's save, so snapshots carry them.
+- Commands (protocol version 9): the layout (`ckShipLayout`) also carries the satellites out
+  (planet id, trajectory) and, from a tranclucator's screen, its id, items and goods; the host
+  takes it if the tranclucator is the human's and where it is (`IsHumanTranclucatorHere`), the
+  items of each ship stay on it or go through the storage, the goods add up over both holds and
+  the storage, and a satellite goes out only from the hold to the planet the human is on. Item
+  commands find their item on the human, its tranclucator here or the storage, and act on that
+  ship (`iaDropGoods` names the tranclucator's hull for its hold). `ckTrainSkill` carries the
+  ship; `ckSellGoods` carries a ship for "sell all" of a tranclucator's goods; `ckPlanetLoot`
+  (planet id, item id) is a pickup, checked for exploring and room. The satellites panel sends
+  the layout whenever no satellite is held.
+- Tests (`run-net.ps1`, `net-tranc-*.txt` and `net-planet-*.txt`; autotest cheats
+  `tranclucator`, `satellite`, `loot`, commands `hangarclick tranc`, `mapclick <n|loot>`,
+  `land empty`, fields `tranc`, `trancgoods`, `trancskills`, `satellites`, `loot`): at its
+  station the client opens its tranclucator, stores its stack, trains it, sells 5 of 10 units
+  of goods and then all the rest; on an uninhabited planet it sends a satellite out, picks up a
+  find, takes the satellite back and sends it out again. The host takes every command (none
+  refused) and the next snapshots match. Passed with a 64-bit client (runs `20261124-110107-net`,
+  `20261124-110310-net`) and a 32-bit client (runs `20261124-110802-net`, `20261124-111015-net`);
+  `net`, `net-orders`, `net-attack`, `net-goods`, `net-equip`, `net-storage`, `net-service`,
+  `net-items` and `net-drop` pass again with protocol version 9.
+- An autotest tranclucator made by hand needs `RefreshGraphic` before `RefreshGraphicSize`
+  (otherwise an access violation); `TTranclucator.Init` is random, so the cheat copies the
+  human's items instead, to stay the same on both copies.
 
 ## 4. The FPC port: what matters for co-op
 

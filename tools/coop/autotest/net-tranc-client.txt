@@ -1,0 +1,100 @@
+# p3-ship, client side (with net-tranc-host.txt): the second human gets a tranclucator at its
+# station (on both copies), opens its ship screen from the hangar, puts its stack of protoplasm
+# into storage, trains its manoeuvrability with the ranger's experience, sells five of its ten
+# units of food (the other five go into the ranger's hold) and the rest of its hold with "sell
+# all". The host takes each, and the next snapshot keeps the money, the goods and the storage.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+assert docked 2 == 1
+wait 5000                                  # the host has made its changes by now
+cheat tranclucator 2
+cheat exp 2 3000
+assert tranc 2 == 5
+set s0 stored 2
+set g0 goods 2
+set m0 money 2
+set k0 trancskills 2
+set x0 freeexp 2
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+wait 2000
+shot client-hangar
+hangarclick tranc
+waitfor dialog
+wait 1500
+dumpui
+shot client-tranclucator
+holdclick stack                            # the tranclucator's protoplasm
+wait 1000
+click Storage_0i
+waitfor control=Sub
+key ENTER                                  # all of it
+wait 1500
+waitfor idle
+shot client-stack-stored
+assert stored 2 > $s0
+assert tranc 2 == 4
+waitfor net:commands >= 1 timeout=60       # the layout with the tranclucator's hold
+assert net:refused == 0
+click Skill1Add                            # manoeuvrability of the tranclucator
+wait 1500
+waitfor idle
+assert trancskills 2 > $k0
+assert freeexp 2 < $x0
+waitfor net:commands >= 2 timeout=60
+assert net:refused == 0
+holdclick goods                            # food
+wait 1000
+click SC_Slot2_But                         # sold: how many?
+waitfor control=Sub
+key LEFT
+key LEFT
+key LEFT
+key LEFT
+key LEFT
+key ENTER                                  # five of ten
+wait 1500
+waitfor idle
+shot client-goods-sold
+assert goods 2 > $g0
+assert trancgoods 2 == 10
+assert money 2 > $m0
+waitfor net:commands >= 4 timeout=60       # the layout and the sale
+assert net:refused == 0
+set m1 money 2
+click ToRH                                 # the large hold, with its buttons
+wait 1500
+click SellAllFromHold
+waitfor dialog
+wait 1000
+key ENTER
+wait 2000
+waitfor idle
+shot client-sold-all
+assert tranc 2 == 3
+assert trancgoods 2 == 0
+assert money 2 > $m1
+waitfor net:commands >= 6 timeout=60       # the engine and the medicine
+assert net:refused == 0
+click FromRH
+wait 1500
+key ESC
+waitfor nodialog
+waitfor screen=hangar
+waitfor idle
+set m2 money 2
+set g2 goods 2
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+assert net:mismatched == 0
+assert net:refused == 0
+assert money 2 == $m2
+assert goods 2 == $g2
+end

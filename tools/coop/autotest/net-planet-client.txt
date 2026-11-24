@@ -1,0 +1,75 @@
+# p3-ship, client side (with net-planet-host.txt): the second human takes off, lands on the first
+# uninhabited planet of its star and waits for the host's satellite and find there; then opens
+# the research panel, sends the satellite out on the first trajectory, picks up the find (a
+# stack of protoplasm), takes the satellite back into the hold and sends it out again. The host
+# takes each layout and the pickup, and the next snapshot keeps them.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+assert docked 2 == 1
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+planets
+land empty
+set p target 2
+endturns loot 2 == 1 && planet 2 == $p timeout=900
+waitfor screen=planetno timeout=120
+waitfor idle
+assert net:mismatched == 0
+set u0 units 2
+click ButResearch
+wait 2000
+waitfor idle
+shot client-research
+click Slot_0i                              # the satellite taken up
+wait 1000
+mapclick 1                                 # sent out
+wait 1500
+waitfor idle
+shot client-satellite-out
+assert satellites 2 == 1
+waitfor net:commands >= 1 timeout=60
+assert net:refused == 0
+mapclick loot
+wait 1500
+waitfor idle
+shot client-loot
+assert loot 2 == 0
+assert units 2 > $u0
+assert net:refused == 0
+mapclick 1                                 # the satellite taken back up
+wait 1000
+click Slot_0i                              # into the hold
+wait 1500
+waitfor idle
+assert satellites 2 == 0
+assert net:refused == 0
+click Slot_0i
+wait 1000
+mapclick 1                                 # out again
+wait 1500
+waitfor idle
+shot client-satellite-again
+assert satellites 2 == 1
+assert net:refused == 0
+click ButClose
+wait 1000
+waitfor idle
+set u1 units 2
+set n1 net:applied
+click PM_EndTurn
+waitfor net:applied > $n1 timeout=300
+waitfor idle
+assert net:mismatched == 0
+assert net:refused == 0
+assert satellites 2 == 1
+assert units 2 == $u1
+end

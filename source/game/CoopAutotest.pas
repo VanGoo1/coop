@@ -40,6 +40,16 @@ unit CoopAutotest;
 //   cheat storehull <human>        a copy of the hull into the storage where the human is
 //                                  (test items get the same ids on the host and the client
 //                                  when both make them in the same order)
+//   cheat tranclucator <human>     a tranclucator of the human's where it is (landed or docked):
+//                                  copies of its hull, tanks and engine on, a copy of the engine,
+//                                  a stack of 10 protoplasm and 10 units each of goods 0 and 1 in its hold
+//   cheat satellite <human>        a satellite into the hold
+//   cheat loot <human>             a stack of 4 protoplasm found on the planet where it is landed
+//   hangarclick tranc              right click on the active human's tranclucator in the hangar
+//                                  (its ship screen)
+//   mapclick <n|loot>              click on trajectory n (1-based) of the open uninhabited planet's
+//                                  research map, or on the first item found there that can be
+//                                  picked up
 //   shopbuy [weapon]               click the cheapest item (a weapon) of the open equipment
 //                                  shop that the active human can pay for and carry (not a hull)
 //   endturns <condition> [timeout=<s>]   until the condition holds (default 600 s): confirm
@@ -64,7 +74,9 @@ unit CoopAutotest;
 // stored (entries of its storage where it is), units (of stacks in its hold and that storage),
 // goods (units of goods in its hold), skills (the sum of its skill levels), freeexp, hullid
 // (the id of its hull), modules (its items with a micromodule built in), config (its equipment
-// configuration chosen, 0-based), floating (items floating in its star),
+// configuration chosen, 0-based), floating (items floating in its star), satellites (out at
+// planets), loot (items found on the planet where it is landed), tranc (items of its tranclucator
+// where it is, 0 if none), trancgoods (goods units in that one's hold), trancskills (its skills),
 // or label:<control>, the number a label on the screen shows, or net:<name>, a value of the
 // network session (CoopSessionValue: clients, sent, acked, connected, applied, day, ...).
 
@@ -77,7 +89,8 @@ implementation
 
 uses
   Classes, SysUtils, Types, EC_Buf, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
-  GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aShip, ThreadCalc, CoopSession, fEquipmentShop, fShip2, fStarMap, fTalk;
+  GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopSession, fEquipmentShop, fHangar, fPlanetNO,
+  fShip2, fStarMap, fTalk;
 
 type
   // The galaxy is not there: no game yet, or a co-op snapshot is being loaded. A condition
@@ -535,7 +548,7 @@ begin
     end;
 end;
 
-function SkillLevels(Human: TPlayer): Integer;
+function SkillLevels(Human: TShip): Integer;
 var
   Skill: TPilotSkill;
 begin
@@ -693,6 +706,176 @@ begin
   LogGameMessage(gllInfo, 'autotest', Format('Hull %d into the storage of %s', [Hull.Id, string(Human.Name)]));
 end;
 
+// The same item, with a test id.
+function CloneItem(Item: TItem): TItem;
+var
+  Buffer: TBufEC;
+begin
+  Buffer := TBufEC.Create;
+  try
+    Item.SaveToBuffer(Buffer);
+    Buffer.SetPosition(0);
+    Result := CreateItemByType(Item.ItemType);
+    LoadedSaveVersion := CurrentSaveVersion;
+    Result.LoadFromBuffer(Buffer, Galaxy);
+  finally
+    Buffer.Free;
+  end;
+  Result.Id := NextTestItemId;
+  if Result is TEquipment then
+    TEquipment(Result).EquippedFlag := 0;
+end;
+
+// Human's own tranclucator where it is, nil if none.
+function HumanTranclucator(Human: TPlayer): TShip;
+var
+  I: Integer;
+begin
+  Result := nil;
+  if Human.CurrentStar <> nil then
+    for I := 0 to Human.CurrentStar.Ships.Count - 1 do
+      if IsHumanTranclucatorHere(Human, Human.CurrentStar.Ships[I]) then
+        Exit(Human.CurrentStar.Ships[I]);
+end;
+
+procedure AddTranclucator(Human: TPlayer);
+var
+  Ship: TTranclucator;
+  Item: TItem;
+  Stack: TProtoplasm;
+begin
+  if not Human.IsOnPlanet and not Human.IsDockedToShip then
+    raise Exception.Create('the ranger is neither landed nor docked');
+  Ship := TTranclucator.Create;
+  Ship.Id := $50000000 + NextTestItemId - $40000000;
+  Ship.TypeId := stTranclucator;
+  Ship.OwnerShip := Human;
+  Ship.OwnerId := Human.GetHull.OwnerId;
+  Ship.CurrentStar := Human.CurrentStar;
+  Ship.CurrentStar.Ships.Add(Ship);
+  if Human.IsOnPlanet then
+    Ship.CurrentPlanet := Human.CurrentPlanet
+  else
+    Ship.DockedTo := Human.DockedTo;
+  Ship.Position := Human.Position;
+  Ship.Name := '';
+  Ship.GraphDominator := Galaxy.GraphDominatorSurfacesEnabled;
+  Ship.TechKnowledge := 8;
+  Item := CloneItem(Human.GetHull);
+  Ship.Inventory.Add(Item);
+  Ship.EquipItem(TEquipment(Item));
+  THull(Item).OwnerShip := Ship;
+  Ship.RefreshGraphic;
+  Item := CloneItem(Human.GetFuelTanks);
+  Ship.Inventory.Add(Item);
+  Ship.EquipItem(TEquipment(Item));
+  Item := CloneItem(Human.GetEngine);
+  Ship.Inventory.Add(Item);
+  Ship.EquipItem(TEquipment(Item));
+  Ship.Inventory.Add(CloneItem(Human.GetEngine));
+  Stack := TProtoplasm.Create;
+  Stack.Init(10, 0);
+  Stack.Id := NextTestItemId;
+  Ship.Inventory.Add(Stack);
+  Ship.CargoGoods[0].Count := 10;
+  Ship.CargoGoods[0].TotalCost := 100;
+  Ship.CargoGoods[1].Count := 10;
+  Ship.CargoGoods[1].TotalCost := 100;
+  Ship.RefreshGraphicSize;
+  Ship.RefreshDerivedStats(True);
+  Ship.RefreshCurrentStanding;
+  LogGameMessage(gllInfo, 'autotest', Format('Tranclucator %d for %s', [Ship.Id, string(Human.Name)]));
+end;
+
+procedure AddSatellite(Human: TPlayer);
+var
+  Satellite: TSatellite;
+begin
+  Satellite := TSatellite.Create;
+  Satellite.InitGenerated(0, Human.GetHull.OwnerId, 12345);
+  Satellite.Id := NextTestItemId;
+  Human.Inventory.Add(Satellite);
+  Human.RefreshDerivedStats(True);
+  LogGameMessage(gllInfo, 'autotest', Format('Satellite %d (weight %d) for %s', [Satellite.Id, Satellite.Weight, string(Human.Name)]));
+end;
+
+procedure AddPlanetLoot(Human: TPlayer);
+var
+  Planet: TPlanet;
+  Entry: PPlanetSurfaceLootEntry;
+  Stack: TProtoplasm;
+  X, Y, I: Integer;
+  Taken: Boolean;
+begin
+  if not Human.IsOnPlanet then
+    raise Exception.Create('the ranger is not landed');
+  Planet := Human.CurrentPlanet;
+  if Planet.SurfaceLootEntries = nil then
+    Planet.SurfaceLootEntries := TList.Create;
+  for Y := 1 to 4 do
+    for X := 1 to 8 do
+    begin
+      Taken := False;
+      for I := 0 to Planet.SurfaceLootEntries.Count - 1 do
+        if (PPlanetSurfaceLootEntry(Planet.SurfaceLootEntries[I]).GridX = X)
+            and (PPlanetSurfaceLootEntry(Planet.SurfaceLootEntries[I]).GridY = Y) then
+          Taken := True;
+      if Taken then
+        Continue;
+      Stack := TProtoplasm.Create;
+      Stack.Init(4, 0);
+      Stack.Id := NextTestItemId;
+      New(Entry);
+      Entry.GridX := X;
+      Entry.GridY := Y;
+      Entry.TerrainKind := ptLand;
+      Entry.Unavailable := False;
+      Entry.SurfaceTileIndex := 0;
+      Entry.Item := Stack;
+      Planet.SurfaceLootEntries.Add(Entry);
+      LogGameMessage(gllInfo, 'autotest', Format('Protoplasm %d found at %d,%d', [Stack.Id, X, Y]));
+      Exit;
+    end;
+  raise Exception.Create('no free cell for the loot');
+end;
+
+// Items found on the planet where Human is landed that it can pick up.
+function PlanetLootCount(Human: TPlayer): Integer;
+var
+  I: Integer;
+  Entry: PPlanetSurfaceLootEntry;
+  Planet: TPlanet;
+begin
+  Result := 0;
+  if not Human.IsOnPlanet or (Human.CurrentPlanet.SurfaceLootEntries = nil) then
+    Exit;
+  Planet := Human.CurrentPlanet;
+  for I := 0 to Planet.SurfaceLootEntries.Count - 1 do
+  begin
+    Entry := Planet.SurfaceLootEntries[I];
+    if not Entry.Unavailable
+        and (((Entry.TerrainKind = ptWater) and (Planet.WaterExplored >= Entry.SurfaceTileIndex))
+            or ((Entry.TerrainKind = ptLand) and (Planet.LandExplored >= Entry.SurfaceTileIndex))
+            or ((Entry.TerrainKind = ptHill) and (Planet.HillExplored >= Entry.SurfaceTileIndex))) then
+      Inc(Result);
+  end;
+end;
+
+// The hangar's slot control that shows the active human's tranclucator.
+function HangarTranclucatorControl: string;
+var
+  I: Integer;
+  Ship: TShip;
+begin
+  Ship := HumanTranclucator(GetPlayer);
+  if Ship = nil then
+    raise Exception.Create('the ranger has no tranclucator here');
+  for I := Low(HangarScreen.ShipSlots) to High(HangarScreen.ShipSlots) do
+    if HangarScreen.ShipSlots[I].ShipId = Ship.Id then
+      Exit('Ship' + IntToStr(I));
+  Result := '';
+end;
+
 // Items of Human (ship and artefacts) with a micromodule built in.
 function ModulesBuiltIn(Human: TPlayer): Integer;
 var
@@ -709,6 +892,9 @@ begin
 end;
 
 function HumanField(const Field: string; Human: TPlayer): Int64;
+var
+  Ship: TShip;
+  Good: TGoodsIndex;
 begin
   if Field = 'money' then
     Result := Human.Money
@@ -782,6 +968,23 @@ begin
     Result := Human.GetHull.Id
   else if Field = 'modules' then
     Result := ModulesBuiltIn(Human)
+  else if Field = 'satellites' then
+    Result := Human.Satellites.Count
+  else if Field = 'loot' then
+    Result := PlanetLootCount(Human)
+  else if (Field = 'tranc') or (Field = 'trancgoods') or (Field = 'trancskills') then
+  begin
+    Result := 0;
+    Ship := HumanTranclucator(Human);
+    if Ship <> nil then
+      if Field = 'tranc' then
+        Result := Ship.Inventory.Count + Ship.Artefacts.Count
+      else if Field = 'trancskills' then
+        Result := SkillLevels(Ship)
+      else
+        for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
+          Inc(Result, Ship.CargoGoods[Good].Count);
+  end
   else if Field = 'target' then
   begin
     Result := 0;
@@ -804,7 +1007,8 @@ begin
       or (Field = 'planet') or (Field = 'target') or (Field = 'inrange') or (Field = 'hull') or (Field = 'fuel')
       or (Field = 'equipped') or (Field = 'artefacts') or (Field = 'shop')
       or (Field = 'stored') or (Field = 'units') or (Field = 'goods') or (Field = 'skills') or (Field = 'freeexp')
-      or (Field = 'hullid') or (Field = 'modules') or (Field = 'config') or (Field = 'floating');
+      or (Field = 'hullid') or (Field = 'modules') or (Field = 'config') or (Field = 'floating')
+      or (Field = 'satellites') or (Field = 'loot') or (Field = 'tranc') or (Field = 'trancgoods') or (Field = 'trancskills');
 end;
 
 // Reads one value from Words starting at Index (a human field takes two words).
@@ -849,6 +1053,11 @@ begin
   I := StrToIntDef(Which, 0);
   if (I >= 1) and (I <= Star.Planets.Count) then
     Exit(TPlanet(Star.Planets[I - 1]));
+  // 'empty': the first uninhabited planet.
+  if LowerCase(Which) = 'empty' then
+    for I := 0 to Star.Planets.Count - 1 do
+      if TPlanet(Star.Planets[I]).OwnerId = oiUninhabited then
+        Exit(TPlanet(Star.Planets[I]));
   for I := 0 to Star.Planets.Count - 1 do
     if WideSameText(TPlanet(Star.Planets[I]).Name, UTF8Decode(Which)) then
       Exit(TPlanet(Star.Planets[I]));
@@ -1431,6 +1640,29 @@ begin
       ClickAfterWait := Copy(WaitCondition, 9, MaxInt);
       ClickAfterWaitRight := False;
     end
+    else if Command = 'hangarclick' then
+    begin
+      if LowerCase(Words[1]) <> 'tranc' then
+        raise Exception.CreateFmt('hangarclick: tranc, not "%s"', [Words[1]]);
+      if HangarTranclucatorControl = '' then
+        raise Exception.Create('the hangar does not show the tranclucator');
+      WaitCondition := 'control=' + HangarTranclucatorControl;
+      WaitDeadline := GetTickCount64 + 10000;
+      Waiting := True;
+      ClickAfterWait := Copy(WaitCondition, 9, MaxInt);
+      ClickAfterWaitRight := True;
+    end
+    else if Command = 'mapclick' then
+    begin
+      if LowerCase(Words[1]) = 'loot' then
+        Index := -1
+      else
+        Index := StrToInt(Words[1]) - 1;
+      if not UninhabitedPlanetScreen.AutotestMapPoint(Index, Center) then
+        raise Exception.CreateFmt('nothing to click for %s on the research map', [Words[1]]);
+      TestLog(Format('  map %s at %d,%d', [Words[1], Center.X, Center.Y]));
+      QueueClick(Center.X, Center.Y, False);
+    end
     else if Command = 'clickuntil' then
     begin
       RepeatPoint := Types.Point(StrToInt(Words[1]), StrToInt(Words[2]));
@@ -1498,6 +1730,12 @@ begin
         AddMicroModule(HumanAt(Words[2]), LowerCase(Words[3]))
       else if LowerCase(Words[1]) = 'storehull' then
         StoreHullCopy(HumanAt(Words[2]))
+      else if LowerCase(Words[1]) = 'tranclucator' then
+        AddTranclucator(HumanAt(Words[2]))
+      else if LowerCase(Words[1]) = 'satellite' then
+        AddSatellite(HumanAt(Words[2]))
+      else if LowerCase(Words[1]) = 'loot' then
+        AddPlanetLoot(HumanAt(Words[2]))
       else
         raise Exception.CreateFmt('unknown cheat %s', [Words[1]]);
     end
