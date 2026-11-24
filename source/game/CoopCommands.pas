@@ -48,6 +48,9 @@ unit CoopCommands;
 //     cancelled planetary battle), i32 quest number, i32 negotiation level (-1 easier .. 1 harder),
 //     i32 money (the price paid, or the quest's reward), i32 deadline day, u16 count and u32 ids of
 //     the items the client got (the letter of a quest taken, rewards)
+//   ckStation (fRuinsTalk, checklist p3-gov): location (the station), u8 action (sa*), u32 object
+//     id, i32 value, i32 money, i32 extra, i32 day, u16 count and u32 ids of the items the client
+//     got (see the sa* constants for what each means)
 //   ckDialog (checklist p3-gov): location, then the steps of script code a screen of the client ran
 //     (a government's dialogue, the scripts started when a planet's screen opens), see CoopDialogs
 // A location is u8 kind (1 planet, 2 station, 0 none) and u32 id. A possession is u8 kind:
@@ -87,6 +90,7 @@ const
   ckPlanetLoot = 16;
   ckGovernment = 17;
   ckDialog = 18;
+  ckStation = 19;
 
   // What the government screen did (ckGovernment).
   gaBribe = 1;            // the bribe paid
@@ -100,6 +104,26 @@ const
   gaLiberation = 9;       // the liberator's rewards collected
   gaPrison = 10;          // the ranger goes to prison
   gaLeavePrison = 11;     // and has served its term
+
+  // What a station's own services did (ckStation, fRuinsTalk).
+  saDepositNodes = 1;     // ranger centre: the nodes in the hold handed in (value: count)
+  saBuyModule = 2;        // ranger centre: a micromodule for nodes (value: offer 1..3, extra:
+                          // the module template, money: the nodes)
+  saModuleForNodes = 3;   // ranger centre: a micromodule given for nodes (object: the item,
+                          // money: the nodes)
+  saTakeLoan = 4;         // business centre: a loan (value: offer 1..3, money: the sum, extra:
+                          // the debt, day: due)
+  saRepayLoan = 5;        // business centre: the debt paid back (money)
+  saDeposit = 6;          // business centre: a deposit (value: offer 1..3, money: the sum,
+                          // extra: the interest rate in tenths of a percent)
+  saWithdraw = 7;         // business centre: the deposit taken back (money: paid out)
+  saMedicalPolicy = 8;    // business centre: the medical policy bought (money)
+  saExamine = 9;          // medical centre: the doctor looked at the captain's diseases
+  saTreat = 10;           // medical centre: a disease cured (value: 1..12, money)
+  saTreatAll = 11;        // medical centre: every disease cured (money)
+  saStimulant = 12;       // medical centre: a stimulant bought (value: 13..24, money, day: expires)
+  saModernize = 13;       // any station: its modernization paid for (money)
+  saSpecialShip = 14;     // pirate, military or science base: its special hull bought (money)
 
   sfSellAll = 1;
 
@@ -181,6 +205,10 @@ function NewHumanItems(Human: TPlayer; const Before: TItemIds): TItemArray;
 procedure WriteGovernmentAction(Buffer: TBufEC; Human: TPlayer; Action: Byte; ObjectId: Cardinal;
     Value, Number, Level, Money, Deadline: Integer; const Items: array of TItem);
 
+// Human used a service of the station it is docked at (ckStation).
+procedure WriteStationAction(Buffer: TBufEC; Human: TPlayer; Action: Byte; ObjectId: Cardinal;
+    Value, Money, Extra, Day: Integer; const Items: array of TItem);
+
 // Item has a script that may answer being used on another item or having one used on it (its
 // script item, or an artefact's or useless item's action code).
 function ItemHasActionCode(Item: TItem): Boolean;
@@ -232,6 +260,7 @@ uses
   fEquipmentShop,
   fGov,
   fHangar,
+  StationServices,
   CoopDialogs;
 
 const
@@ -2741,6 +2770,25 @@ begin
     Buffer.AddDWord(Items[I].Id);
 end;
 
+procedure WriteStationAction(Buffer: TBufEC; Human: TPlayer; Action: Byte; ObjectId: Cardinal;
+    Value, Money, Extra, Day: Integer; const Items: array of TItem);
+var
+  I: Integer;
+begin
+  Buffer.AddByte(ckStation);
+  Buffer.AddDWord(Human.Id);
+  WriteLocation(Buffer, Human);
+  Buffer.AddByte(Action);
+  Buffer.AddDWord(ObjectId);
+  Buffer.AddInt32(Value);
+  Buffer.AddInt32(Money);
+  Buffer.AddInt32(Extra);
+  Buffer.AddInt32(Day);
+  Buffer.AddWord(Length(Items));
+  for I := 0 to High(Items) do
+    Buffer.AddDWord(Items[I].Id);
+end;
+
 // The items the host's Human got in the action (NewHumanItems) stand for the client's ClientIds
 // in the same order, so the client's later commands find them. A random reward the host chose
 // differently is replaced on the client by the next snapshot.
@@ -3005,6 +3053,266 @@ begin
   end;
 end;
 
+// A micromodule in Human's hold by id (the client's id noted for an item it made since its
+// snapshot).
+function HoldMicroModule(Human: TPlayer; Id: Cardinal): TMicroModule;
+var
+  I: Integer;
+begin
+  Id := HostItemId(Human, Id);
+  for I := 0 to Human.Inventory.Count - 1 do
+    if (TItem(Human.Inventory[I]).Id = Id) and (TObject(Human.Inventory[I]) is TMicroModule) then
+      Exit(TMicroModule(Human.Inventory[I]));
+  Result := nil;
+end;
+
+// ckStation: a service of the station Human is docked at, repeated with the host's own quote
+// (StationServices). Human is the active player here.
+function StationAction(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString): Boolean;
+var
+  Action: Byte;
+  ObjectId: Cardinal;
+  Value, Money, Extra, Day, I, Count, Cost, Refusal, LowCost, MediumCost: Integer;
+  ClientIds, Before: TItemIds;
+  Modules, Costs, Amounts, Debts, DueTurns: TStationQuote3;
+  Rate: Single;
+  Offers: TStimulantOffers;
+  MaxStimulants, LawStimulants: Integer;
+  Module: TMicroModule;
+  Hull: THull;
+  Kind: TShipType;
+
+  function Wrong(const Why: UnicodeString): Boolean;
+  begin
+    Text := Why;
+    Result := False;
+  end;
+
+  function NeedStation(Wanted: TShipType): Boolean;
+  begin
+    Result := Kind = Wanted;
+    if not Result then
+      Text := WideFormat('the station is a %s, not a %s',
+          [UnicodeString(ShipTypeNames[Kind].Name), UnicodeString(ShipTypeNames[Wanted].Name)]);
+  end;
+
+  function NeedMoney(Sum: Integer): Boolean;
+  begin
+    Result := Human.Money >= Sum;
+    if not Result then
+      Text := WideFormat('it costs %d, the ranger has %d', [Sum, Human.Money]);
+  end;
+
+  function SamePrice(Host, Client: Integer; const What: UnicodeString): Boolean;
+  begin
+    Result := Host = Client;
+    if not Result then
+      Text := WideFormat('%s is %d here, %d at the client', [What, Host, Client]);
+  end;
+
+begin
+  Result := False;
+  Text := ReadLocation(Buffer, Human);
+  Action := Buffer.GetByte;
+  ObjectId := Buffer.GetUInt32;
+  Value := Buffer.GetInt32;
+  Money := Buffer.GetInt32;
+  Extra := Buffer.GetInt32;
+  Day := Buffer.GetInt32;
+  Count := Buffer.GetWord;
+  SetLength(ClientIds, Count);
+  for I := 0 to Count - 1 do
+    ClientIds[I] := Buffer.GetUInt32;
+  if Text <> '' then
+    Exit;
+  if not (Human.DockedTo is TRuins) then
+    Exit(Wrong('the ranger is not docked at a station'));
+  Kind := Human.DockedTo.TypeId;
+  Before := HumanItemIds(Human);
+  case Action of
+    saDepositNodes:
+      begin
+        if not NeedStation(rstRangerCenter) then
+          Exit;
+        if Human.GetCarriedNodeCount <> Value then
+          Exit(Wrong(WideFormat('the ranger carries %d nodes, the client handed in %d', [Human.GetCarriedNodeCount, Value])));
+        Count := DepositNodesAtStation;
+        Text := WideFormat('%d nodes handed in at %s, %d in the centres', [Count, LocationName(Human), Human.BaseNodes]);
+      end;
+    saBuyModule:
+      begin
+        if not NeedStation(rstRangerCenter) then
+          Exit;
+        if (Value < 1) or (Value > 3) then
+          Exit(Wrong(WideFormat('no offer %d', [Value])));
+        RangerCenterModuleOffers(Modules, Costs);
+        if not SamePrice(Modules[Value], Extra, 'the micromodule') or not SamePrice(Costs[Value], Money, 'the price in nodes') then
+          Exit;
+        if Human.BaseNodes < Money then
+          Exit(Wrong(WideFormat('it costs %d nodes, the ranger has %d', [Money, Human.BaseNodes])));
+        BuyRangerCenterModule(Extra, Money);
+        Text := WideFormat('micromodule %d bought for %d nodes', [Extra, Money]);
+      end;
+    saModuleForNodes:
+      begin
+        if not NeedStation(rstRangerCenter) then
+          Exit;
+        Module := HoldMicroModule(Human, ObjectId);
+        if Module = nil then
+          Exit(Wrong(WideFormat('no micromodule %d in the hold', [ObjectId])));
+        RangerCenterExchangeCosts(LowCost, MediumCost);
+        if not SamePrice(Module.CalculateNodeExchangeValue(LowCost, MediumCost), Money, 'the micromodule''s worth') then
+          Exit;
+        ExchangeModuleForNodes(Module, LowCost, MediumCost);
+        Text := WideFormat('micromodule %d given for %d nodes', [ObjectId, Money]);
+      end;
+    saTakeLoan:
+      begin
+        if not NeedStation(rstBusinessCenter) then
+          Exit;
+        if Human.DebtAmount <> 0 then
+          Exit(Wrong('the ranger has a debt already'));
+        Refusal := BusinessLoanRefusal(I);
+        if Refusal <> 0 then
+          Exit(Wrong(WideFormat('the centre gives no loan (reason %d)', [Refusal])));
+        if (Value < 1) or (Value > 3) then
+          Exit(Wrong(WideFormat('no offer %d', [Value])));
+        BusinessLoanQuotes(Amounts, Debts, DueTurns);
+        if not SamePrice(Amounts[Value], Money, 'the loan') or not SamePrice(Debts[Value], Extra, 'the debt')
+            or not SamePrice(DueTurns[Value], Day, 'the day it is due') then
+          Exit;
+        TakeBusinessLoan(Money, Extra, Day);
+        Text := WideFormat('a loan of %d taken, %d due on day %d', [Money, Extra, Day]);
+      end;
+    saRepayLoan:
+      begin
+        if not NeedStation(rstBusinessCenter) then
+          Exit;
+        if not SamePrice(Human.DebtAmount, Money, 'the debt') then
+          Exit;
+        if (Money = 0) or (Human.Money <= Money) then
+          Exit(Wrong(WideFormat('the debt is %d, the ranger has %d', [Money, Human.Money])));
+        RepayBusinessLoan;
+        Text := WideFormat('a debt of %d paid back', [Money]);
+      end;
+    saDeposit:
+      begin
+        if not NeedStation(rstBusinessCenter) then
+          Exit;
+        if (Human.DepositAmount <> 0) or (Human.DebtDefaultCount >= 3) then
+          Exit(Wrong('the centre takes no deposit from the ranger'));
+        if (Value < 1) or (Value > 3) then
+          Exit(Wrong(WideFormat('no offer %d', [Value])));
+        BusinessDepositQuotes(Amounts, Rate);
+        if not SamePrice(Amounts[Value], Money, 'the deposit') or not SamePrice(Round(Rate * 10), Extra, 'the rate in tenths')
+            or not NeedMoney(Money) then
+          Exit;
+        OpenBusinessDeposit(Money, Rate);
+        Text := WideFormat('a deposit of %d at %d tenths of a percent', [Money, Extra]);
+      end;
+    saWithdraw:
+      begin
+        if not NeedStation(rstBusinessCenter) then
+          Exit;
+        if Human.DepositAmount = 0 then
+          Exit(Wrong('the ranger has no deposit'));
+        if Human.CurrentStar.Battle <> 0 then
+          Exit(Wrong('a battle goes on in the star'));
+        if Galaxy.CurrentTurn - Human.DepositStartTurn <= 30 then
+          Exit(Wrong('the deposit is not 30 days old'));
+        if not SamePrice(Human.ComputeDepositAccruedValue, Money, 'the deposit with interest') then
+          Exit;
+        WithdrawBusinessDeposit;
+        Text := WideFormat('the deposit taken back: %d', [Money]);
+      end;
+    saMedicalPolicy:
+      begin
+        if not NeedStation(rstBusinessCenter) then
+          Exit;
+        if Human.MedicalPolicyTicks > 0 then
+          Exit(Wrong('the ranger has a policy'));
+        if not SamePrice(MedicalPolicyCost, Money, 'the policy') or not NeedMoney(Money) then
+          Exit;
+        BuyMedicalPolicy(Money);
+        Text := WideFormat('a medical policy bought for %d', [Money]);
+      end;
+    saExamine:
+      begin
+        if not NeedStation(rstMedicalBase) then
+          Exit;
+        ExamineDiseases;
+        Text := 'the doctor saw the captain';
+      end;
+    saTreat:
+      begin
+        if not NeedStation(rstMedicalBase) then
+          Exit;
+        if (Value < 1) or (Value > 12) or (Human.CaptainHealth[TCaptainHealthEffect(Value)].Progress = 0) then
+          Exit(Wrong(WideFormat('the captain has no disease %d', [Value])));
+        if not SamePrice(DiseaseTreatmentCost(Value), Money, 'the cure') or not NeedMoney(Money) then
+          Exit;
+        TreatDisease(Value, Money);
+        Text := WideFormat('disease %d cured for %d', [Value, Money]);
+      end;
+    saTreatAll:
+      begin
+        if not NeedStation(rstMedicalBase) then
+          Exit;
+        if not Human.HasPresentDisease then
+          Exit(Wrong('the captain has no disease'));
+        if not SamePrice(TreatAllDiseasesCost, Money, 'the cure of all') or not NeedMoney(Money) then
+          Exit;
+        TreatAllDiseases(Money);
+        Text := WideFormat('every disease cured for %d', [Money]);
+      end;
+    saStimulant:
+      begin
+        if not NeedStation(rstMedicalBase) then
+          Exit;
+        StimulantOffers(Offers, MaxStimulants, LawStimulants);
+        if (Value < 13) or (Value > 24) or not (Value in Offers) then
+          Exit(Wrong(WideFormat('stimulant %d is not offered', [Value])));
+        if Human.CountActiveStimulants >= MaxStimulants then
+          Exit(Wrong(WideFormat('the ranger has %d stimulants, %d are allowed here', [Human.CountActiveStimulants, MaxStimulants])));
+        if Human.CaptainHealth[TCaptainHealthEffect(Value)].Progress = 100 then
+          Exit(Wrong('the captain takes that one already'));
+        if not SamePrice(StimulantCost(Value), Money, 'the stimulant')
+            or not SamePrice(Galaxy.CurrentTurn + StimulantDuration(Value), Day, 'the day it wears off') or not NeedMoney(Money) then
+          Exit;
+        TakeStimulant(Value, Money);
+        Text := WideFormat('stimulant %d bought for %d', [Value, Money]);
+      end;
+    saModernize:
+      begin
+        if TRuins(Human.DockedTo).ModernizationSponsor then
+          Exit(Wrong('the station''s modernization is paid for already'));
+        Cost := TRuins(Human.DockedTo).CalculateEquippedItemCostWithoutHull;
+        if not SamePrice(Cost, Money, 'the modernization') or not NeedMoney(Money) then
+          Exit;
+        SponsorStationModernization(Money);
+        Text := WideFormat('the modernization of %s paid for: %d', [LocationName(Human), Money]);
+      end;
+    saSpecialShip:
+      begin
+        if not TRuins(Human.DockedTo).SpecialServiceActive or not (Kind in [rstPirateBase, rstMilitaryBase, rstScienceBase]) then
+          Exit(Wrong('the station sells no special ship'));
+        if not MeetsStationSpecialShipTerms then
+          Exit(Wrong('the ranger does not qualify for the special ship'));
+        Hull := NewStationSpecialHull;
+        Cost := Hull.GetConditionAdjustedCost;
+        Hull.Free;
+        if not SamePrice(Cost, Money, 'the special ship') or not NeedMoney(Money) then
+          Exit;
+        BuyStationSpecialHull;
+        Text := WideFormat('the special ship bought for %d', [Money]);
+      end;
+  else
+    Exit(Wrong(WideFormat('unknown station action %d', [Action])));
+  end;
+  NoteNewItems(Human, ClientIds, NewHumanItems(Human, Before));
+  Result := True;
+end;
+
 function DialogTrace(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString): Boolean; forward;
 
 // The command Kind (its ship id read) for Human, the active player.
@@ -3121,6 +3429,8 @@ begin
       end;
     ckDialog:
       Result := DialogTrace(Human, Buffer, Text);
+    ckStation:
+      Result := StationAction(Human, Buffer, Text);
   else
     raise Exception.CreateFmt('unknown command %d', [Kind]);
   end;

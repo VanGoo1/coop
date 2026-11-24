@@ -22,7 +22,7 @@ cheat scriptvar MS_Begin dFlyQuestBegin 1  # as after the ranger centre's talk: 
                                            # planet's government has the script's dialogue
 endturns planet 2 != 0 timeout=900
 set s0 scriptdialogs
-endturns net:commands >= 3 timeout=900     # landing, the government, the answer
+endturns scriptvar:MS_Begin.dGoodsQuestBegin != 0 timeout=900   # the client's answer, repeated
 assert net:refused == 0
 assert net:dialoguediffs == 0
 assert scriptvar:MS_Begin.dGoodsQuestBegin != 0

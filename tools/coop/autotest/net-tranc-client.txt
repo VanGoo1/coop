@@ -38,14 +38,14 @@ waitfor idle
 shot client-stack-stored
 assert stored 2 > $s0
 assert tranc 2 == 4
-waitfor net:commands >= 1 timeout=60       # the layout with the tranclucator's hold
+waitfor net:actions >= 1 timeout=60       # the layout with the tranclucator's hold
 assert net:refused == 0
 click Skill1Add                            # manoeuvrability of the tranclucator
 wait 1500
 waitfor idle
 assert trancskills 2 > $k0
 assert freeexp 2 < $x0
-waitfor net:commands >= 2 timeout=60
+waitfor net:actions >= 2 timeout=60
 assert net:refused == 0
 holdclick goods                            # food
 wait 1000
@@ -63,7 +63,7 @@ shot client-goods-sold
 assert goods 2 > $g0
 assert trancgoods 2 == 10
 assert money 2 > $m0
-waitfor net:commands >= 4 timeout=60       # the layout and the sale
+waitfor net:actions >= 4 timeout=60       # the layout and the sale
 assert net:refused == 0
 set m1 money 2
 click ToRH                                 # the large hold, with its buttons
@@ -78,7 +78,7 @@ shot client-sold-all
 assert tranc 2 == 3
 assert trancgoods 2 == 0
 assert money 2 > $m1
-waitfor net:commands >= 6 timeout=60       # the engine and the medicine
+waitfor net:actions >= 6 timeout=60       # the engine and the medicine
 assert net:refused == 0
 click FromRH
 wait 1500

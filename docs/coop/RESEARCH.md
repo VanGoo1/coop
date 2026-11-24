@@ -786,6 +786,80 @@ PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
   `net-storage` and `net-drop` passed again after the change (runs `20261124-160214-net` to
   `20261124-160716-net`).
 
+### Network station script dialogues (2026-11-24, checklist `p3-gov`, third part)
+
+- The station screen (`fRuinsTalk`, screen `ruinstalk`) calls script code where the government
+  does, plus a station's own dialogue: a ship of a script group with `StationDialogVariable`
+  (`TScriptShip` in `DockedTo.ScriptShip`) gets `Script.PublishShipContext(binding)` and
+  `CallDialogByVariable`; a dialogue override and an injected answer get
+  `PublishCurrentShip(DockedTo)` first. Both set the script's `CurShip` (an address) and the
+  global `CurrentShip`; `PublishShipContext` also `EndState`. Every call now goes through the
+  `CoopDialogs` wrappers; the ship context is a step of its own (`stShipContext`: the ship id,
+  `binding` for `PublishShipContext`), which the host repeats with its own ship of that id.
+- Vanilla `MS_Begin` has the dialogue `dRC` bound to the start ranger centre (group `grRC`): with
+  `MS_Begin_FirstOk` 0 it shows message 0 (answer 0 -> message 26, answer 26 sets `FirstOk` 1 ->
+  message 1); message 1 offers the flight quest (answer 1: `FirstOk` 2, `dFlyQuestBegin` 1,
+  `Tips(0..2)`, an `Ether` message, then message 3 with `hangar~`) or the science base (answer 2).
+  So a new game's human opens the start planet's goods quest by talking in the ranger centre.
+- `Tips(n)` (`ShowPlayerTipOnce`) marks the tip in `ShownPlayerTips`, a global of the local
+  profile, and adds a `pmTip` bubble to the active player; it is now muted while the host repeats
+  a dialogue (`ScriptUiMuted('Tips')`): the tip is the client's.
+- After its orders a client's copy is not the host's any more: the end of the turn opens the
+  station screen again and ran its scripts, and those steps reached the host on the next day
+  (refused as made on the day before). A client now records no steps from sending its orders to
+  the next snapshot (`DialogTraceEnabled` off in `CoopSendOrders`, on again in `SelectOwnRanger`).
+- Tests (`run-net.ps1`, `net-station-*.txt`): in a new game the client answers `dRC` up to the
+  flight quest and the hangar (five traces at the ranger centre, three to five steps each), flies
+  to Земля and takes the goods quest in its government; the host repeats every trace with no
+  refusal and no state difference, sets `dFlyQuestBegin` and `dGoodsQuestBegin` from them, and the
+  next snapshots keep both. No cheat is used. Passed with a 64-bit client (run
+  `20261124-170706-net`) and a 32-bit client (run `20261124-170832-net`). `net-dialog`'s host now
+  waits for `dGoodsQuestBegin` instead of three commands, as the station's traces count too.
+- Not carried yet: the station's own services (nodes, micromodules, loans, deposits, treatment,
+  stimulants, improvements, programs, ...), which change the human's state in the screen's code
+  without a script; the dominator victory medals and a military base's promotion are given while
+  the screen opens (`M_Main`). Mod UI code (`ExecuteUiCode`) and `satOnEnteringForm` script items
+  are not traced. (The first services: next section.)
+- Test counter: the client's `net:actions` counts the commands the host did other than dialogue
+  traces (the client remembers which sequence numbers were traces). The other network tests wait
+  on it instead of `net:commands`, since a station's or government's screen sends traces between
+  their commands.
+
+### Network station services (2026-11-24, checklist `p3-gov`, fourth part)
+
+- A station's own services change the human in the screen's code (`fRuinsTalk`), with offers
+  quoted from seeded values (the station's id/seed, the day, `GenerationSeed`, the ranger's
+  `RandomState`), not from `Random`. Their quote and apply lines moved to
+  `source/game/StationServices.pas` (for `GetPlayer`, docked); the screen keeps only texts, sounds
+  and choices. The client applies the service and sends `ckStation` (19, protocol 12): location,
+  action `sa*`, object id, value, money, extra, day, ids of new items. The host (the client's
+  human made active, as for every command) recomputes the quote with the same function and
+  refuses when it differs, then applies it; items the client got are noted as for `ckGovernment`.
+- Carried now: ranger centre (nodes from the hold handed in; a micromodule bought for nodes,
+  offers 1..3 as the screen numbers them; a micromodule given for nodes, by item id), business
+  centre (loan with its sum/debt/due day, repayment, deposit with the rate in tenths of a percent,
+  withdrawal, medical policy), medical centre (the doctor's look, which counts every disease not
+  yet full-blown once more each time the list is shown: `saExamine`; one cure; cure of all;
+  stimulant with the day it wears off), any station's modernization payment, a pirate, military or
+  science base's special hull (into the storage there).
+- Test aids: `--coop-test-stations` adds every missing station kind (not a pirate base) to the
+  start star of a new game; autotest `dock <rc|pb|wb|sb|bk|mc|cb>`, `stationanswer <action> [n]`
+  (answer by the screen's routine), fields `station nodes carried loan deposit policy stimulants
+  diseases`, cheats `nodes`, `disease`.
+- Test `net-stations-*.txt`: the client answers MS_Begin's dialogue, buys a micromodule for nodes,
+  gives the new one back (its client id mapped on the host), flies to the business centre (loan,
+  repayment, policy, a quarter on deposit) and to the medical centre (look, one cure, the rest,
+  a stimulant). The host refuses none and the next snapshots keep the values. Passed with a
+  64-bit client (run `20261124-173453-net`) and a 32-bit one (run `20261124-173914-net`).
+- Not tested by a script: nodes handed in from the hold (needs carried nodes), deposit withdrawal
+  (30 days), modernization (opens the station's ship screen; the station's refit there is not
+  carried yet), the special hull (needs the rank and career terms).
+- Not carried yet: investments, trade advice, the science base (improvements, repair, satellites,
+  research programs), the pirate base (nationality, side, programs, nodes, repair, chameleon,
+  sub-crack), the military base (war with Klings and pirates, promotion, repair, operations,
+  travel, program rewards), the dominion, the bridge mode, the military promotion and the
+  dominator victory medals given in `M_Main`.
+
 ## 4. The FPC port: what matters for co-op
 
 - Same game logic as the decompilation, ported to FPC with an SDL2 platform layer

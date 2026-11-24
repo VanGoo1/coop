@@ -5883,6 +5883,9 @@ procedure SF_Tips(av: array of TVarEC; code: TCodeEC);
 begin
   if High(av) <> 1 then
     raise Exception.Create('Error.Script Tips');
+  // The tips shown are the local profile's (ShownPlayerTips); a client's tip is its own.
+  if ScriptUiMuted('Tips') then
+    Exit;
   ShowPlayerTipOnce(av[1].AsInteger);
 end;
 

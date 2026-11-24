@@ -1,0 +1,41 @@
+# p3-gov, a station's own services, host side: a new game with two humans and every kind of
+# station in the start star (--coop-test-stations); the client (net-stations-client.txt) uses
+# the services of the ranger centre, the business centre and the medical centre. Both copies get
+# the same money, nodes, micromodule and diseases first. The host repeats each service with its
+# own quote and refuses none. Runs with:
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-stations-host.txt -ClientScript tools/coop/autotest/net-stations-client.txt -HostArgs '--coop-players=2','--coop-test-stations' -ClientArgs '--coop-test-stations'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+cheat money 2 500000
+cheat nodes 2 3000
+cheat micromodule 2 hull
+cheat disease 2 1
+cheat disease 2 2
+set n0 nodes 2
+waitfor net:actions >= 2 timeout=300       # the micromodule bought, one given back
+assert net:refused == 0
+endturns policy 2 > 0 && deposit 2 > 0 timeout=900
+assert net:refused == 0
+assert loan 2 == 0
+endturns stimulants 2 >= 1 && diseases 2 == 0 timeout=900
+assert net:refused == 0
+endturns net:clients == 0 timeout=900      # until the client has checked the next day and left
+assert net:refused == 0
+assert net:mismatched == 0
+assert diseases 2 == 0
+assert stimulants 2 == 1
+waitfor idle
+shot host-last
+end

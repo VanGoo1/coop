@@ -22,7 +22,8 @@ unit CoopDialogs;
 // ckDialog after the command kind and the human's ship id (see CoopCommands for location):
 //   location, u8 screen (dsc*), u16 step count, then per step
 //     u8 kind (st*), i16 script index (-1 none), str its file name, i16 index of the current
-//     script, i32 argument, str text, u32 star id, u32 random state before, i32 dialogue index
+//     script, i32 argument (stShipContext: the ship id), str text (stShipContext: 'binding' for
+//     PublishShipContext), u32 star id, u32 random state before, i32 dialogue index
 //     before; u8 flags (sfNested: other steps ran inside it), i32 dialogue index after, u16
 //     script count after, u32 checksum and u16 count of what the script functions gave the
 //     screen; for stCommand instead of all after the kind: u32 size and the command
@@ -35,7 +36,8 @@ uses
   EC_Buf,
   aGalaxy,
   aPlayer,
-  aScript;
+  aScript,
+  aShip;
 
 const
   // Screens whose dialogues are traced (ckDialog).
@@ -65,8 +67,12 @@ procedure CoopSetAnswerData(Script: TScript; Value: Cardinal);
 // Text run in Script's variables (nil: none) with Script the current script.
 procedure CoopExecuteScriptText(Script: TScript; const Text: WideString);
 procedure CoopRunGlobalScripts(Star: TStar; RunFrom: Integer);
+// Ship becomes the script's current ship (CurShip); Binding: with its script binding's end state
+// (TScript.PublishShipContext), else TScript.PublishCurrentShip.
+procedure CoopPublishShip(Script: TScript; Ship: TShip; Binding: Boolean);
 
-// Client: the screen Screen (dsc*) starts calling scripts; steps until the next flush are its.
+// Client: the screen Screen (dsc*) calls scripts from now on; a batch of steps that starts
+// meanwhile is its.
 procedure SetDialogScreen(Screen: Byte);
 
 // Client: a step runs now (a command sent meanwhile has to ride inside the trace).
@@ -113,6 +119,7 @@ const
   stAnswerData = 6;
   stText = 7;
   stCommand = 8;
+  stShipContext = 9;
 
   sfNested = 1;
 
@@ -138,6 +145,7 @@ var
   Steps: array of TTraceStep;
   Stack: array of Integer;
   TraceScreen: Byte = 0;
+  ActiveScreen: Byte = 0;
   TraceLocation: TBufEC = nil;
   TraceItemsBefore: TItemIds;
   // Host: the step being repeated gets the emissions.
@@ -264,6 +272,7 @@ begin
     TraceLocation := TBufEC.Create;
     WriteHumanLocation(TraceLocation, GetPlayer);
     TraceItemsBefore := HumanItemIds(GetPlayer);
+    TraceScreen := ActiveScreen;
     if TraceScreen = 0 then
       TraceScreen := dscGovernment;
   end;
@@ -442,8 +451,37 @@ begin
   end;
 end;
 
+procedure PublishShip(Script: TScript; Ship: TShip; Binding: Boolean);
+begin
+  if Binding then
+    Script.PublishShipContext(TScriptShip(Ship.ScriptShip))
+  else
+    Script.PublishCurrentShip(Ship);
+end;
+
+procedure CoopPublishShip(Script: TScript; Ship: TShip; Binding: Boolean);
+var
+  Step: Integer;
+begin
+  if not Tracing then
+  begin
+    PublishShip(Script, Ship, Binding);
+    Exit;
+  end;
+  Step := NewStep(stShipContext, Script);
+  Steps[Step].Arg := Integer(Ship.Id);
+  if Binding then
+    Steps[Step].Text := 'binding';
+  try
+    PublishShip(Script, Ship, Binding);
+  finally
+    EndStep(Step);
+  end;
+end;
+
 procedure SetDialogScreen(Screen: Byte);
 begin
+  ActiveScreen := Screen;
   if Length(Steps) = 0 then
     TraceScreen := Screen;
 end;
@@ -559,6 +597,7 @@ begin
     stAnswerData: Result := 'answer data';
     stText: Result := 'script text';
     stCommand: Result := 'command';
+    stShipContext: Result := 'ship context';
   else
     Result := 'step ' + IntToStr(Kind);
   end;
@@ -572,6 +611,7 @@ var
   Cell: TVarEC;
   Command: TBufEC;
   Text: UnicodeString;
+  Ship: TObject;
 begin
   Result := '';
   if Step.Kind = stCommand then
@@ -635,6 +675,16 @@ begin
       Script.InitCode.LocalVar.GetVar('GAnswerData').SetDword(Cardinal(Step.Arg));
     stText:
       RunText(Script, Step.Text);
+    stShipContext:
+      begin
+        Ship := Galaxy.IdToShip(Cardinal(Step.Arg), False);
+        if not (Ship is TShip) then
+          Exit(WideFormat('no ship %d', [Cardinal(Step.Arg)]));
+        if (Step.Text = 'binding')
+            and (not (TShip(Ship).ScriptShip is TScriptShip) or (TScriptShip(TShip(Ship).ScriptShip).Script <> Script)) then
+          Exit(WideFormat('ship %d is not bound to %s', [Cardinal(Step.Arg), Step.ScriptName]));
+        PublishShip(Script, TShip(Ship), Step.Text = 'binding');
+      end;
   else
     Exit(WideFormat('unknown step %d', [Step.Kind]));
   end;

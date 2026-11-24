@@ -28,7 +28,7 @@ wait 1500
 waitfor idle
 shot client-hull-module
 assert modules 2 > $d0
-waitfor net:commands >= 1 timeout=60
+waitfor net:actions >= 1 timeout=60
 assert net:refused == 0
 set d1 modules 2
 holdclick module                           # the engine's
@@ -40,7 +40,7 @@ wait 1500
 waitfor idle
 shot client-engine-module
 assert modules 2 > $d1
-waitfor net:commands >= 2 timeout=60
+waitfor net:actions >= 2 timeout=60
 assert net:refused == 0
 storageclick hull
 wait 1000
@@ -50,7 +50,7 @@ waitfor idle
 shot client-hull-changed
 assert hullid 2 != $h0
 assert stored 2 == $s0
-waitfor net:commands >= 4 timeout=60       # the hull and the layout after it
+waitfor net:actions >= 4 timeout=60       # the hull and the layout after it
 assert net:refused == 0
 key ESC
 waitfor nodialog

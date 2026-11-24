@@ -108,6 +108,14 @@ procedure CoopSendGovernmentAction(Action: Byte; ObjectId: Cardinal = 0; Value: 
 procedure CoopSendGovernmentAction(Action: Byte; ObjectId: Cardinal; Value, Number, Level, Money, Deadline: Integer;
     const Items: array of TItem); overload;
 
+// Client, the station screen: Action (CoopCommands sa*) made for the active player at the station
+// it is docked at, with what it names (see ckStation) and the items the player got. Sent after
+// the change is made. Nothing on the host or in single player.
+procedure CoopSendStationAction(Action: Byte; ObjectId: Cardinal = 0; Value: Integer = 0; Money: Integer = 0;
+    Extra: Integer = 0; Day: Integer = 0); overload;
+procedure CoopSendStationAction(Action: Byte; ObjectId: Cardinal; Value, Money, Extra, Day: Integer;
+    const Items: array of TItem); overload;
+
 // Client: the active player's items are arranged as the ship screen (or the uninhabited planet's
 // satellites panel) left them, no item held; Hold the ship the screen shows, the active player's
 // tranclucator with its hold too (else nil). The layout goes to the host when it differs from the
@@ -123,8 +131,9 @@ function CoopLoadPendingSnapshot: Boolean;
 // aimed (orders with weapon targets), commands (applied), refused (commands) (host); connected,
 // applied, day, matched, mismatched, ready (orders sent), taken, issued (commands sent),
 // commands (done by the host), refused (commands the host refused), dialogues (dialogue traces
-// sent) (client); dialogues (dialogue traces applied, counted in commands too), actions (applied
-// commands other than dialogue traces), dialoguediffs (dialogues whose scripts ended otherwise
+// sent), actions (commands done by the host other than dialogue traces) (client); dialogues
+// (dialogue traces applied, counted in commands too), actions (applied commands other than
+// dialogue traces), dialoguediffs (dialogues whose scripts ended otherwise
 // than the client's) (host).
 // False for an unknown name.
 function CoopSessionValue(const Name: string; out Value: Int64): Boolean;
@@ -147,6 +156,7 @@ uses
   aGalaxy,
   aPlanet,
   aPlayer,
+  aRuins,
   aSaveLoad,
   aScript,
   CoopCommands,
@@ -213,6 +223,10 @@ var
   CommandsIssued, CommandsDone, CommandsDenied: Integer;
   // Client: dialogue traces sent (CoopDialogs).
   DialoguesSent: Integer;
+  // Client: the sequence numbers of the dialogue traces sent and not answered yet, and the traces
+  // the host did.
+  DialogueSequences: array of Cardinal;
+  DialoguesDone: Integer;
   // The ship layout (CoopCommands.WriteShipLayout) the host has or will have: loaded with the
   // snapshot or sent since.
   KnownLayout: TBufEC = nil;
@@ -921,6 +935,10 @@ begin
   end;
   Inc(OrdersSent);
   LogGameMessage(gllInfo, 'net', WideFormat('Orders of %s for day %d sent', [GetPlayer.Name, Galaxy.CurrentTurn]));
+  // Until the next day's snapshot the client's copy goes nowhere: a screen that opens again at
+  // the end of the turn (a station's talk) runs its scripts there unrecorded, as the host has
+  // already moved on.
+  DialogTraceEnabled := False;
 end;
 
 procedure SendCommandNow(Command: TBufEC; const What: UnicodeString);
@@ -967,6 +985,8 @@ begin
     end;
     Inc(DialoguesSent);
     SendCommandNow(Command, WideFormat('%d dialogue steps', [Count]));
+    SetLength(DialogueSequences, Length(DialogueSequences) + 1);
+    DialogueSequences[High(DialogueSequences)] := CommandSequence;
   finally
     Command.Free;
   end;
@@ -1261,6 +1281,28 @@ begin
   end;
 end;
 
+procedure CoopSendStationAction(Action: Byte; ObjectId: Cardinal; Value, Money, Extra, Day: Integer);
+begin
+  CoopSendStationAction(Action, ObjectId, Value, Money, Extra, Day, []);
+end;
+
+procedure CoopSendStationAction(Action: Byte; ObjectId: Cardinal; Value, Money, Extra, Day: Integer;
+    const Items: array of TItem);
+var
+  Command: TBufEC;
+begin
+  if not CanSendCommand or not (GetPlayer.DockedTo is TRuins) then
+    Exit;
+  Command := TBufEC.Create;
+  try
+    WriteStationAction(Command, GetPlayer, Action, ObjectId, Value, Money, Extra, Day, Items);
+    SendCommand(Command, WideFormat('station action %d (object %d, value %d, money %d, extra %d, day %d, %d items)',
+        [Action, ObjectId, Value, Money, Extra, Day, Length(Items)]));
+  finally
+    Command.Free;
+  end;
+end;
+
 function SameBuffers(A, B: TBufEC): Boolean;
 begin
   Result := (A <> nil) and (B <> nil) and (A.DataSize = B.DataSize)
@@ -1317,15 +1359,27 @@ end;
 procedure ClientCommandResult(Payload: TBufEC);
 var
   Sequence: Cardinal;
-  Done: Boolean;
+  Done, Dialogue: Boolean;
   Text: UnicodeString;
+  I: Integer;
 begin
   Sequence := Payload.GetUInt32;
   Done := Payload.GetByte <> 0;
   Text := Payload.ReadWideString;
+  Dialogue := False;
+  for I := 0 to High(DialogueSequences) do
+    if DialogueSequences[I] = Sequence then
+    begin
+      Dialogue := True;
+      DialogueSequences[I] := DialogueSequences[High(DialogueSequences)];
+      SetLength(DialogueSequences, Length(DialogueSequences) - 1);
+      Break;
+    end;
   if Done then
   begin
     Inc(CommandsDone);
+    if Dialogue then
+      Inc(DialoguesDone);
     LogGameMessage(gllInfo, 'net', WideFormat('The host did command %d: %s', [Sequence, Text]));
   end
   else
@@ -1654,7 +1708,12 @@ begin
       Value := DialoguesSent;
   end
   else if Name = 'actions' then
-    Value := CommandsApplied - DialoguesApplied
+  begin
+    if CoopRole = crHost then
+      Value := CommandsApplied - DialoguesApplied
+    else
+      Value := CommandsDone - DialoguesDone;
+  end
   else if Name = 'dialoguediffs' then
     Value := DialogStateDiffs
   else if Name = 'refused' then

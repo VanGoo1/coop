@@ -29,6 +29,11 @@ unit CoopAutotest;
 //                                  Action: quest, accept, reject, easier, harder, close (a text
 //                                  quest for good), declinebattle, declineall, declineallyes,
 //                                  bribe, paybribe, map, buymap, bail, paybail, prison, exit
+//   stationanswer <action> [n]     the same in the station screen (the nth such answer): sellnodes, takenodes,
+//                                  buymodule, givenodes, givemodule, nogive, loan, takeloan,
+//                                  repay, deposit, putdeposit, withdraw, policy, buypolicy,
+//                                  illness, treat, treatall, notreat, stimulants, stimulant,
+//                                  modernize, nomodernize
 //   clickuntil <x> <y> <condition>   click there (up to 40 times) until the condition holds,
 //                                  e.g. the first answer of a dialogue until it can be closed
 //   shot <name>                    <user dir>\Autotest\<name>.png
@@ -49,6 +54,11 @@ unit CoopAutotest;
 //                                  a stack of 10 protoplasm and 10 units each of goods 0 and 1 in its hold
 //   cheat uncharted <human>        the first constellation next to the human's one off the map
 //                                  (a government there sells its map)
+//   cheat nodes <human> <n>        the nodes it has in the ranger centres
+//   cheat disease <human> <1..12>  the captain catches that disease
+//   dock <rc|pb|wb|sb|bk|mc|cb>    order the active human to dock at the first station of that kind
+//                                  in its star (ranger centre, pirate base, military, science,
+//                                  business, medical base, dominion)
 //   cheat relation <human> <value>   set the relation of the planet where the human is landed
 //                                  to it (0..100)
 //   cheat satellite <human>        a satellite into the hold
@@ -99,7 +109,10 @@ unit CoopAutotest;
 // More human fields: relation (of the planet where it is landed to it, -1 if none), battles
 // (planetary battles in its history, declined ones too), nobattles (1: it declined them all),
 // closed (its old quests, closed ones too), prison (1: in prison); global: maps (visible
-// constellations), scriptvar:<script>.<variable> (a running script's integer variable), scriptdialogs (the scripts' dialogues at planets' governments), scriptstate
+// constellations), station (the id of the station it is docked at, 0 if none), nodes (in the
+// ranger centres), carried (nodes in its hold), loan (its debt to a business centre), deposit,
+// policy (days of its medical policy left), stimulants (active), diseases (it has),
+// scriptvar:<script>.<variable> (a running script's integer variable), scriptdialogs (the scripts' dialogues at planets' governments), scriptstate
 // (CoopDialogs.ScriptsFingerprint, 31 bits), govexit (1: the open government screen offers its
 // own exit, so no script's dialogue holds it).
 
@@ -113,7 +126,7 @@ implementation
 uses
   Classes, SysUtils, Types, EC_Buf, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
   GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
-  fShip2, fStarMap, fTalk;
+  fRuinsTalk, fShip2, fStarMap, fTalk;
 
 type
   // The galaxy is not there: no game yet, or a co-op snapshot is being loaded. A condition
@@ -914,6 +927,17 @@ begin
       Inc(Result);
 end;
 
+// Diseases the captain has now (not stimulants).
+function CountDiseases(Human: TPlayer): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 1 to 12 do
+    if Human.CaptainHealth[TCaptainHealthEffect(I)].Progress <> 0 then
+      Inc(Result);
+end;
+
 function HumanField(const Field: string; Human: TPlayer): Int64;
 var
   Ship: TShip;
@@ -1022,6 +1046,26 @@ begin
     Result := Human.OldQuests.Count
   else if Field = 'prison' then
     Result := Ord(Human.InPrison)
+  else if Field = 'station' then
+  begin
+    Result := 0;
+    if Human.IsDockedToShip then
+      Result := Human.DockedTo.Id;
+  end
+  else if Field = 'nodes' then
+    Result := Human.BaseNodes
+  else if Field = 'carried' then
+    Result := Human.GetCarriedNodeCount
+  else if Field = 'loan' then
+    Result := Human.DebtAmount
+  else if Field = 'deposit' then
+    Result := Human.DepositAmount
+  else if Field = 'policy' then
+    Result := Human.MedicalPolicyTicks
+  else if Field = 'stimulants' then
+    Result := Human.CountActiveStimulants
+  else if Field = 'diseases' then
+    Result := CountDiseases(Human)
   else if Field = 'target' then
   begin
     Result := 0;
@@ -1046,7 +1090,9 @@ begin
       or (Field = 'stored') or (Field = 'units') or (Field = 'goods') or (Field = 'skills') or (Field = 'freeexp')
       or (Field = 'hullid') or (Field = 'modules') or (Field = 'config') or (Field = 'floating')
       or (Field = 'satellites') or (Field = 'loot') or (Field = 'tranc') or (Field = 'trancgoods') or (Field = 'trancskills')
-      or (Field = 'relation') or (Field = 'battles') or (Field = 'nobattles') or (Field = 'closed') or (Field = 'prison');
+      or (Field = 'relation') or (Field = 'battles') or (Field = 'nobattles') or (Field = 'closed') or (Field = 'prison')
+      or (Field = 'station') or (Field = 'nodes') or (Field = 'carried') or (Field = 'loan') or (Field = 'deposit')
+      or (Field = 'policy') or (Field = 'stimulants') or (Field = 'diseases');
 end;
 
 // Reads one value from Words starting at Index (a human field takes two words).
@@ -1098,6 +1144,31 @@ begin
             and ((Planet = nil) or (Star.Planets[K].Planet = Planet)) then
           Inc(Result);
     end;
+  end;
+end;
+
+// The first station of the kind (rc, pb, wb, sb, bk, mc, cb) in the active human's star.
+function StarStation(const Kind: string): TShip;
+var
+  I: Integer;
+  Wanted: TShipType;
+  Ship: TShip;
+begin
+  Result := nil;
+  if Kind = 'rc' then Wanted := rstRangerCenter
+  else if Kind = 'pb' then Wanted := rstPirateBase
+  else if Kind = 'wb' then Wanted := rstMilitaryBase
+  else if Kind = 'sb' then Wanted := rstScienceBase
+  else if Kind = 'bk' then Wanted := rstBusinessCenter
+  else if Kind = 'mc' then Wanted := rstMedicalBase
+  else if Kind = 'cb' then Wanted := rstDominion
+  else
+    raise Exception.CreateFmt('unknown station kind %s (rc, pb, wb, sb, bk, mc, cb)', [Kind]);
+  for I := 0 to GetPlayer.CurrentStar.Ships.Count - 1 do
+  begin
+    Ship := GetPlayer.CurrentStar.Ships[I];
+    if (Ship is TRuins) and (Ship.TypeId = Wanted) then
+      Exit(Ship);
   end;
 end;
 
@@ -1731,15 +1802,36 @@ begin
 end;
 
 // Clicks the chosen answer; False if there is none.
-// The government screen's answer whose callback is the screen's routine for Action (govanswer).
-function GovernmentAnswer(const Action: string): TObjectGI;
+// The Nth (1-based) answer of the open dialogue whose callback is Wanted's routine (any instance).
+function AnswerWithCallback(Wanted: TDialogChoiceEventGI; Nth: Integer = 1): TObjectGI;
 var
-  Wanted: TDialogChoiceEventGI;
   Rows: TList;
   I: Integer;
   Choice: TfTalkA;
 begin
   Result := nil;
+  Rows := DialogueAnswers;
+  try
+    for I := 0 to Rows.Count - 1 do
+    begin
+      Choice := TfTalkA(TObjectGI(Rows[I]).UserValue);
+      if Assigned(Choice.Callback) and (TMethod(Choice.Callback).Code = TMethod(Wanted).Code) then
+      begin
+        Dec(Nth);
+        if Nth = 0 then
+          Exit(TObjectGI(Rows[I]));
+      end;
+    end;
+  finally
+    Rows.Free;
+  end;
+end;
+
+// The government screen's answer whose callback is the screen's routine for Action (govanswer).
+function GovernmentAnswer(const Action: string): TObjectGI;
+var
+  Wanted: TDialogChoiceEventGI;
+begin
   if Action = 'quest' then Wanted := GovernmentScreen.RequestQuest
   else if Action = 'accept' then Wanted := GovernmentScreen.AcceptQuest
   else if Action = 'reject' then Wanted := GovernmentScreen.RejectQuest
@@ -1759,17 +1851,39 @@ begin
   else if Action = 'exit' then Wanted := GovernmentScreen.ReturnToPlanet
   else
     raise Exception.CreateFmt('unknown government answer "%s"', [Action]);
-  Rows := DialogueAnswers;
-  try
-    for I := 0 to Rows.Count - 1 do
-    begin
-      Choice := TfTalkA(TObjectGI(Rows[I]).UserValue);
-      if Assigned(Choice.Callback) and (TMethod(Choice.Callback).Code = TMethod(Wanted).Code) then
-        Exit(TObjectGI(Rows[I]));
-    end;
-  finally
-    Rows.Free;
-  end;
+  Result := AnswerWithCallback(Wanted);
+end;
+
+// The station screen's answer whose callback is the screen's routine for Action (stationanswer).
+function StationAnswer(const Action: string; Nth: Integer): TObjectGI;
+var
+  Wanted: TDialogChoiceEventGI;
+begin
+  if Action = 'sellnodes' then Wanted := RuinsTalkScreen.DepositNodesAtRangerCenter
+  else if Action = 'takenodes' then Wanted := RuinsTalkScreen.ShowRangerCenterTakeNodeDialog
+  else if Action = 'buymodule' then Wanted := RuinsTalkScreen.BuyRangerCenterMicroModule
+  else if Action = 'givenodes' then Wanted := RuinsTalkScreen.ShowRangerCenterGiveNodeDialog
+  else if Action = 'givemodule' then Wanted := RuinsTalkScreen.ExchangeMicroModuleForNodes
+  else if Action = 'nogive' then Wanted := RuinsTalkScreen.DeclineRangerCenterNodeReward
+  else if Action = 'loan' then Wanted := RuinsTalkScreen.ShowBusinessCenterDebtDialog
+  else if Action = 'takeloan' then Wanted := RuinsTalkScreen.AcceptBusinessCenterDebtQuote
+  else if Action = 'repay' then Wanted := RuinsTalkScreen.RepayBusinessCenterDebt
+  else if Action = 'deposit' then Wanted := RuinsTalkScreen.ShowBusinessCenterDepositDialog
+  else if Action = 'putdeposit' then Wanted := RuinsTalkScreen.AcceptBusinessCenterDepositQuote
+  else if Action = 'withdraw' then Wanted := RuinsTalkScreen.WithdrawBusinessCenterDeposit
+  else if Action = 'policy' then Wanted := RuinsTalkScreen.ShowBusinessCenterMedicalPolicyDialog
+  else if Action = 'buypolicy' then Wanted := RuinsTalkScreen.BuyBusinessCenterMedicalPolicy
+  else if Action = 'illness' then Wanted := RuinsTalkScreen.ShowMedicalCenterIllnessTreatmentDialog
+  else if Action = 'treat' then Wanted := RuinsTalkScreen.TreatSelectedDiseaseAtMedicalCenter
+  else if Action = 'treatall' then Wanted := RuinsTalkScreen.TreatAllDiseasesAtMedicalCenter
+  else if Action = 'notreat' then Wanted := RuinsTalkScreen.DeclineMedicalCenterTreatment
+  else if Action = 'stimulants' then Wanted := RuinsTalkScreen.ShowMedicalCenterStimulantDialog
+  else if Action = 'stimulant' then Wanted := RuinsTalkScreen.BuySelectedStimulantAtMedicalCenter
+  else if Action = 'modernize' then Wanted := RuinsTalkScreen.OpenStationModernization
+  else if Action = 'nomodernize' then Wanted := RuinsTalkScreen.DeclineStationModernization
+  else
+    raise Exception.CreateFmt('unknown station answer "%s"', [Action]);
+  Result := AnswerWithCallback(Wanted, Nth);
 end;
 
 function ClickAnswer(const Which: string): Boolean;
@@ -1960,13 +2074,21 @@ begin
         raise Exception.CreateFmt('no answer "%s"', [Text]);
       end;
     end
-    else if Command = 'govanswer' then
+    else if (Command = 'govanswer') or (Command = 'stationanswer') then
     begin
-      Row := GovernmentAnswer(LowerCase(Words[1]));
+      if Command = 'govanswer' then
+        Row := GovernmentAnswer(LowerCase(Words[1]))
+      else
+      begin
+        Index := 1;
+        if Words.Count > 2 then
+          Index := StrToInt(Words[2]);
+        Row := StationAnswer(LowerCase(Words[1]), Index);
+      end;
       if Row = nil then
       begin
         LogAnswers;
-        raise Exception.CreateFmt('no government answer "%s"', [Words[1]]);
+        raise Exception.CreateFmt('no %s "%s"', [Command, Words[1]]);
       end;
       ScrollIntoView(Row);
       Center := ControlCenter(Row);
@@ -2006,6 +2128,15 @@ begin
         HumanAt(Words[2]).GainExperience(StrToInt(Words[3]), esUnscaled)
       else if LowerCase(Words[1]) = 'hull' then
         HumanAt(Words[2]).GetHull.HullPoints := StrToInt(Words[3])
+      else if LowerCase(Words[1]) = 'nodes' then
+        // The nodes the ranger has in the ranger centres (BaseNodes).
+        HumanAt(Words[2]).BaseNodes := StrToInt(Words[3])
+      else if LowerCase(Words[1]) = 'disease' then
+      begin
+        // A disease (1..12) as an infection leaves it: progress below 100 (the doctor counts it).
+        HumanAt(Words[2]).CaptainHealth[TCaptainHealthEffect(StrToInt(Words[3]))].Progress := 50;
+        HumanAt(Words[2]).CaptainHealth[TCaptainHealthEffect(StrToInt(Words[3]))].AppliedTurn := Galaxy.CurrentTurn;
+      end
       else if LowerCase(Words[1]) = 'uncharted' then
         HideNeighbourConstellation(HumanAt(Words[2]))
       else if LowerCase(Words[1]) = 'relation' then
@@ -2080,6 +2211,14 @@ begin
       end;
       GetPlayer.OrderLanding(StarPlanet(Text), False);
       TestLogW('  landing on ' + StarPlanet(Text).Name);
+    end
+    else if Command = 'dock' then
+    begin
+      // The order a click on the station in the star map gives (TfStarMap).
+      if StarStation(Text) = nil then
+        raise Exception.CreateFmt('no station %s in the star', [Text]);
+      GetPlayer.OrderLanding(StarStation(Text), False);
+      TestLogW(WideFormat('  docking at %d %s', [StarStation(Text).Id, StarStation(Text).Name]));
     end
     else if Command = 'aim' then
     begin

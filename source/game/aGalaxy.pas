@@ -875,6 +875,12 @@ var
   // (CoopTestPiratePicked, CoopTestPirateHit in aPlayer). For playtests only.
   CoopTestPirates: Boolean = False;
 
+  // Co-op test aid (checklist p3-gov, stations): --coop-test-stations adds to the start star
+  // a station of every kind it lacks but a pirate base and a dominion (ranger centre, military,
+  // science, business and medical base), so a test can dock at each on the first day. For
+  // playtests only.
+  CoopTestStations: Boolean = False;
+
   PlayerStar: TStar;
 
   // Co-op (checklist p2-film): the star whose day is being recorded into a film, while its

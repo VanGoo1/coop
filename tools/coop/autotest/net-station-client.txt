@@ -1,0 +1,76 @@
+# p3-gov, a station's script dialogues, client side (with net-station-host.txt): the second human
+# starts in the ranger centre, where the start script MS_Begin's dialogue (dRC, bound to the
+# centre's ship) holds the screen. It answers it up to the flight quest (dFlyQuestBegin) and goes
+# to the hangar, flies to the start planet Земля and takes the goods quest its government now
+# offers. The client sends the script steps it ran; the host repeats them and its scripts end in
+# the same state, which the next snapshots keep.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+assert docked 2 == 1
+scripts
+set x0 scriptstate
+assert scriptvar:MS_Begin.dFlyQuestBegin == 0
+wait 1500
+answers
+shot client-rc-first
+answer 1                                   # message 0 -> 26
+wait 800
+answers
+answer 1                                   # message 26 -> 1 (MS_Begin_FirstOk = 1)
+wait 800
+answers
+shot client-rc-offer
+answer 1                                   # the flight quest: dFlyQuestBegin = 1, message 3
+wait 800
+assert scriptvar:MS_Begin.dFlyQuestBegin == 1
+answers
+answer 1                                   # hangar~
+waitfor screen=hangar timeout=60
+waitfor idle
+set x1 scriptstate
+assert $x1 != $x0
+wait 1500
+assert net:dialogues >= 2
+waitfor net:commands >= 2 timeout=60
+assert net:refused == 0
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+assert net:mismatched == 0
+assert scriptvar:MS_Begin.dFlyQuestBegin == 1   # the host's snapshot keeps the client's answer
+land Земля
+set p target 2
+endturns planet 2 == $p timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+assert net:mismatched == 0
+assert scriptvar:MS_Begin.dGoodsQuestBegin == 0
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+answers
+shot client-gov
+assert govexit == 0                        # the script's dialogue holds the government
+answer 1                                   # hangar~: takes the goods quest, to the hangar
+waitfor screen=hangar timeout=60
+waitfor idle
+assert scriptvar:MS_Begin.dGoodsQuestBegin != 0
+set q scriptvar:MS_Begin.dGoodsQuestBegin
+wait 1500
+assert net:refused == 0
+set n1 net:applied
+click PM_EndTurn
+waitfor net:applied > $n1 timeout=300
+waitfor idle
+assert net:mismatched == 0
+assert net:refused == 0
+assert scriptvar:MS_Begin.dGoodsQuestBegin == $q   # the host's snapshot keeps the client's answer
+shot client-last
+end

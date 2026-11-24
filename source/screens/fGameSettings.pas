@@ -105,6 +105,8 @@ var
   Angle, Radius: Single;
   Pirate: TShip;
   PirateCount: Integer;
+  StationKind: TShipType;
+  Station: TRuins;
 
   // The career a character preset gives; the new game rolls it before and after
   // InitializePlayerAtPlanet, which resets it.
@@ -906,6 +908,22 @@ begin
         LogGameMessage(gllInfo, 'test', WideFormat('Pirate %d %s on planet %s of star %d %s, cargo hook %s',
             [Pirate.Id, Pirate.GetName, Planet.Name, StartStar.Id, StartStar.Name,
              BoolToStr(Pirate.GetCargoHook <> nil, 'yes', 'no')]));
+      end;
+    end;
+    // Co-op test aid --coop-test-stations: the stations a ranger docks at for services.
+    if CoopTestStations then
+    begin
+      StartStar := GetPlayer.CurrentStar;
+      for StationKind := rstRangerCenter to rstMedicalBase do
+      begin
+        if StationKind = rstPirateBase then
+          Continue;
+        if StartStar.ShipTypeCounts[StationKind] > 0 then
+          Continue;
+        Station := TRuins.Create;
+        Station.Init(StationKind, StartStar, '');
+        LogGameMessage(gllInfo, 'test', WideFormat('Station %d %s (%s) in star %d %s',
+            [Station.Id, Station.GetName, ShipTypeNames[StationKind].Name, StartStar.Id, StartStar.Name]));
       end;
     end;
     RunGlobalScriptsForContext(GetPlayer.CurrentStar, 0);

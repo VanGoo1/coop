@@ -20,23 +20,23 @@ waitfor nodialog
 waitfor idle
 assert money 2 < $m0
 assert cargo 2 < $c0
-waitfor net:commands >= 1 timeout=60       # the host repeated the purchase
+waitfor net:actions >= 1 timeout=60       # the host repeated the purchase
 click Tov10                                # sell the whole lot back
 waitfor dialog
 click Ok
 waitfor nodialog
 waitfor idle
 assert cargo 2 == $c0
-waitfor net:commands >= 2 timeout=60
+waitfor net:actions >= 2 timeout=60
 click Tov1
 waitfor dialog
 click Ok
 waitfor nodialog
 waitfor idle
-waitfor net:commands >= 3 timeout=60
+waitfor net:actions >= 3 timeout=60
 click UserMsgAdd                           # the prices as a note
 waitfor idle
-waitfor net:commands >= 4 timeout=60
+waitfor net:actions >= 4 timeout=60
 assert net:refused == 0
 set m1 money 2
 set c1 cargo 2
@@ -62,7 +62,7 @@ waitfor nodialog
 waitfor idle
 assert cargo 2 < $c1
 waitfor net:refused >= 1 timeout=60        # the host's ranger has no money
-assert net:commands == 5                  # four trades and notes, the layout of the hold sent with the orders
+assert net:actions == 5                  # four trades and notes, the layout of the hold sent with the orders
 click PM_EndTurn
 waitfor net:taken >= 2 timeout=120
 waitfor net:applied >= 3 timeout=300

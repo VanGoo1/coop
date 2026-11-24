@@ -1,0 +1,39 @@
+# p3-gov, a station's script dialogues, host side: a new game with two humans; the client
+# (net-station-client.txt) plays the start script's dialogue at the ranger centre (MS_Begin's
+# dRC: the flight quest), then takes the goods quest that it opens at the start planet's
+# government. The host repeats the script steps of both screens; its scripts end as the client's,
+# with no cheat. Runs with:
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-station-host.txt -ClientScript tools/coop/autotest/net-station-client.txt -HostArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+scripts
+assert scriptvar:MS_Begin.dFlyQuestBegin == 0
+assert scriptvar:MS_Begin.dGoodsQuestBegin == 0
+# The host's own ranger stays in the ranger centre's first message (no answer changes the
+# script): only the client's answers move MS_Begin on.
+waitfor scriptvar:MS_Begin.dFlyQuestBegin == 1 timeout=300
+assert net:refused == 0
+assert net:dialoguediffs == 0
+endturns scriptvar:MS_Begin.dGoodsQuestBegin != 0 timeout=900
+assert net:refused == 0
+assert net:dialoguediffs == 0
+endturns net:clients == 0 timeout=900      # until the client has checked the next day and left
+assert net:refused == 0
+assert net:mismatched == 0
+assert net:dialoguediffs == 0
+scripts
+waitfor idle
+shot host-last
+end

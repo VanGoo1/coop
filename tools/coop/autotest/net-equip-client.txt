@@ -24,14 +24,14 @@ waitfor dialog
 key ENTER                                  # "buy it for ...?"
 waitfor nodialog
 waitfor idle
-waitfor net:commands >= 1 timeout=60       # the host repeated the purchase
+waitfor net:actions >= 1 timeout=60       # the host repeated the purchase
 wait 3000                                  # the host opens a dialog over its shop
 shopbuy
 waitfor dialog
 key ENTER
 waitfor nodialog
 waitfor idle
-waitfor net:commands >= 2 timeout=60
+waitfor net:actions >= 2 timeout=60
 set i1 items 2
 assert $i1 > $i0
 set m1 money 2
@@ -53,11 +53,11 @@ waitfor idle
 shot client-sold
 set m2 money 2
 assert $m2 > $m1
-waitfor net:commands >= 3 timeout=60
+waitfor net:actions >= 3 timeout=60
 key ESC                                    # the screen closes: the layout goes to the host
 waitfor nodialog
 waitfor idle
-waitfor net:commands >= 4 timeout=60
+waitfor net:actions >= 4 timeout=60
 assert net:refused == 0
 set i2 items 2
 click PM_EndTurn
@@ -84,7 +84,7 @@ set h2 hull 2
 set f2 fuel 2
 assert $h2 > 100
 assert $f2 > 1
-waitfor net:commands >= 6 timeout=60
+waitfor net:actions >= 6 timeout=60
 assert net:refused == 0
 set m3 money 2
 assert $m3 < $m2

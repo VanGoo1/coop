@@ -22,7 +22,7 @@ wait 1500
 waitfor idle
 shot client-repaired
 assert hull 2 > 100
-waitfor net:commands >= 1 timeout=60
+waitfor net:actions >= 1 timeout=60
 assert net:refused == 0
 click S_FuelTanks_0z                       # the tanks taken up
 wait 1000
@@ -34,13 +34,13 @@ wait 1500
 waitfor idle
 shot client-refuelled
 assert fuel 2 > 1
-waitfor net:commands >= 2 timeout=60
+waitfor net:actions >= 2 timeout=60
 assert net:refused == 0
 click Skill1Add                            # manoeuvrability (accuracy costs more than 3000)
 wait 1500
 waitfor idle
 assert skills 2 > $k0
-waitfor net:commands >= 3 timeout=60
+waitfor net:actions >= 3 timeout=60
 assert net:refused == 0
 key ESC
 waitfor nodialog

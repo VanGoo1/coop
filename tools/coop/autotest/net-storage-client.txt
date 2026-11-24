@@ -16,7 +16,7 @@ waitfor dialog
 click Ok
 waitfor nodialog
 waitfor idle
-waitfor net:commands >= 1 timeout=60
+waitfor net:actions >= 1 timeout=60
 set g0 goods 2
 assert $g0 > 5
 wait 5000                                  # the host has made the stack by now
@@ -42,7 +42,7 @@ shot client-goods-stored
 assert goods 2 == 5
 set s1 stored 2
 assert $s1 > $s0
-waitfor net:commands >= 2 timeout=60       # the layout
+waitfor net:actions >= 2 timeout=60       # the layout
 assert net:refused == 0
 holdclick stack                            # the protoplasm
 wait 1000
@@ -64,7 +64,7 @@ waitfor idle
 shot client-stack-stored
 assert stored 2 > $s1
 assert units 2 == 30
-waitfor net:commands >= 3 timeout=60
+waitfor net:actions >= 3 timeout=60
 assert net:refused == 0
 click Storage_0i                           # the new stack
 wait 1000
@@ -76,7 +76,7 @@ waitfor idle
 shot client-stack-sold
 assert units 2 < 30
 assert stored 2 == $s1
-waitfor net:commands >= 5 timeout=60       # the sale and the layout after it
+waitfor net:actions >= 5 timeout=60       # the sale and the layout after it
 assert net:refused == 0
 key ESC
 waitfor nodialog

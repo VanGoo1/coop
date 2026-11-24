@@ -1,0 +1,180 @@
+# p3-gov, a station's own services, client side (with net-stations-host.txt): the second human,
+# with the same money, nodes, micromodule and two diseases on both copies, answers MS_Begin's
+# dialogue in the ranger centre, then buys a micromodule for nodes there and gives a micromodule
+# for nodes; flies to the business centre of the start star (--coop-test-stations) and takes a
+# loan, pays it back, buys a medical policy and puts a quarter of its money on deposit; then
+# goes to the medical centre: the doctor looks, cures one disease, then the rest, sells a
+# stimulant. The host repeats each with its own quote; the next snapshots keep the values.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+assert docked 2 == 1
+wait 5000                                  # the host has made its changes by now
+cheat money 2 500000
+cheat nodes 2 3000
+cheat micromodule 2 hull
+cheat disease 2 1
+cheat disease 2 2
+assert diseases 2 == 2
+wait 1500
+answer 1                                   # MS_Begin: message 0 -> 26
+wait 800
+answer 1                                   # 26 -> 1
+wait 800
+answer 1                                   # the flight quest, message 3
+wait 800
+answer 1                                   # hangar~
+waitfor screen=hangar timeout=60
+waitfor idle
+click PR_Gov                               # back to the centre's own talk
+waitfor screen=ruinstalk timeout=60
+waitfor idle
+wait 1500
+answers
+# --- ranger centre
+set n0 nodes 2
+set i0 items 2
+stationanswer takenodes
+wait 1000
+answers
+shot client-rc-offers
+set a net:actions
+stationanswer buymodule
+wait 1000
+assert nodes 2 < $n0
+assert items 2 > $i0
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+set n1 nodes 2
+stationanswer givenodes
+wait 1000
+answers
+set a net:actions
+stationanswer givemodule                   # the first micromodule of the hold
+wait 1000
+assert nodes 2 > $n1
+assert items 2 == $i0
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+stationanswer nogive
+wait 800
+set n2 nodes 2
+# --- business centre
+click PR_Hangar
+waitfor screen=hangar timeout=60
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor idle
+assert net:mismatched == 0
+assert nodes 2 == $n2                      # the host's snapshot keeps the nodes
+dock bk
+endturns docked 2 == 1 timeout=900
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+wait 1500
+answers
+assert net:mismatched == 0
+set m0 money 2
+stationanswer loan
+wait 1000
+answers
+shot client-bk-loan
+set a net:actions
+stationanswer takeloan 2
+wait 1000
+assert loan 2 > 0
+assert money 2 > $m0
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+set a net:actions
+stationanswer repay
+wait 1000
+assert loan 2 == 0
+waitfor net:actions > $a timeout=60
+stationanswer policy
+wait 1000
+set a net:actions
+stationanswer buypolicy
+wait 1000
+assert policy 2 > 0
+waitfor net:actions > $a timeout=60
+stationanswer deposit
+wait 1000
+answers
+set a net:actions
+stationanswer putdeposit 3                 # a quarter of the money
+wait 1000
+assert deposit 2 > 0
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+set m1 money 2
+set d1 deposit 2
+set p1 policy 2
+# --- medical centre
+click PR_Hangar
+waitfor screen=hangar timeout=60
+waitfor idle
+set n3 net:applied
+click ButTakeOff
+waitfor net:applied > $n3 timeout=300
+waitfor idle
+assert net:mismatched == 0
+assert deposit 2 == $d1                    # the host's snapshot keeps them
+assert loan 2 == 0
+assert policy 2 > 0
+dock mc
+endturns docked 2 == 1 timeout=900
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+wait 1500
+answers
+assert net:mismatched == 0
+assert diseases 2 == 2
+set a net:actions
+stationanswer illness
+wait 1000
+answers
+shot client-mc-illness
+waitfor net:actions > $a timeout=60  # the doctor's look
+set a net:actions
+stationanswer treat
+wait 1000
+answers
+assert diseases 2 == 1
+waitfor net:actions > $a timeout=60  # the cure and the next look
+set a net:actions
+stationanswer treatall
+wait 1000
+assert diseases 2 == 0
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+stationanswer stimulants
+wait 1000
+answers
+shot client-mc-stimulants
+set a net:actions
+stationanswer stimulant
+wait 1000
+assert stimulants 2 == 1
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+set m2 money 2
+click PR_Hangar
+waitfor screen=hangar timeout=60
+waitfor idle
+set n4 net:applied
+click ButTakeOff
+waitfor net:applied > $n4 timeout=300
+waitfor idle
+assert net:mismatched == 0
+assert net:refused == 0
+assert diseases 2 == 0                     # the host's snapshot keeps the client's services
+assert stimulants 2 == 1
+assert deposit 2 == $d1
+shot client-last
+end

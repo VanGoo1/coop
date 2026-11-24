@@ -36,7 +36,7 @@ wait 1500
 waitfor idle
 shot client-satellite-out
 assert satellites 2 == 1
-waitfor net:commands >= 1 timeout=60
+waitfor net:actions >= 1 timeout=60
 assert net:refused == 0
 mapclick loot
 wait 1500

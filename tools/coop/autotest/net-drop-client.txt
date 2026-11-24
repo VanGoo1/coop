@@ -23,7 +23,7 @@ waitfor dialog
 click Ok
 waitfor nodialog
 waitfor idle
-waitfor net:commands >= 1 timeout=60
+waitfor net:actions >= 1 timeout=60
 click PM_Ship
 waitfor dialog
 wait 1500

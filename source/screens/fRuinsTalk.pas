@@ -392,6 +392,10 @@ implementation
 
 uses
   GameDiagnostics,
+  CoopCommands,
+  CoopDialogs,
+  CoopSession,
+  StationServices,
   Achievements,
   aKling,
   aPirate,
@@ -610,6 +614,7 @@ var
   TextLabel: TLabelGI;
 begin
   Stage := 0;
+  SetDialogScreen(dscStation);
   try
     if not MusicInPlanetEnabled then
       MusicManager.RequestFadeOut;
@@ -638,7 +643,7 @@ begin
       SelectMusic;
       if TemporaryShopSlots <> nil then
         RestoreTemporaryShopStock;
-      RunGlobalScriptsForContext(GetPlayer.CurrentStar, 0);
+      CoopRunGlobalScripts(GetPlayer.CurrentStar, 0);
       PruneExpiredPersistentPlayerMessages;
       BuildTemporaryShopSlotGrid;
     end;
@@ -1708,8 +1713,8 @@ begin
       Text := TScriptShip(GetPlayer.DockedTo.ScriptShip).GetGroup.StationDialogVariable;
       if Text <> '' then
       begin
-        Script.PublishShipContext(TScriptShip(GetPlayer.DockedTo.ScriptShip));
-        Script.CallDialogByVariable(Text);
+        CoopPublishShip(Script, GetPlayer.DockedTo, True);
+        CoopCallDialog(Script, Text);
       end;
     end;
     Stage := 4;
@@ -2027,7 +2032,7 @@ begin
       for I := 0 to Galaxy.Scripts.Count - 1 do
       begin
         Script := Galaxy.Scripts[I];
-        Script.RunDialogCode;
+        CoopRunDialogCode(Script);
       end;
       Stage := 19;
       if ScriptDialogOverrides.Count > 0 then
@@ -2042,12 +2047,12 @@ begin
             BestPriority := PScriptDialogOverride(ScriptDialogOverrides[I]).Priority;
           end;
         Script := PScriptDialogOverride(ScriptDialogOverrides[SelectedIndex]).Script;
-        Script.InitCode.LocalVar.GetVar('GAnswerData').SetDword(PScriptDialogOverride(ScriptDialogOverrides[SelectedIndex]).AnswerData);
+        CoopSetAnswerData(Script, PScriptDialogOverride(ScriptDialogOverrides[SelectedIndex]).AnswerData);
         Text := PScriptDialogOverride(ScriptDialogOverrides[SelectedIndex]).DialogName;
         if Text <> '' then
         begin
-          Script.PublishCurrentShip(GetPlayer.DockedTo);
-          Script.CallDialogByVariable(Text);
+          CoopPublishShip(Script, GetPlayer.DockedTo, False);
+          CoopCallDialog(Script, Text);
           if ScriptDialogIndex < 0 then
             LogGameMessage(gllWarning, 'script', 'Dialog failed to start: ' + Text + '; script=' + Script.ScriptFileName);
         end;
@@ -2757,7 +2762,7 @@ end;
 
 procedure TfRuinsTalk.ContinueScriptDialog;
 begin
-  CurrentScript.ExecuteDialogAnswer(CurrentScript.CurrentAnswer);
+  CoopExecuteDialogAnswer(CurrentScript, CurrentScript.CurrentAnswer);
   M_Main(True);
 end;
 
@@ -2793,17 +2798,17 @@ procedure TfRuinsTalk.SelectScriptDialog(ScriptValue: PtrInt);
 begin
   ClearChoices;
   CurrentScript := TScript(ScriptValue);
-  CurrentScript.CallDialogMessage(ScriptDialogIndex);
+  CoopCallDialogMessage(CurrentScript, ScriptDialogIndex);
 end;
 
 procedure TfRuinsTalk.RunScriptAnswer(Answer: PtrInt);
 begin
   ClearChoices;
   ScriptDialogIndex := -1;
-  CurrentScript.ExecuteDialogAnswer(Answer);
+  CoopExecuteDialogAnswer(CurrentScript, Answer);
   if ScriptDialogIndex < 0 then
     RaiseWideMessage('I_Script');
-  CurrentScript.CallDialogMessage(ScriptDialogIndex);
+  CoopCallDialogMessage(CurrentScript, ScriptDialogIndex);
 end;
 
 procedure TfRuinsTalk.RunScriptAnswerKeepingScroll(Answer: PtrInt);
@@ -2818,7 +2823,7 @@ begin
   CaptureGalaxyPreview(Self);
   SaveManagerReturnScreenId := FormToId(Self);
   SaveGameToFile(SaveManagerScreen.GetAutoSavePath, 'as');
-  CurrentScript.ExecuteDialogAnswer(Answer);
+  CoopExecuteDialogAnswer(CurrentScript, Answer);
   if not HangarScreen.TryTakeOff then
     RequestedScreenId := screenHangar;
   RequestClose(1);
@@ -2826,13 +2831,13 @@ end;
 
 procedure TfRuinsTalk.RunScriptNewsExit(Answer: PtrInt);
 begin
-  CurrentScript.ExecuteDialogAnswer(Answer);
+  CoopExecuteDialogAnswer(CurrentScript, Answer);
   StationPanel.InformationClicked(nil);
 end;
 
 procedure TfRuinsTalk.RunScriptHangar(Answer: PtrInt);
 begin
-  CurrentScript.ExecuteDialogAnswer(Answer);
+  CoopExecuteDialogAnswer(CurrentScript, Answer);
   StationPanel.HangarClicked(nil);
 end;
 
@@ -2843,13 +2848,13 @@ end;
 
 procedure TfRuinsTalk.RunScriptGoods(Answer: PtrInt);
 begin
-  CurrentScript.ExecuteDialogAnswer(Answer);
+  CoopExecuteDialogAnswer(CurrentScript, Answer);
   StationPanel.GoodsShopClicked(nil);
 end;
 
 procedure TfRuinsTalk.RunScriptGameEnd(Answer: PtrInt);
 begin
-  CurrentScript.ExecuteDialogAnswer(Answer);
+  CoopExecuteDialogAnswer(CurrentScript, Answer);
   GameEndReason := gerDefault;
   RequestedScreenId := screenGameEnd;
   RequestClose(1);
@@ -2870,9 +2875,9 @@ begin
   Station := GetPlayer.DockedTo as TRuins;
   if Cardinal(QuotedCost) > 0 then
   begin
-    GetPlayer.SetMoney(Max(0, GetPlayer.Money - Trunc(Cardinal(QuotedCost))));
+    SponsorStationModernization(Integer(Cardinal(QuotedCost)));
+    CoopSendStationAction(saModernize, 0, 0, Integer(Cardinal(QuotedCost)));
     SoundManager.PlaySound('Sound.Sell');
-    Station.ModernizationSponsor := True;
   end
   else
     Cost := Station.CalculateEquippedItemCostWithoutHull;
@@ -2921,10 +2926,8 @@ procedure TfRuinsTalk.DepositNodesAtRangerCenter(Action: PtrInt);
 var
   Count: Integer;
 begin
-  Count := GetPlayer.GetCarriedNodeCount;
-  GetPlayer.DepositCarriedNodes;
-  GetPlayer.AchievementStats.CheckNodesAchievement;
-  Galaxy.RefreshRangerRatingPlaces;
+  Count := DepositNodesAtStation;
+  CoopSendStationAction(saDepositNodes, 0, Count);
   SoundManager.PlaySound('Sound.Sell');
   DialogText := LocalizedColorText('FormRuins.RC.SaleNod.RCAnswer');
   ReplaceTextToken(DialogText, '<Count>', IntToStr(Count), TextHighlightColorTag);
@@ -2934,63 +2937,27 @@ end;
 
 procedure TfRuinsTalk.ShowRangerCenterTakeNodeDialog(Action: PtrInt);
 var
-  I: Integer;
   Text: WideString;
+  Modules, Costs: TStationQuote3;
 begin
   DialogText := LocalizedColorText('FormRuins.RC.TakeNod.RCAnswer');
-  for I := 0 to 50 do
-  begin
-    NodeExchangeLowPriorityModule := TRuins(GetPlayer.DockedTo).SelectServiceMicroModule(2, I, False);
-    if GetPlayer.NeedsMicroModule(NodeExchangeLowPriorityModule + 1) then
-      Break;
-  end;
-  NodeExchangeLowPriorityCost := Round(RemapClamped(MicroModuleTemplates[NodeExchangeLowPriorityModule].Priority, 0, 100, 2000, 100));
-  NodeExchangeLowPriorityCost :=
-      SeededRandomIntRange(
-          Round(NodeExchangeLowPriorityCost * 0.8),
-          Round(NodeExchangeLowPriorityCost * 1.2),
-          NodeExchangeLowPriorityCost + GetPlayer.DockedTo.Id
-      );
-  NodeExchangeLowPriorityCost := RoundAndTruncateToHundreds(NodeExchangeLowPriorityCost / 1.5);
+  RangerCenterModuleOffers(Modules, Costs);
+  NodeExchangeHighPriorityModule := Modules[1];
+  NodeExchangeHighPriorityCost := Costs[1];
+  NodeExchangeMediumPriorityModule := Modules[2];
+  NodeExchangeMediumPriorityCost := Costs[2];
+  NodeExchangeLowPriorityModule := Modules[3];
+  NodeExchangeLowPriorityCost := Costs[3];
   Text := LocalizedColorText('FormRuins.RC.TakeNod.RCAnswerBig');
   ReplaceTextToken(Text, '<Count>', IntToStr(NodeExchangeLowPriorityCost), TextHighlightColorTag);
   ReplaceTextToken(Text, '<Name>', MicroModuleTemplates[NodeExchangeLowPriorityModule].Name, TextHighlightColorTag);
   ReplaceTextToken(Text, '<Text>', GetMicroModuleInfoText(NodeExchangeLowPriorityModule, TextHighlightColorTag), '');
   DialogText := DialogText + #13#10 + Text;
-  for I := 0 to 50 do
-  begin
-    NodeExchangeMediumPriorityModule := TRuins(GetPlayer.DockedTo).SelectServiceMicroModule(1, I, False);
-    if GetPlayer.NeedsMicroModule(NodeExchangeMediumPriorityModule + 1) then
-      Break;
-  end;
-  NodeExchangeMediumPriorityCost := Round(RemapClamped(MicroModuleTemplates[NodeExchangeMediumPriorityModule].Priority, 0, 100, 2000, 100));
-  NodeExchangeMediumPriorityCost :=
-      SeededRandomIntRange(
-          Round(NodeExchangeMediumPriorityCost * 0.8),
-          Round(NodeExchangeMediumPriorityCost * 1.2),
-          NodeExchangeMediumPriorityCost + GetPlayer.DockedTo.Id
-      );
-  NodeExchangeMediumPriorityCost :=
-      RoundAndTruncateToHundreds(Min(NodeExchangeLowPriorityCost div 2, NodeExchangeMediumPriorityCost / 1.5));
   Text := LocalizedColorText('FormRuins.RC.TakeNod.RCAnswerAverage');
   ReplaceTextToken(Text, '<Count>', IntToStr(NodeExchangeMediumPriorityCost), TextHighlightColorTag);
   ReplaceTextToken(Text, '<Name>', MicroModuleTemplates[NodeExchangeMediumPriorityModule].Name, TextHighlightColorTag);
   ReplaceTextToken(Text, '<Text>', GetMicroModuleInfoText(NodeExchangeMediumPriorityModule, TextHighlightColorTag), '');
   DialogText := DialogText + #13#10 + Text;
-  for I := 0 to 50 do
-  begin
-    NodeExchangeHighPriorityModule := TRuins(GetPlayer.DockedTo).SelectServiceMicroModule(0, I, False);
-    if GetPlayer.NeedsMicroModule(NodeExchangeHighPriorityModule + 1) then
-      Break;
-  end;
-  NodeExchangeHighPriorityCost := Round(RemapClamped(MicroModuleTemplates[NodeExchangeHighPriorityModule].Priority, 0, 100, 2000, 100));
-  NodeExchangeHighPriorityCost :=
-      SeededRandomIntRange(
-          Round(NodeExchangeHighPriorityCost * 0.8),
-          Round(NodeExchangeHighPriorityCost * 1.2),
-          NodeExchangeHighPriorityCost + GetPlayer.DockedTo.Id
-      );
-  NodeExchangeHighPriorityCost := RoundAndTruncateToTens(Min(NodeExchangeMediumPriorityCost div 2, NodeExchangeHighPriorityCost / 1.5));
   Text := LocalizedColorText('FormRuins.RC.TakeNod.RCAnswerSmall');
   ReplaceTextToken(Text, '<Count>', IntToStr(NodeExchangeHighPriorityCost), TextHighlightColorTag);
   ReplaceTextToken(Text, '<Name>', MicroModuleTemplates[NodeExchangeHighPriorityModule].Name, TextHighlightColorTag);
@@ -3027,8 +2994,6 @@ procedure TfRuinsTalk.BuyRangerCenterMicroModule(Action: PtrInt);
 var
   Cost, ModuleIndex: Integer;
   Item: TMicroModule;
-  BaseNodes: Integer;
-  Event: TGalaxyEvent;
 begin
   case Action of
     1:
@@ -3052,26 +3017,13 @@ begin
       Exit;
     end;
   end;
-  BaseNodes := GetPlayer.BaseNodes;
-  Dec(GetPlayer.BaseNodes, Cost);
-  if (GetPlayer.BaseNodes <> BaseNodes - Cost) and not GR_Main.CCInterface.GetTamperDetected then
-    GR_Main.CCInterface.SetTamperDetected(True);
-  BaseNodes := GetPlayer.BaseNodes;
-  Item := TMicroModule.Create;
-  Item.Init(ModuleIndex);
-  GetPlayer.Inventory.Add(Item);
+  Item := BuyRangerCenterModule(ModuleIndex, Cost);
+  CoopSendStationAction(saBuyModule, 0, Action, Cost, ModuleIndex, 0, [Item]);
   DialogText := LocalizedColorText('FormRuins.RC.TakeNod.RCAfterPlayerOk');
   ReplaceTextToken(DialogText, '<NodCnt>', IntToStr(Cost), TextHighlightColorTag);
   ReplaceTextToken(DialogText, '<Name>', MicroModuleTemplates[ModuleIndex].Name, TextHighlightColorTag);
   ReplaceTextToken(DialogText, '<RC>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
   SoundManager.PlaySound('Sound.Sell');
-  Event := AddGalaxyEvent('PlayerReceivesMM');
-  Event.AddData(Item.Id);
-  Event.AddData(ModuleIndex);
-  Event.AddData(Cost);
-  SysUtils.Sleep(1);
-  if (GetPlayer.BaseNodes <> BaseNodes) and not GR_Main.CCInterface.GetTamperDetected then
-    GR_Main.CCInterface.SetTamperDetected(True);
   M_Main(True);
 end;
 
@@ -3086,68 +3038,10 @@ var
   I, Count: Integer;
   Item: TItem;
   Module: TMicroModule;
-  Attempts: Integer;
 begin
   DialogText := LocalizedColorText('FormRuins.RC.GiveNod.Answer');
   DialogText := DialogText + #13#10 + '----------------------------';
-  Attempts := 1;
-  repeat
-    Inc(Attempts);
-    if (Cardinal(Galaxy.CurrentTurn) + GetPlayer.RandomState) mod 33 = 0 then
-      NodeExchangeLowPriorityModule :=
-          Galaxy.SelectMicroModule(0, 20, 17 * Attempts + (Galaxy.CurrentTurn div 57 + 2938629) + GetPlayer.DockedTo.Id, GetPlayer.DockedTo)
-    else
-      NodeExchangeLowPriorityModule :=
-          Galaxy.SelectMicroModule(
-              10,
-              30,
-              17 * Attempts + (Galaxy.CurrentTurn div 57 + 32465621) + GetPlayer.DockedTo.Id,
-              GetPlayer.DockedTo
-          );
-    if Attempts > 50 then
-      Break;
-  until GetPlayer.NeedsMicroModule(NodeExchangeLowPriorityModule + 1);
-  NodeExchangeLowPriorityCost := Round(RemapClamped(MicroModuleTemplates[NodeExchangeLowPriorityModule].Priority, 0, 100, 2000, 100));
-  NodeExchangeLowPriorityCost :=
-      SeededRandomIntRange(
-          Round(NodeExchangeLowPriorityCost * 0.8),
-          Round(NodeExchangeLowPriorityCost * 1.2),
-          NodeExchangeLowPriorityCost + GetPlayer.DockedTo.Id
-      );
-  NodeExchangeLowPriorityCost := RoundAndTruncateToHundreds(NodeExchangeLowPriorityCost / 1.5);
-  Attempts := 1;
-  repeat
-    Inc(Attempts);
-    NodeExchangeMediumPriorityModule :=
-        Galaxy.SelectMicroModule(31, 69, 17 * Attempts + (Galaxy.CurrentTurn div 57 + 2351417) + GetPlayer.DockedTo.Id, GetPlayer.DockedTo);
-    if Attempts > 50 then
-      Break;
-  until GetPlayer.NeedsMicroModule(NodeExchangeMediumPriorityModule + 1);
-  NodeExchangeMediumPriorityCost := Round(RemapClamped(MicroModuleTemplates[NodeExchangeMediumPriorityModule].Priority, 0, 100, 2000, 100));
-  NodeExchangeMediumPriorityCost :=
-      SeededRandomIntRange(
-          Round(NodeExchangeMediumPriorityCost * 0.8),
-          Round(NodeExchangeMediumPriorityCost * 1.2),
-          NodeExchangeMediumPriorityCost + GetPlayer.DockedTo.Id
-      );
-  NodeExchangeMediumPriorityCost :=
-      RoundAndTruncateToHundreds(Min(NodeExchangeLowPriorityCost div 2, NodeExchangeMediumPriorityCost / 1.5));
-  Attempts := 1;
-  repeat
-    NodeExchangeHighPriorityModule :=
-        Galaxy.SelectMicroModule(70, 100, 17 * Attempts + Galaxy.CurrentTurn div 57 + GetPlayer.DockedTo.Id, GetPlayer.DockedTo);
-    Inc(Attempts);
-    if Attempts > 50 then
-      Break;
-  until GetPlayer.NeedsMicroModule(NodeExchangeHighPriorityModule + 1);
-  NodeExchangeHighPriorityCost := Round(RemapClamped(MicroModuleTemplates[NodeExchangeHighPriorityModule].Priority, 0, 100, 2000, 100));
-  NodeExchangeHighPriorityCost :=
-      SeededRandomIntRange(
-          Round(NodeExchangeHighPriorityCost * 0.8),
-          Round(NodeExchangeHighPriorityCost * 1.2),
-          NodeExchangeHighPriorityCost + GetPlayer.DockedTo.Id
-      );
-  NodeExchangeHighPriorityCost := RoundAndTruncateToTens(Min(NodeExchangeMediumPriorityCost div 2, NodeExchangeHighPriorityCost / 1.5));
+  RangerCenterExchangeCosts(NodeExchangeLowPriorityCost, NodeExchangeMediumPriorityCost);
   Count := 0;
   for I := 0 to GetPlayer.Inventory.Count - 1 do
   begin
@@ -3237,11 +3131,8 @@ begin
           '<Count>',
           IntToStr(Value)
       );
-  GetPlayer.Inventory.Delete(GetPlayer.Inventory.IndexOf(Module));
-  Module.Free;
-  Inc(GetPlayer.BaseNodes, Value);
-  GetPlayer.AchievementStats.CheckNodesAchievement;
-  GetPlayer.RefreshDerivedStats(True);
+  ExchangeModuleForNodes(Module, NodeExchangeLowPriorityCost, NodeExchangeMediumPriorityCost);
+  CoopSendStationAction(saModuleForNodes, Cardinal(Action), 0, Value);
   SoundManager.PlaySound('Sound.Sell');
   ShowRangerCenterGiveNodeDialog(Action);
 end;
@@ -5010,56 +4901,29 @@ end;
 
 procedure TfRuinsTalk.ShowBusinessCenterDebtDialog(Action: PtrInt);
 var
-  Days, I: Integer;
-  Event: TGalaxyEvent;
-  Factor: Double;
+  Day: Integer;
+  Amounts, Debts, DueTurns: TStationQuote3;
 begin
-  if GetPlayer.CurrentStar.Battle <> 0 then
-  begin
-    DialogText := LocalizedColorText('FormRuins.BK.DebtNoWar');
-    M_Main(True);
-  end
+  case BusinessLoanRefusal(Day) of
+    1:
+    begin
+      DialogText := LocalizedColorText('FormRuins.BK.DebtNoWar');
+      M_Main(True);
+    end;
+    2:
+    begin
+      DialogText := LocalizedColorText('FormRuins.BK.DebtNoPenalty');
+      ReplaceTextToken(DialogText, '<Date>', Galaxy.FormatTurnDate(Day), TextHighlightColorTag);
+      M_Main(True);
+    end;
   else
-  begin
-    for I := Galaxy.GalaxyEvents.Count - 1 downto 0 do
-    begin
-      Event := Galaxy.GalaxyEvents[I];
-      if Event.Turn + 1825 < Galaxy.CurrentTurn then
-        Break;
-      if ((Event.EventType = 'PlayerKillsShip')
-              or (Event.EventType = 'PlayerCompanionKillsShip')
-              or (Event.EventType = 'PlayerTranclucatorKillsShip'))
-          and (Event.GetData(0) = 10) then
-      begin
-        DialogText := LocalizedColorText('FormRuins.BK.DebtNoPenalty');
-        ReplaceTextToken(DialogText, '<Date>', Galaxy.FormatTurnDate(Event.Turn + 1825), TextHighlightColorTag);
-        M_Main(True);
-        Exit;
-      end;
-    end;
-    Factor := 1;
-    for I := Galaxy.GalaxyEvents.Count - 1 downto 0 do
-    begin
-      Event := Galaxy.GalaxyEvents[I];
-      if Event.Turn + 1095 < Galaxy.CurrentTurn then
-        Break;
-      if Event.EventType = 'PlayerDebtNullified' then
-        Factor := Factor * 0.5;
-    end;
-    BusinessQuoteMediumAmount :=
-        RoundAndTruncateToHundreds(
-            Min(
-                    Int64(1000000),
-                    Galaxy.AverageRangerCapital
-                        div Round(RemapClamped(SeededRandomUnitFloat(Galaxy.CurrentTurn div 191 + GetPlayer.DockedTo.Seed), 0, 1, 3, 6)))
-                * Factor
-        );
-    BusinessQuoteSmallAmount := RoundAndTruncateToHundreds(BusinessQuoteMediumAmount div 2);
-    BusinessQuoteLargeAmount := BusinessQuoteMediumAmount * 2;
-    Days := Round(RemapClamped(SeededRandomUnitFloat(Galaxy.CurrentTurn div 377 + GetPlayer.DockedTo.Seed), 0, 1, 1, 3) * 360);
-    BusinessQuoteMediumDueTurn := Galaxy.CurrentTurn + Days;
-    BusinessQuoteLargeDueTurn := Galaxy.CurrentTurn + Days div 2;
-    BusinessQuoteSmallDueTurn := Galaxy.CurrentTurn + Days * 3;
+    BusinessLoanQuotes(Amounts, Debts, DueTurns);
+    BusinessQuoteLargeAmount := Amounts[1];
+    BusinessQuoteMediumAmount := Amounts[2];
+    BusinessQuoteSmallAmount := Amounts[3];
+    BusinessQuoteLargeDueTurn := DueTurns[1];
+    BusinessQuoteMediumDueTurn := DueTurns[2];
+    BusinessQuoteSmallDueTurn := DueTurns[3];
     DialogText := LocalizedColorText('FormRuins.BK.TakeDebt.BK');
     ReplaceTextToken(DialogText, '<BK>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
     ReplaceTextToken(DialogText, '<MinMoney>', IntToStr(BusinessQuoteSmallAmount), TextHighlightColorTag);
@@ -5099,25 +4963,25 @@ end;
 
 procedure TfRuinsTalk.AcceptBusinessCenterDebtQuote(Quote: PtrInt);
 var
-  Amount: Integer;
+  Amount, Debt, DueTurn: Integer;
 begin
   case Quote of
     1:
     begin
-      GetPlayer.DebtAmount := Round(BusinessQuoteLargeAmount * 1.2);
-      GetPlayer.DebtDueTurn := BusinessQuoteLargeDueTurn;
+      Debt := Round(BusinessQuoteLargeAmount * 1.2);
+      DueTurn := BusinessQuoteLargeDueTurn;
       Amount := BusinessQuoteLargeAmount;
     end;
     2:
     begin
-      GetPlayer.DebtAmount := Round(BusinessQuoteMediumAmount * 1.15);
-      GetPlayer.DebtDueTurn := BusinessQuoteMediumDueTurn;
+      Debt := Round(BusinessQuoteMediumAmount * 1.15);
+      DueTurn := BusinessQuoteMediumDueTurn;
       Amount := BusinessQuoteMediumAmount;
     end;
     3:
     begin
-      GetPlayer.DebtAmount := Round(BusinessQuoteSmallAmount * 1.1);
-      GetPlayer.DebtDueTurn := BusinessQuoteSmallDueTurn;
+      Debt := Round(BusinessQuoteSmallAmount * 1.1);
+      DueTurn := BusinessQuoteSmallDueTurn;
       Amount := BusinessQuoteSmallAmount;
     end;
   else
@@ -5127,8 +4991,8 @@ begin
       Exit;
     end;
   end;
-  GetPlayer.DebtDefaultCount := 0;
-  GetPlayer.SetMoney(GetPlayer.Money + Amount);
+  TakeBusinessLoan(Amount, Debt, DueTurn);
+  CoopSendStationAction(saTakeLoan, 0, Quote, Amount, Debt, DueTurn);
   DialogText := LocalizedColorText('FormRuins.BK.TakeDebt.BKAfterOk');
   ReplaceTextToken(DialogText, '<SendMoney>', IntToStr(Amount), TextHighlightColorTag);
   ReplaceTextToken(DialogText, '<DebtMoney>', IntToStr(GetPlayer.DebtAmount), TextHighlightColorTag);
@@ -5146,24 +5010,26 @@ begin
 end;
 
 procedure TfRuinsTalk.RepayBusinessCenterDebt(Action: PtrInt);
+var
+  Debt: Integer;
 begin
   DialogText := LocalizedColorText('FormRuins.BK.RetDebt.BK');
   ReplaceTextToken(DialogText, '<BK>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
-  GetPlayer.DebtDefaultCount := 0;
-  GetPlayer.SetMoney(GetPlayer.Money - GetPlayer.DebtAmount);
-  GetPlayer.DebtAmount := 0;
-  GetPlayer.DebtDueTurn := 0;
+  Debt := GetPlayer.DebtAmount;
+  RepayBusinessLoan;
+  CoopSendStationAction(saRepayLoan, 0, 0, Debt);
   M_Main(True);
 end;
 
 procedure TfRuinsTalk.ShowBusinessCenterDepositDialog(Action: PtrInt);
 var
   Text: WideString;
+  Amounts: TStationQuote3;
 begin
-  BusinessQuoteLargeAmount := Min(10000000, Max(1000, GetPlayer.Money));
-  BusinessQuoteMediumAmount := Min(10000000, Max(1000, GetPlayer.Money div 2));
-  BusinessQuoteSmallAmount := Min(10000000, Max(1000, GetPlayer.Money div 4));
-  BusinessDepositQuoteInterestRate := RoundTo(RemapClamped(Galaxy.GetFactionControlPercent(sfDominators), 5, 95, 7, 1), -1);
+  BusinessDepositQuotes(Amounts, BusinessDepositQuoteInterestRate);
+  BusinessQuoteLargeAmount := Amounts[1];
+  BusinessQuoteMediumAmount := Amounts[2];
+  BusinessQuoteSmallAmount := Amounts[3];
   DialogText := LocalizedColorText('FormRuins.BK.Deposit.BK');
   ReplaceTextToken(DialogText, '<BK>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
   ReplaceTextToken(DialogText, '<Percent>', FloatToStrF(BusinessDepositQuoteInterestRate, ffFixed, 1, 1), TextHighlightColorTag);
@@ -5211,16 +5077,18 @@ begin
 end;
 
 procedure TfRuinsTalk.AcceptBusinessCenterDepositQuote(Quote: PtrInt);
+var
+  Amount: Integer;
 begin
   case Quote of
-    1: GetPlayer.DepositAmount := Round(BusinessQuoteLargeAmount);
-    2: GetPlayer.DepositAmount := Round(BusinessQuoteMediumAmount);
-    3: GetPlayer.DepositAmount := Round(BusinessQuoteSmallAmount);
+    1: Amount := BusinessQuoteLargeAmount;
+    2: Amount := BusinessQuoteMediumAmount;
+    3: Amount := BusinessQuoteSmallAmount;
+  else
+    Amount := GetPlayer.DepositAmount;
   end;
-  GetPlayer.DepositInterestRate := BusinessDepositQuoteInterestRate;
-  GetPlayer.DepositDayCount := 0;
-  GetPlayer.DepositStartTurn := Galaxy.CurrentTurn;
-  GetPlayer.SetMoney(Max(0, GetPlayer.Money - GetPlayer.DepositAmount));
+  OpenBusinessDeposit(Amount, BusinessDepositQuoteInterestRate);
+  CoopSendStationAction(saDeposit, 0, Quote, Amount, Round(BusinessDepositQuoteInterestRate * 10));
   DialogText := LocalizedColorText('FormRuins.BK.Deposit.BKAfterOk');
   ReplaceTextToken(DialogText, '<SendMoney>', IntToStr(GetPlayer.DepositAmount), TextHighlightColorTag);
   ReplaceTextToken(DialogText, '<Percent>', FloatToStrF(BusinessDepositQuoteInterestRate, ffFixed, 1, 1), TextHighlightColorTag);
@@ -5238,7 +5106,7 @@ end;
 
 procedure TfRuinsTalk.WithdrawBusinessCenterDeposit(Action: PtrInt);
 var
-  Profit: Integer;
+  Paid: Integer;
 begin
   if GetPlayer.CurrentStar.Battle <> 0 then
     DialogText := LocalizedColorText('FormRuins.BK.RetDeposit.War')
@@ -5246,13 +5114,8 @@ begin
   begin
     DialogText := LocalizedColorText('FormRuins.BK.RetDeposit.BK');
     ReplaceTextToken(DialogText, '<BK>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
-    Profit := GetPlayer.ComputeDepositAccruedValue - GetPlayer.DepositAmount;
-    GetPlayer.SetMoney(GetPlayer.Money + GetPlayer.ComputeDepositAccruedValue);
-    GetPlayer.AchievementStats.CheckInvestorAchievement(Profit);
-    GetPlayer.DepositAmount := 0;
-    GetPlayer.DepositStartTurn := 0;
-    GetPlayer.DepositDayCount := 0;
-    GetPlayer.DepositInterestRate := 0;
+    Paid := WithdrawBusinessDeposit;
+    CoopSendStationAction(saWithdraw, 0, 0, Paid);
     SoundManager.PlaySound('Sound.Sell');
   end;
   M_Main(True);
@@ -5278,13 +5141,16 @@ begin
 end;
 
 procedure TfRuinsTalk.BuyBusinessCenterMedicalPolicy(Action: PtrInt);
+var
+  Cost: Integer;
 begin
+  Cost := MedicalPolicyCost;
   DialogText := LocalizedColorText('FormRuins.BK.Policy.BKAfterOk');
   ReplaceTextToken(DialogText, '<BK>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
   ReplaceTextToken(DialogText, '<Money>', IntToStr(Galaxy.ComputeScaledAverageMoney(oiHuman)), TextHighlightColorTag);
   ReplaceTextToken(DialogText, '<Year>', IntToStr(5), TextHighlightColorTag);
-  GetPlayer.SetMoney(GetPlayer.Money - Galaxy.ComputeScaledAverageMoney(oiHuman));
-  GetPlayer.MedicalPolicyTicks := 1825;
+  BuyMedicalPolicy(Cost);
+  CoopSendStationAction(saMedicalPolicy, 0, 0, Cost);
   SoundManager.PlaySound('Sound.Sell');
   M_Main(True);
 end;
@@ -6650,6 +6516,11 @@ begin
       DialogText := LocalizedColorText('FormRuins.MC.Illnes.MCSeePirate');
   end;
   HasDisease := GetPlayer.HasPresentDisease;
+  if HasDisease then
+  begin
+    ExamineDiseases;
+    CoopSendStationAction(saExamine);
+  end;
   if HasDisease or GetPlayer.HasRadiationSickness then
   begin
     if Refresh = 0 then
@@ -6680,8 +6551,6 @@ begin
           else
           begin
             ReplaceTextToken(Text, '<MCSeeIllType>', LocalizedColorText('FormRuins.MC.Illnes.MCSeeIllType2'), '');
-            Inc(GetPlayer.CaptainHealth[TCaptainHealthEffect(I)].ApplicationCount);
-            GetPlayer.AchievementStats.CheckAllDiseasesAchievement;
           end;
           ReplaceTextToken(
               Text,
@@ -6695,14 +6564,7 @@ begin
               GetPlayer.StatusEffectSourceNames[TCaptainHealthEffect(I)],
               TextHighlightColorTag
           );
-          Cost :=
-              GenerateValueForSizeLevel(
-                  CaptainHealthDefinitions[TCaptainHealthEffect(I)].MedicalPriceSizeLevel,
-                  Galaxy.ComputeScaledMiniMoney(GetPlayer.DockedTo.OwnerId),
-                  Galaxy.ComputeScaledAverageMoney(GetPlayer.DockedTo.OwnerId),
-                  50,
-                  (Galaxy.CurrentTurn div 10) * Galaxy.GenerationSeed * I
-              );
+          Cost := DiseaseBaseCost(I);
           Inc(TotalCost, Cost);
           ReplaceTextToken(Text, '<Money>', IntToStr(Cost), TextHighlightColorTag);
           if IllnessText = '' then
@@ -6727,16 +6589,7 @@ begin
       for I := 1 to 12 do
         if GetPlayer.CaptainHealth[TCaptainHealthEffect(I)].Progress <> 0 then
         begin
-          Cost :=
-              GenerateValueForSizeLevel(
-                  CaptainHealthDefinitions[TCaptainHealthEffect(I)].MedicalPriceSizeLevel,
-                  Galaxy.ComputeScaledMiniMoney(GetPlayer.DockedTo.OwnerId),
-                  Galaxy.ComputeScaledAverageMoney(GetPlayer.DockedTo.OwnerId),
-                  50,
-                  (Galaxy.CurrentTurn div 10) * Galaxy.GenerationSeed * I
-              );
-          if (GetPlayer.MedicalPolicyTicks > 0) and (GetPlayer.DockedTo.CurrentStar.ControlFaction <> sfPirates) then
-            Cost := Cost div 2;
+          Cost := DiseaseTreatmentCost(I);
           if GetPlayer.Money >= Cost then
             AddChoice(
                 '- '
@@ -6764,7 +6617,7 @@ begin
                 ScriptDialogBlockCallback
             );
         end;
-      AllCost := TotalCost div 3 + Galaxy.ComputeScaledSmallMoney(GetPlayer.DockedTo.OwnerId);
+      AllCost := TreatAllDiseasesCost;
       if GetPlayer.Money >= AllCost then
         AddChoice(
             '- ' + FormatText1(LocalizedColorText('FormRuins.MC.Illnes.PlayerIllAll'), TextHighlightColorTag, '<Money>', IntToStr(AllCost)),
@@ -6806,35 +6659,18 @@ end;
 
 procedure TfRuinsTalk.TreatSelectedDiseaseAtMedicalCenter(DiseaseIndex: PtrInt);
 var
-  I, Cost: Integer;
+  Cost: Integer;
   Name: WideString;
 begin
-  for I := 1 to 12 do
-    if I = DiseaseIndex then
-    begin
-      if I = 3 then
-      begin
-        Galaxy.GraphDominatorSurfacesEnabled := True;
-        Galaxy.DisableDominatorSurfaces;
-      end;
-      GetPlayer.CaptainHealth[TCaptainHealthEffect(I)].Progress := 0;
-      GetPlayer.StatusEffectSourceNames[TCaptainHealthEffect(I)] := '';
-      Name := CaptainHealthDefinitions[TCaptainHealthEffect(I)].Name;
-      Cost :=
-          GenerateValueForSizeLevel(
-              CaptainHealthDefinitions[TCaptainHealthEffect(I)].MedicalPriceSizeLevel,
-              Galaxy.ComputeScaledMiniMoney(GetPlayer.DockedTo.OwnerId),
-              Galaxy.ComputeScaledAverageMoney(GetPlayer.DockedTo.OwnerId),
-              50,
-              (Galaxy.CurrentTurn div 10) * Galaxy.GenerationSeed * I
-          );
-      if (GetPlayer.MedicalPolicyTicks > 0) and (GetPlayer.DockedTo.CurrentStar.ControlFaction <> sfPirates) then
-        Cost := Cost div 2;
-      GetPlayer.SetMoney(GetPlayer.Money - Cost);
-      GetPlayer.DiseaseImmunity := Min(100, GetPlayer.DiseaseImmunity + 40);
-      SoundManager.PlaySound('Sound.Sell');
-      Break;
-    end;
+  Name := '';
+  if (DiseaseIndex >= 1) and (DiseaseIndex <= 12) then
+  begin
+    Name := CaptainHealthDefinitions[TCaptainHealthEffect(DiseaseIndex)].Name;
+    Cost := DiseaseTreatmentCost(DiseaseIndex);
+    TreatDisease(DiseaseIndex, Cost);
+    CoopSendStationAction(saTreat, 0, DiseaseIndex, Cost);
+    SoundManager.PlaySound('Sound.Sell');
+  end;
   if GetPlayer.DockedTo.CurrentStar.ControlFaction <> sfPirates then
     DialogText := LocalizedColorText('FormRuins.MC.Illnes.MCSeeAfterIll')
   else
@@ -6849,7 +6685,6 @@ end;
 
 procedure TfRuinsTalk.TreatAllDiseasesAtMedicalCenter(QuotedCost: PtrInt);
 var
-  I: Integer;
   Date: TDateTime;
   YearText: AnsiString;
 begin
@@ -6858,19 +6693,8 @@ begin
   Date := Now;
   DateTimeToString(YearText, 'yyyy', Date);
   ReplaceTextToken(DialogText, '<CurrentYear>', YearText, TextHighlightColorTag);
-  for I := 1 to 12 do
-    if GetPlayer.CaptainHealth[TCaptainHealthEffect(I)].Progress <> 0 then
-    begin
-      if I = 3 then
-      begin
-        Galaxy.GraphDominatorSurfacesEnabled := True;
-        Galaxy.DisableDominatorSurfaces;
-      end;
-      GetPlayer.CaptainHealth[TCaptainHealthEffect(I)].Progress := 0;
-      GetPlayer.StatusEffectSourceNames[TCaptainHealthEffect(I)] := '';
-    end;
-  GetPlayer.SetMoney(GetPlayer.Money - QuotedCost);
-  GetPlayer.DiseaseImmunity := Min(100, GetPlayer.DiseaseImmunity + 80);
+  TreatAllDiseases(QuotedCost);
+  CoopSendStationAction(saTreatAll, 0, 0, QuotedCost);
   SoundManager.PlaySound('Sound.Sell');
   M_Main(True);
 end;
@@ -6894,42 +6718,11 @@ end;
 
 procedure TfRuinsTalk.ShowMedicalCenterStimulantDialog(Action: PtrInt);
 var
-  I, OfferCount, Cost, Duration, MaxStimulants, LawStimulants: Integer;
-  Seed: Cardinal;
+  I, Cost, Duration, MaxStimulants, LawStimulants: Integer;
   Text, StimulantText, Key: WideString;
-  Offers: set of 8..39;
-  Rank: TShipRank;
-  Bonus: Integer;
+  Offers: TStimulantOffers;
 begin
-  Offers := [];
-  OfferCount := 0;
-  Seed := Galaxy.GenerationSeed * (Galaxy.CurrentTurn div 13);
-  if GetPlayer.DockedTo.CurrentStar.ControlFaction = sfPirates then
-    Rank := GetPlayer.PirateRank
-  else
-    Rank := GetPlayer.Rank;
-  while True do
-  begin
-    AdvanceRandomSeed(Seed);
-    I := SeededRandomIntRange(13, 24, Seed);
-    if not (I in Offers) and (SeededRandomUnitFloat(Seed) <= CaptainHealthDefinitions[TCaptainHealthEffect(I)].InfectionChance) then
-    begin
-      Include(Offers, I);
-      Inc(OfferCount);
-      if OfferCount > Max(2, (Rank shr 1) + 1) then
-        Break;
-    end;
-  end;
-  Bonus := GetPlayer.GetTotalStatBonus(bonStimCapacity) + GetPlayer.CountActiveArtefacts(t_ArtBio);
-  MaxStimulants :=
-      Max(
-          GetPlayer.CountActiveStimulants,
-          Floor(
-                  SeededRandomFloatRange(Galaxy.CurrentTurn div 70 * GetPlayer.DockedTo.Id, 0, 1)
-                      * (Max(2, Max(2, Integer(Rank)) + Bonus) - 1))
-              + 2
-      );
-  LawStimulants := Max(2, Rank);
+  StimulantOffers(Offers, MaxStimulants, LawStimulants);
   DialogText := LocalizedColorText('FormRuins.MC.Stimulants.MC1');
   if MaxStimulants < LawStimulants then
   begin
@@ -6966,24 +6759,9 @@ begin
         Text := LocalizedColorText('FormRuins.MC.Stimulants.MCStimInfo');
         ReplaceTextToken(Text, '<StimName>', CaptainHealthDefinitions[TCaptainHealthEffect(I)].Name, TextHighlightColorTag);
         ReplaceTextToken(Text, '<StimText>', CaptainHealthDefinitions[TCaptainHealthEffect(I)].Text, '');
-        Duration :=
-            CaptainHealthDefinitions[TCaptainHealthEffect(I)].Duration
-                + SeededRandomIntRange(
-                    CaptainHealthDefinitions[TCaptainHealthEffect(I)].Duration div 10,
-                    CaptainHealthDefinitions[TCaptainHealthEffect(I)].Duration div 3,
-                    GetPlayer.DockedTo.Id + I + Galaxy.CurrentTurn div 13);
-        Duration := Round(Duration / GalaxyDifficultyTuning[Galaxy.DifficultyLevels[7]].GoodsEventDurationFactor);
+        Duration := StimulantDuration(I);
         ReplaceTextToken(Text, '<Month>', IntToStr(Duration div 30), TextHighlightColorTag);
-        Cost :=
-            GenerateValueForSizeLevel(
-                CaptainHealthDefinitions[TCaptainHealthEffect(I)].MedicalPriceSizeLevel,
-                Galaxy.ComputeScaledSmallMoney(GetPlayer.DockedTo.OwnerId),
-                2 * Galaxy.ComputeScaledAverageMoney(GetPlayer.DockedTo.OwnerId),
-                50,
-                (Galaxy.CurrentTurn div 13) * Galaxy.GenerationSeed * I
-            );
-        if (GetPlayer.MedicalPolicyTicks > 0) and (GetPlayer.DockedTo.CurrentStar.ControlFaction <> sfPirates) then
-          Cost := Cost div 2;
+        Cost := StimulantCost(I);
         ReplaceTextToken(Text, '<Money>', IntToStr(Cost), TextHighlightColorTag);
         if StimulantText = '' then
           StimulantText := StimulantText + Text
@@ -6998,16 +6776,7 @@ begin
     for I := 13 to 24 do
       if I in Offers then
       begin
-        Cost :=
-            GenerateValueForSizeLevel(
-                CaptainHealthDefinitions[TCaptainHealthEffect(I)].MedicalPriceSizeLevel,
-                Galaxy.ComputeScaledSmallMoney(GetPlayer.DockedTo.OwnerId),
-                2 * Galaxy.ComputeScaledAverageMoney(GetPlayer.DockedTo.OwnerId),
-                50,
-                (Galaxy.CurrentTurn div 13) * Galaxy.GenerationSeed * I
-            );
-        if (GetPlayer.MedicalPolicyTicks > 0) and (GetPlayer.DockedTo.CurrentStar.ControlFaction <> sfPirates) then
-          Cost := Cost div 2;
+        Cost := StimulantCost(I);
         if (GetPlayer.Money < Cost) or (GetPlayer.CaptainHealth[TCaptainHealthEffect(I)].Progress = 100) then
           AddChoice(
               '- '
@@ -7046,52 +6815,25 @@ end;
 
 procedure TfRuinsTalk.BuySelectedStimulantAtMedicalCenter(StimulantIndex: PtrInt);
 var
-  I, Cost, Duration: Integer;
-  Name: WideString;
+  I, Cost: Integer;
 begin
-  for I := 13 to 24 do
-    if I = StimulantIndex then
-    begin
-      GetPlayer.CaptainHealth[TCaptainHealthEffect(I)].Progress := 100;
-      GetPlayer.StatusEffectSourceNames[TCaptainHealthEffect(I)] := '';
-      Name := CaptainHealthDefinitions[TCaptainHealthEffect(I)].Name;
-      Duration :=
-          CaptainHealthDefinitions[TCaptainHealthEffect(I)].Duration
-              + SeededRandomIntRange(
-                  CaptainHealthDefinitions[TCaptainHealthEffect(I)].Duration div 10,
-                  CaptainHealthDefinitions[TCaptainHealthEffect(I)].Duration div 3,
-                  GetPlayer.DockedTo.Id + I + Galaxy.CurrentTurn div 13);
-      Duration := Round(Duration / GalaxyDifficultyTuning[Galaxy.DifficultyLevels[7]].GoodsEventDurationFactor);
-      GetPlayer.CaptainHealth[TCaptainHealthEffect(I)].AppliedTurn := Galaxy.CurrentTurn;
-      GetPlayer.CaptainHealth[TCaptainHealthEffect(I)].ExpireTurn := Duration + Galaxy.CurrentTurn;
-      Cost :=
-          GenerateValueForSizeLevel(
-              CaptainHealthDefinitions[TCaptainHealthEffect(I)].MedicalPriceSizeLevel,
-              Galaxy.ComputeScaledSmallMoney(GetPlayer.DockedTo.OwnerId),
-              2 * Galaxy.ComputeScaledAverageMoney(GetPlayer.DockedTo.OwnerId),
-              50,
-              (Galaxy.CurrentTurn div 13) * Galaxy.GenerationSeed * I
-          );
-      if (GetPlayer.MedicalPolicyTicks > 0) and (GetPlayer.DockedTo.CurrentStar.ControlFaction <> sfPirates) then
-        Cost := Cost div 2;
-      GetPlayer.SetMoney(GetPlayer.Money - Cost);
-      GetPlayer.DiseaseImmunity := Max(0, GetPlayer.DiseaseImmunity - 20);
-      Inc(GetPlayer.StimulantPurchaseCount);
-      SoundManager.PlaySound('Sound.Sell');
-      DialogText := LocalizedColorText('FormRuins.MC.Stimulants.MCAfterPlayerStim');
-      ReplaceTextToken(DialogText, '<StimName>', Name, TextHighlightColorTag);
-      ReplaceTextToken(
-          DialogText,
-          '<Date>',
-          Galaxy.FormatTurnDate(GetPlayer.CaptainHealth[TCaptainHealthEffect(I)].ExpireTurn),
-          TextHighlightColorTag
-      );
-      ReplaceTextToken(DialogText, '<MC>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
-      Inc(GetPlayer.CaptainHealth[TCaptainHealthEffect(I)].ApplicationCount);
-      GetPlayer.AchievementStats.CheckAllDrugsAchievement;
-      M_Main(True);
-      Break;
-    end;
+  I := StimulantIndex;
+  if (I < 13) or (I > 24) then
+    Exit;
+  Cost := StimulantCost(I);
+  TakeStimulant(I, Cost);
+  CoopSendStationAction(saStimulant, 0, I, Cost, 0, GetPlayer.CaptainHealth[TCaptainHealthEffect(I)].ExpireTurn);
+  SoundManager.PlaySound('Sound.Sell');
+  DialogText := LocalizedColorText('FormRuins.MC.Stimulants.MCAfterPlayerStim');
+  ReplaceTextToken(DialogText, '<StimName>', CaptainHealthDefinitions[TCaptainHealthEffect(I)].Name, TextHighlightColorTag);
+  ReplaceTextToken(
+      DialogText,
+      '<Date>',
+      Galaxy.FormatTurnDate(GetPlayer.CaptainHealth[TCaptainHealthEffect(I)].ExpireTurn),
+      TextHighlightColorTag
+  );
+  ReplaceTextToken(DialogText, '<MC>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
+  M_Main(True);
 end;
 
 procedure TfRuinsTalk.DeclineMedicalCenterStimulants(Action: PtrInt);
@@ -7288,51 +7030,14 @@ begin
 end;
 
 procedure TfRuinsTalk.BuyStationSpecialShip(Action: PtrInt);
-const
-  RelationShipTypes = [htRanger, htPirate..htDiplomat];
-  PirateOwners = [oiPeleng];
-  CoalitionOwners = [oiMaloc, oiHuman..oiGaal];
 var
-  Price: Integer;
   Hull: THull;
+  Money: Integer;
 begin
-  (GetPlayer.DockedTo as TRuins).SpecialServiceActive := False;
-  Hull := THull.Create;
-  if GetPlayer.DockedTo.TypeId = rstPirateBase then
-  begin
-    Hull.Init(1000, 8, GetPlayer.DockedTo.OwnerId, htSpecial, -1, False);
-    ApplySpecialMicroModule(FindMicroModuleTemplateByCustomTag('SuperHullPB'), Hull);
-  end
-  else if GetPlayer.DockedTo.TypeId = rstMilitaryBase then
-  begin
-    Hull.Init(1000, 8, GetPlayer.DockedTo.OwnerId, htSpecial, -1, False);
-    ApplySpecialMicroModule(FindMicroModuleTemplateByCustomTag('SuperHullWB'), Hull);
-  end
-  else if GetPlayer.DockedTo.TypeId = rstScienceBase then
-  begin
-    Hull.Init(1000, 8, GetPlayer.DockedTo.OwnerId, htSpecial, -1, False);
-    ApplySpecialMicroModule(FindMicroModuleTemplateByCustomTag('SuperHullSB'), Hull);
-  end
-  else
-    RaiseWideMessage('Buy special ship');
-  Price := Hull.GetConditionAdjustedCost;
-  if GetPlayer.Money >= Price then
-  begin
-    GetPlayer.SetMoney(GetPlayer.Money - Price);
-    if GetPlayer.IsOnPlanet then
-      GetPlayer.AddItemToPlayerStorage(Hull, GetPlayer.CurrentPlanet, -1)
-    else
-      GetPlayer.AddItemToPlayerStorage(Hull, GetPlayer.DockedTo, -1);
-    if GetPlayer.DockedTo.TypeId = rstPirateBase then
-    begin
-      GetPlayer.ChangePlanetRelations(nil, rcmIncrease, 30, [oiPeleng]);
-      GetPlayer.ChangeShipRelations(nil, rcmIncrease, 30, RelationShipTypes, PirateOwners);
-      GetPlayer.ChangePlanetRelations(nil, rcmDecreaseWithFloor20, 50, [oiMaloc, oiHuman, oiFeyan, oiGaal]);
-      GetPlayer.ChangeShipRelations(nil, rcmDecreaseWithFloor20, 50, RelationShipTypes, CoalitionOwners);
-    end;
-  end
-  else
-    Hull.Free;
+  Money := GetPlayer.Money;
+  Hull := BuyStationSpecialHull;
+  if Hull <> nil then
+    CoopSendStationAction(saSpecialShip, 0, 0, Money - GetPlayer.Money, 0, 0, [Hull]);
   DialogText := LocalizedColorText('FormRuins.' + GetPlayer.DockedTo.GetTypeNameKey + '.SpecialShip.AfterBuy');
   M_Main(True);
 end;
@@ -7345,10 +7050,7 @@ var
 begin
   Injection := PScriptDialogInjection(Action);
   if Injection.ActionCode <> '' then
-  begin
-    CurrentScript := Injection.ActionScript;
-    ExecuteScriptText(Injection.ActionCode, CurrentScript.InitCode.LocalVar);
-  end;
+    CoopExecuteScriptText(Injection.ActionScript, Injection.ActionCode);
   Text := Injection.Answer;
   Parts := CountDelimitedPartsW(Text, '~');
   if Parts > 1 then
@@ -7358,14 +7060,14 @@ begin
       RememberChoiceScroll;
   end;
   ClearChoices;
-  Injection.Script.PublishCurrentShip(GetPlayer.DockedTo);
-  CurrentScript.InitCode.LocalVar.GetVar('GAnswerData').SetDword(Injection.AnswerData);
+  CoopPublishShip(Injection.Script, GetPlayer.DockedTo, False);
+  CoopSetAnswerData(CurrentScript, Injection.AnswerData);
   ScriptDialogIndex := -1;
-  CurrentScript.CallDialogByVariable(Injection.DialogName);
+  CoopCallDialog(CurrentScript, Injection.DialogName);
   if ScriptDialogIndex < 0 then
     M_Main(True)
   else
-    CurrentScript.CallDialogMessage(ScriptDialogIndex);
+    CoopCallDialogMessage(CurrentScript, ScriptDialogIndex);
 end;
 
 procedure TfRuinsTalk.RunInjectedDialogKeepingScroll(Action: PtrInt);
@@ -7377,7 +7079,7 @@ end;
 procedure TfRuinsTalk.RunScriptRestart(Answer: PtrInt);
 begin
   DialogText := '';
-  CurrentScript.ExecuteDialogAnswer(Answer);
+  CoopExecuteDialogAnswer(CurrentScript, Answer);
   M_Main(False);
 end;
 

@@ -41,7 +41,7 @@ waitfor idle
 shot client-bribe
 assert relation 2 > $r0
 assert money 2 < $m0
-waitfor net:commands >= 1 timeout=60
+waitfor net:actions >= 1 timeout=60
 assert net:refused == 0
 govanswer map
 wait 1500
@@ -49,7 +49,7 @@ govanswer buymap
 wait 1500
 waitfor idle
 assert maps > $g0
-waitfor net:commands >= 2 timeout=60
+waitfor net:actions >= 2 timeout=60
 assert net:refused == 0
 govanswer quest                            # a planetary battle (--coop-test-battles)
 wait 1500
@@ -57,7 +57,7 @@ govanswer declinebattle
 wait 1500
 waitfor idle
 assert battles 2 == 1
-waitfor net:commands >= 3 timeout=60
+waitfor net:actions >= 3 timeout=60
 assert net:refused == 0
 govanswer quest
 wait 1500
@@ -67,7 +67,7 @@ govanswer declineallyes
 wait 1500
 waitfor idle
 assert nobattles 2 == 1
-waitfor net:commands >= 4 timeout=60
+waitfor net:actions >= 4 timeout=60
 assert net:refused == 0
 govanswer quest                            # a text quest (--coop-test-quests)
 wait 1500
@@ -76,7 +76,7 @@ govanswer close
 wait 1500
 waitfor idle
 assert closed 2 > $c0
-waitfor net:commands >= 5 timeout=60
+waitfor net:actions >= 5 timeout=60
 assert net:refused == 0
 govanswer quest
 wait 1500
@@ -87,7 +87,7 @@ wait 1500
 waitfor idle
 shot client-taken
 assert quests 2 == 1
-waitfor net:commands >= 6 timeout=60
+waitfor net:actions >= 6 timeout=60
 assert net:refused == 0
 govanswer exit
 waitfor screen=planet timeout=60
