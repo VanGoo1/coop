@@ -182,6 +182,11 @@ procedure InitializeAchievementDefinitions;
 
 function GetAvailableAchievementCount: Integer;
 
+// Co-op host: set while it repeats a client's command (CoopCommands); the achievements go to
+// the client's own profile, not to this one.
+var
+  LocalAchievementsSuspended: Boolean = False;
+
 function TryUnlockAchievement(Key: WideString): Boolean;
 
 function TryAddAchievementProgress(Key: WideString; Amount: Integer): Boolean;
@@ -672,7 +677,7 @@ var
   Block: TBlockParEC;
 begin
   Result := False;
-  if Galaxy = nil then
+  if (Galaxy = nil) or LocalAchievementsSuspended then
     Exit;
   if not Galaxy.CanRecordAchievements then
     Exit;
@@ -695,7 +700,7 @@ var
   Block: TBlockParEC;
 begin
   Result := False;
-  if Galaxy = nil then
+  if (Galaxy = nil) or LocalAchievementsSuspended then
     Exit;
   if not Galaxy.CanRecordAchievements then
     Exit;
@@ -726,7 +731,7 @@ var
   Block: TBlockParEC;
 begin
   Result := False;
-  if Galaxy = nil then
+  if (Galaxy = nil) or LocalAchievementsSuspended then
     Exit;
   if not Galaxy.CanRecordAchievements then
     Exit;

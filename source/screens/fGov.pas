@@ -15,6 +15,8 @@ uses
   EC_BlockPar,
   EC_CacheFont,
   GI_Label,
+  aItem,
+  aShip,
   Types;
 
 type
@@ -33,6 +35,8 @@ type
     QuestNegotiationLevel: Integer;
     QuestRewardStep: Integer;
     QuestDurationStep: Integer;
+    // Co-op: the prison is chosen after a planetary battle was cancelled (ChoosePrisonInsteadOfBattle).
+    PrisonAfterBattle: Boolean;
     ScriptDialogNames: TStringsEC;
     ScriptDialogCursor: Integer;
     PlanetBattleMapId: Integer;
@@ -68,6 +72,7 @@ type
     procedure AddMessageClicked(Sender: TObjectGI);
     procedure RefreshGovernmentDialog;
     procedure BuildGovernmentChoices(SkipScriptResponseText: Boolean);
+    function TurnInAnyQuest(var ResponseText: WideString): Boolean;
     procedure AddBuiltinGovernmentChoices;
     procedure ContinueScriptDialog;
     procedure AddScriptTakeoffChoice(Caption: WideString);
@@ -125,6 +130,27 @@ var
 
   GovernmentBattleDifficulty: Integer;
 
+// Government actions shared by the screen and the co-op host (CoopCommands, checklist p3-gov):
+// each changes the state for GetPlayer at the planet where it is landed, as the screen did.
+// Cost of the bribe that the government asks (ShowBribeOffer).
+function GovernmentBribeCost: Integer;
+procedure PayGovernmentBribe(Cost: Integer);
+// Cost of the map of the uncharted neighbour constellation (ShowMapOffer).
+function GovernmentMapCost: Integer;
+procedure BuyGovernmentMap(Cost: Integer);
+// Ship is a prisoner of this planet that the screen lists for bail (ShowPrisonBail).
+function IsBailablePrisoner(Ship: TShip): Boolean;
+procedure BailOutPrisoner(Ship: TShip);
+// The quest offered is taken; a letter to deliver (qtSendLetter) is put into the hold and returned.
+function TakeGovernmentQuest(const Offer: TQuest): TItem;
+// A text quest offered is closed for good (the government does not offer it again).
+procedure CloseGovernmentQuest(const Offer: TQuest);
+// The planetary battle BattleMapId is declined.
+procedure RecordDeclinedPlanetBattle(BattleMapId: Integer);
+// The ranger goes to the planet's prison, and leaves it after its term (the prison quest).
+procedure GoToPrison;
+procedure LeavePrison;
+
 implementation
 
 uses
@@ -151,7 +177,6 @@ uses
   aGalaxy,
   aGalaxyStruct,
   aConst,
-  aShip,
   aPlayer,
   aPlanet,
   aScript,
@@ -163,12 +188,188 @@ uses
   fTalk,
   ThreadCalc,
   aCalc,
-  aItem,
   Achievements,
   aPirate,
   aNormalShip,
   Robot,
-  fPlanetQuest;
+  fPlanetQuest,
+  CoopCommands,
+  CoopSession;
+
+{ Government actions shared with the co-op host }
+
+function GovernmentBribeCost: Integer;
+var
+  RelationDeficit: Integer;
+begin
+  RelationDeficit := 100 - GetPlayer.CurrentPlanet.RelationToShip(GetPlayer);
+  Result :=
+      Round(
+          RemapClamped(RelationDeficit, 0, 100, 1, 5)
+              * (Galaxy.AverageRangerCapital div 100)
+              * OwnerInfo[GetPlayer.CurrentPlanet.OwnerId].FuelPriceFactor
+      );
+end;
+
+procedure PayGovernmentBribe(Cost: Integer);
+begin
+  GetPlayer.SetMoney(GetPlayer.Money - Cost);
+  if GetPlayer.CurrentPlanet.OwnerId = oiPirate then
+  begin
+    if MainPiratePlanet <> nil then
+      MainPiratePlanet.ChangeRelationToRanger(GetPlayer, 100)
+    else
+      GetPlayer.CurrentPlanet.ChangeRelationToRanger(GetPlayer, 100);
+  end
+  else
+  begin
+    GetPlayer.CurrentPlanet.ChangeRelationToRanger(GetPlayer, 100);
+    GetPlayer.ChangePlanetRelations(GetPlayer.CurrentStar, rcmIncrease, 20, PlanetOwnerMasks.Coalition);
+  end;
+end;
+
+function GovernmentMapCost: Integer;
+begin
+  Result := RoundAndTruncateToTens(Min(GetPlayer.Wealth div 40, Galaxy.ComputeScaledBigMoney(GetPlayer.CurrentPlanet.OwnerId)) + 50);
+end;
+
+procedure BuyGovernmentMap(Cost: Integer);
+begin
+  GetPlayer.SetMoney(GetPlayer.Money - Cost);
+  (TObject(GetPlayer.CurrentPlanet.FindUnchartedNeighborConstellation) as TConstellation).Visible := True;
+  GetPlayer.AchievementStats.CheckMapBuilderAchievement;
+end;
+
+function IsBailablePrisoner(Ship: TShip): Boolean;
+begin
+  Result := (GetPlayer.CurrentPlanet = Ship.CurrentPlanet)
+      and ((Ship.ScriptShip = nil) or ((Ship.ScriptShip as TScriptShip).State.StateKind = sskNormalAI))
+      and Ship.IsInPrison
+      and (Ship.GetPrisonTermRemaining > 0);
+end;
+
+procedure BailOutPrisoner(Ship: TShip);
+begin
+  if Ship.IsInPrison then
+  begin
+    GetPlayer.SetMoney(Max(0, GetPlayer.Money - Ship.GetPrisonReleaseCost));
+    Ship.ClearPrisonTerm;
+    Ship.ChangeRelationToRanger(GetPlayer, 100);
+    Ship.OrderTakeoff;
+    Inc(GetPlayer.AchievementStats.PrisonersBailedOut);
+    TrySetAchievementProgress('PRISONBAIL', GetPlayer.AchievementStats.PrisonersBailedOut);
+  end;
+end;
+
+function TakeGovernmentQuest(const Offer: TQuest): TItem;
+var
+  Quest: PQuest;
+  Item: TUselessItem;
+begin
+  Result := nil;
+  New(Quest);
+  Quest^ := Offer;
+  Quest.Description := GetPlayer.BuildQuestText(Quest^, qtkOffer);
+  Quest.CompletionText := GetPlayer.BuildQuestText(Quest^, qtkCompletion);
+  GetPlayer.Quests.Add(Quest);
+  GetPlayer.PublishQuestStatus(Quest, 0);
+  if Quest.QuestType = qtSendLetter then
+  begin
+    Item := TUselessItem.Create;
+    Item.Init(LookupLocalizedTextByKey(WideString('Quest.SendLetter.' + IntToStr(Quest.QuestNumber) + '.SysName')), dsBlazer, 0, False);
+    GetPlayer.Inventory.Add(Item);
+    Result := Item;
+  end;
+end;
+
+procedure CloseGovernmentQuest(const Offer: TQuest);
+var
+  Quest: PPlayerOldQuest;
+begin
+  New(Quest);
+  Quest.QuestType := Offer.QuestType;
+  Quest.QuestNumber := Offer.QuestNumber;
+  Quest.Planet := Offer.Planet;
+  Quest.Description := 'PlanetQuestClose';
+  Quest.Successful := False;
+  Quest.Declined := True;
+  GetPlayer.OldQuests.Add(Quest);
+end;
+
+procedure RecordDeclinedPlanetBattle(BattleMapId: Integer);
+begin
+  SetLength(GetPlayer.PlanetBattleHistory, High(GetPlayer.PlanetBattleHistory) + 1 + 1);
+  with GetPlayer.PlanetBattleHistory[High(GetPlayer.PlanetBattleHistory)] do
+  begin
+    MapId := BattleMapId;
+    Statistics.SignedTimeMs := 0;
+    Statistics.RobotsBuilt := 0;
+    Statistics.RobotsDestroyed := 0;
+    Statistics.TurretsBuilt := 0;
+    Statistics.TurretsDestroyed := 0;
+    Statistics.BuildingsDestroyed := 0;
+    ResultCode := 1;
+    CompletionMode := 0;
+    DateTurn := Galaxy.CurrentTurn;
+  end;
+  GetPlayer.LastPlanetBattleTurn := Galaxy.CurrentTurn;
+end;
+
+procedure GoToPrison;
+var
+  I: Integer;
+  Ship: TShip;
+begin
+  GetPlayer.InPrison := True;
+  GetPlayer.CurrentSystemKills.Normal := 0;
+  GetPlayer.CurrentSystemKills.Pirate := 0;
+  if GetPlayer.CurrentPlanet.OwnerId = oiPirate then
+  begin
+    if MainPiratePlanet <> nil then
+      MainPiratePlanet.ChangeRelationToRanger(GetPlayer, 80)
+    else
+      GetPlayer.CurrentPlanet.ChangeRelationToRanger(GetPlayer, 80);
+  end
+  else
+  begin
+    GetPlayer.CurrentPlanet.ChangeRelationToRanger(GetPlayer, 80);
+    GetPlayer.ChangePlanetRelations(nil, rcmRaiseTo, 20, PlanetOwnerMasks.Coalition);
+    GetPlayer.ChangePlanetRelations(GetPlayer.CurrentStar.Constellation, rcmIncrease, 30, PlanetOwnerMasks.Coalition);
+  end;
+  for I := 0 to GetPlayer.CurrentStar.Ships.Count - 1 do
+  begin
+    Ship := GetPlayer.CurrentStar.Ships[I];
+    if ((Ship.TypeId = stWarrior) or ((Ship.TypeId = stPirate) and (TPirate(Ship).PirateType <> 0))) and (GetPlayer = Ship.EnemyShip) then
+    begin
+      Ship.EnemyShip := nil;
+      if GetPlayer = Ship.OrderTarget then
+        Ship.OrderNone(False);
+    end;
+  end;
+end;
+
+procedure LeavePrison;
+var
+  I, J: Integer;
+  Planet: TPlanet;
+  Ship: TShip;
+begin
+  GetPlayer.InPrison := False;
+  Inc(GetPlayer.PrisonStaysCompleted);
+  TryAddAchievementProgress('PRISON', 1);
+  for I := 0 to Galaxy.Planets.Count - 1 do
+  begin
+    Planet := Galaxy.Planets[I];
+    for J := 0 to Planet.Warriors.Count - 1 do
+    begin
+      Ship := Planet.Warriors[J];
+      if GetPlayer = Ship.EnemyShip then
+        Ship.EnemyShip := nil;
+      if GetPlayer.EnemyShip = Ship then
+        GetPlayer.EnemyShip := nil;
+    end;
+  end;
+end;
 
 constructor TfGov.Create;
 begin
@@ -1056,9 +1257,7 @@ end;
 
 procedure TfGov.RefreshGovernmentDialog;
 var
-  I, J: Integer;
-  Planet: TPlanet;
-  Ship: TShip;
+  ItemsBefore: TItemIds;
 begin
   if IsTurnCalculationRunningUI then
     WaitForTurnCalculationUI;
@@ -1070,21 +1269,8 @@ begin
         DialogText := LocalizedColorText('FormGov.Prison.GovAfterPrison')
       else
         DialogText := LocalizedColorText('FormGov.PirateClanPrison.GovAfterPrison');
-      GetPlayer.InPrison := False;
-      Inc(GetPlayer.PrisonStaysCompleted);
-      TryAddAchievementProgress('PRISON', 1);
-      for I := 0 to Galaxy.Planets.Count - 1 do
-      begin
-        Planet := Galaxy.Planets[I];
-        for J := 0 to Planet.Warriors.Count - 1 do
-        begin
-          Ship := Planet.Warriors[J];
-          if GetPlayer = Ship.EnemyShip then
-            Ship.EnemyShip := nil;
-          if GetPlayer.EnemyShip = Ship then
-            GetPlayer.EnemyShip := nil;
-        end;
-      end;
+      LeavePrison;
+      CoopSendGovernmentAction(gaLeavePrison);
       ClearDialogChoices;
       AddChoice(LocalizedColorText('FormGov.I_Continue'), 0, ContinueAfterPrison);
     end
@@ -1104,7 +1290,9 @@ begin
     end
     else if GetPlayer.PendingLiberationCeremonyPlanet = GetPlayer.CurrentPlanet then
     begin
+      ItemsBefore := HumanItemIds(GetPlayer);
       DialogText := TNormalShip(GetPlayer).CollectLiberationRewards;
+      CoopSendGovernmentAction(gaLiberation, 0, 0, 0, 0, 0, 0, NewHumanItems(GetPlayer, ItemsBefore));
       ClearDialogChoices;
       AddChoice(LocalizedColorText('FormGov.PlayerAfterCongratulationsLiberator'), 0, ExitGovernment);
     end
@@ -1137,7 +1325,7 @@ begin
       Break;
     Inc(ScriptDialogCursor);
   end;
-  if GetPlayer.TryTurnInAnyQuest(Text) then
+  if TurnInAnyQuest(Text) then
     DialogText := Text;
   if ScriptDialogIndex < 0 then
   begin
@@ -1230,6 +1418,29 @@ begin
   begin
     Script.SkipGreeting := False;
     StartScriptMessage(PtrInt(Script));
+  end;
+end;
+
+// TRanger.TryTurnInAnyQuest; the quest turned in and the items it brought go to the co-op host.
+function TfGov.TurnInAnyQuest(var ResponseText: WideString): Boolean;
+var
+  I: Integer;
+  Quest: TQuest;
+  ItemsBefore: TItemIds;
+begin
+  Result := False;
+  ResponseText := '';
+  ItemsBefore := HumanItemIds(GetPlayer);
+  for I := 0 to GetPlayer.Quests.Count - 1 do
+  begin
+    Quest := PQuest(GetPlayer.Quests[I])^;
+    if GetPlayer.TryTurnInQuest(I, ResponseText) then
+    begin
+      CoopSendGovernmentAction(gaTurnInQuest, 0, Ord(Quest.QuestType), Quest.QuestNumber, 0, Quest.RewardMoney, 0,
+          NewHumanItems(GetPlayer, ItemsBefore));
+      Result := True;
+      Exit;
+    end;
   end;
 end;
 
@@ -1385,40 +1596,14 @@ begin
 end;
 
 procedure TfGov.EnterPrison(Action: PtrInt);
-var
-  I: Integer;
-  Ship: TShip;
 begin
   CaptureSavePreview;
   CaptureGalaxyPreview(Self);
   SaveManagerReturnScreenId := FormToId(Self);
   SaveGameToFile(SaveManagerScreen.GetAutoSavePath, 'as');
-  GetPlayer.InPrison := True;
-  GetPlayer.CurrentSystemKills.Normal := 0;
-  GetPlayer.CurrentSystemKills.Pirate := 0;
-  if GetPlayer.CurrentPlanet.OwnerId = oiPirate then
-  begin
-    if MainPiratePlanet <> nil then
-      MainPiratePlanet.ChangeRelationToRanger(GetPlayer, 80)
-    else
-      GetPlayer.CurrentPlanet.ChangeRelationToRanger(GetPlayer, 80);
-  end
-  else
-  begin
-    GetPlayer.CurrentPlanet.ChangeRelationToRanger(GetPlayer, 80);
-    GetPlayer.ChangePlanetRelations(nil, rcmRaiseTo, 20, PlanetOwnerMasks.Coalition);
-    GetPlayer.ChangePlanetRelations(GetPlayer.CurrentStar.Constellation, rcmIncrease, 30, PlanetOwnerMasks.Coalition);
-  end;
-  for I := 0 to GetPlayer.CurrentStar.Ships.Count - 1 do
-  begin
-    Ship := GetPlayer.CurrentStar.Ships[I];
-    if ((Ship.TypeId = stWarrior) or ((Ship.TypeId = stPirate) and (TPirate(Ship).PirateType <> 0))) and (GetPlayer = Ship.EnemyShip) then
-    begin
-      Ship.EnemyShip := nil;
-      if GetPlayer = Ship.OrderTarget then
-        Ship.OrderNone(False);
-    end;
-  end;
+  GoToPrison;
+  CoopSendGovernmentAction(gaPrison, 0, Ord(PrisonAfterBattle));
+  PrisonAfterBattle := False;
   StandaloneQuestMode := False;
   QuestReturnScreenId := FormToId(Self);
   RequestedScreenId := screenPlanetQuest;
@@ -1436,18 +1621,12 @@ end;
 
 procedure TfGov.ShowBribeOffer(Action: PtrInt);
 var
-  Cost, RelationDeficit: Integer;
+  Cost: Integer;
   Text: WideString;
 begin
   if GetPlayer.CurrentPlanet.OwnerId <> oiPirate then
   begin
-    RelationDeficit := 100 - GetPlayer.CurrentPlanet.RelationToShip(GetPlayer);
-    Cost :=
-        Round(
-            RemapClamped(RelationDeficit, 0, 100, 1, 5)
-                * (Galaxy.AverageRangerCapital div 100)
-                * OwnerInfo[GetPlayer.CurrentPlanet.OwnerId].FuelPriceFactor
-        );
+    Cost := GovernmentBribeCost;
     Text :=
         PickLocalizedTextVariant('FormGov.Bribe.Question', (Galaxy.CurrentTurn div 10) * GetPlayer.CurrentPlanet.GenerationSeed + 223429);
     ReplaceTextToken(Text, '<Money>', WideString(IntToStr(Cost)), TextHighlightColorTag);
@@ -1482,29 +1661,12 @@ end;
 
 procedure TfGov.PayBribe(Action: PtrInt);
 var
-  Cost, RelationDeficit: Integer;
+  Cost: Integer;
 begin
-  RelationDeficit := 100 - GetPlayer.CurrentPlanet.RelationToShip(GetPlayer);
-  Cost :=
-      Round(
-          RemapClamped(RelationDeficit, 0, 100, 1, 5)
-              * (Galaxy.AverageRangerCapital div 100)
-              * OwnerInfo[GetPlayer.CurrentPlanet.OwnerId].FuelPriceFactor
-      );
-  GetPlayer.SetMoney(GetPlayer.Money - Cost);
+  Cost := GovernmentBribeCost;
+  PayGovernmentBribe(Cost);
+  CoopSendGovernmentAction(gaBribe, 0, 0, 0, 0, Cost);
   SoundManager.PlaySound('Sound.Sell');
-  if GetPlayer.CurrentPlanet.OwnerId = oiPirate then
-  begin
-    if MainPiratePlanet <> nil then
-      MainPiratePlanet.ChangeRelationToRanger(GetPlayer, 100)
-    else
-      GetPlayer.CurrentPlanet.ChangeRelationToRanger(GetPlayer, 100);
-  end
-  else
-  begin
-    GetPlayer.CurrentPlanet.ChangeRelationToRanger(GetPlayer, 100);
-    GetPlayer.ChangePlanetRelations(GetPlayer.CurrentStar, rcmIncrease, 20, PlanetOwnerMasks.Coalition);
-  end;
   DialogText :=
       PickLocalizedTextVariant('FormGov.Bribe.QuestionOk', (Galaxy.CurrentTurn div 5) * GetPlayer.CurrentPlanet.GenerationSeed + 7156317);
   ReplaceTextToken(DialogText, '<Money>', WideString(IntToStr(Cost)), TextHighlightColorTag);
@@ -1636,21 +1798,15 @@ end;
 
 procedure TfGov.AcceptQuest(Action: PtrInt);
 var
-  Quest: PQuest;
-  Item: TUselessItem;
+  Letter: TItem;
 begin
-  New(Quest);
-  Quest^ := QuestOffer;
-  Quest.Description := GetPlayer.BuildQuestText(Quest^, qtkOffer);
-  Quest.CompletionText := GetPlayer.BuildQuestText(Quest^, qtkCompletion);
-  GetPlayer.Quests.Add(Quest);
-  GetPlayer.PublishQuestStatus(Quest, 0);
-  if Quest.QuestType = qtSendLetter then
-  begin
-    Item := TUselessItem.Create;
-    Item.Init(LookupLocalizedTextByKey(WideString('Quest.SendLetter.' + IntToStr(Quest.QuestNumber) + '.SysName')), dsBlazer, 0, False);
-    GetPlayer.Inventory.Add(Item);
-  end;
+  Letter := TakeGovernmentQuest(QuestOffer);
+  if Letter <> nil then
+    CoopSendGovernmentAction(gaAcceptQuest, 0, Ord(QuestOffer.QuestType), QuestOffer.QuestNumber, QuestNegotiationLevel,
+        QuestOffer.RewardMoney, QuestOffer.DeadlineTurn, [Letter])
+  else
+    CoopSendGovernmentAction(gaAcceptQuest, 0, Ord(QuestOffer.QuestType), QuestOffer.QuestNumber, QuestNegotiationLevel,
+        QuestOffer.RewardMoney, QuestOffer.DeadlineTurn);
   DialogText :=
       PickLocalizedTextVariant(
           'FormGov.AfterPlayerTakeQuest',
@@ -1668,18 +1824,10 @@ begin
 end;
 
 procedure TfGov.PermanentlyDeclineQuest(Action: PtrInt);
-var
-  Quest: PPlayerOldQuest;
 begin
   DialogText := LocalizedColorText('FormGov.GovAfterPlanetQuestClose');
-  New(Quest);
-  Quest.QuestType := QuestOffer.QuestType;
-  Quest.QuestNumber := QuestOffer.QuestNumber;
-  Quest.Planet := QuestOffer.Planet;
-  Quest.Description := 'PlanetQuestClose';
-  Quest.Successful := False;
-  Quest.Declined := True;
-  GetPlayer.OldQuests.Add(Quest);
+  CloseGovernmentQuest(QuestOffer);
+  CoopSendGovernmentAction(gaCloseQuest, 0, Ord(QuestOffer.QuestType), QuestOffer.QuestNumber);
   BuildGovernmentChoices(True);
 end;
 
@@ -1687,21 +1835,8 @@ procedure TfGov.DeclinePlanetBattle(Action: PtrInt);
 begin
   PlanetBattleMapId := Action;
   DialogText := LocalizedColorText('FormGov.GovAfterBattlePlanetQuestClose');
-  SetLength(GetPlayer.PlanetBattleHistory, High(GetPlayer.PlanetBattleHistory) + 1 + 1);
-  with GetPlayer.PlanetBattleHistory[High(GetPlayer.PlanetBattleHistory)] do
-  begin
-    MapId := PlanetBattleMapId;
-    Statistics.SignedTimeMs := 0;
-    Statistics.RobotsBuilt := 0;
-    Statistics.RobotsDestroyed := 0;
-    Statistics.TurretsBuilt := 0;
-    Statistics.TurretsDestroyed := 0;
-    Statistics.BuildingsDestroyed := 0;
-    ResultCode := 1;
-    CompletionMode := 0;
-    DateTurn := Galaxy.CurrentTurn;
-  end;
-  GetPlayer.LastPlanetBattleTurn := Galaxy.CurrentTurn;
+  RecordDeclinedPlanetBattle(PlanetBattleMapId);
+  CoopSendGovernmentAction(gaDeclineBattle, 0, PlanetBattleMapId);
   BuildGovernmentChoices(True);
 end;
 
@@ -1717,6 +1852,7 @@ procedure TfGov.DeclineAllPlanetBattles(Action: PtrInt);
 begin
   DialogText := LocalizedColorText('FormGov.I_PlanetBattleRejectAllConfirmAfterYes');
   GetPlayer.DeclinePlanetBattleOffers := True;
+  CoopSendGovernmentAction(gaDeclineAllBattles);
   BuildGovernmentChoices(True);
 end;
 
@@ -1809,6 +1945,7 @@ end;
 procedure TfGov.ChoosePrisonInsteadOfBattle(Action: PtrInt);
 begin
   GetPlayer.CurrentPlanet.SetRelationLevelToRanger(GetPlayer, rlHostile);
+  PrisonAfterBattle := True;
   if GetPlayer.CurrentPlanet.OwnerId = oiPirate then
   begin
     DialogText :=
@@ -1849,7 +1986,7 @@ procedure TfGov.ShowMapOffer(Action: PtrInt);
 var
   Cost: Integer;
 begin
-  Cost := RoundAndTruncateToTens(Min(GetPlayer.Wealth div 40, Galaxy.ComputeScaledBigMoney(GetPlayer.CurrentPlanet.OwnerId)) + 50);
+  Cost := GovernmentMapCost;
   DialogText :=
       FormatText2(
           PickLocalizedTextVariant('FormGov.BuyMap.GovAsk', (Galaxy.CurrentTurn div 10) * GetPlayer.CurrentPlanet.GenerationSeed),
@@ -1868,11 +2005,12 @@ end;
 procedure TfGov.BuyMap(Action: PtrInt);
 var
   Cost: Integer;
+  Constellation: TConstellation;
 begin
-  Cost := RoundAndTruncateToTens(Min(GetPlayer.Wealth div 40, Galaxy.ComputeScaledBigMoney(GetPlayer.CurrentPlanet.OwnerId)) + 50);
-  GetPlayer.SetMoney(GetPlayer.Money - Cost);
-  (TObject(GetPlayer.CurrentPlanet.FindUnchartedNeighborConstellation) as TConstellation).Visible := True;
-  GetPlayer.AchievementStats.CheckMapBuilderAchievement;
+  Cost := GovernmentMapCost;
+  Constellation := TObject(GetPlayer.CurrentPlanet.FindUnchartedNeighborConstellation) as TConstellation;
+  BuyGovernmentMap(Cost);
+  CoopSendGovernmentAction(gaBuyMap, Constellation.Id, 0, 0, 0, Cost);
   SoundManager.PlaySound('Sound.Sell');
   DialogText :=
       PickLocalizedTextVariant('FormGov.BuyMap.GovAfterOk', (Galaxy.CurrentTurn div 10) * GetPlayer.CurrentPlanet.GenerationSeed + 711);
@@ -1899,10 +2037,7 @@ begin
   for I := 0 to GetPlayer.CurrentStar.Ships.Count - 1 do
   begin
     Ship := GetPlayer.CurrentStar.Ships[I];
-    if (GetPlayer.CurrentPlanet = Ship.CurrentPlanet)
-        and ((Ship.ScriptShip = nil) or ((Ship.ScriptShip as TScriptShip).State.StateKind = sskNormalAI))
-        and Ship.IsInPrison
-        and (Ship.GetPrisonTermRemaining > 0) then
+    if IsBailablePrisoner(Ship) then
     begin
       RowText :=
           FormatText2(
@@ -1940,16 +2075,14 @@ end;
 procedure TfGov.PayPrisonBail(Action: PtrInt);
 var
   Ship: TShip;
+  Cost: Integer;
 begin
   Ship := TShip(Action);
   if Ship.IsInPrison then
   begin
-    GetPlayer.SetMoney(Max(0, GetPlayer.Money - Ship.GetPrisonReleaseCost));
-    Ship.ClearPrisonTerm;
-    Ship.ChangeRelationToRanger(GetPlayer, 100);
-    Ship.OrderTakeoff;
-    Inc(GetPlayer.AchievementStats.PrisonersBailedOut);
-    TrySetAchievementProgress('PRISONBAIL', GetPlayer.AchievementStats.PrisonersBailedOut);
+    Cost := Ship.GetPrisonReleaseCost;
+    BailOutPrisoner(Ship);
+    CoopSendGovernmentAction(gaBail, Ship.Id, 0, 0, 0, Cost);
   end;
   SoundManager.PlaySound('Sound.Sell');
   DialogText := LocalizedColorText('FormGov.GuarantPrison.PlanetAfterOk');

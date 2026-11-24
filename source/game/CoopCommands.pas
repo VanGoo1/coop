@@ -42,6 +42,12 @@ unit CoopCommands;
 //   ckEquipmentSet: u8 configuration (0..9), u8 flags (ec*)
 //   ckPlanetLoot: u32 planet id, u32 id of the item the human picks up from what its satellites
 //     found there (fPlanetNO)
+//   ckGovernment (fGov, checklist p3-gov): location (the planet), u8 action (ga*), u32 object id
+//     (gaBuyMap: the constellation; gaBail: the prisoner ship), i32 value (gaAcceptQuest,
+//     gaCloseQuest, gaTurnInQuest: the quest type; gaDeclineBattle: the map id; gaPrison: 1 after a
+//     cancelled planetary battle), i32 quest number, i32 negotiation level (-1 easier .. 1 harder),
+//     i32 money (the price paid, or the quest's reward), i32 deadline day, u16 count and u32 ids of
+//     the items the client got (the letter of a quest taken, rewards)
 // A location is u8 kind (1 planet, 2 station, 0 none) and u32 id. A possession is u8 kind:
 //   pkGoods (storage only): u8 good, i32 quantity, i32 cost; else u32 item id, u8 equipped,
 //   u32 assigned slot, then for pkCountable u8 item type, str config block, i32 dominator
@@ -77,6 +83,20 @@ const
   ckItemAction = 14;
   ckEquipmentSet = 15;
   ckPlanetLoot = 16;
+  ckGovernment = 17;
+
+  // What the government screen did (ckGovernment).
+  gaBribe = 1;            // the bribe paid
+  gaBuyMap = 2;           // the map of the uncharted neighbour constellation bought
+  gaBail = 3;             // a prisoner of the planet bailed out
+  gaAcceptQuest = 4;      // the quest offered taken, after negotiating
+  gaCloseQuest = 5;       // a text quest offered closed for good
+  gaDeclineBattle = 6;    // the planetary battle offered declined
+  gaDeclineAllBattles = 7;   // no planetary battles offered any more
+  gaTurnInQuest = 8;      // a quest of the ranger's turned in here
+  gaLiberation = 9;       // the liberator's rewards collected
+  gaPrison = 10;          // the ranger goes to prison
+  gaLeavePrison = 11;     // and has served its term
 
   sfSellAll = 1;
 
@@ -145,6 +165,19 @@ procedure WriteItemAction(Buffer: TBufEC; Human: TPlayer; Action: Byte; Source: 
 // The ship screen's equipment configuration Index chosen or kept (Flags ec*).
 procedure WriteEquipmentSet(Buffer: TBufEC; Human: TPlayer; Index, Flags: Byte);
 
+type
+  TItemIds = array of Cardinal;
+  TItemArray = array of TItem;
+
+// The ids of Human's equipment, hold and artefacts.
+function HumanItemIds(Human: TPlayer): TItemIds;
+// Human's items (equipment, hold, artefacts) that are not in Before, in that order.
+function NewHumanItems(Human: TPlayer; const Before: TItemIds): TItemArray;
+
+// Something the government screen did for Human (ga*, see ckGovernment); Items: what Human got.
+procedure WriteGovernmentAction(Buffer: TBufEC; Human: TPlayer; Action: Byte; ObjectId: Cardinal;
+    Value, Number, Level, Money, Deadline: Integer; const Items: array of TItem);
+
 // Item has a script that may answer being used on another item or having one used on it (its
 // script item, or an artefact's or useless item's action code).
 function ItemHasActionCode(Item: TItem): Boolean;
@@ -184,8 +217,12 @@ uses
   aRuins,
   aScript,
   aTranclucator,
+  aRanger,
+  aNormalShip,
+  Achievements,
   SE_Space,
   fEquipmentShop,
+  fGov,
   fHangar;
 
 const
@@ -2618,6 +2655,340 @@ begin
   end;
 end;
 
+{ The government }
+
+function HumanItemIds(Human: TPlayer): TItemIds;
+var
+  I, N: Integer;
+begin
+  SetLength(Result, Human.Inventory.Count + Human.Artefacts.Count);
+  N := 0;
+  for I := 0 to Human.Inventory.Count - 1 do
+  begin
+    Result[N] := TItem(Human.Inventory[I]).Id;
+    Inc(N);
+  end;
+  for I := 0 to Human.Artefacts.Count - 1 do
+  begin
+    Result[N] := TItem(Human.Artefacts[I]).Id;
+    Inc(N);
+  end;
+end;
+
+function NewHumanItems(Human: TPlayer; const Before: TItemIds): TItemArray;
+
+  procedure AddNew(List: TObjectList);
+  var
+    I, J: Integer;
+    Known: Boolean;
+  begin
+    for I := 0 to List.Count - 1 do
+    begin
+      Known := False;
+      for J := 0 to High(Before) do
+        if Before[J] = TItem(List[I]).Id then
+        begin
+          Known := True;
+          Break;
+        end;
+      if not Known then
+      begin
+        SetLength(Result, Length(Result) + 1);
+        Result[High(Result)] := TItem(List[I]);
+      end;
+    end;
+  end;
+
+begin
+  Result := nil;
+  AddNew(Human.Inventory);
+  AddNew(Human.Artefacts);
+end;
+
+procedure WriteGovernmentAction(Buffer: TBufEC; Human: TPlayer; Action: Byte; ObjectId: Cardinal;
+    Value, Number, Level, Money, Deadline: Integer; const Items: array of TItem);
+var
+  I: Integer;
+begin
+  Buffer.AddByte(ckGovernment);
+  Buffer.AddDWord(Human.Id);
+  WriteLocation(Buffer, Human);
+  Buffer.AddByte(Action);
+  Buffer.AddDWord(ObjectId);
+  Buffer.AddInt32(Value);
+  Buffer.AddInt32(Number);
+  Buffer.AddInt32(Level);
+  Buffer.AddInt32(Money);
+  Buffer.AddInt32(Deadline);
+  Buffer.AddWord(Length(Items));
+  for I := 0 to High(Items) do
+    Buffer.AddDWord(Items[I].Id);
+end;
+
+// The items the host's Human got in the action (NewHumanItems) stand for the client's ClientIds
+// in the same order, so the client's later commands find them. A random reward the host chose
+// differently is replaced on the client by the next snapshot.
+procedure NoteNewItems(Human: TPlayer; const ClientIds: TItemIds; const HostItems: TItemArray);
+var
+  I: Integer;
+begin
+  if Length(ClientIds) <> Length(HostItems) then
+    LogGameMessage(gllInfo, 'net', WideFormat('The client of %s got %d items, the host %d', [UnicodeString(Human.Name),
+        Length(ClientIds), Length(HostItems)]));
+  for I := 0 to Min(High(ClientIds), High(HostItems)) do
+    if ClientIds[I] <> HostItems[I].Id then
+      NoteClientItemId(Human, ClientIds[I], HostItems[I].Id);
+end;
+
+// The quest that the government of Human's planet offers, negotiated to Level as the screen does
+// (TfGov.MakeQuestEasier, MakeQuestHarder: the steps come from the first offer).
+function NegotiatedQuestOffer(Human: TPlayer; Level: Integer; out Offer: TQuest; out Text: UnicodeString): Boolean;
+var
+  Response: WideString;
+  RewardStep, DurationStep, Sign: Integer;
+begin
+  Result := False;
+  Text := '';
+  Response := '';
+  if Human.CurrentPlanet.CurrentStar.Battle <> 0 then
+  begin
+    Text := 'there is a battle in the star';
+    Exit;
+  end;
+  if not Human.GenerateQuestOffer(Offer, Response) then
+  begin
+    Text := 'the government offers no quest';
+    Exit;
+  end;
+  if (Level < -1) or (Level > 1) then
+  begin
+    Text := WideFormat('negotiation level %d', [Level]);
+    Exit;
+  end;
+  RewardStep := Round(Offer.RewardMoney * 0.3);
+  DurationStep := Round((Offer.DeadlineTurn - Galaxy.CurrentTurn) * 0.5);
+  if Level <> 0 then
+  begin
+    Sign := Level;
+    case Offer.QuestType of
+      qtSendLetter..qtPlanetQuest: Dec(Offer.DeadlineTurn, Sign * DurationStep);
+      qtDefendSystem..qtDefendShip: Inc(Offer.DeadlineTurn, Sign * DurationStep);
+    end;
+    Inc(Offer.RewardMoney, Sign * RewardStep);
+  end;
+  Result := True;
+end;
+
+function SameQuest(const Offer: TQuest; QuestType, Number: Integer; out Text: UnicodeString): Boolean;
+begin
+  Result := (Ord(Offer.QuestType) = QuestType) and (Offer.QuestNumber = Number);
+  if Result then
+    Text := ''
+  else
+    Text := WideFormat('the government offers quest %d/%d, the client took %d/%d', [Ord(Offer.QuestType),
+        Offer.QuestNumber, QuestType, Number]);
+end;
+
+function GovernmentAction(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString): Boolean;
+var
+  Action: Byte;
+  ObjectId: Cardinal;
+  Value, Number, Level, Money, Deadline, Cost, I, Count: Integer;
+  ClientIds: TItemIds;
+  Before: TItemIds;
+  Offer: TQuest;
+  Quest: PQuest;
+  Ship: TObject;
+  Constellation: TConstellation;
+  Letter: TItem;
+  Response: WideString;
+  Planet: TPlanet;
+begin
+  Result := False;
+  Text := ReadLocation(Buffer, Human);
+  Action := Buffer.GetByte;
+  ObjectId := Buffer.GetUInt32;
+  Value := Buffer.GetInt32;
+  Number := Buffer.GetInt32;
+  Level := Buffer.GetInt32;
+  Money := Buffer.GetInt32;
+  Deadline := Buffer.GetInt32;
+  Count := Buffer.GetWord;
+  SetLength(ClientIds, Count);
+  for I := 0 to Count - 1 do
+    ClientIds[I] := Buffer.GetUInt32;
+  if Text <> '' then
+    Exit;
+  if not Human.IsOnPlanet then
+  begin
+    Text := 'the government is on a planet';
+    Exit;
+  end;
+  Planet := Human.CurrentPlanet;
+  case Action of
+    gaBribe:
+      begin
+        Cost := GovernmentBribeCost;
+        if (Planet.GetRelationLevelToShip(Human) > rlNormal) or Planet.IsMainPiratePlanet or (Planet.OwnerId = oiPirate) then
+          Text := 'the government takes no bribe'
+        else if Cost <> Money then
+          Text := WideFormat('the bribe is %d, the client paid %d', [Cost, Money])
+        else if Human.Money < Cost then
+          Text := WideFormat('the bribe is %d, the ranger has %d', [Cost, Human.Money])
+        else
+        begin
+          PayGovernmentBribe(Cost);
+          Text := WideFormat('bribe of %d paid at %s', [Cost, LocationName(Human)]);
+          Result := True;
+        end;
+      end;
+    gaBuyMap:
+      begin
+        Cost := GovernmentMapCost;
+        Constellation := TObject(Planet.FindUnchartedNeighborConstellation) as TConstellation;
+        if Constellation = nil then
+          Text := 'the government has no map to sell'
+        else if Constellation.Id <> ObjectId then
+          Text := WideFormat('the government sells the map of constellation %d, the client bought %d', [Constellation.Id, ObjectId])
+        else if Cost <> Money then
+          Text := WideFormat('the map costs %d, the client paid %d', [Cost, Money])
+        else if Human.Money < Cost then
+          Text := WideFormat('the map costs %d, the ranger has %d', [Cost, Human.Money])
+        else
+        begin
+          BuyGovernmentMap(Cost);
+          Text := WideFormat('map of constellation %d bought for %d', [ObjectId, Cost]);
+          Result := True;
+        end;
+      end;
+    gaBail:
+      begin
+        Ship := Galaxy.IdToShip(ObjectId, False);
+        if not (Ship is TShip) or (TShip(Ship).CurrentStar <> Human.CurrentStar) or not IsBailablePrisoner(TShip(Ship)) then
+          Text := WideFormat('ship %d is no prisoner here', [ObjectId])
+        else if TShip(Ship).GetPrisonReleaseCost <> Money then
+          Text := WideFormat('the bail is %d, the client paid %d', [TShip(Ship).GetPrisonReleaseCost, Money])
+        else if Human.Money < Money then
+          Text := WideFormat('the bail is %d, the ranger has %d', [Money, Human.Money])
+        else
+        begin
+          BailOutPrisoner(TShip(Ship));
+          Text := WideFormat('ship %d bailed out for %d', [ObjectId, Money]);
+          Result := True;
+        end;
+      end;
+    gaAcceptQuest:
+      if NegotiatedQuestOffer(Human, Level, Offer, Text) and SameQuest(Offer, Value, Number, Text) then
+      begin
+        if (Offer.RewardMoney <> Money) or (Offer.DeadlineTurn <> Deadline) then
+          Text := WideFormat('the quest pays %d by day %d, the client took it for %d by day %d', [Offer.RewardMoney,
+              Offer.DeadlineTurn, Money, Deadline])
+        else
+        begin
+          Letter := TakeGovernmentQuest(Offer);
+          if (Letter <> nil) and (Count > 0) and (ClientIds[0] <> Letter.Id) then
+            NoteClientItemId(Human, ClientIds[0], Letter.Id);
+          Text := WideFormat('quest %d/%d taken at %s for %d by day %d', [Value, Number, LocationName(Human), Money, Deadline]);
+          Result := True;
+        end;
+      end;
+    gaCloseQuest:
+      if NegotiatedQuestOffer(Human, 0, Offer, Text) and SameQuest(Offer, Value, Number, Text) then
+      begin
+        if Offer.QuestType <> qtPlanetQuest then
+          Text := 'only a text quest can be closed'
+        else
+        begin
+          CloseGovernmentQuest(Offer);
+          Text := WideFormat('text quest %d closed at %s', [Number, LocationName(Human)]);
+          Result := True;
+        end;
+      end;
+    gaDeclineBattle:
+      if FindRobotMapById(Value) < 0 then
+        Text := WideFormat('no planetary battle %d', [Value])
+      else if Human.DeclinePlanetBattleOffers or (Human.SelectPlanetBattleMap <> Value) then
+        Text := WideFormat('the government offers no planetary battle %d', [Value])
+      else
+      begin
+        RecordDeclinedPlanetBattle(Value);
+        Text := WideFormat('planetary battle %d declined at %s', [Value, LocationName(Human)]);
+        Result := True;
+      end;
+    gaDeclineAllBattles:
+      begin
+        Human.DeclinePlanetBattleOffers := True;
+        Text := 'planetary battles declined';
+        Result := True;
+      end;
+    gaTurnInQuest:
+      begin
+        for I := 0 to Human.Quests.Count - 1 do
+        begin
+          Quest := Human.Quests[I];
+          if (Ord(Quest.QuestType) = Value) and (Quest.QuestNumber = Number) then
+          begin
+            if Quest.RewardMoney <> Money then
+            begin
+              Text := WideFormat('the quest pays %d, the client got %d', [Quest.RewardMoney, Money]);
+              Exit;
+            end;
+            Before := HumanItemIds(Human);
+            Response := '';
+            if not Human.TryTurnInQuest(I, Response) then
+            begin
+              Text := WideFormat('quest %d/%d cannot be turned in here', [Value, Number]);
+              Exit;
+            end;
+            NoteNewItems(Human, ClientIds, NewHumanItems(Human, Before));
+            Text := WideFormat('quest %d/%d turned in at %s for %d', [Value, Number, LocationName(Human), Money]);
+            Exit(True);
+          end;
+        end;
+        Text := WideFormat('the ranger has no quest %d/%d', [Value, Number]);
+      end;
+    gaLiberation:
+      if Human.PendingLiberationCeremonyPlanet <> Planet then
+        Text := 'no liberation ceremony here'
+      else
+      begin
+        Before := HumanItemIds(Human);
+        TNormalShip(Human).CollectLiberationRewards;
+        NoteNewItems(Human, ClientIds, NewHumanItems(Human, Before));
+        Text := WideFormat('liberation rewards collected at %s', [LocationName(Human)]);
+        Result := True;
+      end;
+    gaPrison:
+      begin
+        // After a cancelled planetary battle (a minigame result, not carried yet) the client set
+        // the relation itself (TfGov.ChoosePrisonInsteadOfBattle).
+        if (Value = 1) and not Human.InPrison then
+          Planet.SetRelationLevelToRanger(Human, rlHostile);
+        if Human.InPrison then
+          Text := 'the ranger is in prison already'
+        else if (Planet.GetRelationLevelToShip(Human) <> rlHostile) or Planet.IsMainPiratePlanet then
+          Text := 'the government does not imprison the ranger'
+        else
+        begin
+          GoToPrison;
+          Text := WideFormat('the ranger goes to prison at %s', [LocationName(Human)]);
+          Result := True;
+        end;
+      end;
+    gaLeavePrison:
+      if not Human.InPrison then
+        Text := 'the ranger is not in prison'
+      else
+      begin
+        LeavePrison;
+        Text := WideFormat('the ranger leaves prison at %s', [LocationName(Human)]);
+        Result := True;
+      end;
+  else
+    Text := WideFormat('unknown government action %d', [Action]);
+  end;
+end;
+
 function ApplyHumanCommand(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString; out Later: Boolean): Boolean;
 var
   Kind, Good, Flags: Byte;
@@ -2639,6 +3010,8 @@ begin
     // Every command is made as the active player, as the client made it: the planet's events,
     // the scripts, the achievements and the anti-tamper checks ask GetPlayer.
     SetActivePlayer(Human);
+    // The client's own profile gets the achievements of what its human did; the host's does not.
+    LocalAchievementsSuspended := True;
     try
       case Kind of
         ckBuyGoods, ckSellGoods:
@@ -2734,6 +3107,8 @@ begin
           end;
         ckItemAction:
           Result := ItemAction(Human, Buffer, Text);
+        ckGovernment:
+          Result := GovernmentAction(Human, Buffer, Text);
         ckEquipmentSet:
           begin
             Good := Buffer.GetByte;
@@ -2744,6 +3119,7 @@ begin
         raise Exception.CreateFmt('unknown command %d', [Kind]);
       end;
     finally
+      LocalAchievementsSuspended := False;
       SetActivePlayer(Active);
     end;
   except

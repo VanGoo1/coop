@@ -1,0 +1,106 @@
+# p3-gov, client side (with net-gov-host.txt): the second human takes off, lands on the first
+# coalition planet of its star and waits for the host's money and relation there; then in the
+# government it pays a bribe, buys the map of a neighbour constellation, declines the planetary
+# battle offered, then all of them, closes the text quest offered for good and takes the next one,
+# made easier. The host repeats each, and the next snapshot keeps them.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+assert docked 2 == 1
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+planets
+land gov
+set p target 2
+endturns planet 2 == $p && money 2 == 200000 timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+assert net:mismatched == 0
+set m0 money 2
+set r0 relation 2
+set g0 maps
+set c0 closed 2
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+answers
+govanswer bribe
+wait 1500
+govanswer paybribe
+wait 1500
+waitfor idle
+shot client-bribe
+assert relation 2 > $r0
+assert money 2 < $m0
+waitfor net:commands >= 1 timeout=60
+assert net:refused == 0
+govanswer map
+wait 1500
+govanswer buymap
+wait 1500
+waitfor idle
+assert maps > $g0
+waitfor net:commands >= 2 timeout=60
+assert net:refused == 0
+govanswer quest                            # a planetary battle (--coop-test-battles)
+wait 1500
+govanswer declinebattle
+wait 1500
+waitfor idle
+assert battles 2 == 1
+waitfor net:commands >= 3 timeout=60
+assert net:refused == 0
+govanswer quest
+wait 1500
+govanswer declineall
+wait 1500
+govanswer declineallyes
+wait 1500
+waitfor idle
+assert nobattles 2 == 1
+waitfor net:commands >= 4 timeout=60
+assert net:refused == 0
+govanswer quest                            # a text quest (--coop-test-quests)
+wait 1500
+shot client-quest
+govanswer close
+wait 1500
+waitfor idle
+assert closed 2 > $c0
+waitfor net:commands >= 5 timeout=60
+assert net:refused == 0
+govanswer quest
+wait 1500
+govanswer easier
+wait 1500
+govanswer accept
+wait 1500
+waitfor idle
+shot client-taken
+assert quests 2 == 1
+waitfor net:commands >= 6 timeout=60
+assert net:refused == 0
+govanswer exit
+waitfor screen=planet timeout=60
+waitfor idle
+set m1 money 2
+set n1 net:applied
+click PM_EndTurn
+waitfor net:applied > $n1 timeout=300
+waitfor idle
+assert net:mismatched == 0
+assert net:refused == 0
+assert quests 2 == 1
+assert nobattles 2 == 1
+assert battles 2 == 1
+assert money 2 == $m1
+end

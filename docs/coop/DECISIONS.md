@@ -341,3 +341,18 @@ ranger's hold first, as the game does, so the client sends that layout and then 
 sale; only "sell all", which swaps the goods in and out within one call, names the tranclucator
 in the sale. Picking up a find on a planet does create an item in the ranger's possession, so it
 is a command of its own that the host checks (explored far enough, room in the hold).
+
+## 2026-11-24: Government choices are commands; the host regenerates the quest offer
+
+The government's own choices (bribe, map, bail, quests, declining planetary battles, prison, the
+liberator's rewards, turning quests in) are commands like the shops', made at once on the client.
+For a quest the command does not carry the offer itself: the offer is seeded by the planet and
+the day, so the host makes it again for that human, applies the negotiation level and takes it
+only when type, number, reward and deadline match what the client agreed to. That keeps the
+client from taking a quest the host's galaxy would not offer (another ranger took the target
+meanwhile). Rewards that come from the game's shared `Random` (a micromodule or another kind of
+reward) are the host's choice; the client's copy shows its own until the next snapshot. A
+client's snapshot keeps the host's wealth averages instead of counting them again on load, since
+the prices the host checks depend on them. The government's script dialogues are left for a
+remote dialogue protocol (part 2): their code runs inside the screen and cannot be repeated from
+a result.

@@ -627,6 +627,81 @@ PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
   (otherwise an access violation); `TTranclucator.Init` is random, so the cheat copies the
   human's items instead, to stay the same on both copies.
 
+### Network government (2026-11-24, checklist `p3-gov`, first part)
+
+- The government screen (`fGov`) has its own choices besides the scripts' dialogues
+  (`AddBuiltinGovernmentChoices`, `RequestQuest`, `RefreshGovernmentDialog`):
+  - bribe (`ShowBribeOffer`, `PayBribe`): only at relation `rlNormal` or worse, not on the main
+    pirate planet; a pirate planet sends the ranger to the pirate base instead. Price
+    `Remap(100 - relation, 0..100, 1..5) * (AverageRangerCapital div 100) * FuelPriceFactor` of
+    the owner; the relation then goes up by 100 and the star's coalition planets by 20;
+  - map (`ShowMapOffer`, `BuyMap`): the uncharted neighbour constellation
+    (`FindUnchartedNeighborConstellation`) for `RoundAndTruncateToTens(Min(Wealth div 40,
+    ComputeScaledBigMoney(owner)) + 50)`; it becomes `Visible`, which is galaxy-wide, so a map one
+    human buys shows for every human;
+  - bail (`ShowPrisonBail`, `PayPrisonBail`): ships in prison on this planet
+    (`IsBailablePrisoner`) for `GetPrisonReleaseCost`;
+  - a quest (`RequestQuest`): first `TPlayer.SelectPlanetBattleMap` (a battle, unless the ranger
+    declined them all, `DeclinePlanetBattleOffers`), else `TRanger.GenerateQuestOffer`. Both are
+    seeded by the planet's `GenerationSeed` and the day, not by `Random`, so the same state gives
+    the same offer. The text quest test aid (`--coop-test-quests`) swaps the quests of two planets
+    on every call, so the host and the client must call it equally often. Negotiation: the reward
+    step is 30% of the first reward, the deadline step half of the days left, level -1..1
+    (`MakeQuestEasier` and `MakeQuestHarder` drop the button at the end of the range);
+  - closing a text quest for good (`PermanentlyDeclineQuest`, an `OldQuests` entry with
+    `Declined`), declining a planetary battle (a `PlanetBattleHistory` entry with result 1 and
+    `LastPlanetBattleTurn`), declining all of them;
+  - turning in quests: every time the choices are built (`BuildGovernmentChoices`) one finished
+    quest is turned in (`TryTurnInQuest`); the reward kind is weighted with one unseeded
+    `RandomIntRange` (micromodules), the rest is seeded;
+  - the liberator's rewards (`CollectLiberationRewards`, when `PendingLiberationCeremonyPlanet` is
+    this planet), with the same unseeded weight;
+  - prison: at relation `rlHostile` (or after a cancelled planetary battle) the only choice is
+    `EnterPrison` (`InPrison`, relations up by 80, the warriors in the star forget the ranger),
+    which opens the prison text quest; back in the government `RefreshGovernmentDialog` lets the
+    ranger out (`PrisonStaysCompleted`).
+  These are now shared routines in `fGov` (`GovernmentBribeCost`, `PayGovernmentBribe`,
+  `GovernmentMapCost`, `BuyGovernmentMap`, `IsBailablePrisoner`, `BailOutPrisoner`,
+  `TakeGovernmentQuest`, `CloseGovernmentQuest`, `RecordDeclinedPlanetBattle`, `GoToPrison`,
+  `LeavePrison`), made for `GetPlayer`, so the screen and the host run the same lines.
+- **Loading a save counts the wealth averages again.** `TGalaxy.LoadFromBuffer` reads
+  `AverageRangerCapital` and `MaxRangerWealth` from the header and then calls
+  `RefreshRangerWealthStats`, which counts them from the rangers' money now; the host counts them
+  once a day (`NextDay`). When money changed after the day was computed (a host's cheat, a trade
+  before the snapshot), the client's average differed: a bribe cost 1088 on the client and 1091 on
+  the host (run `20261124-124629-net`). Quest rewards and bribes depend on it. A co-op client now
+  keeps the averages of the snapshot (`CoopKeepSavedWealthStats`); single-player loads still
+  count them again, as the original.
+- Commands (protocol version 10): `ckGovernment` with an action (`ga*`), the planet, an object id
+  (constellation, prisoner), the quest's type and number, the negotiation level, the money paid
+  or the reward, the deadline, and the ids of items the client got (the letter of a delivery
+  quest, rewards). The host recomputes every price, regenerates the quest offer with the
+  negotiation level and compares type, number, reward and deadline, checks
+  `SelectPlanetBattleMap` for a declined battle, the relation for a bribe or the prison, the
+  quest in the ranger's list for a turn-in. Items the host's ranger got are paired with the
+  client's ids in order (`NoteClientItemId`); a random reward the host chose differently comes to
+  the client with the next snapshot.
+- A command made as a client's human ran the host's achievement code with that human active, so
+  the host's own profile got the client's achievements. `Achievements.LocalAchievementsSuspended`
+  is now set while the host repeats a command: the client's profile counts them.
+- Tests (`run-net.ps1`, `net-gov-*.txt` with `--coop-test-battles` and `--coop-test-quests` on
+  both copies; autotest `govanswer <action>` (the answer whose callback is that `TfGov` routine,
+  no localized text needed), `land gov`, `cheat relation`, fields `relation`, `battles`,
+  `nobattles`, `closed`, `prison`, global `maps`, cheat `uncharted` (a neighbour constellation off
+  the map, since a new game's neighbours are all charted)): at a coalition planet of its star the
+  client pays a bribe, buys a map, declines a battle, then all battles, closes a text quest and
+  takes the next one made easier. The host takes all six (none refused) and the next snapshot
+  keeps them. Passed with a 64-bit client (run `20261124-130153-net`) and a 32-bit client (run
+  `20261124-130602-net`). With `--coop-test-quests` the quest taken after closing quest 10 was
+  quest 10 again: the test aid moves the quest to another planet, and the closed entry names the
+  first one. `net-orders`, `net-goods`, `net-equip`, `net-storage`, `net-service`, `net-items`,
+  `net-drop`, `net-tranc` and `net-planet` pass again with protocol version 10 and the kept
+  averages.
+- Not carried yet: the scripts' dialogues in the government (`CallDialogByVariable`,
+  `RunDialogCode`, injected answers; part 2), the planetary battle and its result (phase 5,
+  `p5-robots`), the prison text quest and its days (`AdvanceDays`, phase 5). Bail, a turn-in, the
+  liberator's rewards and the prison are not exercised by the test.
+
 ## 4. The FPC port: what matters for co-op
 
 - Same game logic as the decompilation, ported to FPC with an SDL2 platform layer

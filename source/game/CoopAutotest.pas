@@ -25,6 +25,10 @@ unit CoopAutotest;
 //   holdclick <goods|stack|item|module|empty>  click the first hold slot of the open ship screen
 //                                  that shows goods, a stack (protoplasm, ...), another item, a
 //                                  micromodule, or nothing
+//   govanswer <action>             click the answer of the open government screen that does
+//                                  Action: quest, accept, reject, easier, harder, close (a text
+//                                  quest for good), declinebattle, declineall, declineallyes,
+//                                  bribe, paybribe, map, buymap, bail, paybail, prison, exit
 //   clickuntil <x> <y> <condition>   click there (up to 40 times) until the condition holds,
 //                                  e.g. the first answer of a dialogue until it can be closed
 //   shot <name>                    <user dir>\Autotest\<name>.png
@@ -43,6 +47,10 @@ unit CoopAutotest;
 //   cheat tranclucator <human>     a tranclucator of the human's where it is (landed or docked):
 //                                  copies of its hull, tanks and engine on, a copy of the engine,
 //                                  a stack of 10 protoplasm and 10 units each of goods 0 and 1 in its hold
+//   cheat uncharted <human>        the first constellation next to the human's one off the map
+//                                  (a government there sells its map)
+//   cheat relation <human> <value>   set the relation of the planet where the human is landed
+//                                  to it (0..100)
 //   cheat satellite <human>        a satellite into the hold
 //   cheat loot <human>             a stack of 4 protoplasm found on the planet where it is landed
 //   hangarclick tranc              right click on the active human's tranclucator in the hangar
@@ -56,7 +64,7 @@ unit CoopAutotest;
 //                                  a message box with ENTER, leave a talk with its last
 //                                  answer, else press "end turn"; e.g. endturns docked 1 == 1
 //   planets                        log the planets of the active human's star
-//   land <n|name>                  order the active human to land there (as a click on the
+//   land <n|name|empty|gov>        order the active human to land there (as a click on the
 //                                  planet in the star map does)
 //   aim                            every weapon of the active human at the nearest ship (not a
 //                                  station) in its range, as selecting weapons and clicking a
@@ -79,6 +87,10 @@ unit CoopAutotest;
 // where it is, 0 if none), trancgoods (goods units in that one's hold), trancskills (its skills),
 // or label:<control>, the number a label on the screen shows, or net:<name>, a value of the
 // network session (CoopSessionValue: clients, sent, acked, connected, applied, day, ...).
+// More human fields: relation (of the planet where it is landed to it, -1 if none), battles
+// (planetary battles in its history, declined ones too), nobattles (1: it declined them all),
+// closed (its old quests, closed ones too), prison (1: in prison); global: maps (visible
+// constellations).
 
 interface
 
@@ -89,7 +101,7 @@ implementation
 
 uses
   Classes, SysUtils, Types, EC_Buf, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
-  GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopSession, fEquipmentShop, fHangar, fPlanetNO,
+  GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
   fShip2, fStarMap, fTalk;
 
 type
@@ -985,6 +997,20 @@ begin
         for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
           Inc(Result, Ship.CargoGoods[Good].Count);
   end
+  else if Field = 'relation' then
+  begin
+    Result := -1;
+    if Human.CurrentPlanet <> nil then
+      Result := Human.CurrentPlanet.RelationToShip(Human);
+  end
+  else if Field = 'battles' then
+    Result := Length(Human.PlanetBattleHistory)
+  else if Field = 'nobattles' then
+    Result := Ord(Human.DeclinePlanetBattleOffers)
+  else if Field = 'closed' then
+    Result := Human.OldQuests.Count
+  else if Field = 'prison' then
+    Result := Ord(Human.InPrison)
   else if Field = 'target' then
   begin
     Result := 0;
@@ -1008,7 +1034,8 @@ begin
       or (Field = 'equipped') or (Field = 'artefacts') or (Field = 'shop')
       or (Field = 'stored') or (Field = 'units') or (Field = 'goods') or (Field = 'skills') or (Field = 'freeexp')
       or (Field = 'hullid') or (Field = 'modules') or (Field = 'config') or (Field = 'floating')
-      or (Field = 'satellites') or (Field = 'loot') or (Field = 'tranc') or (Field = 'trancgoods') or (Field = 'trancskills');
+      or (Field = 'satellites') or (Field = 'loot') or (Field = 'tranc') or (Field = 'trancgoods') or (Field = 'trancskills')
+      or (Field = 'relation') or (Field = 'battles') or (Field = 'nobattles') or (Field = 'closed') or (Field = 'prison');
 end;
 
 // Reads one value from Words starting at Index (a human field takes two words).
@@ -1058,6 +1085,11 @@ begin
     for I := 0 to Star.Planets.Count - 1 do
       if TPlanet(Star.Planets[I]).OwnerId = oiUninhabited then
         Exit(TPlanet(Star.Planets[I]));
+  // 'gov': the first planet of the coalition that can be landed on (a government).
+  if LowerCase(Which) = 'gov' then
+    for I := 0 to Star.Planets.Count - 1 do
+      if (TPlanet(Star.Planets[I]).OwnerId in [oiMaloc..oiGaal]) and not TPlanet(Star.Planets[I]).NoLanding then
+        Exit(TPlanet(Star.Planets[I]));
   for I := 0 to Star.Planets.Count - 1 do
     if WideSameText(TPlanet(Star.Planets[I]).Name, UTF8Decode(Which)) then
       Exit(TPlanet(Star.Planets[I]));
@@ -1084,6 +1116,38 @@ begin
   end;
 end;
 
+// The first constellation next to Human's one that a government could sell the map of
+// (TPlanet.FindUnchartedNeighborConstellation) is taken off the map.
+procedure HideNeighbourConstellation(Human: TPlayer);
+var
+  I: Integer;
+  Constellation: TConstellation;
+begin
+  for I := 0 to Galaxy.Constellations.Count - 1 do
+  begin
+    Constellation := TConstellation(Galaxy.Constellations[I]);
+    if (Constellation <> Human.CurrentStar.Constellation) and (Constellation.Id <> 20)
+        and Constellation.SharesOutlineSegment(Human.CurrentStar.Constellation) then
+    begin
+      Constellation.Visible := False;
+      TestLog(Format('  constellation %d off the map', [Constellation.Id]));
+      Exit;
+    end;
+  end;
+  raise Exception.Create('no neighbour constellation');
+end;
+
+// Constellations on the galaxy map (bought maps make more visible).
+function VisibleConstellations: Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to Galaxy.Constellations.Count - 1 do
+    if TConstellation(Galaxy.Constellations[I]).Visible then
+      Inc(Result);
+end;
+
 function ReadValue(Words: TStrings; var Index: Integer): Int64;
 var
   Word: string;
@@ -1100,7 +1164,7 @@ begin
   end;
   if (Word <> '') and (Word[1] in ['-', '0'..'9']) then
     Exit(StrToInt64(Word));
-  if ((Word = 'day') or (Word = 'human') or (Word = 'humans')) and ((Galaxy = nil) or CoopSnapshotLoadPending) then
+  if ((Word = 'day') or (Word = 'human') or (Word = 'humans') or (Word = 'maps')) and ((Galaxy = nil) or CoopSnapshotLoadPending) then
     raise ENoGalaxy.Create('no galaxy');
   if Word = 'day' then
     Exit(Galaxy.CurrentTurn);
@@ -1108,6 +1172,8 @@ begin
     Exit(Galaxy.HumanPlayers.IndexOf(GetPlayer) + 1);
   if Word = 'humans' then
     Exit(Galaxy.HumanPlayers.Count);
+  if Word = 'maps' then
+    Exit(VisibleConstellations);
   if Word = 'screen' then
     Exit(Ord(CurrentScreenId));
   if Copy(Word, 1, 6) = 'label:' then
@@ -1498,6 +1564,47 @@ begin
 end;
 
 // Clicks the chosen answer; False if there is none.
+// The government screen's answer whose callback is the screen's routine for Action (govanswer).
+function GovernmentAnswer(const Action: string): TObjectGI;
+var
+  Wanted: TDialogChoiceEventGI;
+  Rows: TList;
+  I: Integer;
+  Choice: TfTalkA;
+begin
+  Result := nil;
+  if Action = 'quest' then Wanted := GovernmentScreen.RequestQuest
+  else if Action = 'accept' then Wanted := GovernmentScreen.AcceptQuest
+  else if Action = 'reject' then Wanted := GovernmentScreen.RejectQuest
+  else if Action = 'easier' then Wanted := GovernmentScreen.MakeQuestEasier
+  else if Action = 'harder' then Wanted := GovernmentScreen.MakeQuestHarder
+  else if Action = 'close' then Wanted := GovernmentScreen.PermanentlyDeclineQuest
+  else if Action = 'declinebattle' then Wanted := GovernmentScreen.DeclinePlanetBattle
+  else if Action = 'declineall' then Wanted := GovernmentScreen.ConfirmDeclineAllPlanetBattles
+  else if Action = 'declineallyes' then Wanted := GovernmentScreen.DeclineAllPlanetBattles
+  else if Action = 'bribe' then Wanted := GovernmentScreen.ShowBribeOffer
+  else if Action = 'paybribe' then Wanted := GovernmentScreen.PayBribe
+  else if Action = 'map' then Wanted := GovernmentScreen.ShowMapOffer
+  else if Action = 'buymap' then Wanted := GovernmentScreen.BuyMap
+  else if Action = 'bail' then Wanted := GovernmentScreen.ShowPrisonBail
+  else if Action = 'paybail' then Wanted := GovernmentScreen.PayPrisonBail
+  else if Action = 'prison' then Wanted := GovernmentScreen.EnterPrison
+  else if Action = 'exit' then Wanted := GovernmentScreen.ReturnToPlanet
+  else
+    raise Exception.CreateFmt('unknown government answer "%s"', [Action]);
+  Rows := DialogueAnswers;
+  try
+    for I := 0 to Rows.Count - 1 do
+    begin
+      Choice := TfTalkA(TObjectGI(Rows[I]).UserValue);
+      if Assigned(Choice.Callback) and (TMethod(Choice.Callback).Code = TMethod(Wanted).Code) then
+        Exit(TObjectGI(Rows[I]));
+    end;
+  finally
+    Rows.Free;
+  end;
+end;
+
 function ClickAnswer(const Which: string): Boolean;
 var
   Row: TObjectGI;
@@ -1558,7 +1665,7 @@ procedure RunCommand(const Line: string);
 var
   Words: TStringList;
   Command, Text, Detail: string;
-  Control: TObjectGI;
+  Control, Row: TObjectGI;
   Center: TPoint;
   Index, I, Aimed: Integer;
   Value: Int64;
@@ -1686,6 +1793,19 @@ begin
         raise Exception.CreateFmt('no answer "%s"', [Text]);
       end;
     end
+    else if Command = 'govanswer' then
+    begin
+      Row := GovernmentAnswer(LowerCase(Words[1]));
+      if Row = nil then
+      begin
+        LogAnswers;
+        raise Exception.CreateFmt('no government answer "%s"', [Words[1]]);
+      end;
+      ScrollIntoView(Row);
+      Center := ControlCenter(Row);
+      TestLogW('  answer "' + AnswerText(Row) + UnicodeString(Format('" at %d,%d', [Center.X, Center.Y])));
+      QueueClick(Center.X, Center.Y, False);
+    end
     else if Command = 'move' then
       AddMicro(mkMove, StrToInt(Words[1]), StrToInt(Words[2]), 0, False, StepPause)
     else if Command = 'shot' then
@@ -1719,6 +1839,15 @@ begin
         HumanAt(Words[2]).GainExperience(StrToInt(Words[3]), esUnscaled)
       else if LowerCase(Words[1]) = 'hull' then
         HumanAt(Words[2]).GetHull.HullPoints := StrToInt(Words[3])
+      else if LowerCase(Words[1]) = 'uncharted' then
+        HideNeighbourConstellation(HumanAt(Words[2]))
+      else if LowerCase(Words[1]) = 'relation' then
+      begin
+        if HumanAt(Words[2]).CurrentPlanet = nil then
+          raise Exception.Create('the human is not on a planet');
+        HumanAt(Words[2]).CurrentPlanet.ChangeRelationToRanger(HumanAt(Words[2]),
+            StrToInt(Words[3]) - HumanAt(Words[2]).CurrentPlanet.RelationToShip(HumanAt(Words[2])));
+      end
       else if LowerCase(Words[1]) = 'fuel' then
       begin
         HumanAt(Words[2]).GetFuelTanks.Fuel := StrToInt(Words[3]);

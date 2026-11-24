@@ -834,6 +834,12 @@ var
   // come over the network before the day (TGalaxy.IsRemoteHuman).
   CoopNetworkHost: Boolean = False;
 
+  // Co-op network client (CoopSession): set while it loads the host's snapshot. Loading keeps the
+  // ranger wealth averages of the save (AverageRangerCapital, MaxRangerWealth) instead of counting
+  // them again from the rangers' money: the host counts them once a day, and prices (bribes,
+  // quests, maps) that the host checks depend on them.
+  CoopKeepSavedWealthStats: Boolean = False;
+
   // Test hook (save probe, SR_COOP_PROBE_SEED): a new galaxy seeds the RNG with this
   // instead of Randomize, so two runs generate and simulate the same campaign.
   CoopForcedGenerationSeed: Integer = 0;
@@ -1743,6 +1749,7 @@ var
   Stage: Integer;
   SavedPlayerId, SavedFollowTargetId: Cardinal;
   TemplateName, SavedMods: WideString;
+  SavedAverageCapital, SavedMaxWealth: Integer;
   Stored: TStoredItem;
   WeaponInfo: PWeaponInfo;
   Crc: Cardinal;
@@ -1765,6 +1772,8 @@ begin
     SavedRandomState := RandomState;
     AverageRangerCapital := Buffer.GetInt32;
     MaxRangerWealth := Buffer.GetInt32;
+    SavedAverageCapital := AverageRangerCapital;
+    SavedMaxWealth := MaxRangerWealth;
     AverageRangerStrength := Buffer.GetSingle;
     BestRangerStrength := Buffer.GetSingle;
     GR_Main.CCInterface.SetTamperDetected(Buffer.GetBoolean);
@@ -2340,6 +2349,11 @@ begin
     RebuildStarDistances;
     UpdateConstellationMilitaryStats;
     RefreshRangerWealthStats;
+    if CoopKeepSavedWealthStats then
+    begin
+      AverageRangerCapital := SavedAverageCapital;
+      MaxRangerWealth := SavedMaxWealth;
+    end;
     RefreshRangerRatingPlaces;
     RefreshTechLevel;
     Stage := 45;

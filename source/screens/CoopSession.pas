@@ -13,9 +13,10 @@ unit CoopSession;
 // (CoopCommands): the client does it on its own copy and sends a command at once; the host
 // repeats it for that human as soon as its galaxy is not being computed, in the order the
 // commands came, and answers whether it could. Trade at planets and stations, the equipment
-// shop, sales and the arrangement of the ship's items in the ship screen, and the hangar go so
-// far; the rest of the ship screen (storage, stacks, micromodules, ...), governments and talks
-// are still lost with the next snapshot.
+// shop, the ship screen, the hangar, the uninhabited planet's screen and the government's own
+// choices (bribe, map, bail, quests, planetary battles declined, prison) go so far; the
+// government's script dialogues, station services and talks are still lost with the next
+// snapshot.
 //
 // Start: --coop-host[=port] on the host, --coop-join=<address>[:port] on the client
 // (default port CoopDefaultPort). The host's game must have a human for every client: a
@@ -98,6 +99,14 @@ procedure CoopSendItemAction(Ship: TShip; Action: Byte; Source: TItem; Good: Byt
 
 // Client, the ship screen: equipment configuration Index chosen or kept (CoopCommands ec*).
 procedure CoopSendEquipmentSet(Index, Flags: Byte);
+
+// Client, the government screen: Action (CoopCommands ga*) made for the active player at its
+// planet, with what it names (see ckGovernment) and the items the player got. Sent after the
+// change is made. Nothing on the host or in single player.
+procedure CoopSendGovernmentAction(Action: Byte; ObjectId: Cardinal = 0; Value: Integer = 0; Number: Integer = 0;
+    Level: Integer = 0; Money: Integer = 0; Deadline: Integer = 0); overload;
+procedure CoopSendGovernmentAction(Action: Byte; ObjectId: Cardinal; Value, Number, Level, Money, Deadline: Integer;
+    const Items: array of TItem); overload;
 
 // Client: the active player's items are arranged as the ship screen (or the uninhabited planet's
 // satellites panel) left them, no item held; Hold the ship the screen shows, the active player's
@@ -1176,6 +1185,28 @@ begin
   end;
 end;
 
+procedure CoopSendGovernmentAction(Action: Byte; ObjectId: Cardinal; Value, Number, Level, Money, Deadline: Integer);
+begin
+  CoopSendGovernmentAction(Action, ObjectId, Value, Number, Level, Money, Deadline, []);
+end;
+
+procedure CoopSendGovernmentAction(Action: Byte; ObjectId: Cardinal; Value, Number, Level, Money, Deadline: Integer;
+    const Items: array of TItem);
+var
+  Command: TBufEC;
+begin
+  if not CanSendCommand or not GetPlayer.IsOnPlanet then
+    Exit;
+  Command := TBufEC.Create;
+  try
+    WriteGovernmentAction(Command, GetPlayer, Action, ObjectId, Value, Number, Level, Money, Deadline, Items);
+    SendCommand(Command, WideFormat('government action %d (object %d, value %d, number %d, level %d, money %d, day %d, %d items)',
+        [Action, ObjectId, Value, Number, Level, Money, Deadline, Length(Items)]));
+  finally
+    Command.Free;
+  end;
+end;
+
 function SameBuffers(A, B: TBufEC): Boolean;
 begin
   Result := (A <> nil) and (B <> nil) and (A.DataSize = B.DataSize)
@@ -1324,7 +1355,12 @@ var
 begin
   StartedAt := GetTickCount64;
   try
-    Result := LoadGameFromSaveImage(Loading, WideFormat('co-op snapshot %d', [LoadingSequence]));
+    CoopKeepSavedWealthStats := True;
+    try
+      Result := LoadGameFromSaveImage(Loading, WideFormat('co-op snapshot %d', [LoadingSequence]));
+    finally
+      CoopKeepSavedWealthStats := False;
+    end;
     if not Result then
       Exit;
     Fingerprint := StateFingerprint;
