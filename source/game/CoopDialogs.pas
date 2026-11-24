@@ -27,8 +27,16 @@ unit CoopDialogs;
 //     before; u8 flags (sfNested: other steps ran inside it), i32 dialogue index after, u16
 //     script count after, u32 checksum and u16 count of what the script functions gave the
 //     screen; for stCommand instead of all after the kind: u32 size and the command
+//   for the talk steps (stTalk*) i16 the talk screen's routine (TalkCallbackIndex) at the end;
 //   u32 fingerprint of the scripts' state after the steps (ScriptsFingerprint), u16 count and
 //   u32 ids of the items the client's human got meanwhile.
+//
+// The ship talk screen (fTalk, checklist p3-gov, seventh part) is traced at the level of its
+// own routines instead: the talk opened with a ship or planet (stTalkEnter, stTalkOpen), each
+// choice clicked (stTalkChoice: its place in the list, its routine, its value as an object id,
+// the amounts asked), the return from trading (stTalkResume), the end (stTalkClose). The host
+// repeats them on its own talk screen, which is not shown, and checks that its list offers the
+// same choice; the scripts the routines call run there as they did on the client.
 
 interface
 
@@ -47,9 +55,22 @@ const
   dscTalk = 3;
   dscPlanet = 4;
 
+  // Talk steps (fTalk): see the unit header.
+  stTalkEnter = 10;
+  stTalkOpen = 11;
+  stTalkChoice = 12;
+  stTalkResume = 13;
+  stTalkClose = 14;
+
 type
   // The host's repetition of a command carried in a trace.
   TEmbeddedCommandProc = function(Human: TPlayer; Command: TBufEC; out Text: UnicodeString): Boolean;
+  // Host: repeats a talk step on the talk screen; '' when it went as on the client.
+  TTalkReplayProc = function(Human: TPlayer; Kind: Byte; Arg: Integer; Key: Cardinal; Callback: Integer;
+      const Text: WideString): UnicodeString;
+  // Host: Start the talk screen's state is saved before a talk is repeated, else restored.
+  TTalkReplayScopeProc = procedure(Start: Boolean);
+  TTalkBusyFunc = function: Boolean;
 
 var
   // Client: set by the session while the client's galaxy comes from the host; the wrappers
@@ -58,6 +79,16 @@ var
 
   // Host: dialogues whose scripts ended in another state than on the client.
   DialogStateDiffs: Integer = 0;
+
+  // Set by the talk screen (fTalk).
+  TalkReplayStep: TTalkReplayProc = nil;
+  TalkReplayScope: TTalkReplayScopeProc = nil;
+  // Host: its own talk screen is open (a talk's steps wait).
+  TalkScreenBusy: TTalkBusyFunc = nil;
+
+  // Client: a talk (and the trading it opens) is on: commands ride inside its steps, and the
+  // steps go when it ends.
+  TalkSessionOpen: Boolean = False;
 
 // Wrappers for the screens' calls into script code; recorded on a network client.
 procedure CoopCallDialog(Script: TScript; const Name: WideString);
@@ -75,6 +106,11 @@ procedure CoopPublishShip(Script: TScript; Ship: TShip; Binding: Boolean);
 // Client: the screen Screen (dsc*) calls scripts from now on; a batch of steps that starts
 // meanwhile is its.
 procedure SetDialogScreen(Screen: Byte);
+
+// Client: a talk step begins (see the unit header); its index for TalkStepEnd, -1 when nothing is
+// recorded.
+function TalkStepBegin(Kind: Byte; Arg: Integer; Key: Cardinal; Callback: Integer; const Text: WideString): Integer;
+procedure TalkStepEnd(Step: Integer);
 
 // Client: a step runs now (a command sent meanwhile has to ride inside the trace).
 function DialogTraceOpen: Boolean;
@@ -142,6 +178,7 @@ type
     ScriptsAfter: Integer;
     Sum: Cardinal;
     Emits: Integer;
+    Callback: Integer;
     Payload: TBytes;
   end;
 
@@ -299,6 +336,7 @@ begin
   Steps[Result].Flags := 0;
   Steps[Result].Sum := SumSeed;
   Steps[Result].Emits := 0;
+  Steps[Result].Callback := 0;
   SetLength(Stack, Length(Stack) + 1);
   Stack[High(Stack)] := Result;
   ScriptDialogEmitHook := RecordEmit;
@@ -492,12 +530,30 @@ end;
 
 function DialogTraceOpen: Boolean;
 begin
-  Result := Length(Stack) > 0;
+  Result := (Length(Stack) > 0) or (TalkSessionOpen and (Length(Steps) > 0));
 end;
 
 function DialogTracePending: Boolean;
 begin
-  Result := (Length(Steps) > 0) and (Length(Stack) = 0);
+  Result := (Length(Steps) > 0) and (Length(Stack) = 0) and not TalkSessionOpen;
+end;
+
+function TalkStepBegin(Kind: Byte; Arg: Integer; Key: Cardinal; Callback: Integer; const Text: WideString): Integer;
+begin
+  Result := -1;
+  if not Tracing then
+    Exit;
+  Result := NewStep(Kind, nil);
+  Steps[Result].Arg := Arg;
+  Steps[Result].StarId := Key;
+  Steps[Result].Callback := Callback;
+  Steps[Result].Text := Text;
+end;
+
+procedure TalkStepEnd(Step: Integer);
+begin
+  if Step >= 0 then
+    EndStep(Step);
 end;
 
 procedure EmbedCommand(Command: TBufEC);
@@ -573,6 +629,8 @@ begin
     Command.AddWord(Steps[I].ScriptsAfter);
     Command.AddDWord(Steps[I].Sum);
     Command.AddWord(Steps[I].Emits);
+    if Steps[I].Kind in [stTalkEnter..stTalkClose] then
+      Command.AddWord(Word(SmallInt(Steps[I].Callback)));
   end;
   Command.AddDWord(ScriptsFingerprint);
   Items := NewHumanItems(Human, TraceItemsBefore);
@@ -614,6 +672,11 @@ begin
     stText: Result := 'script text';
     stCommand: Result := 'command';
     stShipContext: Result := 'ship context';
+    stTalkEnter: Result := 'talk with';
+    stTalkOpen: Result := 'talk opened';
+    stTalkChoice: Result := 'talk choice';
+    stTalkResume: Result := 'talk after trading';
+    stTalkClose: Result := 'talk closed';
   else
     Result := 'step ' + IntToStr(Kind);
   end;
@@ -655,9 +718,8 @@ begin
     if Script.ScriptFileName <> Step.ScriptName then
       Exit(WideFormat('script %d is %s, the client''s is %s', [Step.Script, Script.ScriptFileName, Step.ScriptName]));
   end
-  else if Step.Kind <> stGlobalScripts then
-    if Step.Kind <> stText then
-      Exit('no script');
+  else if not (Step.Kind in [stGlobalScripts, stText, stTalkEnter..stTalkClose]) then
+    Exit('no script');
   Current := nil;
   if (Step.Current >= 0) and (Step.Current < Galaxy.Scripts.Count) then
     Current := Galaxy.Scripts[Step.Current];
@@ -700,6 +762,14 @@ begin
             and (not (TShip(Ship).ScriptShip is TScriptShip) or (TScriptShip(TShip(Ship).ScriptShip).Script <> Script)) then
           Exit(WideFormat('ship %d is not bound to %s', [Cardinal(Step.Arg), Step.ScriptName]));
         PublishShip(Script, TShip(Ship), Step.Text = 'binding');
+      end;
+    stTalkEnter..stTalkClose:
+      begin
+        if not Assigned(TalkReplayStep) then
+          Exit('no talk screen');
+        Text := TalkReplayStep(Human, Step.Kind, Step.Arg, Step.StarId, Step.Callback, Step.Text);
+        if Text <> '' then
+          Exit(Text);
       end;
   else
     Exit(WideFormat('unknown step %d', [Step.Kind]));
@@ -762,6 +832,8 @@ begin
     Trace[I].ScriptsAfter := Buffer.GetWord;
     Trace[I].Sum := Buffer.GetUInt32;
     Trace[I].Emits := Buffer.GetWord;
+    if Trace[I].Kind in [stTalkEnter..stTalkClose] then
+      Trace[I].Callback := SmallInt(Buffer.GetWord);
   end;
   Fingerprint := Buffer.GetUInt32;
 
@@ -797,6 +869,8 @@ begin
   ScriptEndTurnRequested := False;
   ScriptReplayActive := True;
   ScriptDialogEmitHook := ReplayEmit;
+  if (Screen = dscTalk) and Assigned(TalkReplayScope) then
+    TalkReplayScope(True);
   Done := 0;
   Problem := '';
   Dropped := '';
@@ -822,6 +896,8 @@ begin
           [QueuedTextQuests.Count, QueuedArcadeBattles.Count, QueuedPlanetaryBattles.Count, QueuedVideos.Count,
           BoolToStr(ScriptTakeoffRequested, ', a take-off', '')]);
   finally
+    if (Screen = dscTalk) and Assigned(TalkReplayScope) then
+      TalkReplayScope(False);
     ClearPendingScriptRequests;
     QueuedTextQuests.Free;
     QueuedArcadeBattles.Free;

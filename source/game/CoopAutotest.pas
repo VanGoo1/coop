@@ -99,6 +99,12 @@ unit CoopAutotest;
 //                                  answer, else press "end turn"; e.g. endturns docked 1 == 1
 //   planets                        log the planets of the active human's star
 //   stations                       log the stations there: place, order, whether it may dock
+//   talk <nearest|pirate|trader|ship id>  talk with that ship of the active human's star, as a
+//                                  click on it in talk mode (the nearest ship, the nearest
+//                                  pirate, the nearest ship that would trade: field traders)
+//   talkanswer <routine> [?]       click the talk's answer whose routine is that (the names
+//                                  "answers" shows in brackets, e.g. ShowTruceOffer); with ?
+//                                  go on when there is none
 //   scripts                        log the script templates and the running scripts, with the
 //                                  planets whose government a script has a dialogue at
 //   dialogues                      log the scripts' dialogues that start now for the active human
@@ -117,7 +123,8 @@ unit CoopAutotest;
 // (day, human, humans, screen) or a human's field: money, cargo (free space), items,
 // exp, rank, place, messages, events (galaxy events about it), quests, journal (records),
 // news, star, docked, debt, planet (where it is landed), target (of its order), inrange (ships,
-// not stations, in the range of one of its weapons), hull (points), fuel, equipped (items
+// not stations, in the range of one of its weapons), traders (ships near it that would trade
+// with it in a talk), hull (points), fuel, equipped (items
 // equipped besides the hull), artefacts, shop (items in the equipment shop where it is),
 // stored (entries of its storage where it is), units (of stacks in its hold and that storage),
 // goods (units of goods in its hold), skills (the sum of its skill levels), freeexp, hullid
@@ -480,6 +487,28 @@ begin
       Best := Distance;
     end;
   end;
+end;
+
+// A ship near Human (within 500, as the talk's trade wants) that would trade with it: no
+// station, human or pirate, its relation to Human at least normal, not in a fight.
+function WouldTrade(Human: TPlayer; Ship: TShip): Boolean;
+begin
+  Result := (Ship <> Human) and Ship.InNormalSpace and not (Ship is TRuins) and not (Ship is TPlayer)
+      and (Ship.TypeId <> stPirate) and (Ship.GetRelationLevelToShip(Human) >= rlNormal)
+      and (Ship.EnemyShip = nil) and (Ship.GetCurrentPickupItem = nil)
+      and (PointDistanceSquared(Human.Position, Ship.Position) <= 250000 * 0.8);
+end;
+
+function TradersNear(Human: TPlayer): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  if not Human.InNormalSpace or (Human.CurrentStar = nil) then
+    Exit;
+  for I := 0 to Human.CurrentStar.Ships.Count - 1 do
+    if WouldTrade(Human, Human.CurrentStar.Ships[I]) then
+      Inc(Result);
 end;
 
 function ShipsInWeaponRange(Human: TPlayer): Integer;
@@ -998,6 +1027,8 @@ begin
     Result := Human.TimeDebt
   else if Field = 'inrange' then
     Result := ShipsInWeaponRange(Human)
+  else if Field = 'traders' then
+    Result := TradersNear(Human)
   else if Field = 'planet' then
   begin
     Result := 0;
@@ -1106,7 +1137,7 @@ begin
   Result := (Field = 'money') or (Field = 'cargo') or (Field = 'items') or (Field = 'exp') or (Field = 'rank')
       or (Field = 'place') or (Field = 'messages') or (Field = 'events') or (Field = 'quests')
       or (Field = 'journal') or (Field = 'news') or (Field = 'star') or (Field = 'docked') or (Field = 'debt')
-      or (Field = 'planet') or (Field = 'target') or (Field = 'inrange') or (Field = 'hull') or (Field = 'fuel')
+      or (Field = 'planet') or (Field = 'target') or (Field = 'inrange') or (Field = 'traders') or (Field = 'hull') or (Field = 'fuel')
       or (Field = 'equipped') or (Field = 'artefacts') or (Field = 'shop')
       or (Field = 'stored') or (Field = 'units') or (Field = 'goods') or (Field = 'skills') or (Field = 'freeexp')
       or (Field = 'hullid') or (Field = 'modules') or (Field = 'config') or (Field = 'floating')
@@ -1841,6 +1872,9 @@ begin
       Mark := '';
       if not AnswerEnabled(TObjectGI(Rows[I])) then
         Mark := ' (disabled)';
+      if (TObject(TObjectGI(Rows[I]).UserValue) is TfTalkA)
+          and (TalkRoutineName(TfTalkA(TObjectGI(Rows[I]).UserValue).Callback) <> '') then
+        Mark := Mark + ' [' + TalkRoutineName(TfTalkA(TObjectGI(Rows[I]).UserValue).Callback) + ']';
       TestLogW(UnicodeString(Format('  %d. ', [I + 1])) + AnswerText(TObjectGI(Rows[I])) + UnicodeString(Mark));
     end;
   finally
@@ -1932,6 +1966,56 @@ begin
 end;
 
 // The station screen's answer whose callback is the screen's routine for Action (stationanswer).
+// The answer of the open talk whose routine is Name (TalkRoutineName, any case), nil if none.
+function TalkAnswer(const Name: string): TObjectGI;
+var
+  Rows: TList;
+  I: Integer;
+begin
+  Result := nil;
+  Rows := DialogueAnswers;
+  try
+    for I := 0 to Rows.Count - 1 do
+      if (TObject(TObjectGI(Rows[I]).UserValue) is TfTalkA)
+          and (LowerCase(TalkRoutineName(TfTalkA(TObjectGI(Rows[I]).UserValue).Callback)) = LowerCase(Name)) then
+        Exit(TObjectGI(Rows[I]));
+  finally
+    Rows.Free;
+  end;
+end;
+
+// The ship in the active human's star that a talk test picks: 'nearest' (any ship but a station
+// or a human), 'pirate' (the nearest pirate), else a ship id.
+function TalkTarget(const What: string): TShip;
+var
+  I: Integer;
+  Ship: TShip;
+  Best: Single;
+begin
+  Result := nil;
+  if (What <> 'nearest') and (What <> 'pirate') and (What <> 'trader') then
+  begin
+    Result := Galaxy.IdToShip(Cardinal(StrToInt(What)), False) as TShip;
+    Exit;
+  end;
+  Best := 0;
+  for I := 0 to GetPlayer.CurrentStar.Ships.Count - 1 do
+  begin
+    Ship := TShip(GetPlayer.CurrentStar.Ships[I]);
+    if (Ship is TRuins) or (Ship is TPlayer) or not Ship.InNormalSpace then
+      Continue;
+    if (What = 'pirate') and (Ship.TypeId <> stPirate) then
+      Continue;
+    if (What = 'trader') and not WouldTrade(GetPlayer, Ship) then
+      Continue;
+    if (Result = nil) or (PointDistance(Ship.Position, GetPlayer.Position) < Best) then
+    begin
+      Result := Ship;
+      Best := PointDistance(Ship.Position, GetPlayer.Position);
+    end;
+  end;
+end;
+
 function StationAnswer(const Action: string; Nth: Integer): TObjectGI;
 var
   Wanted: TDialogChoiceEventGI;
@@ -2232,6 +2316,34 @@ begin
       begin
         LogAnswers;
         raise Exception.CreateFmt('no %s "%s"', [Command, Words[1]]);
+      end;
+      ScrollIntoView(Row);
+      Center := ControlCenter(Row);
+      TestLogW('  answer "' + AnswerText(Row) + UnicodeString(Format('" at %d,%d', [Center.X, Center.Y])));
+      QueueClick(Center.X, Center.Y, False);
+    end
+    else if Command = 'talk' then
+    begin
+      if CurrentScreenId <> screenStarMap then
+        raise Exception.Create('the star map is not open');
+      Target := TalkTarget(LowerCase(Words[1]));
+      if Target = nil then
+        raise Exception.CreateFmt('no ship "%s" to talk with', [Words[1]]);
+      TestLogW(WideFormat('  talking with %d %s', [Target.Id, Target.Name]));
+      StarMapScreen.TalkWithShipSoon(Target);
+    end
+    else if Command = 'talkanswer' then
+    begin
+      Row := TalkAnswer(Words[1]);
+      if Row = nil then
+      begin
+        if (Words.Count > 2) and (Words[2] = '?') then
+        begin
+          TestLog(Format('  no talk answer %s, skipped', [Words[1]]));
+          Exit;
+        end;
+        LogAnswers;
+        raise Exception.CreateFmt('no talkanswer "%s"', [Words[1]]);
       end;
       ScrollIntoView(Row);
       Center := ControlCenter(Row);

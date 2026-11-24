@@ -65,6 +65,7 @@ type
     SavedChoiceScroll: Integer;
     procedure OnOpen; override;
     procedure OnClose; override;
+    procedure FinishTalk;
     procedure CancelPointerInput; override;
     procedure ProcessCallbackTimers; override;
     procedure SelectMusic; override;
@@ -213,6 +214,9 @@ var
 
 function RunTalk(ParentLoop: TMessageLoopGI): Boolean;
 
+// Co-op: the name of a talk choice's routine (e.g. 'ShowTruceOffer'), '' if not a choice routine.
+function TalkRoutineName(Callback: TDialogChoiceEventGI): string;
+
 function GetMilitaryHullRepairCost: Integer;
 
 function GetMilitaryEquipmentRepairCost: Integer;
@@ -260,7 +264,502 @@ uses
   aTranclucator,
   SE_Weapon,
   Achievements,
-  aWarrior;
+  aWarrior,
+  CoopCommands,
+  CoopDialogs;
+
+{ Co-op (checklist p3-gov, seventh part): a network client's talk is traced as the talk screen's
+  own steps (CoopDialogs, unit header), and the host repeats them on its talk screen. }
+
+var
+  TalkCallbacks: array of Pointer;
+
+const
+  TalkCallbackNames: array[0..84] of string = (
+      'RunScriptAnswer',
+      'RunScriptAnswerKeepingScroll',
+      'FastExit',
+      'RunScriptExitAnswer',
+      'ShowGreeting',
+      'AcceptScriptedConversation',
+      'ReturnToMap',
+      'ShowTrade',
+      'OpenTrade',
+      'CancelTrade',
+      'ShowMoneyDemand',
+      'DemandMoney',
+      'HalveMoneyDemand',
+      'DoubleMoneyDemand',
+      'DemandCargo',
+      'ShowTruceOffer',
+      'AcceptTruceOffer',
+      'HalveTruceOffer',
+      'DoubleTruceOffer',
+      'ShowAttackTargets',
+      'RequestAttackTarget',
+      'AcceptJointAttack',
+      'RequestProtection',
+      'RequestPreserveItems',
+      'ShowPartnerOffer',
+      'AcceptPartnerOffer',
+      'HalvePartnerOffer',
+      'DoublePartnerOffer',
+      'OrderPartnerFollow',
+      'OrderPartnerLand',
+      'OrderPartnerJump',
+      'OrderPartnerDropCargo',
+      'ShowPartnerFinances',
+      'ShowPartnerGift',
+      'GivePartnerGift',
+      'HalvePartnerGift',
+      'DoublePartnerGift',
+      'ApplyOrderToAllPartners',
+      'ExitPartnerConversation',
+      'OrderTranclucatorFollow',
+      'OrderTranclucatorReturn',
+      'OrderTranclucatorSeekItems',
+      'CancelTranclucatorSeekItems',
+      'ShowTranclucatorOptions',
+      'OrderTranclucatorDropCargo',
+      'OrderTranclucatorLand',
+      'OrderTranclucatorStoreCargo',
+      'ApplyOrderToAllTranclucators',
+      'ShowPiratePartnerOffer',
+      'AcceptPiratePartnerOffer',
+      'HalvePiratePartnerOffer',
+      'DoublePiratePartnerOffer',
+      'ShowPirateAttackTargets',
+      'OrderPiratePartnerAttack',
+      'OrderPiratePartnerFollow',
+      'OrderPiratePartnerLand',
+      'OrderPiratePartnerJump',
+      'ShowPiratePartnerFinances',
+      'ShowPiratePartnerGift',
+      'GivePiratePartnerGift',
+      'HalvePiratePartnerGift',
+      'DoublePiratePartnerGift',
+      'ShowPartnerDismissal',
+      'ShipDismissAct',
+      'RunDominatorProgram',
+      'ShowDominatorGreeting',
+      'ShowDominatorPeace',
+      'ShowDominatorGoods',
+      'ShowDominatorCommand',
+      'RunInjectedAnswer',
+      'RunInjectedAnswerKeepingScroll',
+      'ShowMilitarySupport',
+      'CancelMilitarySupport',
+      'DeclineMilitarySupport',
+      'ShowMilitaryHullRepair',
+      'AcceptMilitaryHullRepair',
+      'ShowMilitaryEquipmentRepair',
+      'AcceptMilitaryEquipmentRepair',
+      'ShowMilitaryRemains',
+      'SellAllMilitaryRemains',
+      'SellIndividualMilitaryRemains',
+      'ShowMilitaryBuff',
+      'AcceptMilitaryBuff',
+      'DiscussOldHull',
+      'RunScriptRestartAnswer');
+
+// The place of Callback's routine among the talk screen's choice routines, -1 if not one.
+function TalkCallbackIndex(Callback: TDialogChoiceEventGI): Integer;
+var
+  I: Integer;
+begin
+  if Length(TalkCallbacks) = 0 then
+  begin
+    SetLength(TalkCallbacks, 85);
+    TalkCallbacks[0] := @TfTalk.RunScriptAnswer;
+    TalkCallbacks[1] := @TfTalk.RunScriptAnswerKeepingScroll;
+    TalkCallbacks[2] := @TfTalk.FastExit;
+    TalkCallbacks[3] := @TfTalk.RunScriptExitAnswer;
+    TalkCallbacks[4] := @TfTalk.ShowGreeting;
+    TalkCallbacks[5] := @TfTalk.AcceptScriptedConversation;
+    TalkCallbacks[6] := @TfTalk.ReturnToMap;
+    TalkCallbacks[7] := @TfTalk.ShowTrade;
+    TalkCallbacks[8] := @TfTalk.OpenTrade;
+    TalkCallbacks[9] := @TfTalk.CancelTrade;
+    TalkCallbacks[10] := @TfTalk.ShowMoneyDemand;
+    TalkCallbacks[11] := @TfTalk.DemandMoney;
+    TalkCallbacks[12] := @TfTalk.HalveMoneyDemand;
+    TalkCallbacks[13] := @TfTalk.DoubleMoneyDemand;
+    TalkCallbacks[14] := @TfTalk.DemandCargo;
+    TalkCallbacks[15] := @TfTalk.ShowTruceOffer;
+    TalkCallbacks[16] := @TfTalk.AcceptTruceOffer;
+    TalkCallbacks[17] := @TfTalk.HalveTruceOffer;
+    TalkCallbacks[18] := @TfTalk.DoubleTruceOffer;
+    TalkCallbacks[19] := @TfTalk.ShowAttackTargets;
+    TalkCallbacks[20] := @TfTalk.RequestAttackTarget;
+    TalkCallbacks[21] := @TfTalk.AcceptJointAttack;
+    TalkCallbacks[22] := @TfTalk.RequestProtection;
+    TalkCallbacks[23] := @TfTalk.RequestPreserveItems;
+    TalkCallbacks[24] := @TfTalk.ShowPartnerOffer;
+    TalkCallbacks[25] := @TfTalk.AcceptPartnerOffer;
+    TalkCallbacks[26] := @TfTalk.HalvePartnerOffer;
+    TalkCallbacks[27] := @TfTalk.DoublePartnerOffer;
+    TalkCallbacks[28] := @TfTalk.OrderPartnerFollow;
+    TalkCallbacks[29] := @TfTalk.OrderPartnerLand;
+    TalkCallbacks[30] := @TfTalk.OrderPartnerJump;
+    TalkCallbacks[31] := @TfTalk.OrderPartnerDropCargo;
+    TalkCallbacks[32] := @TfTalk.ShowPartnerFinances;
+    TalkCallbacks[33] := @TfTalk.ShowPartnerGift;
+    TalkCallbacks[34] := @TfTalk.GivePartnerGift;
+    TalkCallbacks[35] := @TfTalk.HalvePartnerGift;
+    TalkCallbacks[36] := @TfTalk.DoublePartnerGift;
+    TalkCallbacks[37] := @TfTalk.ApplyOrderToAllPartners;
+    TalkCallbacks[38] := @TfTalk.ExitPartnerConversation;
+    TalkCallbacks[39] := @TfTalk.OrderTranclucatorFollow;
+    TalkCallbacks[40] := @TfTalk.OrderTranclucatorReturn;
+    TalkCallbacks[41] := @TfTalk.OrderTranclucatorSeekItems;
+    TalkCallbacks[42] := @TfTalk.CancelTranclucatorSeekItems;
+    TalkCallbacks[43] := @TfTalk.ShowTranclucatorOptions;
+    TalkCallbacks[44] := @TfTalk.OrderTranclucatorDropCargo;
+    TalkCallbacks[45] := @TfTalk.OrderTranclucatorLand;
+    TalkCallbacks[46] := @TfTalk.OrderTranclucatorStoreCargo;
+    TalkCallbacks[47] := @TfTalk.ApplyOrderToAllTranclucators;
+    TalkCallbacks[48] := @TfTalk.ShowPiratePartnerOffer;
+    TalkCallbacks[49] := @TfTalk.AcceptPiratePartnerOffer;
+    TalkCallbacks[50] := @TfTalk.HalvePiratePartnerOffer;
+    TalkCallbacks[51] := @TfTalk.DoublePiratePartnerOffer;
+    TalkCallbacks[52] := @TfTalk.ShowPirateAttackTargets;
+    TalkCallbacks[53] := @TfTalk.OrderPiratePartnerAttack;
+    TalkCallbacks[54] := @TfTalk.OrderPiratePartnerFollow;
+    TalkCallbacks[55] := @TfTalk.OrderPiratePartnerLand;
+    TalkCallbacks[56] := @TfTalk.OrderPiratePartnerJump;
+    TalkCallbacks[57] := @TfTalk.ShowPiratePartnerFinances;
+    TalkCallbacks[58] := @TfTalk.ShowPiratePartnerGift;
+    TalkCallbacks[59] := @TfTalk.GivePiratePartnerGift;
+    TalkCallbacks[60] := @TfTalk.HalvePiratePartnerGift;
+    TalkCallbacks[61] := @TfTalk.DoublePiratePartnerGift;
+    TalkCallbacks[62] := @TfTalk.ShowPartnerDismissal;
+    TalkCallbacks[63] := @TfTalk.ShipDismissAct;
+    TalkCallbacks[64] := @TfTalk.RunDominatorProgram;
+    TalkCallbacks[65] := @TfTalk.ShowDominatorGreeting;
+    TalkCallbacks[66] := @TfTalk.ShowDominatorPeace;
+    TalkCallbacks[67] := @TfTalk.ShowDominatorGoods;
+    TalkCallbacks[68] := @TfTalk.ShowDominatorCommand;
+    TalkCallbacks[69] := @TfTalk.RunInjectedAnswer;
+    TalkCallbacks[70] := @TfTalk.RunInjectedAnswerKeepingScroll;
+    TalkCallbacks[71] := @TfTalk.ShowMilitarySupport;
+    TalkCallbacks[72] := @TfTalk.CancelMilitarySupport;
+    TalkCallbacks[73] := @TfTalk.DeclineMilitarySupport;
+    TalkCallbacks[74] := @TfTalk.ShowMilitaryHullRepair;
+    TalkCallbacks[75] := @TfTalk.AcceptMilitaryHullRepair;
+    TalkCallbacks[76] := @TfTalk.ShowMilitaryEquipmentRepair;
+    TalkCallbacks[77] := @TfTalk.AcceptMilitaryEquipmentRepair;
+    TalkCallbacks[78] := @TfTalk.ShowMilitaryRemains;
+    TalkCallbacks[79] := @TfTalk.SellAllMilitaryRemains;
+    TalkCallbacks[80] := @TfTalk.SellIndividualMilitaryRemains;
+    TalkCallbacks[81] := @TfTalk.ShowMilitaryBuff;
+    TalkCallbacks[82] := @TfTalk.AcceptMilitaryBuff;
+    TalkCallbacks[83] := @TfTalk.DiscussOldHull;
+    TalkCallbacks[84] := @TfTalk.RunScriptRestartAnswer;
+  end;
+  for I := 0 to High(TalkCallbacks) do
+    if TalkCallbacks[I] = TMethod(Callback).Code then
+      Exit(I);
+  Result := -1;
+end;
+
+function TalkRoutineName(Callback: TDialogChoiceEventGI): string;
+var
+  Index: Integer;
+begin
+  Index := TalkCallbackIndex(Callback);
+  if Index >= 0 then
+    Result := TalkCallbackNames[Index]
+  else
+    Result := '';
+end;
+
+// A choice's value as both copies know it: an injected answer by its place, a ship or an item by
+// its id, any other value as it is.
+function TalkValueKey(Callback: TDialogChoiceEventGI; Value: PtrInt): Cardinal;
+var
+  Code: Pointer;
+begin
+  Code := TMethod(Callback).Code;
+  if (Code = @TfTalk.RunInjectedAnswer) or (Code = @TfTalk.RunInjectedAnswerKeepingScroll) then
+  begin
+    if ScriptDialogInjections <> nil then
+      Result := Cardinal(ScriptDialogInjections.IndexOf(TObject(Value)))
+    else
+      Result := Cardinal(-1);
+  end
+  else if (Code = @TfTalk.RequestAttackTarget) or (Code = @TfTalk.AcceptJointAttack)
+      or (Code = @TfTalk.OrderPiratePartnerAttack) then
+  begin
+    if Value <> 0 then
+      Result := TShip(Value).Id
+    else
+      Result := 0;
+  end
+  else if Code = @TfTalk.SellIndividualMilitaryRemains then
+  begin
+    if Value <> 0 then
+      Result := TItem(Value).Id
+    else
+      Result := 0;
+  end
+  else
+    Result := Cardinal(Value);
+end;
+
+// The amounts the talk asks or offers (they change with the choices "less" and "more").
+function TalkAmountsText: WideString;
+begin
+  Result := WideString(Format('%d %d %d %d', [TruceOfferAmount, ExtortionDemandAmount, PartnerOfferAmount, PartnerGiftAmount]));
+end;
+
+// The Index-th choice row of the talk screen.
+function TalkChoiceRow(Index: Integer): TObjectGI;
+var
+  Child: TObjectGI;
+begin
+  Result := nil;
+  Child := TalkScreen.GetByName('TalkPA').FirstChild;
+  while Child <> nil do
+  begin
+    if Child.UserValue <> 0 then
+    begin
+      if Index = 0 then
+        Exit(Child);
+      Dec(Index);
+    end;
+    Child := Child.NextSibling;
+  end;
+end;
+
+function TalkChoiceRowIndex(Row: TObjectGI): Integer;
+var
+  Child: TObjectGI;
+begin
+  Result := 0;
+  Child := TalkScreen.GetByName('TalkPA').FirstChild;
+  while (Child <> nil) and (Child <> Row) do
+  begin
+    if Child.UserValue <> 0 then
+      Inc(Result);
+    Child := Child.NextSibling;
+  end;
+  if Child = nil then
+    Result := -1;
+end;
+
+// The talk partner as a step's argument and key (0 a ship, 1 a planet).
+procedure TalkPartnerKey(out Id: Integer; out Key: Cardinal);
+begin
+  Id := 0;
+  Key := 0;
+  if TalkShip <> nil then
+    Id := Integer(TalkShip.Id)
+  else if TalkPlanet <> nil then
+  begin
+    Id := Integer(TalkPlanet.Id);
+    Key := 1;
+  end;
+end;
+
+type
+  // Host: what its own talk screen had before a client's talk was repeated on it.
+  TSavedTalk = record
+    Ship: TShip;
+    Planet: TPlanet;
+    Scripted: Boolean;
+    Response: Byte;
+    ReturnScreen: TGameScreenId;
+    Resume: TStarMapResumeMode;
+    ExitCode: Integer;
+    Transition: TTalkModalTransition;
+    Text: WideString;
+    ReturnedFromTrade, SkipAdvance, Active: Boolean;
+    Truce, Extortion, Partner, Gift: Integer;
+  end;
+
+var
+  SavedTalk: TSavedTalk;
+
+// Host: the screen's timers would hold back an exit (FastExit waits for them).
+procedure StopTalkTimers;
+begin
+  if TalkScreen.TextPresentationTimer <> nil then
+  begin
+    TalkScreen.CancelCallbackTimer(TalkScreen.TextPresentationTimer);
+    TalkScreen.TextPresentationTimer := nil;
+  end;
+  if TalkScreen.SlideTimer <> nil then
+  begin
+    TalkScreen.CancelCallbackTimer(TalkScreen.SlideTimer);
+    TalkScreen.SlideTimer := nil;
+  end;
+end;
+
+procedure ReplayTalkScope(Start: Boolean);
+begin
+  if TalkScreen.GetByName('TalkPA') = nil then
+    Exit;
+  if Start then
+  begin
+    SavedTalk.Ship := TalkShip;
+    SavedTalk.Planet := TalkPlanet;
+    SavedTalk.Scripted := TalkScripted;
+    SavedTalk.Response := TalkResponse;
+    SavedTalk.ReturnScreen := TalkReturnScreenId;
+    SavedTalk.Resume := StarMapScreen.ResumeMode;
+    SavedTalk.ExitCode := TalkScreen.ExitCode;
+    SavedTalk.Transition := TalkScreen.ModalTransition;
+    SavedTalk.Text := TalkScreen.DialogText;
+    SavedTalk.ReturnedFromTrade := TalkScreen.ReturnedFromTrade;
+    SavedTalk.SkipAdvance := TalkScreen.SkipShipScriptAdvance;
+    SavedTalk.Active := TalkDialogActive;
+    SavedTalk.Truce := TruceOfferAmount;
+    SavedTalk.Extortion := ExtortionDemandAmount;
+    SavedTalk.Partner := PartnerOfferAmount;
+    SavedTalk.Gift := PartnerGiftAmount;
+    StopTalkTimers;
+    TalkScreen.ClearChoices(False);
+    TalkScreen.ModalTransition := tmtNone;
+  end
+  else
+  begin
+    StopTalkTimers;
+    TalkScreen.ClearChoices(False);
+    TalkShip := SavedTalk.Ship;
+    TalkPlanet := SavedTalk.Planet;
+    TalkScripted := SavedTalk.Scripted;
+    TalkResponse := SavedTalk.Response;
+    TalkReturnScreenId := SavedTalk.ReturnScreen;
+    StarMapScreen.ResumeMode := SavedTalk.Resume;
+    TalkScreen.ExitCode := SavedTalk.ExitCode;
+    TalkScreen.ModalTransition := SavedTalk.Transition;
+    TalkScreen.DialogText := SavedTalk.Text;
+    TalkScreen.ReturnedFromTrade := SavedTalk.ReturnedFromTrade;
+    TalkScreen.SkipShipScriptAdvance := SavedTalk.SkipAdvance;
+    TalkDialogActive := SavedTalk.Active;
+    TruceOfferAmount := SavedTalk.Truce;
+    ExtortionDemandAmount := SavedTalk.Extortion;
+    PartnerOfferAmount := SavedTalk.Partner;
+    PartnerGiftAmount := SavedTalk.Gift;
+  end;
+end;
+
+function ReplayTalkBusy: Boolean;
+begin
+  Result := TalkSessionOpen or TalkDialogActive;
+end;
+
+// Host: a client's talk step, repeated on the talk screen as the client's human.
+function ReplayTalkStep(Human: TPlayer; Kind: Byte; Arg: Integer; Key: Cardinal; Callback: Integer;
+    const Text: WideString): UnicodeString;
+var
+  Ship: TObject;
+  Planet: TObject;
+  Row: TObjectGI;
+  Choice: TfTalkA;
+  Words: TStringList;
+  HostKey: Cardinal;
+begin
+  Result := '';
+  if TalkScreen.GetByName('TalkPA') = nil then
+    Exit('the talk screen has no controls');
+  case Kind of
+    stTalkEnter:
+      begin
+        TalkShip := nil;
+        TalkPlanet := nil;
+        if Key = 1 then
+        begin
+          Planet := Galaxy.IdToPlanet(Cardinal(Arg), False);
+          if not (Planet is TPlanet) or (TPlanet(Planet).CurrentStar <> Human.CurrentStar) then
+            Exit(WideFormat('no planet %d in the ranger''s star', [Arg]));
+          TalkPlanet := TPlanet(Planet);
+        end
+        else
+        begin
+          Ship := Galaxy.IdToShip(Cardinal(Arg), False);
+          if not (Ship is TShip) or (TShip(Ship).CurrentStar <> Human.CurrentStar) then
+            Exit(WideFormat('no ship %d in the ranger''s star', [Arg]));
+          TalkShip := TShip(Ship);
+        end;
+        TalkScripted := Text = '1';
+        Human.ScriptItemsAct(satOnEnteringForm, TalkShip, nil, 0);
+        if TalkShip <> nil then
+          TalkShip.ScriptItemsAct(satOnEnteringForm, nil, nil, 0);
+      end;
+    stTalkOpen:
+      begin
+        TalkScreen.ModalTransition := tmtNone;
+        TalkScreen.CodeMsgOut(False);
+      end;
+    stTalkResume:
+      begin
+        if TalkShip = nil then
+          Exit('no ship to trade with');
+        TalkScreen.ModalTransition := tmtNone;
+        TalkScreen.DialogText := TalkShip.LookupTalkText('Talk.Trade.AfterTrade');
+        TalkScreen.BuildStandardChoices(True);
+      end;
+    stTalkChoice:
+      begin
+        Words := TStringList.Create;
+        try
+          Words.Delimiter := ' ';
+          Words.DelimitedText := AnsiString(Text);
+          if Words.Count = 4 then
+          begin
+            TruceOfferAmount := StrToInt(Words[0]);
+            ExtortionDemandAmount := StrToInt(Words[1]);
+            PartnerOfferAmount := StrToInt(Words[2]);
+            PartnerGiftAmount := StrToInt(Words[3]);
+          end;
+        finally
+          Words.Free;
+        end;
+        if Arg = -1 then
+        begin
+          // The close button.
+          StopTalkTimers;
+          TalkScreen.FastExit(0);
+          Exit;
+        end;
+        Row := TalkChoiceRow(Arg);
+        if Row = nil then
+          Exit(WideFormat('no choice %d', [Arg + 1]));
+        Choice := TfTalkA(Row.UserValue);
+        if not Assigned(Choice.Callback) then
+          Exit(WideFormat('choice %d cannot be chosen', [Arg + 1]));
+        if TalkCallbackIndex(Choice.Callback) <> Callback then
+          Exit(WideFormat('choice %d runs routine %d, the client''s %d', [Arg + 1, TalkCallbackIndex(Choice.Callback), Callback]));
+        HostKey := TalkValueKey(Choice.Callback, Choice.Value);
+        if TMethod(Choice.Callback).Code = @TfTalk.SellIndividualMilitaryRemains then
+          Key := HostItemId(Human, Key);
+        if HostKey <> Key then
+          Exit(WideFormat('choice %d is for %d, the client''s for %d', [Arg + 1, HostKey, Key]));
+        StopTalkTimers;
+        try
+          Choice.Callback(Choice.Value);
+        except
+          // An exit breaks the screen's message: nothing to break here.
+          on EBreakMessageGI do
+            ;
+        end;
+        StopTalkTimers;
+      end;
+    stTalkClose:
+      if Arg = 0 then
+        TalkScreen.FinishTalk
+      else
+      begin
+        Ship := nil;
+        if Key <> 0 then
+          Ship := Galaxy.IdToShip(Key, False);
+        Human.ScriptItemsAct(satOnLeavingForm, TShip(Ship), nil, 0);
+        if Ship is TShip then
+          TShip(Ship).ScriptItemsAct(satOnLeavingForm, nil, nil, 0);
+      end;
+  end;
+end;
 
 constructor TfTalkA.Create;
 begin
@@ -325,6 +824,7 @@ var
   Animation: TgaiGI;
   TextLabel: TLabelGI;
   Choices: TPanelScrollBarGI;
+  Step: Integer;
 begin
   TalkDialogActive := True;
   if AuxRenderBuffer.GetPixels = nil then
@@ -386,8 +886,13 @@ begin
     MinimapEnabled := True;
     if ReturnedFromTrade then
     begin
-      DialogText := TalkShip.LookupTalkText('Talk.Trade.AfterTrade');
-      BuildStandardChoices(True);
+      Step := TalkStepBegin(stTalkResume, 0, 0, 0, '');
+      try
+        DialogText := TalkShip.LookupTalkText('Talk.Trade.AfterTrade');
+        BuildStandardChoices(True);
+      finally
+        TalkStepEnd(Step);
+      end;
       RestartTextPresentation;
     end;
     ReturnedFromTrade := False;
@@ -464,7 +969,12 @@ begin
       TextLabel.SetFontName(SmoothHugeFontName)
     else if FontDialog >= 3 then
       TextLabel.SetFontName(SmoothIntroFontName);
-    CodeMsgOut(False);
+    Step := TalkStepBegin(stTalkOpen, 0, 0, 0, '');
+    try
+      CodeMsgOut(False);
+    finally
+      TalkStepEnd(Step);
+    end;
     RestartTextPresentation;
     Choices := GetByName('TalkPA') as TPanelScrollBarGI;
     Choices.SetVerticalScrollbarEnabled(False);
@@ -519,9 +1029,7 @@ end;
 
 procedure TfTalk.OnClose;
 var
-  I, Count: Integer;
-  Ship: TShip;
-  Star: TStar;
+  Step: Integer;
 begin
   if AuxRenderBuffer <> nil then
     AuxRenderBuffer.Clear;
@@ -548,6 +1056,23 @@ begin
     SlideTimer := nil;
   end;
   if ModalTransition = tmtNone then
+  begin
+    Step := TalkStepBegin(stTalkClose, 0, 0, 0, '');
+    try
+      FinishTalk;
+    finally
+      TalkStepEnd(Step);
+    end;
+  end;
+end;
+
+// What the end of a talk changes (OnClose): repeated by the host for a client's talk.
+procedure TfTalk.FinishTalk;
+var
+  I, Count: Integer;
+  Ship: TShip;
+  Star: TStar;
+begin
   begin
     RequestedMapCenter := nil;
     ClearChoices(False);
@@ -601,8 +1126,18 @@ begin
 end;
 
 procedure TfTalk.CloseClicked(Sender: TObjectGI);
+var
+  Step: Integer;
+  Close: TDialogChoiceEventGI;
 begin
-  FastExit(0);
+  // Co-op: traced as a choice at place -1 (the close button) with the routine FastExit.
+  Close := FastExit;
+  Step := TalkStepBegin(stTalkChoice, -1, 0, TalkCallbackIndex(Close), TalkAmountsText);
+  try
+    FastExit(0);
+  finally
+    TalkStepEnd(Step);
+  end;
 end;
 
 procedure TfTalk.ClearChoices(AllowClose: Boolean);
@@ -872,6 +1407,7 @@ end;
 procedure TfTalk.ChoiceMouseUp(Sender: TObjectGI; KeyState: Cardinal; Point: TPoint);
 var
   Choice: TfTalkA;
+  Step: Integer;
 begin
   SetChoicePressed(Sender, False);
   if Sender.IsOccludedAtPoint(Point) or not ChoiceMousePressed then
@@ -879,7 +1415,15 @@ begin
   ChoiceMousePressed := False;
   Choice := TfTalkA(Sender.UserValue);
   if Assigned(Choice.Callback) then
-    Choice.Callback(Choice.Value)
+  begin
+    Step := TalkStepBegin(stTalkChoice, TalkChoiceRowIndex(Sender), TalkValueKey(Choice.Callback, Choice.Value),
+        TalkCallbackIndex(Choice.Callback), TalkAmountsText);
+    try
+      Choice.Callback(Choice.Value);
+    finally
+      TalkStepEnd(Step);
+    end;
+  end
   else if Assigned(Choice.FallbackCallback) then
     Choice.FallbackCallback(Choice.FallbackText)
   else
@@ -1164,6 +1708,8 @@ function RunTalk(ParentLoop: TMessageLoopGI): Boolean;
 var
   OtherShip: TShip;
   State: TCursorStateGI;
+  Step, PartnerId: Integer;
+  PartnerKey: Cardinal;
 begin
   ParentLoop.RootUiObject.OnModalSuspend;
   ParentLoop.CaptureCursorState(@State);
@@ -1172,17 +1718,32 @@ begin
   TalkScreen.ParentLoop := ParentLoop;
   ParentLoop.ChildLoop := TalkScreen;
   OtherShip := TalkShip;
-  if GetPlayer <> nil then
-    GetPlayer.ScriptItemsAct(satOnEnteringForm, OtherShip, nil, 0);
-  if OtherShip <> nil then
-    OtherShip.ScriptItemsAct(satOnEnteringForm, nil, nil, 0);
+  SetDialogScreen(dscTalk);
+  TalkPartnerKey(PartnerId, PartnerKey);
+  Step := TalkStepBegin(stTalkEnter, PartnerId, PartnerKey, 0, WideString(IntToStr(Ord(TalkScripted))));
+  try
+    if GetPlayer <> nil then
+      GetPlayer.ScriptItemsAct(satOnEnteringForm, OtherShip, nil, 0);
+    if OtherShip <> nil then
+      OtherShip.ScriptItemsAct(satOnEnteringForm, nil, nil, 0);
+  finally
+    TalkStepEnd(Step);
+  end;
   if TalkScreen.Run = 1 then
   begin
     Result := True;
-    if GetPlayer <> nil then
-      GetPlayer.ScriptItemsAct(satOnLeavingForm, OtherShip, nil, 0);
     if OtherShip <> nil then
-      OtherShip.ScriptItemsAct(satOnLeavingForm, nil, nil, 0);
+      Step := TalkStepBegin(stTalkClose, 1, OtherShip.Id, 0, '')
+    else
+      Step := TalkStepBegin(stTalkClose, 1, 0, 0, '');
+    try
+      if GetPlayer <> nil then
+        GetPlayer.ScriptItemsAct(satOnLeavingForm, OtherShip, nil, 0);
+      if OtherShip <> nil then
+        OtherShip.ScriptItemsAct(satOnLeavingForm, nil, nil, 0);
+    finally
+      TalkStepEnd(Step);
+    end;
   end
   else
     Result := False;
@@ -4047,5 +4608,10 @@ procedure TfTalk.AddScriptRestartChoice(Caption: WideString);
 begin
   AddChoice('- ' + Caption, CurrentScript.CurrentAnswer, RunScriptRestartAnswer, 0);
 end;
+
+initialization
+  TalkReplayStep := ReplayTalkStep;
+  TalkReplayScope := ReplayTalkScope;
+  TalkScreenBusy := ReplayTalkBusy;
 
 end.

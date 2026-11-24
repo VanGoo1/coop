@@ -1,0 +1,44 @@
+# p3-gov, talks with ships, client side (with net-talk-host.txt): the second human takes off,
+# talks with the nearest pirate: asks for a truce, pays what it asks if it does, and leaves the
+# talk. The talk's steps go to the host when it ends; the next snapshots keep what it changed.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+wait 5000                                  # the host has made its changes by now
+cheat money 2 100000
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+assert net:mismatched == 0
+set m0 money 2
+set d net:dialogues
+talk pirate
+waitfor dialog timeout=60
+waitfor idle
+wait 1500
+answers
+shot client-talk
+talkanswer ShowTruceOffer
+wait 1000
+answers
+shot client-truce
+talkanswer AcceptTruceOffer ?
+wait 1000
+answers
+talkanswer FastExit
+waitfor nodialog timeout=60
+waitfor idle
+waitfor net:dialogues > $d timeout=60        # the talk's steps went to the host
+set n net:applied
+endturns net:applied > $n timeout=300
+waitfor idle
+assert net:mismatched == 0
+assert net:refused == 0
+assert money 2 < $m0                       # the host's snapshot keeps the payment
+shot client-last
+end

@@ -68,6 +68,7 @@ type
     // star of a human who has just got the turn (CoopHotSeat.HotSeatPassTurn); it must not
     // start or continue any day. Cleared when the film stops.
     CoopReplayingFilm: Boolean;
+    PendingTalkShip: TShip;
     // Checklist p2-jump: the film replayed is the departure of a human who went into
     // hyperspace while not active. PlayerStar is the film's star while it plays and becomes
     // the human's own (the hyperspace destination) again when it stops.
@@ -228,6 +229,10 @@ type
     procedure AnimateLargeHelp(Timer: PCallbackTimerGI; UserData: PtrInt);
     procedure RedrawMap;
     procedure RunTalkDialogs;
+    // Co-op test aid (autotest "talk"): a talk with Ship starts from the star map's own loop, as
+    // a click on it in talk mode starts one.
+    procedure TalkWithShipSoon(Ship: TShip);
+    procedure StartPendingTalk(Timer: PCallbackTimerGI; UserData: PtrInt);
     procedure GalaxyClicked(Sender: TObjectGI);
     procedure ShipClicked(Sender: TObjectGI);
     procedure StartOrderMode;
@@ -308,6 +313,7 @@ function GetTurnFilmFrameInterval(Activity: Cardinal): Integer;
 implementation
 
 uses
+  CoopDialogs,
   CoopHotSeat,
   CoopSession,
   GameDiagnostics,
@@ -2743,6 +2749,29 @@ begin
   end;
 end;
 
+procedure TfStarMap.TalkWithShipSoon(Ship: TShip);
+begin
+  PendingTalkShip := Ship;
+  ScheduleCallbackTimer(1, 1, StartPendingTalk);
+end;
+
+procedure TfStarMap.StartPendingTalk(Timer: PCallbackTimerGI; UserData: PtrInt);
+begin
+  CancelCallbackTimer(Timer);
+  if (PendingTalkShip = nil) or (GetPlayer = nil) then
+    Exit;
+  // As a click on the ship in talk mode (MainPanelLeftButtonDown).
+  TalkShip := PendingTalkShip;
+  PendingTalkShip := nil;
+  CurrentScript := nil;
+  ScriptDialogIndex := -1;
+  TalkScripted := False;
+  RunTalkDialogs;
+  ClearPathOverlay(True);
+  GetPlayer.BuildOrderMovementPath(FullPathNodeLimit);
+  BuildShipPathOverlay(GetPlayer, False, '');
+end;
+
 procedure TfStarMap.RunTalkDialogs;
 var
   Trading: Integer;
@@ -2768,6 +2797,10 @@ begin
   SetCursorActive(True);
   Trading := 0;
   TalkScreen.PlayTransitionSounds := True;
+  // Co-op: the talk and the trading it opens are one batch of steps (CoopDialogs); the host
+  // does not repeat another talk while its own one is open.
+  TalkSessionOpen := True;
+  try
   while True do
   begin
     if Trading = 0 then
@@ -2804,6 +2837,9 @@ begin
     SetCursorActive(False);
     CaptureScreenBackground(Trading <> 0, 1);
     SetCursorActive(True);
+  end;
+  finally
+    TalkSessionOpen := False;
   end;
   if (SpaceProcess <> nil) and (SpaceProcess.Space <> nil) then
   begin

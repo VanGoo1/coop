@@ -89,6 +89,15 @@ const
 
 function RunGoodsShop(ParentLoop: TMessageLoopGI): Boolean;
 
+// The prices and amounts of a trade with the ship talked with (TalkShip) in space: the shop's
+// rows (GoodsShopScreen.TradeRows, what TShip.GetLocationGoodsEntry gives there) and the
+// partner's limits. Co-op: the host fills them before it repeats a client's trade.
+procedure FillShipTradeRows;
+
+// The partner's side of Count units of Good that Player buys from (Buy) or sells to TalkShip,
+// at the prices of the rows; the player's side is TShip.BuyGoodsFromLocation/SellGoodsToLocation.
+procedure TradeWithTalkShip(Player: TObject; Buy: Boolean; Good: Byte; Count: Integer);
+
 implementation
 
 uses
@@ -575,6 +584,52 @@ begin
     AmbientSound.SetVolume(0);
 end;
 
+procedure FillShipTradeRows;
+var
+  Good: Byte;
+begin
+  for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
+  begin
+    GoodsShopScreen.TradeRows[Good].Count := TalkShip.CargoGoods[Good].Count;
+    GoodsShopScreen.TradeRows[Good].MaximumPrice := GoodsMarket[Good].MaxPrice;
+    if TalkShip.CargoGoods[Good].Count <= 0 then
+    begin
+      GoodsShopScreen.TradeRows[Good].PurchasePrice := Round(Max(GoodsMarket[Good].AveragePrice * 1.1, 0));
+      GoodsShopScreen.TradeRows[Good].BaseSalePrice := Round(Max(GoodsMarket[Good].MinPrice, 0));
+    end
+    else
+    begin
+      GoodsShopScreen.TradeRows[Good].PurchasePrice :=
+          Round(Max(GoodsMarket[Good].AveragePrice * 1.1, TalkShip.CargoGoods[Good].TotalCost / TalkShip.CargoGoods[Good].Count * 1.3));
+      GoodsShopScreen.TradeRows[Good].BaseSalePrice :=
+          Round(Max(GoodsMarket[Good].MinPrice, TalkShip.CargoGoods[Good].TotalCost / TalkShip.CargoGoods[Good].Count * 0.7));
+    end;
+  end;
+  GoodsShopScreen.PartnerCargoLimit := TalkShip.GetCargoFreeSpace - TalkShip.GetDesiredCargoFreeSpace;
+  GoodsShopScreen.PartnerMoneyLimit := TalkShip.Money;
+end;
+
+procedure TradeWithTalkShip(Player: TObject; Buy: Boolean; Good: Byte; Count: Integer);
+var
+  Value: Integer;
+begin
+  if Buy then
+  begin
+    Value := Count * TShip(Player).ShopGoodsPurchasePrice(Good, nil);
+    TalkShip.SetMoney(TalkShip.Money + Value);
+    Dec(TalkShip.CargoGoods[Good].TotalCost, Value);
+    Dec(TalkShip.CargoGoods[Good].Count, Count);
+  end
+  else
+  begin
+    Value := Count * TShip(Player).ShopGoodsSellPrice(Good, nil);
+    TalkShip.SetMoney(TalkShip.Money - Value);
+    Inc(TalkShip.CargoGoods[Good].TotalCost, Value);
+    Inc(TalkShip.CargoGoods[Good].Count, Count);
+  end;
+  TalkShip.RefreshDerivedStats(True);
+end;
+
 procedure TfGoodsShop2.RefreshGoodsDisplay;
 var
   Good: Byte;
@@ -585,27 +640,7 @@ var
   Location: TObject;
 begin
   if GetPlayer.InNormalSpace then
-  begin
-    for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
-    begin
-      TradeRows[Good].Count := TalkShip.CargoGoods[Good].Count;
-      TradeRows[Good].MaximumPrice := GoodsMarket[Good].MaxPrice;
-      if TalkShip.CargoGoods[Good].Count <= 0 then
-      begin
-        TradeRows[Good].PurchasePrice := Round(Max(GoodsMarket[Good].AveragePrice * 1.1, 0));
-        TradeRows[Good].BaseSalePrice := Round(Max(GoodsMarket[Good].MinPrice, 0));
-      end
-      else
-      begin
-        TradeRows[Good].PurchasePrice :=
-            Round(Max(GoodsMarket[Good].AveragePrice * 1.1, TalkShip.CargoGoods[Good].TotalCost / TalkShip.CargoGoods[Good].Count * 1.3));
-        TradeRows[Good].BaseSalePrice :=
-            Round(Max(GoodsMarket[Good].MinPrice, TalkShip.CargoGoods[Good].TotalCost / TalkShip.CargoGoods[Good].Count * 0.7));
-      end;
-    end;
-    PartnerCargoLimit := TalkShip.GetCargoFreeSpace - TalkShip.GetDesiredCargoFreeSpace;
-    PartnerMoneyLimit := TalkShip.Money;
-  end;
+    FillShipTradeRows;
   with GetByName('DownLeft') do
     SetActive((DraggedGoodsIndex >= 10) and (DraggedGoodsIndex < 20));
   with GetByName('DownRight') do
@@ -929,41 +964,20 @@ begin
           if not GetPlayer.InNormalSpace then
             Galaxy.CheckIntegrityChecksum(136);
           if GetPlayer.InNormalSpace then
-          begin
-            if DraggedGoodsIndex < 10 then
-            begin
-              TalkShip.SetMoney(TalkShip.Money + Count * GetPlayer.ShopGoodsPurchasePrice(ShopGoodsOrder[DraggedGoodsIndex mod 10], nil));
-              Dec(
-                  TalkShip.CargoGoods[ShopGoodsOrder[DraggedGoodsIndex]].TotalCost,
-                  Count * GetPlayer.ShopGoodsPurchasePrice(ShopGoodsOrder[DraggedGoodsIndex mod 10], nil)
-              );
-              Dec(TalkShip.CargoGoods[ShopGoodsOrder[DraggedGoodsIndex]].Count, Count);
-            end
-            else
-            begin
-              TalkShip.SetMoney(TalkShip.Money - Count * GetPlayer.ShopGoodsSellPrice(ShopGoodsOrder[DraggedGoodsIndex mod 10], nil));
-              Inc(
-                  TalkShip.CargoGoods[ShopGoodsOrder[DraggedGoodsIndex mod 10]].TotalCost,
-                  Count * GetPlayer.ShopGoodsSellPrice(ShopGoodsOrder[DraggedGoodsIndex mod 10], nil)
-              );
-              Inc(TalkShip.CargoGoods[ShopGoodsOrder[DraggedGoodsIndex mod 10]].Count, Count);
-            end;
-            TalkShip.RefreshDerivedStats(True);
-          end;
+            TradeWithTalkShip(GetPlayer, DraggedGoodsIndex < 10, ShopGoodsOrder[DraggedGoodsIndex mod 10], Count);
           if DraggedGoodsIndex < 10 then
           begin
             SoundManager.PlaySound('Sound.Buy');
-            // Co-op network client: the host repeats the trade (CoopCommands).
-            if not GetPlayer.InNormalSpace then
-              CoopSendGoodsTrade(True, ShopGoodsOrder[DraggedGoodsIndex], Count,
+            // Co-op network client: the host repeats the trade (CoopCommands); in space, a trade
+            // with the ship talked with, it goes inside the talk's steps (CoopDialogs).
+            CoopSendGoodsTrade(True, ShopGoodsOrder[DraggedGoodsIndex], Count,
                   GetPlayer.ShopGoodsPurchasePrice(ShopGoodsOrder[DraggedGoodsIndex], nil));
             GetPlayer.BuyGoodsFromLocation(ShopGoodsOrder[DraggedGoodsIndex], Count);
           end
           else
           begin
             SoundManager.PlaySound('Sound.Sell');
-            if not GetPlayer.InNormalSpace then
-              CoopSendGoodsTrade(False, ShopGoodsOrder[DraggedGoodsIndex - 10], Count,
+            CoopSendGoodsTrade(False, ShopGoodsOrder[DraggedGoodsIndex - 10], Count,
                   GetPlayer.ShopGoodsSellPrice(ShopGoodsOrder[DraggedGoodsIndex - 10], nil));
             GetPlayer.SellGoodsToLocation(ShopGoodsOrder[DraggedGoodsIndex - 10], Count);
           end;

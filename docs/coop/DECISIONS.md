@@ -397,3 +397,13 @@ design. It is left out of the state fingerprint instead of being sent to the hos
 `--coop-test-dominion` keeps the dominion in the Coalition's start star where it is and whole
 every day: otherwise the star's ships destroy it or it flies off before a test ranger docks.
 That changes the game only in test runs started with the flag.
+
+## 2026-11-24: Talks are traced as the talk screen's own steps
+
+A talk's choices are methods of the screen, not script code, so the script dialogue's trace
+alone would miss them. Each choice is recorded by its row and the place of its method in a
+fixed table, with the value turned into ids both copies know, and the host calls the same
+method on its own hidden talk screen. That keeps every one of the 85 choices without a command
+of its own. The talk and the trade it opens make one trace, sent when the talk ends, so the
+trade with the partner ship is checked against the host's copy of that ship's hold, as the
+client saw it.

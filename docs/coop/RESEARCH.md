@@ -939,6 +939,46 @@ PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
   machine's own: the client unlocked `BARON` on opening the pirate base with pirate rank 7, the
   host does not for a client's human. They are left out of the state fingerprint now.
 
+### Network talks (2026-11-24, checklist `p3-gov`, seventh part)
+
+- A talk (`fTalk`) is opened by `TfStarMap.RunTalkDialogs` (a click on a ship in talk mode, the
+  right button's talk, a day's `TShip.RequestDialog`/`TPlanet.RequestDialog`), which runs
+  `RunTalk` and, for a trade, `RunGoodsShop` in a loop until `ModalTransition` is `tmtNone`.
+  Its choices are `TfTalkA` rows of the `TalkPA` panel: a method `procedure X(Action|Answer:
+  PtrInt)` of `TfTalk` (85 of them) and a value; `ChoiceMouseUp` calls it. Exits only set
+  `ExitCode` (`RequestClose`) and break the message with `EBreakMessageGI` (`EAbort`).
+  `OnClose` with `tmtNone` ends the talk (intercom, `satOnPlayerTalkedWithShip`, a script
+  ship's next day, `TalkShip := nil`): now `TfTalk.FinishTalk`.
+- A network client traces the talk as the screen's own steps (`CoopDialogs`, kinds
+  `stTalkEnter..stTalkClose`): the partner (ship id, or planet id with key 1, and whether
+  scripted), `CodeMsgOut`, each choice (its row among the rows with a value, the routine's place
+  in a table of the 85 methods, the value as both know it: an injected answer by its place in
+  `ScriptDialogInjections`, a ship by id, a military remains item by id mapped with
+  `HostItemId`; and the truce, extortion, partner offer and gift amounts), the return from a
+  trade, `FinishTalk` and the entering/leaving script acts. The close button is a choice at
+  row -1 with `FastExit`. Script calls made inside (`CallDialogMessage` etc.) are the usual
+  nested steps, so a scripted talk runs with the client's `CurrentScript` and
+  `ScriptDialogIndex`.
+- While the talk or its trade is open (`TalkSessionOpen`, set around the loop), commands go
+  into the trace and it is sent when the talk ends. The host repeats it on its hidden
+  `TalkScreen`, its own talk's globals saved and set back (`TalkReplayScope`), and waits
+  (`ECommandLater`) while its own talk is open.
+- A trade with the ship talked with in space buys from and sells to `GoodsShopScreen.TradeRows`
+  (`TShip.GetLocationGoodsEntry` with `TalkShip`), filled from the partner's hold
+  (`FillShipTradeRows`, was inside `RefreshGoodsDisplay`), and changes the partner's money and
+  hold (`TradeWithTalkShip`). It was not sent before; now `ckBuyGoods`/`ckSellGoods` with
+  location "space" (`LocationSpace`) go inside the talk's steps, and the host refills the rows
+  from its copy of the partner, checks the partner's room and money and makes both sides.
+- Autotest: `talk <nearest|pirate|trader|id>` (a talk from the star map's loop,
+  `TfStarMap.TalkWithShipSoon`), `talkanswer <routine> [?]`, routine names in `answers`,
+  field `traders` (ships within 500 that would trade). The talk and the shop count as dialogs
+  (`waitfor dialog`). Tests: `net-talk-*.txt` (`--coop-test-pirates`: truce with a hostile
+  pirate, paid; run `20261124-222641-net`), `net-shiptrade-*.txt` (goods bought at the
+  station, sold to a trader met on the way to a planet; run `20261124-222144-net`). A hostile
+  pirate refuses to trade (`Talk.Trade.AnswerBadRelations`).
+- Not covered yet: a talk the host's day starts for a client's human (`RequestDialog` checks
+  the host's `GetPlayer`; section 6).
+
 ## 4. The FPC port: what matters for co-op
 
 - Same game logic as the decompilation, ported to FPC with an SDL2 platform layer
@@ -2024,3 +2064,5 @@ TurretsDestroyed, BuildingsDestroyed. All six are the **player side's** counters
 - Two processes with separate profiles work on one PC (section 3). Two visible,
   simultaneously usable game windows still need a desktop test (`p0-window`).
 - Linux/macOS battles: Wine or automatic victory (`rh-nonwin`).
+- Talks and planet dialogues a day starts (`TShip.RequestDialog`, `TPlanet.RequestDialog`) for a
+  client's human: the host computes the day, and the request checks the host's `GetPlayer`.

@@ -1,0 +1,69 @@
+# p3-gov, trade in a talk, client side (with net-shiptrade-host.txt): the second human buys goods
+# at its station, takes off, flies to the first planet until a ship that would trade is near
+# (field traders), talks with it, opens the trade, sells it the goods and leaves. The talk's
+# steps carry the sale to the host; the next snapshots keep the money and the partner's hold.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+wait 5000                                  # the host has made its changes by now
+cheat money 2 100000
+click PR_Goods
+waitfor idle
+click Tov0                                 # goods to sell
+waitfor dialog
+click Ok
+waitfor nodialog
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+assert net:mismatched == 0
+land 1
+endturns traders 2 > 0 timeout=1200
+waitfor idle
+set d net:dialogues
+set c0 cargo 2
+set m0 money 2
+talk trader
+waitfor dialog timeout=60
+waitfor idle
+wait 1500
+answers
+talkanswer ShowTrade
+wait 1000
+answers
+shot client-trade-offer
+talkanswer OpenTrade
+waitfor idle
+wait 1500
+shot client-shop
+click Tov10                                # sell the goods to the ship
+waitfor dialog
+click Ok                                   # the count dialog (the shop is a dialog too)
+wait 1500
+waitfor idle
+shot client-sold
+assert cargo 2 > $c0
+assert money 2 > $m0
+click ButFormClose                         # back to the talk
+waitfor idle
+wait 1500
+answers
+shot client-after-trade
+talkanswer FastExit
+waitfor nodialog timeout=60
+waitfor idle
+waitfor net:dialogues > $d timeout=60      # the talk's steps went to the host
+set n net:applied
+endturns net:applied > $n timeout=300
+waitfor idle
+assert net:mismatched == 0
+assert net:refused == 0
+assert money 2 > $m0                       # the host's snapshot keeps the sale
+shot client-last
+end

@@ -1,0 +1,23 @@
+# p3-gov, talks with ships, host side: hostile pirates in the start star (--coop-test-pirates);
+# the client (net-talk-client.txt) takes off and talks with a pirate: asks for a truce, pays if
+# asked and leaves the talk. The host repeats the talk's steps on its own talk screen, refuses
+# none, and the next snapshots match. Runs with:
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-talk-host.txt -ClientScript tools/coop/autotest/net-talk-client.txt -HostArgs '--coop-players=2','--coop-test-pirates'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+cheat money 2 100000
+endturns net:clients == 0 timeout=900      # until the client has talked and left
+assert net:refused == 0
+assert net:mismatched == 0
+end

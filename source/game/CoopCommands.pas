@@ -243,6 +243,8 @@ type
 
 // The ids of Human's equipment, hold and artefacts.
 function HumanItemIds(Human: TPlayer): TItemIds;
+// The host's id of the item a client of Human calls Id (the same id unless noted otherwise).
+function HostItemId(Human: TPlayer; Id: Cardinal): Cardinal;
 // Human's items (equipment, hold, artefacts) that are not in Before, in that order.
 function NewHumanItems(Human: TPlayer; const Before: TItemIds): TItemArray;
 
@@ -303,6 +305,7 @@ uses
   Achievements,
   SE_Space,
   fEquipmentShop,
+  fGoodsShop2,
   fGov,
   fHangar,
   StationServices,
@@ -311,6 +314,8 @@ uses
 const
   LocationPlanet = 1;
   LocationStation = 2;
+  // In a star's space (a talk with a ship, trading with it): the star's id.
+  LocationSpace = 3;
 
 type
   ECommandLater = class(Exception);
@@ -341,6 +346,11 @@ begin
     Buffer.AddByte(LocationStation);
     Buffer.AddDWord(Human.DockedTo.Id);
   end
+  else if Human.CurrentStar <> nil then
+  begin
+    Buffer.AddByte(LocationSpace);
+    Buffer.AddDWord(Human.CurrentStar.Id);
+  end
   else
   begin
     Buffer.AddByte(0);
@@ -364,6 +374,9 @@ begin
     LocationStation:
       if not (Human.DockedTo is TRuins) or (Human.DockedTo.Id <> Id) then
         Result := 'the ranger is not docked to that station';
+    LocationSpace:
+      if Human.IsOnPlanet or (Human.DockedTo <> nil) or (Human.CurrentStar = nil) or (Human.CurrentStar.Id <> Id) then
+        Result := 'the ranger is not in that star''s space';
   else
     Result := WideFormat('unknown location kind %d', [Kind]);
   end;
@@ -838,6 +851,26 @@ begin
       Exit(WideFormat('the price is %d, the client saw %d', [Price, UnitPrice]));
     if Human.CargoGoods[Good].Count < Count then
       Exit(WideFormat('the hold has %d', [Human.CargoGoods[Good].Count]));
+  end;
+end;
+
+// A trade in space is with the ship of a client's talk that the host is repeating (its steps
+// carry the trade, CoopDialogs): the shop's rows are made of that ship's hold, as the client's
+// were; the partner's room and money limit what the ranger sells.
+function CheckShipTrade(Human: TPlayer; Buy: Boolean; Good: Byte; Count: Integer): UnicodeString;
+begin
+  Result := '';
+  if not ScriptReplayActive or (TalkShip = nil) then
+    Exit('a trade in space outside a talk');
+  if Good > High(TGoodsIndex) then
+    Exit(WideFormat('unknown good %d', [Good]));
+  FillShipTradeRows;
+  if not Buy then
+  begin
+    if Count > GoodsShopScreen.PartnerCargoLimit then
+      Exit(WideFormat('the partner has room for %d', [GoodsShopScreen.PartnerCargoLimit]));
+    if Int64(Count) * TalkShip.ShopGoodsSellPrice(Good, nil) > GoodsShopScreen.PartnerMoneyLimit then
+      Exit(WideFormat('the partner has %d money', [GoodsShopScreen.PartnerMoneyLimit]));
   end;
 end;
 
@@ -3859,7 +3892,7 @@ var
   Id, ItemId: Cardinal;
   Count, UnitPrice, Price: Integer;
   Key, Note: WideString;
-  Buy, Repair: Boolean;
+  Buy, Repair, InSpace: Boolean;
 begin
   Result := False;
   case Kind of
@@ -3879,10 +3912,15 @@ begin
             Result := SellGoodsFromShip(Human, ItemId, Good, Count, UnitPrice, Text);
           Exit;
         end;
+        InSpace := (Text = '') and not Human.IsOnPlanet and (Human.DockedTo = nil);
+        if InSpace then
+          Text := CheckShipTrade(Human, Buy, Good, Count);
         if Text = '' then
           Text := CheckGoodsTrade(Human, Buy, Good, Count, UnitPrice);
         if Text <> '' then
           Exit;
+        if InSpace then
+          TradeWithTalkShip(Human, Buy, Good, Count);
         if Buy then
           Human.BuyGoodsFromLocation(Good, Count)
         else
@@ -4003,6 +4041,9 @@ begin
     Exit;
   if ShopGridBusy then
     raise ECommandLater.Create('a dialog is open over the host''s screen');
+  // A talk is repeated on the host's own talk screen: not while the host talks itself.
+  if (Buffer.GetByteAt(Buffer.Position) = dscTalk) and Assigned(TalkScreenBusy) and TalkScreenBusy then
+    raise ECommandLater.Create('the host''s talk screen is open');
   Before := HumanItemIds(Human);
   Result := ReplayDialogTrace(Human, Buffer, ApplyEmbeddedCommand, Text);
   if not Result then
