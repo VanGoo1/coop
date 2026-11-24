@@ -3837,6 +3837,8 @@ var
   Immediate: Boolean;
   Snapshot: TScriptContextSnapshot;
 begin
+  if ScriptUiMuted('Dialog') then
+    Exit;
   if High(av) < 1 then
     raise Exception.Create('Error.Script Dialog');
   av[0].AsInteger := 0;
@@ -3936,6 +3938,8 @@ end;
 
 procedure SF_DText(av: array of TVarEC; code: TCodeEC);
 begin
+  if ScriptReplayActive then
+    Exit;
   if High(av) < 1 then
     raise Exception.Create('Error.Script DText');
   if GetPlayer.IsDockedToShip then
@@ -3951,6 +3955,8 @@ end;
 
 procedure SF_DAddText(av: array of TVarEC; code: TCodeEC);
 begin
+  if ScriptReplayActive then
+    Exit;
   if High(av) < 1 then
     raise Exception.Create('Error.Script DAddText');
   if GetPlayer.IsDockedToShip then
@@ -3974,12 +3980,32 @@ begin
   CurrentScript.BuildDialogAnswer(av[1].AsInteger);
 end;
 
+// The kind of a dialogue answer (DAnswer): the word before '~' or a lone keyword, '' for a plain
+// answer. Words only, so that the co-op host can compare it whatever the language.
+function DialogAnswerKind(const Text: WideString): WideString;
+const
+  Keywords: array[0..13] of string = ('takeoff', 'exit', 'fastexit', 'continue', 'main', 'exit_news', 'exit_end',
+      'hangar', 'restart', 'goods', 'block', 'snap', 'planet', 'shop');
+var
+  I: Integer;
+begin
+  Result := '';
+  if CountDelimitedPartsW(Text, '~') > 1 then
+    Exit(WideString(LowerCase(AnsiString(ExtractDelimitedPartW(Text, 0, '~')))));
+  for I := Low(Keywords) to High(Keywords) do
+    if LowerCase(AnsiString(Text)) = Keywords[I] then
+      Exit(WideString(Keywords[I]));
+end;
+
 procedure SF_DAnswer(av: array of TVarEC; code: TCodeEC);
 var
   Count: Integer;
 begin
   if High(av) < 1 then
     raise Exception.Create('Error.Script DAnswer');
+  ScriptDialogEmit('answer:' + DialogAnswerKind(av[1].AsString), CurrentScript.CurrentAnswer);
+  if ScriptReplayActive then
+    Exit;
   if GetPlayer.IsDockedToShip then
   begin
     if ExtractDelimitedPartW(LowerCase(AnsiString(av[1].AsString)), 0, '~') = 'takeoff' then
@@ -8396,6 +8422,9 @@ begin
   if ScriptDialogInjections = nil then
     ScriptDialogInjections := TObjectList.Create;
   ScriptDialogInjections.Add(Entry);
+  ScriptDialogEmit('inject:' + Entry.DialogName, Integer(Entry.AnswerData));
+  if ScriptReplayActive then
+    Exit;
   Text := Entry.Answer;
   Mode := '';
   Count := CountDelimitedPartsW(Text, '~');
@@ -12663,6 +12692,8 @@ end;
 
 procedure SF_EndGame(av: array of TVarEC; code: TCodeEC);
 begin
+  if ScriptUiMuted('EndGame') then
+    Exit;
   if High(av) > 0 then
   begin
     GameEndReason := av[1].AsInteger;
@@ -12682,6 +12713,8 @@ procedure SF_CustomWin(av: array of TVarEC; code: TCodeEC);
 var
   Event: TGalaxyEvent;
 begin
+  if ScriptUiMuted('CustomWin') then
+    Exit;
   if High(av) < 1 then
     raise Exception.Create('Error.Script CustomWin');
   Event := AddGalaxyEvent('CustomWin');
@@ -12699,6 +12732,8 @@ procedure SF_CustomLose(av: array of TVarEC; code: TCodeEC);
 var
   Event: TGalaxyEvent;
 begin
+  if ScriptUiMuted('CustomLose') then
+    Exit;
   if High(av) < 1 then
     raise Exception.Create('Error.Script CustomLose');
   Event := AddGalaxyEvent('CustomLose');
@@ -12728,6 +12763,8 @@ var
   SavedCategory: WideString;
   Video: TxvidGI;
 begin
+  if ScriptUiMuted('StartVideo') then
+    Exit;
   if High(av) = 0 then
   begin
     av[0].AsInteger := QueuedVideos.Count;
@@ -12788,6 +12825,8 @@ procedure SF_StartMusic(av: array of TVarEC; code: TCodeEC);
 var
   SavedCategory: WideString;
 begin
+  if ScriptUiMuted('StartMusic') then
+    Exit;
   if High(av) < 1 then
     raise Exception.Create('Error.Script StartMusic');
   if not MusicEnabled then
@@ -13923,6 +13962,8 @@ var
   Film: TEFilmObj;
   Step: Integer;
 begin
+  if ScriptUiMuted('ShowEffect') then
+    Exit;
   if High(av) < 3 then
     raise Exception.Create('Error.Script ShowEffect');
   Name := av[1].AsString;
@@ -14104,6 +14145,8 @@ var
   Step: Integer;
   Entry: PEFilmEndEntry;
 begin
+  if ScriptUiMuted('ShowStaticEffect') then
+    Exit;
   if High(av) < 3 then
     raise Exception.Create('Error.Script ShowStaticEffect');
   Name := av[1].AsString;
@@ -16311,6 +16354,8 @@ var
   Options: Cardinal;
   OffsetX, OffsetY: Integer;
 begin
+  if ScriptUiMuted('MessageBox') then
+    Exit;
   if High(av) < 1 then
     raise Exception.Create('Error.Script MessageBox');
   if High(av) < 2 then
@@ -16333,6 +16378,8 @@ var
   Options: Cardinal;
   OffsetX, OffsetY: Integer;
 begin
+  if ScriptUiMuted('MessageBoxYesNo') then
+    Exit;
   if High(av) < 1 then
     raise Exception.Create('Error.Script MessageBoxYesNo');
   if High(av) < 2 then
@@ -16357,6 +16404,8 @@ var
   Value: Integer;
   Minimum, Maximum, Limit, UnitValue, Available, TotalLimit: Integer;
 begin
+  if ScriptUiMuted('CountBox') then
+    Exit;
   if High(av) < 4 then
     raise Exception.Create('Error.Script CountBox');
   // The native routine reads these strings here, then reads them again for the dialog call.
@@ -16409,6 +16458,8 @@ var
   Choices: TList;
   Entry: PWideString;
 begin
+  if ScriptUiMuted('NumberBox') then
+    Exit;
   if High(av) < 4 then
     raise Exception.Create('Error.Script NumberBox');
   Caption := 'GI,' + av[1].AsString;
@@ -16466,6 +16517,8 @@ var
   Caption, Value: WideString;
   MaximumLength, OffsetX, OffsetY: Integer;
 begin
+  if ScriptUiMuted('TextBox') then
+    Exit;
   if High(av) < 1 then
     raise Exception.Create('Error.Script TextBox');
   Caption := av[1].AsString;
@@ -16495,6 +16548,8 @@ var
   Index, OffsetX, OffsetY: Integer;
   Entry: PWideString;
 begin
+  if ScriptUiMuted('ListBox') then
+    Exit;
   if High(av) < 2 then
     raise Exception.Create('Error.Script ListBox');
   Caption := av[1].AsString;
@@ -17060,6 +17115,8 @@ var
   Form: TMessageLoopGI;
   Button: TGraphButtonGI;
 begin
+  if ScriptUiMuted('ButtonClick') then
+    Exit;
   if High(av) < 2 then
     raise Exception.Create('Error.Script ButtonClick');
   FormName := av[1].AsString;
@@ -17097,6 +17154,8 @@ var
   Control: TObjectGI;
   Form: TMessageLoopGI;
 begin
+  if ScriptUiMuted('SetFocus') then
+    Exit;
   if High(av) < 2 then
     raise Exception.Create('Error.Script SetFocus');
   FormName := av[1].AsString;
@@ -17205,6 +17264,8 @@ end;
 
 procedure SF_UpdateFormShip(av: array of TVarEC; code: TCodeEC);
 begin
+  if ScriptUiMuted('UpdateFormShip') then
+    Exit;
   if GetInnermostScreenLoop <> ShipScreen then
     Exit;
   ShipScreen.ShipStateChanged := True;
@@ -17223,6 +17284,8 @@ var
   Id: TGameScreenId;
   Name: WideString;
 begin
+  if ScriptUiMuted('FormChange') then
+    Exit;
   if High(av) < 1 then
   begin
     if RegisteredScreens[RequestedScreenId] = nil then
@@ -17277,6 +17340,8 @@ var
   Background, ChildBackground: TObjectGI;
   State: TCursorStateGI;
 begin
+  if ScriptUiMuted('RunChildForm') then
+    Exit;
   if High(av) < 1 then
     raise Exception.Create('Error.Script RunChildForm');
   Name := av[1].AsString;
@@ -17343,6 +17408,8 @@ end;
 
 procedure SF_OpenCustomForm(av: array of TVarEC; code: TCodeEC);
 begin
+  if ScriptUiMuted('OpenCustomForm') then
+    Exit;
   if High(av) < 1 then
     raise Exception.Create('Error.Script OpenCustomForm');
   av[0].AsInteger := ShowCustomDialog(GetInnermostScreenLoop, av[1].AsString);
@@ -17352,6 +17419,8 @@ procedure SF_CloseCustomForm(av: array of TVarEC; code: TCodeEC);
 var
   ResultCode: Integer;
 begin
+  if ScriptUiMuted('CloseCustomForm') then
+    Exit;
   if CurrentCustomDialog = nil then
     raise Exception.Create('Error.Script CloseCustomForm - no custom form');
   if High(av) > 0 then
@@ -17518,6 +17587,8 @@ var
   Position: TPointF;
   Index, Count: Integer;
 begin
+  if ScriptUiMuted('StarMapCenterView') then
+    Exit;
   if High(av) < 2 then
     raise Exception.Create('Error.Script StarMapCenterView');
   Position.X := av[1].AsInteger;
@@ -17543,6 +17614,8 @@ end;
 
 procedure SF_StarMapCustomSelectionMode(av: array of TVarEC; code: TCodeEC);
 begin
+  if ScriptUiMuted('StarMapCustomSelectionMode') then
+    Exit;
   if High(av) < 10 then
     raise Exception.Create('Error.Script StarMapCustomSelectionMode');
   if GetInnermostScreenLoop <> StarMapScreen then
@@ -17576,6 +17649,8 @@ end;
 
 procedure SF_BlinkingWarning(av: array of TVarEC; code: TCodeEC);
 begin
+  if ScriptUiMuted('BlinkingWarning') then
+    Exit;
   if High(av) <> 1 then
     raise Exception.Create('Error.Script BlinkingWarning');
   if av[1].AsString = 'Money' then

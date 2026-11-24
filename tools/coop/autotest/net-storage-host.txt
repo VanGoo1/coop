@@ -26,7 +26,7 @@ cheat protoplasm 2 30
 set s0 stored 2
 set u0 units 2
 assert $u0 == 30
-waitfor net:commands >= 1 timeout=120      # the client bought goods
+waitfor net:actions >= 1 timeout=120      # the client bought goods
 set g0 goods 2
 assert $g0 > 5
 waitfor goods 2 < $g0 timeout=180          # part of them went into storage

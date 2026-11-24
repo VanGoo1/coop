@@ -25,7 +25,7 @@ click PR_Shop
 waitfor screen=equipmentshop
 waitfor idle
 set s0 shop 1
-waitfor net:commands >= 1 timeout=120      # the client bought a weapon here
+waitfor net:actions >= 1 timeout=120      # the client bought a weapon here
 waitfor idle
 assert shop 1 < $s0
 shot host-shop
@@ -34,15 +34,15 @@ shot host-shop
 click PM_Ship
 waitfor dialog
 wait 10000
-assert net:commands == 1
+assert net:actions == 1
 key ESC
 waitfor nodialog
-waitfor net:commands >= 2 timeout=60
+waitfor net:actions >= 2 timeout=60
 waitfor idle
 click ButFormClose                         # back to the station, where snapshots are made
 waitfor screen=ruinstalk
 waitfor idle
-waitfor net:commands >= 5 timeout=300      # buy a weapon, another item, the layout, sell it, the layout
+waitfor net:actions >= 5 timeout=300      # buy a weapon, another item, the layout, sell it, the layout
 assert net:refused == 0
 assert equipped 2 > $e0                    # the weapon bought went into a slot
 assert items 2 > $i0
@@ -56,7 +56,7 @@ assert net:refused == 0
 assert hull 2 > 100                        # repaired
 assert fuel 2 > 1                          # refuelled
 endturns net:clients == 0 timeout=900      # until the client has checked the next day and left
-assert net:commands >= 7                    # and layouts after changes (the fuel is in them)
+assert net:actions >= 7                    # and layouts after changes (the fuel is in them)
 assert net:refused == 0
 assert net:mismatched == 0
 waitfor idle

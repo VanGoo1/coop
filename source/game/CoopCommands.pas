@@ -48,6 +48,8 @@ unit CoopCommands;
 //     cancelled planetary battle), i32 quest number, i32 negotiation level (-1 easier .. 1 harder),
 //     i32 money (the price paid, or the quest's reward), i32 deadline day, u16 count and u32 ids of
 //     the items the client got (the letter of a quest taken, rewards)
+//   ckDialog (checklist p3-gov): location, then the steps of script code a screen of the client ran
+//     (a government's dialogue, the scripts started when a planet's screen opens), see CoopDialogs
 // A location is u8 kind (1 planet, 2 station, 0 none) and u32 id. A possession is u8 kind:
 //   pkGoods (storage only): u8 good, i32 quantity, i32 cost; else u32 item id, u8 equipped,
 //   u32 assigned slot, then for pkCountable u8 item type, str config block, i32 dominator
@@ -84,6 +86,7 @@ const
   ckEquipmentSet = 15;
   ckPlanetLoot = 16;
   ckGovernment = 17;
+  ckDialog = 18;
 
   // What the government screen did (ckGovernment).
   gaBribe = 1;            // the bribe paid
@@ -195,6 +198,11 @@ procedure ForgetClientItemIds(Human: TPlayer);
 // when Human has the same items.
 procedure WriteShipLayout(Buffer: TBufEC; Human: TPlayer; Other: TShip = nil);
 
+// Where Human is, as the commands write it (a planet, a station, or none).
+procedure WriteHumanLocation(Buffer: TBufEC; Human: TPlayer);
+// The name of the planet or station where Human is.
+function LocationName(Human: TPlayer): UnicodeString;
+
 // Repeats a command for Human. False (and nothing changed) when it cannot apply; Text says
 // what was done or why not. Later: nothing done, the command has to be tried again (ShopGridBusy).
 function ApplyHumanCommand(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString; out Later: Boolean): Boolean;
@@ -223,7 +231,8 @@ uses
   SE_Space,
   fEquipmentShop,
   fGov,
-  fHangar;
+  fHangar,
+  CoopDialogs;
 
 const
   LocationPlanet = 1;
@@ -706,12 +715,19 @@ begin
     Buffer.AddDWord(0);
 end;
 
+procedure WriteHumanLocation(Buffer: TBufEC; Human: TPlayer);
+begin
+  WriteLocation(Buffer, Human);
+end;
+
 function LocationName(Human: TPlayer): UnicodeString;
 begin
   if Human.IsOnPlanet then
     Result := Human.CurrentPlanet.Name
+  else if Human.DockedTo <> nil then
+    Result := Human.DockedTo.Name
   else
-    Result := Human.DockedTo.Name;
+    Result := 'space';
 end;
 
 function ItemName(Item: TItem): UnicodeString;
@@ -2989,13 +3005,172 @@ begin
   end;
 end;
 
-function ApplyHumanCommand(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString; out Later: Boolean): Boolean;
+function DialogTrace(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString): Boolean; forward;
+
+// The command Kind (its ship id read) for Human, the active player.
+function ApplyCommandKind(Human: TPlayer; Kind: Byte; Buffer: TBufEC; out Text: UnicodeString): Boolean;
 var
-  Kind, Good, Flags: Byte;
+  Good, Flags: Byte;
   Id, ItemId: Cardinal;
   Count, UnitPrice, Price: Integer;
   Key, Note: WideString;
   Buy, Repair: Boolean;
+begin
+  Result := False;
+  case Kind of
+    ckBuyGoods, ckSellGoods:
+      begin
+        Buy := Kind = ckBuyGoods;
+        Text := ReadLocation(Buffer, Human);
+        Good := Buffer.GetByte;
+        Count := Buffer.GetInt32;
+        UnitPrice := Buffer.GetInt32;
+        ItemId := Buffer.GetUInt32;
+        if (Text = '') and (ItemId <> 0) then
+        begin
+          if Buy then
+            Text := 'goods are bought into the ranger''s own hold'
+          else
+            Result := SellGoodsFromShip(Human, ItemId, Good, Count, UnitPrice, Text);
+          Exit;
+        end;
+        if Text = '' then
+          Text := CheckGoodsTrade(Human, Buy, Good, Count, UnitPrice);
+        if Text <> '' then
+          Exit;
+        if Buy then
+          Human.BuyGoodsFromLocation(Good, Count)
+        else
+          Human.SellGoodsToLocation(Good, Count);
+        if Buy then
+          Text := 'bought'
+        else
+          Text := 'sold';
+        Text := WideFormat('%s %d of %s at %s for %d each', [Text, Count,
+            UnicodeString(GoodsMarket[Good].TradeName), LocationName(Human), UnitPrice]);
+        Result := True;
+      end;
+    ckPriceNote:
+      begin
+        Key := Buffer.ReadWideString;
+        Note := Buffer.ReadWideString;
+        AddOrUpdatePlayerBubbleFor(Human, pmUserNote, Galaxy.CurrentTurn, Note, Key);
+        Text := 'price note ' + UnicodeString(Key);
+        Result := True;
+      end;
+    ckBuyEquipment:
+      begin
+        Text := ReadLocation(Buffer, Human);
+        ItemId := Buffer.GetUInt32;
+        Price := Buffer.GetInt32;
+        if Text = '' then
+          Result := BuyEquipment(Human, ItemId, Price, Text);
+      end;
+    ckSellItem:
+      begin
+        Text := ReadLocation(Buffer, Human);
+        ItemId := Buffer.GetUInt32;
+        Count := Buffer.GetInt32;
+        Price := Buffer.GetInt32;
+        Flags := Buffer.GetByte;
+        if Text = '' then
+          Result := SellItem(Human, ItemId, Count, Price, Flags, Text);
+      end;
+    ckRepairHull, ckRefuel:
+      begin
+        Repair := Kind = ckRepairHull;
+        Text := ReadLocation(Buffer, Human);
+        Price := Buffer.GetInt32;
+        if Text = '' then
+          Result := HangarService(Human, Repair, Price, Text);
+        if not Result and (Text = '') then
+          Text := 'the ranger has no money';
+      end;
+    ckStoreTranclucator:
+      begin
+        Id := Buffer.GetUInt32;
+        ItemId := Buffer.GetUInt32;
+        Result := StoreTranclucator(Human, Id, ItemId, Text);
+      end;
+    ckShipLayout:
+      Result := ApplyShipLayout(Human, Buffer, Text);
+    ckRepairItems:
+      Result := RepairItems(Human, Buffer, Text);
+    ckBuyFuel, ckBuyMissiles:
+      Result := BuyFuelOrMissiles(Human, Kind = ckBuyMissiles, Buffer, Text);
+    ckTrainSkill:
+      begin
+        Good := Buffer.GetByte;
+        Result := TrainSkill(Human, Buffer.GetUInt32, Good, Text);
+      end;
+    ckPlanetLoot:
+      begin
+        Id := Buffer.GetUInt32;
+        ItemId := Buffer.GetUInt32;
+        Result := PlanetLoot(Human, Id, ItemId, Text);
+      end;
+    ckItemAction:
+      Result := ItemAction(Human, Buffer, Text);
+    ckGovernment:
+      Result := GovernmentAction(Human, Buffer, Text);
+    ckEquipmentSet:
+      begin
+        Good := Buffer.GetByte;
+        Flags := Buffer.GetByte;
+        Result := SetEquipmentConfiguration(Human, Good, Flags, Text);
+      end;
+    ckDialog:
+      Result := DialogTrace(Human, Buffer, Text);
+  else
+    raise Exception.CreateFmt('unknown command %d', [Kind]);
+  end;
+end;
+
+// A command that a client's screen sent while a dialogue step ran, repeated inside that
+// dialogue (CoopDialogs).
+function ApplyEmbeddedCommand(Human: TPlayer; Command: TBufEC; out Text: UnicodeString): Boolean;
+var
+  Kind: Byte;
+  Id: Cardinal;
+begin
+  Kind := Command.GetByte;
+  Id := Command.GetUInt32;
+  if Id <> Human.Id then
+    raise Exception.CreateFmt('command for ship %d, the human is %d', [Id, Human.Id]);
+  if Kind = ckDialog then
+    raise Exception.Create('a dialogue inside a dialogue');
+  Result := ApplyCommandKind(Human, Kind, Command, Text);
+end;
+
+// ckDialog: the steps of script code that a screen of the client ran. Waits while a dialog is
+// open over the host's screen: its own screen may be inside script code then.
+function DialogTrace(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString): Boolean;
+var
+  Before: TItemIds;
+  ClientIds: TItemIds;
+  I, Count: Integer;
+begin
+  Result := False;
+  Text := ReadLocation(Buffer, Human);
+  if Text <> '' then
+    Exit;
+  if ShopGridBusy then
+    raise ECommandLater.Create('a dialog is open over the host''s screen');
+  Before := HumanItemIds(Human);
+  Result := ReplayDialogTrace(Human, Buffer, ApplyEmbeddedCommand, Text);
+  if not Result then
+    Exit;
+  Count := Buffer.GetWord;
+  SetLength(ClientIds, Count);
+  for I := 0 to Count - 1 do
+    ClientIds[I] := Buffer.GetUInt32;
+  NoteNewItems(Human, ClientIds, NewHumanItems(Human, Before));
+end;
+
+function ApplyHumanCommand(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString; out Later: Boolean): Boolean;
+var
+  Kind: Byte;
+  Id: Cardinal;
   Active: TPlayer;
 begin
   Result := False;
@@ -3013,111 +3188,7 @@ begin
     // The client's own profile gets the achievements of what its human did; the host's does not.
     LocalAchievementsSuspended := True;
     try
-      case Kind of
-        ckBuyGoods, ckSellGoods:
-          begin
-            Buy := Kind = ckBuyGoods;
-            Text := ReadLocation(Buffer, Human);
-            Good := Buffer.GetByte;
-            Count := Buffer.GetInt32;
-            UnitPrice := Buffer.GetInt32;
-            ItemId := Buffer.GetUInt32;
-            if (Text = '') and (ItemId <> 0) then
-            begin
-              if Buy then
-                Text := 'goods are bought into the ranger''s own hold'
-              else
-                Result := SellGoodsFromShip(Human, ItemId, Good, Count, UnitPrice, Text);
-              Exit;
-            end;
-            if Text = '' then
-              Text := CheckGoodsTrade(Human, Buy, Good, Count, UnitPrice);
-            if Text <> '' then
-              Exit;
-            if Buy then
-              Human.BuyGoodsFromLocation(Good, Count)
-            else
-              Human.SellGoodsToLocation(Good, Count);
-            if Buy then
-              Text := 'bought'
-            else
-              Text := 'sold';
-            Text := WideFormat('%s %d of %s at %s for %d each', [Text, Count,
-                UnicodeString(GoodsMarket[Good].TradeName), LocationName(Human), UnitPrice]);
-            Result := True;
-          end;
-        ckPriceNote:
-          begin
-            Key := Buffer.ReadWideString;
-            Note := Buffer.ReadWideString;
-            AddOrUpdatePlayerBubbleFor(Human, pmUserNote, Galaxy.CurrentTurn, Note, Key);
-            Text := 'price note ' + UnicodeString(Key);
-            Result := True;
-          end;
-        ckBuyEquipment:
-          begin
-            Text := ReadLocation(Buffer, Human);
-            ItemId := Buffer.GetUInt32;
-            Price := Buffer.GetInt32;
-            if Text = '' then
-              Result := BuyEquipment(Human, ItemId, Price, Text);
-          end;
-        ckSellItem:
-          begin
-            Text := ReadLocation(Buffer, Human);
-            ItemId := Buffer.GetUInt32;
-            Count := Buffer.GetInt32;
-            Price := Buffer.GetInt32;
-            Flags := Buffer.GetByte;
-            if Text = '' then
-              Result := SellItem(Human, ItemId, Count, Price, Flags, Text);
-          end;
-        ckRepairHull, ckRefuel:
-          begin
-            Repair := Kind = ckRepairHull;
-            Text := ReadLocation(Buffer, Human);
-            Price := Buffer.GetInt32;
-            if Text = '' then
-              Result := HangarService(Human, Repair, Price, Text);
-            if not Result and (Text = '') then
-              Text := 'the ranger has no money';
-          end;
-        ckStoreTranclucator:
-          begin
-            Id := Buffer.GetUInt32;
-            ItemId := Buffer.GetUInt32;
-            Result := StoreTranclucator(Human, Id, ItemId, Text);
-          end;
-        ckShipLayout:
-          Result := ApplyShipLayout(Human, Buffer, Text);
-        ckRepairItems:
-          Result := RepairItems(Human, Buffer, Text);
-        ckBuyFuel, ckBuyMissiles:
-          Result := BuyFuelOrMissiles(Human, Kind = ckBuyMissiles, Buffer, Text);
-        ckTrainSkill:
-          begin
-            Good := Buffer.GetByte;
-            Result := TrainSkill(Human, Buffer.GetUInt32, Good, Text);
-          end;
-        ckPlanetLoot:
-          begin
-            Id := Buffer.GetUInt32;
-            ItemId := Buffer.GetUInt32;
-            Result := PlanetLoot(Human, Id, ItemId, Text);
-          end;
-        ckItemAction:
-          Result := ItemAction(Human, Buffer, Text);
-        ckGovernment:
-          Result := GovernmentAction(Human, Buffer, Text);
-        ckEquipmentSet:
-          begin
-            Good := Buffer.GetByte;
-            Flags := Buffer.GetByte;
-            Result := SetEquipmentConfiguration(Human, Good, Flags, Text);
-          end;
-      else
-        raise Exception.CreateFmt('unknown command %d', [Kind]);
-      end;
+      Result := ApplyCommandKind(Human, Kind, Buffer, Text);
     finally
       LocalAchievementsSuspended := False;
       SetActivePlayer(Active);

@@ -16,7 +16,7 @@ assert humans == 2
 waitfor net:clients >= 1 timeout=120
 waitfor net:acked >= 1 timeout=120
 set m0 money 2
-waitfor net:commands >= 4 timeout=300      # buy, sell, buy, price note
+waitfor net:actions >= 4 timeout=300      # buy, sell, buy, price note
 assert net:refused == 0
 assert money 2 != $m0                      # the client's ranger traded in the host's galaxy
 set d0 day
@@ -25,7 +25,7 @@ waitfor net:sent >= 2 timeout=120          # the client has this day's snapshot
 cheat money 2 0                            # the client's copy still shows the money
 waitfor net:refused >= 1 timeout=120       # its purchase with it
 endturns net:clients == 0 timeout=900      # until the client has checked the next day and left
-assert net:commands == 5                  # four trades and notes, the layout of the hold sent with the orders
+assert net:actions == 5                  # four trades and notes, the layout of the hold sent with the orders
 assert net:refused == 1
 assert net:mismatched == 0
 assert day > $d0

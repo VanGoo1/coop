@@ -53,6 +53,10 @@ unit CoopAutotest;
 //                                  to it (0..100)
 //   cheat satellite <human>        a satellite into the hold
 //   cheat loot <human>             a stack of 4 protoplasm found on the planet where it is landed
+//   cheat scriptvar <script> <var> <n>   set a running script's variable (e.g. MS_Begin
+//                                  dFlyQuestBegin 1: its dialogue at the start planet)
+//   cheat script <human> <template>   start the script template (e.g. PC_pla01) at the human's
+//                                  star and planet, with the human as the active player
 //   hangarclick tranc              right click on the active human's tranclucator in the hangar
 //                                  (its ship screen)
 //   mapclick <n|loot>              click on trajectory n (1-based) of the open uninhabited planet's
@@ -64,8 +68,13 @@ unit CoopAutotest;
 //                                  a message box with ENTER, leave a talk with its last
 //                                  answer, else press "end turn"; e.g. endturns docked 1 == 1
 //   planets                        log the planets of the active human's star
-//   land <n|name|empty|gov>        order the active human to land there (as a click on the
-//                                  planet in the star map does)
+//   scripts                        log the script templates and the running scripts, with the
+//                                  planets whose government a script has a dialogue at
+//   dialogues                      log the scripts' dialogues that start now for the active human
+//                                  (runs every dialogue's code: for finding test cases)
+//   land <n|name|empty|gov|script>   order the active human to land there (as a click on the
+//                                  planet in the star map does); script: a planet whose
+//                                  government a script has a dialogue at
 //   aim                            every weapon of the active human at the nearest ship (not a
 //                                  station) in its range, as selecting weapons and clicking a
 //                                  ship does
@@ -90,7 +99,9 @@ unit CoopAutotest;
 // More human fields: relation (of the planet where it is landed to it, -1 if none), battles
 // (planetary battles in its history, declined ones too), nobattles (1: it declined them all),
 // closed (its old quests, closed ones too), prison (1: in prison); global: maps (visible
-// constellations).
+// constellations), scriptvar:<script>.<variable> (a running script's integer variable), scriptdialogs (the scripts' dialogues at planets' governments), scriptstate
+// (CoopDialogs.ScriptsFingerprint, 31 bits), govexit (1: the open government screen offers its
+// own exit, so no script's dialogue holds it).
 
 interface
 
@@ -101,7 +112,7 @@ implementation
 
 uses
   Classes, SysUtils, Types, EC_Buf, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
-  GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
+  GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
   fShip2, fStarMap, fTalk;
 
 type
@@ -1068,6 +1079,28 @@ end;
 
 // --- the active human's star -------------------------------------------------------------
 
+// The scripts' dialogues at the government of Planet (every planet: nil).
+function ScriptDialogueCount(Planet: TPlanet): Integer;
+var
+  I, J, K: Integer;
+  Script: TScript;
+  Star: TScriptStar;
+begin
+  Result := 0;
+  for I := 0 to Galaxy.Scripts.Count - 1 do
+  begin
+    Script := Galaxy.Scripts[I];
+    for J := 0 to Script.Stars.Count - 1 do
+    begin
+      Star := Script.Stars[J];
+      for K := 0 to High(Star.Planets) do
+        if (Star.Planets[K].Planet <> nil) and (Star.Planets[K].DialogChoiceText <> '')
+            and ((Planet = nil) or (Star.Planets[K].Planet = Planet)) then
+          Inc(Result);
+    end;
+  end;
+end;
+
 function StarPlanet(const Which: string): TPlanet;
 var
   Star: TStar;
@@ -1090,9 +1123,128 @@ begin
     for I := 0 to Star.Planets.Count - 1 do
       if (TPlanet(Star.Planets[I]).OwnerId in [oiMaloc..oiGaal]) and not TPlanet(Star.Planets[I]).NoLanding then
         Exit(TPlanet(Star.Planets[I]));
+  // 'script': the first planet whose government a script has a dialogue at.
+  if LowerCase(Which) = 'script' then
+    for I := 0 to Star.Planets.Count - 1 do
+      if (ScriptDialogueCount(TPlanet(Star.Planets[I])) > 0) and not TPlanet(Star.Planets[I]).NoLanding then
+        Exit(TPlanet(Star.Planets[I]));
   for I := 0 to Star.Planets.Count - 1 do
     if WideSameText(TPlanet(Star.Planets[I]).Name, UTF8Decode(Which)) then
       Exit(TPlanet(Star.Planets[I]));
+end;
+
+procedure LogScripts;
+var
+  I, J, K: Integer;
+  Template: TScriptTemplUnit;
+  Script: TScript;
+  Star: TScriptStar;
+begin
+  for I := 0 to ScriptTemplates.Count - 1 do
+  begin
+    Template := TScriptTemplUnit(ScriptTemplates[I]);
+    TestLogW(UnicodeString(Format('  template %d ', [I])) + Template.Name
+        + UnicodeString(Format(' uses %d active %d', [Template.UseCount, Template.ActiveScriptIndex])));
+  end;
+  for I := 0 to Galaxy.Scripts.Count - 1 do
+  begin
+    Script := Galaxy.Scripts[I];
+    TestLogW(UnicodeString(Format('  script %d ', [I])) + Script.ScriptFileName
+        + UnicodeString(Format(' dialogs %d', [Script.Dialogs.Count])));
+    for J := 0 to Script.Stars.Count - 1 do
+    begin
+      Star := Script.Stars[J];
+      for K := 0 to High(Star.Planets) do
+        if (Star.Planets[K].Planet <> nil) and (Star.Planets[K].DialogChoiceText <> '') then
+          TestLogW('    dialogue at ' + Star.Planets[K].Planet.Name + ': ' + Star.Planets[K].DialogChoiceText);
+    end;
+  end;
+end;
+
+// Which dialogues of the scripts would start now for the active human: runs every dialogue's
+// code (which may change the scripts' state).
+procedure LogStartingDialogues;
+var
+  I, J: Integer;
+  Script: TScript;
+begin
+  for I := 0 to Galaxy.Scripts.Count - 1 do
+  begin
+    Script := Galaxy.Scripts[I];
+    for J := 0 to Script.Dialogs.Count - 1 do
+    begin
+      ScriptDialogIndex := -1;
+      try
+        Script.CallDialog(J);
+      except
+        on E: Exception do
+          TestLogW('  ' + Script.ScriptFileName + '.' + TScriptDialog(Script.Dialogs[J]).Name + ' failed: ' + UnicodeString(E.Message));
+      end;
+      if ScriptDialogIndex >= 0 then
+        TestLogW('  ' + Script.ScriptFileName + '.' + TScriptDialog(Script.Dialogs[J]).Name
+            + UnicodeString(Format(' (dialogue %d) starts message %d', [J, ScriptDialogIndex])));
+    end;
+  end;
+  ScriptDialogIndex := -1;
+end;
+
+// A running script's integer variable, Which = <script>.<variable>.
+function ScriptVarValue(const Which: string): Integer;
+var
+  I, Dot: Integer;
+  Script: TScript;
+  Cell: TVarEC;
+begin
+  Dot := Pos('.', Which);
+  if Dot = 0 then
+    raise Exception.CreateFmt('scriptvar:%s: <script>.<variable> expected', [Which]);
+  for I := 0 to Galaxy.Scripts.Count - 1 do
+  begin
+    Script := Galaxy.Scripts[I];
+    if Pos(LowerCase(Copy(Which, 1, Dot - 1)), LowerCase(string(Script.ScriptFileName))) = 0 then
+      Continue;
+    Cell := Script.InitCode.LocalVar.GetVarNE(WideString(Copy(Which, Dot + 1, MaxInt)));
+    if Cell = nil then
+      raise Exception.CreateFmt('script has no variable %s', [Which]);
+    Exit(Cell.AsInteger);
+  end;
+  raise Exception.CreateFmt('no running script for %s', [Which]);
+end;
+
+procedure SetScriptVar(const ScriptName, VarName: string; Value: Integer);
+var
+  I: Integer;
+  Script: TScript;
+  Cell: TVarEC;
+begin
+  for I := 0 to Galaxy.Scripts.Count - 1 do
+  begin
+    Script := Galaxy.Scripts[I];
+    if Pos(LowerCase(ScriptName), LowerCase(string(Script.ScriptFileName))) = 0 then
+      Continue;
+    Cell := Script.InitCode.LocalVar.GetVarNE(WideString(VarName));
+    if Cell = nil then
+      raise Exception.CreateFmt('script %s has no variable %s', [ScriptName, VarName]);
+    Cell.AsInteger := Value;
+    TestLogW('  ' + Script.ScriptFileName + '.' + UnicodeString(VarName) + UnicodeString(Format(' = %d', [Value])));
+    Exit;
+  end;
+  raise Exception.CreateFmt('no running script %s', [ScriptName]);
+end;
+
+procedure StartScriptFor(Human: TPlayer; const Name: string);
+var
+  Active: TPlayer;
+  Started: Boolean;
+begin
+  Active := GetPlayer;
+  SetActivePlayer(Human);
+  try
+    Started := TryStartScriptByName(Human.CurrentStar, Human.CurrentPlanet, WideString(Name));
+  finally
+    SetActivePlayer(Active);
+  end;
+  TestLog(Format('  script %s started: %s', [Name, BoolToStr(Started, True)]));
 end;
 
 procedure LogPlanets;
@@ -1148,6 +1300,8 @@ begin
       Inc(Result);
 end;
 
+function GovernmentAnswer(const Action: string): TObjectGI; forward;
+
 function ReadValue(Words: TStrings; var Index: Integer): Int64;
 var
   Word: string;
@@ -1164,8 +1318,21 @@ begin
   end;
   if (Word <> '') and (Word[1] in ['-', '0'..'9']) then
     Exit(StrToInt64(Word));
-  if ((Word = 'day') or (Word = 'human') or (Word = 'humans') or (Word = 'maps')) and ((Galaxy = nil) or CoopSnapshotLoadPending) then
+  if ((Word = 'day') or (Word = 'human') or (Word = 'humans') or (Word = 'maps') or (Word = 'scriptdialogs')
+      or (Word = 'scriptstate') or (Word = 'govexit')) and ((Galaxy = nil) or CoopSnapshotLoadPending) then
     raise ENoGalaxy.Create('no galaxy');
+  if Word = 'scriptdialogs' then
+    Exit(ScriptDialogueCount(nil));
+  if Copy(Word, 1, 10) = 'scriptvar:' then
+  begin
+    if (Galaxy = nil) or CoopSnapshotLoadPending then
+      raise ENoGalaxy.Create('no galaxy');
+    Exit(ScriptVarValue(Copy(Words[Index - 1], 11, MaxInt)));
+  end;
+  if Word = 'scriptstate' then
+    Exit(ScriptsFingerprint and $7FFFFFFF);
+  if Word = 'govexit' then
+    Exit(Ord((CurrentScreenId = screenGovernment) and (GovernmentAnswer('exit') <> nil)));
   if Word = 'day' then
     Exit(Galaxy.CurrentTurn);
   if Word = 'human' then
@@ -1865,6 +2032,10 @@ begin
         AddSatellite(HumanAt(Words[2]))
       else if LowerCase(Words[1]) = 'loot' then
         AddPlanetLoot(HumanAt(Words[2]))
+      else if LowerCase(Words[1]) = 'script' then
+        StartScriptFor(HumanAt(Words[2]), Words[3])
+      else if LowerCase(Words[1]) = 'scriptvar' then
+        SetScriptVar(Words[2], Words[3], StrToInt(Words[4]))
       else
         raise Exception.CreateFmt('unknown cheat %s', [Words[1]]);
     end
@@ -1884,6 +2055,10 @@ begin
     end
     else if Command = 'planets' then
       LogPlanets
+    else if Command = 'scripts' then
+      LogScripts
+    else if Command = 'dialogues' then
+      LogStartingDialogues
     else if Command = 'shopbuy' then
     begin
       if CurrentScreenId <> screenEquipmentShop then

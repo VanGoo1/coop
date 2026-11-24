@@ -5,7 +5,7 @@ rediscovered. Each item says how it was established. The plan, phases and checkl
 live on the plan page (https://claude.ai/artifact/NcD24KQJktizgNW5Sd7YWo); decisions and
 their reasons are in [DECISIONS.md](DECISIONS.md).
 
-Last updated: 2026-11-23 (network item actions, p3-ship).
+Last updated: 2026-11-24 (network script dialogues, p3-gov part 2).
 
 ## 1. Workspace
 
@@ -701,6 +701,90 @@ PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
   `RunDialogCode`, injected answers; part 2), the planetary battle and its result (phase 5,
   `p5-robots`), the prison text quest and its days (`AdvanceDays`, phase 5). Bail, a turn-in, the
   liberator's rewards and the prison are not exercised by the test.
+
+### Network script dialogues (2026-11-24, checklist `p3-gov`, second part)
+
+- Where the screens call into script code (government `fGov`; the planet screen `fPlanet` only
+  starts the global scripts): `RunGlobalScriptsForContext(Star, 0)` when the screen opens (script
+  templates whose condition holds may start), then per running script with a dialogue at this
+  planet (`TScriptPlanet.DialogChoiceText` names the dialogue) `CallDialogByVariable` /
+  `CallDialog`; the dialogue's code calls `DChange(n)`, which sets `ScriptDialogIndex`; the screen
+  then shows message n (`CallDialogMessage`: `DText`, `DAdd(answer)`), and an answer runs
+  `ExecuteDialogAnswer` (its action, then `DChange` again or a keyword answer). `RunDialogCode`
+  (the script's shared dialogue code), `CurrentAnswer` data and the injected answers of other
+  scripts (`InjectAnswer`, `TScriptDialogInjection.ActionCode` run as script text) take the same
+  path. Answer text before `~` is a keyword the screen acts on: `hangar`, `planet`, `goods`,
+  `shop`, `exit`, `fastexit`, `takeoff`, `continue`, `main`, `exit_news`, `exit_end`, `restart`,
+  `block`, `snap`; a lone `exit` is the government's own way back.
+- The scripts' random numbers (`Rnd`) come from `Galaxy.RandomState`, which the save keeps:
+  script code run on the host with the same state before gives the same numbers. Script variables
+  of kind `vkDword` hold object addresses (ships, planets) and differ between copies; integer,
+  float and string variables do not.
+- Vanilla `MS_Begin` (the start script, running from day 1) has dialogues at three planets:
+  `dPlanetPlayer` at the start planet (Земля for humans), `dPlanetOther` at the other planet of
+  the star, `dPlanet2` in another star. `dPlanetPlayer` starts nothing until `dFlyQuestBegin` is
+  set, which the ranger centre's talk does (`fRuinsTalk`, not traced yet). With it set, the
+  dialogue starts the goods quest (message 5: the medical base `MC` is built in the star if
+  needed, goods change at the other planet, a news item), and its only answer `hangar~...` sets
+  `dGoodsQuestBegin = CurTurn()` and leaves for the hangar.
+- The client plays a script dialogue itself; the host repeats it. Every screen call into script
+  code goes through a wrapper (`CoopDialogs`: `CoopCallDialog`, `CoopCallDialogMessage`,
+  `CoopExecuteDialogAnswer`, `CoopRunDialogCode`, `CoopSetAnswerData`, `CoopExecuteScriptText`,
+  `CoopRunGlobalScripts`), which on a network client records a step: kind, script index and file
+  name, the current script, the argument, the text, the star, `RandomState` and
+  `ScriptDialogIndex` before; after it the dialogue index, the script count and a checksum and
+  count of what the script functions gave the screen (`ScriptDialogEmit` from `DAnswer`: the
+  answer's keyword and number; from `InjectAnswer`: the dialogue and data). A screen call made
+  inside a step (a `continue` answer starting the next dialogue) is its own step, marked on the
+  outer one. A command the screen sends while a step runs (a quest turned in) rides inside the
+  trace at its place.
+- The steps go as one `ckDialog` command (protocol version 11) when the client's tick finds them
+  waiting, or before its next command or its orders. After a refused command (the layout held)
+  the steps are dropped, since the next snapshot replaces the state they were made on.
+- The host waits (`ECommandLater`) while a dialog is open over its own screen (`ShopGridBusy`).
+  It saves `CurrentScript`, `ScriptDialogIndex`, `RequestedScreenId` and `RandomState`, swaps the
+  dialogue rule lists (`ScriptDialogOverrides`, `Injections`, `Blocks`) and the request queues
+  (text quests, arcade and planetary battles, videos, staged arcade ships, take-off and end-turn
+  requests) for empty ones, and runs every step with `ScriptReplayActive`: `DText`, `DAddText`,
+  the answers' display, message boxes, forms, video, music, effects, the star map view and the
+  game's end (`ScriptUiMuted`) do nothing. Each step runs with the client's `RandomState`; its
+  checksum and count must match, and for a step without nested steps also the dialogue index and
+  the script count. The first difference stops the replay and refuses the command. Requests the
+  steps queued are logged as left to the client and dropped. At the end `ScriptsFingerprint`
+  (script names, non-address variables, the planets with a script dialogue) is compared; a
+  difference is counted (`net:dialoguediffs`) and the next snapshot carries the host's. Item ids
+  the client got are paired as for the government's commands.
+- Not traced yet: the take-off scripts (`RunTurnCode` and `RunGlobalScriptsForContext(..., 1)`
+  from the hangar, `fPlanetNO` and `panelRuins`), the jump and arcade global scripts, mod UI code
+  (`ExecuteGameplayUiCode`), the station's (`fRuinsTalk`) and the talks' (`fTalk`) dialogues.
+  Script functions that read `CurrentScreenId` see the host's screen during a replay; message box
+  results are not carried; the game-end functions are muted on the host.
+- Test aids: autotest `scripts` (templates, running scripts, planets with a script dialogue),
+  `dialogues` (which dialogues start now; runs their code, for finding test cases), `land script`,
+  `cheat script <human> <template>` (`TryStartScriptByName` as that human), `cheat scriptvar
+  <script> <var> <n>`, values `scriptvar:<script>.<var>`, `scriptdialogs`, `scriptstate`,
+  `govexit`, session values `dialogues` (client: traces sent; host: traces applied, also counted
+  in `commands`), `actions` (host: applied commands other than traces) and `dialoguediffs`. `SR_SCRIPT_SOURCE=<part of a script
+  name>` logs that script's source text (init, turn and dialogue code, messages, answers) as it
+  loads.
+- Test (`run-net.ps1`, `net-dialog-*.txt`): the host sets `MS_Begin.dFlyQuestBegin = 1`; the
+  client lands on Земля, opens the government, gets the goods quest's message, answers it and
+  goes to the hangar. The host takes the three traced commands (landing, government, answer)
+  with no refusal and no state difference, its `dGoodsQuestBegin` is set, and after the next
+  snapshot the client's is the same. Passed with a 64-bit client (run `20261124-153447-net`) and
+  a 32-bit client (run `20261124-153746-net`).
+- With protocol version 11 the planet and government screens send traces too (opening the planet
+  screen runs the global scripts; the government screen runs the scripts' dialogue code on every
+  visit, 17 steps in a new game), so on the host `net:commands` counts them. `net-gov` waited for
+  six commands and checked before the client's battle was declined; host tests that count the
+  client's actions now wait for `net:actions`. `net`, `net-orders`, `net-attack`, `net-goods`,
+  `net-equip`, `net-storage`, `net-service`, `net-items`, `net-drop`, `net-tranc` and
+  `net-planet` passed with protocol version 11 (runs `20261124-153859-net` to
+  `20261124-154936-net`); `net-gov` with `net:actions` passed with a 64-bit and a 32-bit client
+  (runs `20261124-155906-net`, `20261124-160040-net`; no warnings, so no script state
+  difference over its 17-step government visits), and `net-dialog`, `net-goods`, `net-equip`,
+  `net-storage` and `net-drop` passed again after the change (runs `20261124-160214-net` to
+  `20261124-160716-net`).
 
 ## 4. The FPC port: what matters for co-op
 

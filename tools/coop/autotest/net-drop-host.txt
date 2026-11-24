@@ -21,7 +21,7 @@ cheat micromodule 2 engine
 cheat protoplasm 2 30 same
 set i0 items 2
 set e0 equipped 2
-waitfor net:commands >= 1 timeout=180      # the client bought goods
+waitfor net:actions >= 1 timeout=180      # the client bought goods
 set g0 goods 2
 assert $g0 > 5
 waitfor goods 2 < $g0 timeout=180          # thrown out

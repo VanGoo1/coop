@@ -356,3 +356,18 @@ client's snapshot keeps the host's wealth averages instead of counting them agai
 the prices the host checks depend on them. The government's script dialogues are left for a
 remote dialogue protocol (part 2): their code runs inside the screen and cannot be repeated from
 a result.
+
+## 2026-11-24: Script dialogues run on the client and are repeated by the host as a trace
+
+A script dialogue is code that runs inside the screen: every answer may change script
+variables, start other scripts, build objects or queue a quest, and what comes next depends on
+it. Two ways were weighed: the host runs the dialogue and sends each message to the client (a
+remote dialogue), or the client runs it and the host repeats it. The first makes every answer
+wait for the network and needs a client screen that shows text it did not make. The second
+keeps the client's screens as in single player, as the shop commands do. So the client plays
+the dialogue, and every call its screen makes into script code is recorded as a step with the
+random state before it and a checksum of what the script gave the screen. The host repeats the
+steps as that human with the screens muted and stops at the first step that went otherwise,
+which refuses the command; the next snapshot then sets the client right. Requests the steps
+queue (text quests, battles) are the client's to play and are dropped on the host. The same
+wrappers will serve the station's and the talks' dialogues.

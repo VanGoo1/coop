@@ -37,6 +37,7 @@ implementation
 
 uses
   GameDiagnostics,
+  CoopDialogs,
   aCalc,
   Classes,
   SysUtils,
@@ -131,7 +132,8 @@ begin
     SelectMusic;
     if TemporaryShopSlots <> nil then
       RestoreTemporaryShopStock;
-    RunGlobalScriptsForContext(GetPlayer.CurrentStar, 0);
+    SetDialogScreen(dscPlanet);
+    CoopRunGlobalScripts(GetPlayer.CurrentStar, 0);
     PruneExpiredPersistentPlayerMessages;
     BuildTemporaryShopSlotGrid;
   end;

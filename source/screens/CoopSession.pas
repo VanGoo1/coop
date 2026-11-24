@@ -14,9 +14,9 @@ unit CoopSession;
 // repeats it for that human as soon as its galaxy is not being computed, in the order the
 // commands came, and answers whether it could. Trade at planets and stations, the equipment
 // shop, the ship screen, the hangar, the uninhabited planet's screen and the government's own
-// choices (bribe, map, bail, quests, planetary battles declined, prison) go so far; the
-// government's script dialogues, station services and talks are still lost with the next
-// snapshot.
+// choices (bribe, map, bail, quests, planetary battles declined, prison) go so far, and the
+// scripts' dialogues in the government as traces of their steps (CoopDialogs); station services
+// and talks are still lost with the next snapshot.
 //
 // Start: --coop-host[=port] on the host, --coop-join=<address>[:port] on the client
 // (default port CoopDefaultPort). The host's game must have a human for every client: a
@@ -122,7 +122,10 @@ function CoopLoadPendingSnapshot: Boolean;
 // Autotest values net:<name>: clients, sent, acked, mismatched, orders (applied), rejected,
 // aimed (orders with weapon targets), commands (applied), refused (commands) (host); connected,
 // applied, day, matched, mismatched, ready (orders sent), taken, issued (commands sent),
-// commands (done by the host), refused (commands the host refused) (client).
+// commands (done by the host), refused (commands the host refused), dialogues (dialogue traces
+// sent) (client); dialogues (dialogue traces applied, counted in commands too), actions (applied
+// commands other than dialogue traces), dialoguediffs (dialogues whose scripts ended otherwise
+// than the client's) (host).
 // False for an unknown name.
 function CoopSessionValue(const Name: string; out Value: Int64): Boolean;
 
@@ -147,6 +150,7 @@ uses
   aSaveLoad,
   aScript,
   CoopCommands,
+  CoopDialogs,
   CoopHotSeat,
   CoopNet,
   CoopOrders,
@@ -184,6 +188,8 @@ var
   SentCount, AcksMatched, AcksMismatched: Integer;
   OrdersApplied, OrdersRejected, OrdersAimed: Integer;
   CommandsApplied, CommandsRefused: Integer;
+  // Host: the applied commands that carried a client's dialogue steps (ckDialog).
+  DialoguesApplied: Integer;
   AwaitingOrders: Boolean = False;
 
   // Client.
@@ -205,6 +211,8 @@ var
   OrdersSent, OrdersTaken: Integer;
   CommandSequence: Cardinal = 0;
   CommandsIssued, CommandsDone, CommandsDenied: Integer;
+  // Client: dialogue traces sent (CoopDialogs).
+  DialoguesSent: Integer;
   // The ship layout (CoopCommands.WriteShipLayout) the host has or will have: loaded with the
   // snapshot or sent since.
   KnownLayout: TBufEC = nil;
@@ -707,7 +715,7 @@ var
   Command: TBufEC;
   Turn: Integer;
   Sequence: Cardinal;
-  Done, Later: Boolean;
+  Done, Later, IsDialogue: Boolean;
   Text: UnicodeString;
 begin
   if (Peers = nil) or not CommandsCanApply then
@@ -727,6 +735,7 @@ begin
       try
         Turn := Command.GetInt32;
         Sequence := Command.GetUInt32;
+        IsDialogue := (Command.Position < Command.DataSize) and (Command.GetByteAt(Command.Position) = ckDialog);
         Human := PeerHuman(Peer);
         if Human = nil then
         begin
@@ -751,6 +760,8 @@ begin
         if Done then
         begin
           Inc(CommandsApplied);
+          if IsDialogue then
+            Inc(DialoguesApplied);
           LogGameMessage(gllInfo, 'net', WideFormat('Command %d of %s: %s', [Sequence, Human.Name, Text]));
         end
         else
@@ -885,6 +896,8 @@ begin
   end;
 end;
 
+procedure FlushDialogTrace; forward;
+
 procedure CoopSendOrders;
 var
   Payload: TBufEC;
@@ -896,6 +909,7 @@ begin
     LogGameMessage(gllWarning, 'net', 'The turn ended without a connection to the host; no orders sent');
     Exit;
   end;
+  FlushDialogTrace;
   CoopSendShipLayout;
   Payload := TBufEC.Create;
   try
@@ -909,7 +923,7 @@ begin
   LogGameMessage(gllInfo, 'net', WideFormat('Orders of %s for day %d sent', [GetPlayer.Name, Galaxy.CurrentTurn]));
 end;
 
-procedure SendCommand(Command: TBufEC; const What: UnicodeString);
+procedure SendCommandNow(Command: TBufEC; const What: UnicodeString);
 var
   Payload: TBufEC;
 begin
@@ -930,6 +944,46 @@ begin
   end;
   Inc(CommandsIssued);
   LogGameMessage(gllInfo, 'net', WideFormat('Command %d sent: %s', [CommandSequence, What]));
+end;
+
+// The script steps a screen ran (CoopDialogs) go as one command, unless the host refused a
+// command since the last snapshot: the copies differ then, and the steps would go otherwise.
+procedure FlushDialogTrace;
+var
+  Command: TBufEC;
+  Count: Integer;
+begin
+  if not DialogTracePending or (Galaxy = nil) or (GetPlayer = nil) then
+    Exit;
+  Command := TBufEC.Create;
+  try
+    Count := TakeDialogTrace(Command, GetPlayer);
+    if Count = 0 then
+      Exit;
+    if LayoutHeld then
+    begin
+      LogGameMessage(gllInfo, 'net', Format('%d dialogue steps not sent: the host refused a command since the last snapshot', [Count]));
+      Exit;
+    end;
+    Inc(DialoguesSent);
+    SendCommandNow(Command, WideFormat('%d dialogue steps', [Count]));
+  finally
+    Command.Free;
+  end;
+end;
+
+// A command made while a dialogue step runs (a quest turned in when a script's answer leads back to
+// the government's choices) rides inside the dialogue's steps; any other goes after them.
+procedure SendCommand(Command: TBufEC; const What: UnicodeString);
+begin
+  if DialogTraceOpen then
+  begin
+    EmbedCommand(Command);
+    LogGameMessage(gllInfo, 'net', WideFormat('Command kept in the dialogue steps: %s', [What]));
+    Exit;
+  end;
+  FlushDialogTrace;
+  SendCommandNow(Command, What);
 end;
 
 procedure CoopSendGoodsTrade(Buy: Boolean; Good: Byte; Count, UnitPrice: Integer; FromShip: TShip);
@@ -1307,6 +1361,8 @@ begin
   if InterLockedExchange(AckReady, 0) <> 0 then
     if Server <> nil then
       SendAck;
+  if DialogTracePending then
+    FlushDialogTrace;
   if (Pending <> nil) and ClientCanApply then
     ApplyPending;
 end;
@@ -1336,6 +1392,8 @@ begin
   end;
   PlayerHoldShip := GetPlayer;
   RememberLayout;
+  DropDialogTrace;
+  DialogTraceEnabled := True;
   RefreshPlayerHoldView(False);
   StarMapWeaponPanelOpen := False;
   SpaceViewPosition := GetPlayer.Position;
@@ -1530,6 +1588,7 @@ begin
   if not Started then
     Exit;
   GameNetworkTick := nil;
+  DialogTraceEnabled := False;
   CoopBeforePlayerStarTurn := nil;
   CoopNetworkHost := False;
   CoopStopNetwork(Peers);
@@ -1587,6 +1646,17 @@ begin
     else
       Value := CommandsDone;
   end
+  else if Name = 'dialogues' then
+  begin
+    if CoopRole = crHost then
+      Value := DialoguesApplied
+    else
+      Value := DialoguesSent;
+  end
+  else if Name = 'actions' then
+    Value := CommandsApplied - DialoguesApplied
+  else if Name = 'dialoguediffs' then
+    Value := DialogStateDiffs
   else if Name = 'refused' then
   begin
     if CoopRole = crHost then

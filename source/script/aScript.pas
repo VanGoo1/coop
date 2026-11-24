@@ -582,6 +582,22 @@ var
 
   ScriptRequestThread: TScriptThread;
 
+  // Co-op (CoopDialogs, checklist p3-gov): set while the host repeats script code that a network
+  // client's screen ran (a dialogue). The screens, boxes and videos that code would reach are the
+  // client's, so the script functions that show something leave it out (ScriptUiMuted).
+  ScriptReplayActive: Boolean = False;
+
+  // Co-op: told what a dialogue's script functions gave the screen (an answer, an injected
+  // answer, a talk asked for), so that the host can compare its repetition with the client's.
+  ScriptDialogEmitHook: procedure(const Key: WideString; Value: Integer) = nil;
+
+// True while the host repeats a client's dialogue (ScriptReplayActive): the script function Name
+// shows nothing then. Logged.
+function ScriptUiMuted(const Name: string): Boolean;
+
+// A dialogue's script function gave the screen something (ScriptDialogEmitHook).
+procedure ScriptDialogEmit(const Key: WideString; Value: Integer);
+
 procedure AddScriptCallHistory(E: Exception);
 
 procedure ClearPendingScriptRequests;
@@ -769,6 +785,31 @@ begin
   except
     // Diagnostics must not replace the script's original exception.
   end;
+end;
+
+// A piece of a script's source text; SR_SCRIPT_SOURCE=<part of a script's file name> logs it (for
+// finding out what a script does, e.g. when its dialogue starts).
+function ReadScriptSource(Buffer: TBufEC; const FileName, Part: WideString): WideString;
+var
+  Wanted: string;
+begin
+  Result := Buffer.ReadWideString;
+  Wanted := LowerCase(GetEnvironmentVariable('SR_SCRIPT_SOURCE'));
+  if (Wanted <> '') and (Pos(Wanted, LowerCase(string(FileName))) > 0) then
+    LogGameMessage(gllInfo, 'script', FileName + ' ' + Part + ': ' + Result);
+end;
+
+function ScriptUiMuted(const Name: string): Boolean;
+begin
+  Result := ScriptReplayActive;
+  if Result then
+    LogGameMessage(gllInfo, 'script', Name + ' left out: the host repeats a client''s dialogue');
+end;
+
+procedure ScriptDialogEmit(const Key: WideString; Value: Integer);
+begin
+  if Assigned(ScriptDialogEmitHook) then
+    ScriptDialogEmitHook(Key, Value);
 end;
 
 procedure ClearPendingScriptRequests;
@@ -3479,7 +3520,7 @@ begin
         SetGroupRelation(GroupRelations[I].Group2, GroupRelations[I].Group1, DecodeScriptRelationLevel(GroupRelations[I].Relation2To1));
     end;
   Analyzer := TCodeAnalyzerEC.Create;
-  Analyzer.Tokenize(Buffer.ReadWideString);
+  Analyzer.Tokenize(ReadScriptSource(Buffer, ScriptFileName, 'init'));
   Analyzer.RemoveComments;
   Analyzer.RemoveNewlines;
   Analyzer.RemoveWhitespace;
@@ -3513,7 +3554,7 @@ begin
       end;
     end;
   Analyzer := TCodeAnalyzerEC.Create;
-  Analyzer.Tokenize(Buffer.ReadWideString);
+  Analyzer.Tokenize(ReadScriptSource(Buffer, ScriptFileName, 'turn'));
   Analyzer.RemoveComments;
   Analyzer.RemoveNewlines;
   Analyzer.RemoveWhitespace;
@@ -3529,7 +3570,7 @@ begin
   if Version > 5 then
   begin
     Analyzer := TCodeAnalyzerEC.Create;
-    Analyzer.Tokenize(Buffer.ReadWideString);
+    Analyzer.Tokenize(ReadScriptSource(Buffer, ScriptFileName, 'dialogue code'));
     Analyzer.RemoveComments;
     Analyzer.RemoveNewlines;
     Analyzer.RemoveWhitespace;
@@ -3610,7 +3651,7 @@ begin
       State.EntryCode.ScriptFunLinked := True;
     end;
     Analyzer := TCodeAnalyzerEC.Create;
-    Analyzer.Tokenize(Buffer.ReadWideString);
+    Analyzer.Tokenize(ReadScriptSource(Buffer, ScriptFileName, 'state ' + State.Name));
     Analyzer.RemoveComments;
     Analyzer.RemoveNewlines;
     Analyzer.RemoveWhitespace;
@@ -3631,7 +3672,7 @@ begin
     Dialogs.Add(Dialog);
     Dialog.Name := Buffer.ReadWideString;
     Analyzer := TCodeAnalyzerEC.Create;
-    Analyzer.Tokenize(Buffer.ReadWideString);
+    Analyzer.Tokenize(ReadScriptSource(Buffer, ScriptFileName, 'dialogue ' + Dialog.Name));
     Analyzer.RemoveComments;
     Analyzer.RemoveNewlines;
     Analyzer.RemoveWhitespace;
@@ -3653,7 +3694,7 @@ begin
     DialogMessages.Add(DialogMessage);
     DialogMessage.Name := Buffer.ReadWideString;
     Analyzer := TCodeAnalyzerEC.Create;
-    Analyzer.Tokenize(Buffer.ReadWideString);
+    Analyzer.Tokenize(ReadScriptSource(Buffer, ScriptFileName, 'message ' + IntToWideString(I) + ' ' + DialogMessage.Name));
     Analyzer.RemoveComments;
     Analyzer.RemoveNewlines;
     Analyzer.RemoveWhitespace;
@@ -3674,7 +3715,7 @@ begin
     DialogAnswers.Add(DialogAnswer);
     DialogAnswer.Name := Buffer.ReadWideString;
     Analyzer := TCodeAnalyzerEC.Create;
-    Analyzer.Tokenize(Buffer.ReadWideString);
+    Analyzer.Tokenize(ReadScriptSource(Buffer, ScriptFileName, 'answer ' + IntToWideString(I) + ' ' + DialogAnswer.Name));
     Analyzer.RemoveComments;
     Analyzer.RemoveNewlines;
     Analyzer.RemoveWhitespace;
@@ -3688,7 +3729,7 @@ begin
     DialogAnswer.AnswerCode.LinkAll(InitCode.LocalVar, False);
     DialogAnswer.AnswerCode.ScriptFunLinked := True;
     Analyzer := TCodeAnalyzerEC.Create;
-    Analyzer.Tokenize(Buffer.ReadWideString);
+    Analyzer.Tokenize(ReadScriptSource(Buffer, ScriptFileName, 'answer action ' + IntToWideString(I) + ' ' + DialogAnswer.Name));
     Analyzer.RemoveComments;
     Analyzer.RemoveNewlines;
     Analyzer.RemoveWhitespace;

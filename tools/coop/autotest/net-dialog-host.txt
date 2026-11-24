@@ -1,0 +1,36 @@
+# p3-gov, script dialogues, host side: a new game with two humans; the client
+# (net-dialog-client.txt) lands on the planet of its star with a script's dialogue at its
+# government (MS_Begin's goods quest, opened by a cheat) and answers it; the host repeats the script steps, and the scripts end as on the
+# client. Runs with:
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-dialog-host.txt -ClientScript tools/coop/autotest/net-dialog-client.txt -HostArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+scripts
+cheat scriptvar MS_Begin dFlyQuestBegin 1  # as after the ranger centre's talk: the start
+                                           # planet's government has the script's dialogue
+endturns planet 2 != 0 timeout=900
+set s0 scriptdialogs
+endturns net:commands >= 3 timeout=900     # landing, the government, the answer
+assert net:refused == 0
+assert net:dialoguediffs == 0
+assert scriptvar:MS_Begin.dGoodsQuestBegin != 0
+endturns net:clients == 0 timeout=900      # until the client has checked the next day and left
+assert net:refused == 0
+assert net:mismatched == 0
+assert net:dialoguediffs == 0
+scripts
+waitfor idle
+shot host-last
+end

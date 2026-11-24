@@ -155,6 +155,7 @@ implementation
 
 uses
   GameDiagnostics,
+  CoopDialogs,
   GI_MessageBox,
   aGalaxyEvent,
   fEquipmentShop,
@@ -489,6 +490,7 @@ var
   Portrait: TObjectGI;
 begin
   Stage := 0;
+  SetDialogScreen(dscGovernment);
   try
     if not MusicInPlanetEnabled then
       MusicManager.RequestFadeOut;
@@ -509,7 +511,7 @@ begin
       SelectMusic;
       if TemporaryShopSlots <> nil then
         RestoreTemporaryShopStock;
-      RunGlobalScriptsForContext(GetPlayer.CurrentStar, 0);
+      CoopRunGlobalScripts(GetPlayer.CurrentStar, 0);
       PruneExpiredPersistentPlayerMessages;
       BuildTemporaryShopSlotGrid;
     end;
@@ -1320,7 +1322,7 @@ begin
   while ScriptDialogCursor < ScriptDialogNames.GetCount do
   begin
     Script := TScript(ScriptDialogNames.GetDataAt(ScriptDialogCursor));
-    Script.CallDialogByVariable(ScriptDialogNames.GetTextAt(ScriptDialogCursor));
+    CoopCallDialog(Script, ScriptDialogNames.GetTextAt(ScriptDialogCursor));
     if ScriptDialogIndex >= 0 then
       Break;
     Inc(ScriptDialogCursor);
@@ -1332,7 +1334,7 @@ begin
     for I := 0 to Galaxy.Scripts.Count - 1 do
     begin
       Script := Galaxy.Scripts[I];
-      Script.RunDialogCode;
+      CoopRunDialogCode(Script);
     end;
     if ScriptDialogOverrides.Count > 0 then
     begin
@@ -1345,11 +1347,11 @@ begin
           Priority := PScriptDialogOverride(ScriptDialogOverrides[I]).Priority;
         end;
       Script := PScriptDialogOverride(ScriptDialogOverrides[Selected]).Script;
-      Script.InitCode.LocalVar.GetVar('GAnswerData').SetDword(PScriptDialogOverride(ScriptDialogOverrides[Selected]).AnswerData);
+      CoopSetAnswerData(Script, PScriptDialogOverride(ScriptDialogOverrides[Selected]).AnswerData);
       Text := PScriptDialogOverride(ScriptDialogOverrides[Selected]).DialogName;
       if Text <> '' then
       begin
-        Script.CallDialogByVariable(Text);
+        CoopCallDialog(Script, Text);
         if ScriptDialogIndex < 0 then
           LogGameMessage(gllWarning, 'script', 'Dialog failed to start: ' + Text + '; script=' + Script.ScriptFileName);
       end;
@@ -1472,7 +1474,7 @@ begin
   while ScriptDialogCursor < ScriptDialogNames.GetCount do
   begin
     Script := ScriptDialogNames.GetDataAt(ScriptDialogCursor);
-    Script.CallDialogByVariable(ScriptDialogNames.GetTextAt(ScriptDialogCursor));
+    CoopCallDialog(Script, ScriptDialogNames.GetTextAt(ScriptDialogCursor));
     if ScriptDialogIndex >= 0 then
       Break;
     Inc(ScriptDialogCursor);
@@ -1529,17 +1531,17 @@ procedure TfGov.StartScriptMessage(Action: PtrInt);
 begin
   ClearDialogChoices;
   CurrentScript := TScript(Action);
-  CurrentScript.CallDialogMessage(ScriptDialogIndex);
+  CoopCallDialogMessage(CurrentScript, ScriptDialogIndex);
 end;
 
 procedure TfGov.RunScriptAnswer(Answer: PtrInt);
 begin
   ClearDialogChoices;
   ScriptDialogIndex := -1;
-  CurrentScript.ExecuteDialogAnswer(Answer);
+  CoopExecuteDialogAnswer(CurrentScript, Answer);
   if ScriptDialogIndex < 0 then
     RaiseWideMessage('I_Script');
-  CurrentScript.CallDialogMessage(ScriptDialogIndex);
+  CoopCallDialogMessage(CurrentScript, ScriptDialogIndex);
 end;
 
 procedure TfGov.RunScriptAnswerKeepingScroll(Answer: PtrInt);
@@ -1554,7 +1556,7 @@ begin
   CaptureGalaxyPreview(Self);
   SaveManagerReturnScreenId := FormToId(Self);
   SaveGameToFile(SaveManagerScreen.GetAutoSavePath, 'as');
-  CurrentScript.ExecuteDialogAnswer(Answer);
+  CoopExecuteDialogAnswer(CurrentScript, Answer);
   if not HangarScreen.TryTakeOff then
     RequestedScreenId := screenHangar;
   RequestClose(1);
@@ -1562,35 +1564,35 @@ end;
 
 procedure TfGov.RunScriptPlanetAnswer(Answer: PtrInt);
 begin
-  CurrentScript.ExecuteDialogAnswer(Answer);
+  CoopExecuteDialogAnswer(CurrentScript, Answer);
   RequestedScreenId := screenPlanet;
   RequestClose(1);
 end;
 
 procedure TfGov.RunScriptGoodsAnswer(Answer: PtrInt);
 begin
-  CurrentScript.ExecuteDialogAnswer(Answer);
+  CoopExecuteDialogAnswer(CurrentScript, Answer);
   RequestedScreenId := screenGoodsShop;
   RequestClose(1);
 end;
 
 procedure TfGov.RunScriptShopAnswer(Answer: PtrInt);
 begin
-  CurrentScript.ExecuteDialogAnswer(Answer);
+  CoopExecuteDialogAnswer(CurrentScript, Answer);
   RequestedScreenId := screenEquipmentShop;
   RequestClose(1);
 end;
 
 procedure TfGov.RunScriptHangarAnswer(Answer: PtrInt);
 begin
-  CurrentScript.ExecuteDialogAnswer(Answer);
+  CoopExecuteDialogAnswer(CurrentScript, Answer);
   RequestedScreenId := screenHangar;
   RequestClose(1);
 end;
 
 procedure TfGov.RunScriptNewsExitAnswer(Answer: PtrInt);
 begin
-  CurrentScript.ExecuteDialogAnswer(Answer);
+  CoopExecuteDialogAnswer(CurrentScript, Answer);
   RequestedScreenId := screenInfo;
   RequestClose(1);
 end;
@@ -2116,8 +2118,7 @@ begin
   Injection := PScriptDialogInjection(Answer);
   if Injection.ActionCode <> '' then
   begin
-    CurrentScript := Injection.ActionScript;
-    ExecuteScriptText(Injection.ActionCode, CurrentScript.InitCode.LocalVar);
+    CoopExecuteScriptText(Injection.ActionScript, Injection.ActionCode);
   end;
   Text := Injection.Answer;
   PartCount := CountDelimitedPartsW(Text, '~');
@@ -2129,13 +2130,13 @@ begin
   end;
   ClearDialogChoices;
   CurrentScript := Injection.Script;
-  CurrentScript.InitCode.LocalVar.GetVar('GAnswerData').SetDword(Injection.AnswerData);
+  CoopSetAnswerData(CurrentScript, Injection.AnswerData);
   ScriptDialogIndex := -1;
-  CurrentScript.CallDialogByVariable(Injection.DialogName);
+  CoopCallDialog(CurrentScript, Injection.DialogName);
   if ScriptDialogIndex < 0 then
     BuildGovernmentChoices(True)
   else
-    CurrentScript.CallDialogMessage(ScriptDialogIndex);
+    CoopCallDialogMessage(CurrentScript, ScriptDialogIndex);
 end;
 
 procedure TfGov.RunInjectedAnswerKeepingScroll(Answer: PtrInt);
@@ -2147,7 +2148,7 @@ end;
 procedure TfGov.RunScriptRestartAnswer(Answer: PtrInt);
 begin
   DialogText := '';
-  CurrentScript.ExecuteDialogAnswer(Answer);
+  CoopExecuteDialogAnswer(CurrentScript, Answer);
   RefreshGovernmentDialog;
 end;
 
