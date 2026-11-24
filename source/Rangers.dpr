@@ -550,6 +550,16 @@ begin
       CoopTestStations := True;
       LogGameMessage(gllInfo, 'startup', 'Test aid: new games put a station of every kind but a pirate base and a dominion in the start star');
     end
+    else if ParamStr(ArgumentIndex) = '--coop-test-dominion' then
+    begin
+      CoopTestDominion := True;
+      LogGameMessage(gllInfo, 'startup', 'Test aid: with --coop-test-stations, a dominion in the start star too; dominions stay where they are and are kept whole');
+    end
+    else if ParamStr(ArgumentIndex) = '--coop-test-pirate-base' then
+    begin
+      CoopTestPirateBase := True;
+      LogGameMessage(gllInfo, 'startup', 'Test aid: with --coop-test-stations, a pirate base in the start star too');
+    end
     else if ParamStr(ArgumentIndex) = '--coop-test-pirates' then
     begin
       CoopTestPirates := True;

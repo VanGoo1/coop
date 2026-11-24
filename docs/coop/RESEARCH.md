@@ -860,6 +860,84 @@ PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
   travel, program rewards), the dominion, the bridge mode, the military promotion and the
   dominator victory medals given in `M_Main`.
 
+### Network station services (2026-11-24, checklist `p3-gov`, fifth part)
+
+- Protocol 13: `ckStation` ends with a wide string (only the new face's name uses it). New
+  actions 15..31, all quoted and applied by `StationServices.pas` on both sides:
+  investments (`saInvest`: the project, the star of the new station or the war subsidy's planet,
+  the price), trade advice (`saTradeAdvice`), science base (improvement by item id with kind
+  and detail, repair, satellite, research sales and programs), pirate base (nationality with
+  race/portrait/name, side change, nodes, a program for nodes, sub-crack, chameleon, repair),
+  military base (repair, programs earned, liberation operation), the promotion given as the
+  military base's screen opens (`saPromotion`) and the ranger centre's medal for a beaten
+  dominator series (`saVictoryMedal`).
+- Investment quotes are seeded per project (terms in `StationInvestmentTerms`, subsidies and
+  the war subsidy's planet search); a project used within its repeat period is not offered.
+  The host refuses when the place or the price differs.
+- Trade advice and the liberation operation draw from `Galaxy.RandomState`
+  (`FindProfitableTradeRoute`, `TryCreateLiberationGroup`). The client sends the state it had
+  before (object id), the host sets it and repeats the search: same routes and group. When the
+  outcome still differs, the host logs it and keeps its own; the snapshot corrects the client.
+- Unseeded outcomes (the medal from `AwardRandomMedal`, ids of the new station or ships of an
+  investment, a research sale's payment when the galaxy's research differs) are the host's; the
+  client's are replaced by the next snapshot, its new item ids mapped as usual. The promotion's
+  equipment kind (`PickRandomItemType`) is sent instead (`saPromotion`, extra): the ship layout
+  command that follows checks items by kind, and the host refused it while the kinds differed
+  (run `20261124-184306-net`).
+- A dialogue trace sent before a command lists the items the human got meanwhile; the
+  promotion's equipment is made while the station's screen opens, so it was listed twice (by the
+  trace and by `saPromotion`), and the host logged "the client got 1 items, the host 0". Items
+  a station or government action carries are now left out of the trace
+  (`CoopDialogs.ExcludeFromDialogTrace`).
+- The science base's repair takes nodes for node-repaired weapons; the pirate base's repair is
+  charged at the discounted price (the full price is paid back first, as the original does).
+- A coalition ranger is offered the side change at a pirate base only when
+  `PirateClanReal`; the nodes for money only with `Galaxy.ArePirateNodesEnabled` (CustomRules).
+- Test aid `--coop-test-pirate-base` (with `--coop-test-stations`) adds a pirate base too.
+  Autotest: cheats `rankpoints`, `pirateclan`; `stationanswer` names for the new services
+  (CoopAutotest header).
+- Test (`net-bases-*.txt`, `--coop-test-stations --coop-test-pirate-base` on both copies): the
+  client invests, buys trade advice, improves a hull, repairs, buys a satellite at the science
+  base, is promoted, takes the earned programs and orders a liberation operation at the military
+  base, buys a program and the chameleon and changes sides at the pirate base. The host refused
+  nothing and every snapshot matched (run `20261124-204421-net`).
+- The bridge mode is left out (DECISIONS 2026-11-24): only mods' capital ships have it
+  (`CustomBridges`; `EnterRuinsMode` swaps `DockedTo` to a proxy station outside the star). The
+  military base's travel with the base (`DepartWithStation`) only shows the jump screen while
+  the ranger stays docked: nothing to carry. The "war with Klings and pirates" answer only tells
+  the front's state (`I_WarWithKlingAndPirates`).
+
+### Network dominion services (2026-11-24, checklist `p3-gov`, sixth part)
+
+- A dominion (`rstDominion`) serves a pirate (`GetPlayer.OwnerId = oiPirate`) of a pirate rank
+  and credit (`PirateLicenseCash`) the service asks, while it is its star's dominion
+  (`CurrentStar.Dominion = DockedTo`) and not busy; orders that move it take its energy
+  (`RelocationAge`): jump for a ranger 45 and halve the rest, relocation, assault and ambush 150.
+  The quotes and the changes are in `StationServices` (`Dominion*` functions) and used by
+  `fRuinsTalk` and the host alike.
+- Actions 32..39 of `ckStation`: a ship built (`saDominionShip`: the parts as "source:id" in
+  the text, source 0 the shop, 1 the hold, 2 the storage; the shop's grid is put back first),
+  an improvement, the pirate license, the jump for the ranger (object 0: called off),
+  relocation, assault (the faction in value), ambush, pirate raid (`DockedTo.RandomState` before
+  in the object id). The new pirate ship and its months are the host's.
+- A dominion in the Coalition's start star does not live long: from day ~309 its ships shoot it
+  down (hull 100% -> 34% in 4 days), and from energy 135 it leaves on an abduction trip
+  (`TryStartAbductionCycle`); a ranger flying to it lost its landing order when it went
+  (`TStar.HandleObjectLeavingStar`). With `--coop-test-dominion` a dominion therefore stays
+  where it is and is made whole every day (`TRuins.NextDayLogic`).
+- The portal (jump for the ranger) offers only stars of constellations on the map: four draws
+  of a seeded random star; early in a game it often has none ("no routes").
+- Test (`net-dominion-*.txt`, `--coop-test-stations --coop-test-pirate-base
+  --coop-test-dominion` on both copies; cheats `piraterank`, `dominionage`, `charted` (every
+  constellation on the map), `dominionshop` (a hull, engine, tanks and cargo hook into the
+  dominion's shop), autotest command `stations` (place, order, dockable, hull of the stations
+  around)): the client changes sides at the pirate base, buys the license, improves an item,
+  builds a ship of shop parts, orders a raid, a jump and calls it off, and an assault. The host
+  refused nothing and every snapshot matched (run `20261124-214920-net`).
+- The achievements a human was awarded (`AwardedAchievementKeys`, in the human's save) are each
+  machine's own: the client unlocked `BARON` on opening the pirate base with pirate rank 7, the
+  host does not for a client's human. They are left out of the state fingerprint now.
+
 ## 4. The FPC port: what matters for co-op
 
 - Same game logic as the decompilation, ported to FPC with an SDL2 platform layer

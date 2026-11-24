@@ -858,6 +858,10 @@ begin
       else if TypeId = rstDominion then
       begin
         Stage := 7;
+        // Test aid --coop-test-dominion: the dominion in the Coalition's start star would be shot
+        // down within days; it is made whole every day.
+        if CoopTestDominion and (GetHull <> nil) then
+          GetHull.HullPoints := GetHull.Weight;
         AutoApplyMicroModules;
         ApplyInventoryMicroModulesToShopItems;
         Inc(RelocationAge);
@@ -869,7 +873,7 @@ begin
             FlyDate := 0;
             OrderNone(False);
           end;
-          if (FlyToStar = nil) and (Order = soNone) then
+          if (FlyToStar = nil) and (Order = soNone) and not CoopTestDominion then
           begin
             Stage := 8;
             if not TryRelocateToPirateStar and not TryStartAbductionCycle then

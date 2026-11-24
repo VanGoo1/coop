@@ -35,6 +35,7 @@ interface
 uses
   EC_Buf,
   aGalaxy,
+  aItem,
   aPlayer,
   aScript,
   aShip;
@@ -86,6 +87,9 @@ procedure EmbedCommand(Command: TBufEC);
 function TakeDialogTrace(Command: TBufEC; Human: TPlayer): Integer;
 // Client: the recorded steps are dropped (a snapshot replaces the galaxy they were made on).
 procedure DropDialogTrace;
+// Client: Items came with a command of their own (the promotion's equipment, sent with the
+// station action), not with the steps recorded so far, so the steps do not list them.
+procedure ExcludeFromDialogTrace(const Items: array of TItem);
 
 // Host: repeats the steps of a ckDialog command (after the location) as Human, the active
 // player. Embedded runs a command carried in the trace. False: a step went otherwise than on
@@ -518,6 +522,18 @@ begin
   SetLength(Steps, 0);
   TraceScreen := 0;
   FreeAndNil(TraceLocation);
+end;
+
+procedure ExcludeFromDialogTrace(const Items: array of TItem);
+var
+  I, N: Integer;
+begin
+  if Length(Steps) = 0 then
+    Exit;
+  N := Length(TraceItemsBefore);
+  SetLength(TraceItemsBefore, N + Length(Items));
+  for I := 0 to High(Items) do
+    TraceItemsBefore[N + I] := Items[I].Id;
 end;
 
 function TakeDialogTrace(Command: TBufEC; Human: TPlayer): Integer;

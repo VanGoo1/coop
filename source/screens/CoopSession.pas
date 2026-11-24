@@ -114,7 +114,7 @@ procedure CoopSendGovernmentAction(Action: Byte; ObjectId: Cardinal; Value, Numb
 procedure CoopSendStationAction(Action: Byte; ObjectId: Cardinal = 0; Value: Integer = 0; Money: Integer = 0;
     Extra: Integer = 0; Day: Integer = 0); overload;
 procedure CoopSendStationAction(Action: Byte; ObjectId: Cardinal; Value, Money, Extra, Day: Integer;
-    const Items: array of TItem); overload;
+    const Items: array of TItem; const Text: WideString = ''); overload;
 
 // Client: the active player's items are arranged as the ship screen (or the uninhabited planet's
 // satellites panel) left them, no item held; Hold the ship the screen shows, the active player's
@@ -147,6 +147,7 @@ uses
   EC_Struct,
   GameDiagnostics,
   GameSystem,
+  EC_BlockPar,
   GI_MessageLoop,
   GR_Main,
   Globals,
@@ -321,13 +322,27 @@ function StateFingerprint: Cardinal;
 var
   Buffer, Whole: TBufEC;
   I, Count: Integer;
+  Keys: array of TBlockParEC;
+  Empty: TBlockParEC;
 begin
   Buffer := TBufEC.Create;
+  // The achievements a human was awarded are each machine's own (its profile unlocks them; the
+  // host does not for a client's human), so they are left out of the comparison.
+  Empty := TBlockParEC.Create;
+  SetLength(Keys, Galaxy.HumanPlayers.Count);
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+  begin
+    Keys[I] := TPlayer(Galaxy.HumanPlayers[I]).AwardedAchievementKeys;
+    TPlayer(Galaxy.HumanPlayers[I]).AwardedAchievementKeys := Empty;
+  end;
   try
     Buffer.AddInt32(Galaxy.CurrentTurn);
     for I := 0 to Galaxy.Stars.Count - 1 do
       TStar(Galaxy.Stars[I]).SaveToBuffer(Buffer);
     Galaxy.SaveHumanPlayers(Buffer);
+    for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+      TPlayer(Galaxy.HumanPlayers[I]).AwardedAchievementKeys := Keys[I];
+    FreeAndNil(Empty);
     Result := ComputeCrc32(Buffer.Data, Buffer.DataSize);
     // SR_COOP_NET_DUMP=1: the whole galaxy and a CRC per star, planet and ship next to every
     // fingerprint (<user dir>/net-<crc>.bin and .txt), to compare a mismatch byte by byte.
@@ -350,6 +365,12 @@ begin
       DumpObjectFingerprints(NativeGamePath(GetGameUserDirectory + Format('net-%.8x.txt', [Result])));
     end;
   finally
+    if Empty <> nil then
+    begin
+      for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+        TPlayer(Galaxy.HumanPlayers[I]).AwardedAchievementKeys := Keys[I];
+      Empty.Free;
+    end;
     Buffer.Free;
   end;
 end;
@@ -1274,6 +1295,9 @@ begin
   Command := TBufEC.Create;
   try
     WriteGovernmentAction(Command, GetPlayer, Action, ObjectId, Value, Number, Level, Money, Deadline, Items);
+    // Items come with this command: the dialogue's steps sent before it do not list them.
+    if not DialogTraceOpen then
+      ExcludeFromDialogTrace(Items);
     SendCommand(Command, WideFormat('government action %d (object %d, value %d, number %d, level %d, money %d, day %d, %d items)',
         [Action, ObjectId, Value, Number, Level, Money, Deadline, Length(Items)]));
   finally
@@ -1287,7 +1311,7 @@ begin
 end;
 
 procedure CoopSendStationAction(Action: Byte; ObjectId: Cardinal; Value, Money, Extra, Day: Integer;
-    const Items: array of TItem);
+    const Items: array of TItem; const Text: WideString);
 var
   Command: TBufEC;
 begin
@@ -1295,7 +1319,10 @@ begin
     Exit;
   Command := TBufEC.Create;
   try
-    WriteStationAction(Command, GetPlayer, Action, ObjectId, Value, Money, Extra, Day, Items);
+    WriteStationAction(Command, GetPlayer, Action, ObjectId, Value, Money, Extra, Day, Items, Text);
+    // Items come with this command: the dialogue's steps sent before it do not list them.
+    if not DialogTraceOpen then
+      ExcludeFromDialogTrace(Items);
     SendCommand(Command, WideFormat('station action %d (object %d, value %d, money %d, extra %d, day %d, %d items)',
         [Action, ObjectId, Value, Money, Extra, Day, Length(Items)]));
   finally

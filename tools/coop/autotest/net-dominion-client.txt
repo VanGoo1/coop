@@ -1,0 +1,186 @@
+# p3-gov, the dominion's services, client side (with net-dominion-host.txt): the second human,
+# with the same money, pirate rank 7 and the dominion's energy on both copies, leaves the
+# ranger centre, goes over to the pirates at the pirate base and flies to the dominion: buys the
+# pirate license, improves an item, builds a ship of the shop's parts, orders a pirate raid,
+# a jump of the dominion, calls it off and orders an assault (--coop-test-dominion keeps the
+# dominion in the start star whatever its energy). The host repeats each with its own quote; the
+# next snapshots keep the values.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+wait 5000                                  # the host has made its changes by now
+cheat money 2 5000000
+cheat piraterank 2 7
+cheat dominionage 2 400                    # enough energy for the jump and then the assault
+cheat pirateclan 2
+cheat charted
+cheat dominionshop 2
+wait 1500
+answer 1                                   # MS_Begin: message 0 -> 26
+wait 800
+answer 1                                   # 26 -> 1
+wait 800
+answer 1                                   # the flight quest, message 3
+wait 800
+answer 1                                   # hangar~
+waitfor screen=hangar timeout=60
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor idle
+assert net:mismatched == 0
+# --- pirate base: over to the pirates
+dock pb
+endturns docked 2 == 1 timeout=900
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+wait 1500
+answers
+stationanswer side
+wait 1000
+set a net:actions
+stationanswer sideok
+wait 1000
+answers
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+click PR_Hangar
+waitfor screen=hangar timeout=60
+waitfor idle
+set n net:applied
+click ButTakeOff
+waitfor net:applied > $n timeout=300
+waitfor idle
+assert net:mismatched == 0
+assert net:refused == 0
+# --- dominion
+dock cb
+endturns docked 2 == 1 timeout=900
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+wait 1500
+answers
+shot client-cb
+assert net:mismatched == 0
+stationanswer cblicense
+wait 1000
+answers
+set m0 money 2
+set a net:actions
+stationanswer buylicense
+wait 1000
+assert money 2 < $m0
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+stationanswer cbimprove
+wait 800
+stationanswer cbimproveask
+wait 1000
+answers
+stationanswer cbimproveitem
+wait 1000
+answers
+set m0 money 2
+set a net:actions
+stationanswer cbimproveok
+wait 1000
+answers
+assert money 2 < $m0
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+stationanswer cbnoimprove                  # no more improvements
+wait 800
+stationanswer cbship
+wait 1000
+answers
+shot client-cb-ship-hull
+stationanswer cbpart                       # hull
+wait 1000
+answers
+stationanswer cbpart                       # engine
+wait 1000
+stationanswer cbpart                       # fuel tanks
+wait 1000
+stationanswer cbpart                       # cargo hook
+wait 1000
+answers
+stationanswer cbpart                       # the first weapon
+wait 1000
+answers
+shot client-cb-ship-parts
+set m0 money 2
+set a net:actions
+stationanswer cbbuild
+wait 1000
+answers
+shot client-cb-ship-built
+assert money 2 < $m0
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+stationanswer cbwar
+wait 1000
+answers
+stationanswer cbraid
+wait 1000
+answers
+set m0 money 2
+set a net:actions
+stationanswer raidok
+wait 1000
+answers
+shot client-cb-raid
+assert money 2 < $m0
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+stationanswer cbtravel
+wait 1000
+answers
+shot client-cb-travel
+stationanswer travelpick
+wait 1000
+set m0 money 2
+set a net:actions
+stationanswer travelok
+wait 1000
+answers
+assert money 2 < $m0
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+stationanswer cbcancel
+wait 1000
+set a net:actions
+stationanswer cancelok
+wait 1000
+answers
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+stationanswer cbwar
+wait 1000
+answers
+stationanswer cbassault
+wait 1000
+answers
+shot client-cb-assault
+set m0 money 2
+set a net:actions
+stationanswer assaultok
+wait 1000
+answers
+assert money 2 < $m0
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+click PR_Hangar
+waitfor screen=hangar timeout=60
+waitfor idle
+set n net:applied
+click ButTakeOff
+waitfor net:applied > $n timeout=300
+waitfor idle
+assert net:mismatched == 0
+assert net:refused == 0
+shot client-last
+end

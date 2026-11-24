@@ -371,3 +371,29 @@ steps as that human with the screens muted and stops at the first step that went
 which refuses the command; the next snapshot then sets the client right. Requests the steps
 queue (text quests, battles) are the client's to play and are dropped on the host. The same
 wrappers will serve the station's and the talks' dialogues.
+
+## 2026-11-24: Station services carry the client's random state; the bridge mode waits for mods
+
+Every station service is a command applied at once on the client and repeated by the host with
+the same `StationServices` function. Quotes are seeded, so the host refuses a different price.
+Two services draw from a shared random state (trade advice and the military base's operation
+from `Galaxy.RandomState`, the dominion's pirate raid from the dominion's own): the client sends
+the state it had before, and the host sets it before repeating, so both search the same way.
+Outcomes that come from the global `Random` (the promotion's equipment, a medal, the ids of a
+new station or ship) stay the host's, except the promotion's equipment type: a client's layout
+command is checked against the host's items by kind, so a hold that differs in kind would be
+refused until the next snapshot. That type is sent with the promotion and the host makes the
+same kind. The bridge mode is the station screen for mod capital-ship hulls (`CustomBridges`,
+`EnterRuinsMode` with a proxy station outside the star); the base game has no such hull, so it
+is left until mods are supported. Flying with a military base needs no command: the player stays
+docked and the base's flight is the host's turn.
+
+## 2026-11-24: Achievements stay each machine's own; the test dominion is kept alive
+
+A client's profile unlocks the achievements of what its human does, and the host suspends its
+own while it repeats a client's command (`LocalAchievementsSuspended`). So the list of
+achievements a human was awarded, which is in the human's save, differs between the copies by
+design. It is left out of the state fingerprint instead of being sent to the host. The test aid
+`--coop-test-dominion` keeps the dominion in the Coalition's start star where it is and whole
+every day: otherwise the star's ships destroy it or it flies off before a test ranger docks.
+That changes the game only in test runs started with the flag.

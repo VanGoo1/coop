@@ -914,9 +914,11 @@ begin
     if CoopTestStations then
     begin
       StartStar := GetPlayer.CurrentStar;
-      for StationKind := rstRangerCenter to rstMedicalBase do
+      for StationKind := rstRangerCenter to rstDominion do
       begin
-        if StationKind = rstPirateBase then
+        if (StationKind = rstPirateBase) and not CoopTestPirateBase then
+          Continue;
+        if (StationKind = rstDominion) and not CoopTestDominion then
           Continue;
         if StartStar.ShipTypeCounts[StationKind] > 0 then
           Continue;

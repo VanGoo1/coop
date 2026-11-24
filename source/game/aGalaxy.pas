@@ -880,6 +880,13 @@ var
   // science, business and medical base), so a test can dock at each on the first day. For
   // playtests only.
   CoopTestStations: Boolean = False;
+  // With it, --coop-test-pirate-base adds a pirate base as well.
+  CoopTestPirateBase: Boolean = False;
+  // With it, --coop-test-dominion adds a dominion as well. A dominion then does not leave or move
+  // in its star on its own (no flight to a pirate star, no abduction trip, no new place) and its
+  // hull is made whole every day (the Coalition's ships in the start star attack it), so a test
+  // can reach it whatever its energy; the orders bought there still move it.
+  CoopTestDominion: Boolean = False;
 
   PlayerStar: TStar;
 

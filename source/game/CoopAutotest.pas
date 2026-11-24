@@ -33,7 +33,20 @@ unit CoopAutotest;
 //                                  buymodule, givenodes, givemodule, nogive, loan, takeloan,
 //                                  repay, deposit, putdeposit, withdraw, policy, buypolicy,
 //                                  illness, treat, treatall, notreat, stimulants, stimulant,
-//                                  modernize, nomodernize
+//                                  modernize, nomodernize; invest, putinvest, trade,
+//                                  buyadvice (1 near, 2 far); science base: improve, improveask,
+//                                  improveitem, improvekind, improveok, noimprove, sbrepair,
+//                                  sbrepairquote, sbrepairok, satellite, buysatellite; military
+//                                  base: wbrepair, wbrepairquote, wbrepairok, programs,
+//                                  takeprograms, warop, warok; pirate base: pbrepair, pbrepairok,
+//                                  pbnodes, buypbnodes, pbprograms, buypbprogram, side, sideok,
+//                                  chameleon, buychameleon; dominion: cblicense, buylicense,
+//                                  cbimprove, cbimproveask, cbimproveitem, cbimproveok,
+//                                  cbnoimprove, cbship,
+//                                  cbpart (a part from the shop, the hold or the storage),
+//                                  cbskip, cbbuild, cbwar, cbraid, raidok, cbtravel, travelpick,
+//                                  travelok, cbcancel, cancelok, cbrelocate, relocateok,
+//                                  cbambush, ambushok, cbassault, assaultok
 //   clickuntil <x> <y> <condition>   click there (up to 40 times) until the condition holds,
 //                                  e.g. the first answer of a dialogue until it can be closed
 //   shot <name>                    <user dir>\Autotest\<name>.png
@@ -53,8 +66,15 @@ unit CoopAutotest;
 //                                  copies of its hull, tanks and engine on, a copy of the engine,
 //                                  a stack of 10 protoplasm and 10 units each of goods 0 and 1 in its hold
 //   cheat uncharted <human>        the first constellation next to the human's one off the map
+//   cheat charted                  every constellation on the map (but the hidden one, id 20)
+//   cheat dominionshop <human>     a hull, an engine, fuel tanks and a cargo hook into the shop of
+//                                  the dominion in the human's star (parts for a pirate's ship)
 //                                  (a government there sells its map)
 //   cheat nodes <human> <n>        the nodes it has in the ranger centres
+//   cheat rankpoints <human> <n>   its military rank's points
+//   cheat piraterank <human> <0..7>   its pirate rank
+//   cheat pirateclan <human>       in the pirate clan (a pirate base offers to change sides)
+//   cheat dominionage <human> <n>  the energy (RelocationAge) of the dominion in its star
 //   cheat disease <human> <1..12>  the captain catches that disease
 //   dock <rc|pb|wb|sb|bk|mc|cb>    order the active human to dock at the first station of that kind
 //                                  in its star (ranger centre, pirate base, military, science,
@@ -78,6 +98,7 @@ unit CoopAutotest;
 //                                  a message box with ENTER, leave a talk with its last
 //                                  answer, else press "end turn"; e.g. endturns docked 1 == 1
 //   planets                        log the planets of the active human's star
+//   stations                       log the stations there: place, order, whether it may dock
 //   scripts                        log the script templates and the running scripts, with the
 //                                  planets whose government a script has a dialogue at
 //   dialogues                      log the scripts' dialogues that start now for the active human
@@ -1339,6 +1360,62 @@ begin
   end;
 end;
 
+// The stations of the active human's star: where they are, their order, and whether the human
+// may dock there.
+procedure LogStations;
+var
+  Star: TStar;
+  I: Integer;
+  Ship: TShip;
+begin
+  Star := GetPlayer.CurrentStar;
+  if Star = nil then
+  begin
+    TestLog('  not in a star');
+    Exit;
+  end;
+  TestLog(Format('  the human at %.0f,%.0f, order %d', [GetPlayer.Position.X, GetPlayer.Position.Y,
+      Ord(GetPlayer.Order)]));
+  for I := 0 to Star.Ships.Count - 1 do
+  begin
+    Ship := TShip(Star.Ships[I]);
+    if Ship is TRuins then
+      TestLogW(UnicodeString(Format('  %d ', [Ship.Id])) + Ship.Name + UnicodeString(Format(
+          ' (type %d) at %.0f,%.0f, order %d, normal space %d, no landing %d, may dock %d, hull %d%%',
+          [Ord(Ship.TypeId), Ship.Position.X, Ship.Position.Y, Ord(Ship.Order), Ord(Ship.InNormalSpace),
+          Ord(TRuins(Ship).NoLanding), Ord(Ship.CanDock(GetPlayer)), Ship.GetHullIntegrityPercent])));
+  end;
+end;
+
+// A hull, an engine, fuel tanks and a cargo hook into the shop of the dominion in Human's star:
+// the parts a dominion builds a pirate's ship of (its own shop may lack one).
+procedure StockDominionShop(Human: TPlayer);
+const
+  Kinds: array[0..3] of TItemType = (t_Hull, t_Engine, t_FuelTanks, t_CargoHook);
+var
+  I: Integer;
+  Station: TRuins;
+  Item: TEquipment;
+begin
+  Station := nil;
+  for I := 0 to Human.CurrentStar.Ships.Count - 1 do
+    if (TObject(Human.CurrentStar.Ships[I]) is TRuins) and (TShip(Human.CurrentStar.Ships[I]).TypeId = rstDominion) then
+    begin
+      Station := TRuins(Human.CurrentStar.Ships[I]);
+      Break;
+    end;
+  if Station = nil then
+    raise Exception.Create('no dominion in the human''s star');
+  for I := 0 to High(Kinds) do
+  begin
+    Item := CreateGeneratedEquipment(Kinds[I], Round(GetAverageItemSize(Kinds[I])), 3, Station.OwnerId);
+    if Item = nil then
+      raise Exception.CreateFmt('no item of kind %d', [Ord(Kinds[I])]);
+    Station.EquipmentShop.Add(Item);
+    TestLogW(WideFormat('  %s (item %d) into the shop of %s', [Item.GetDisplayName, Item.Id, Station.Name]));
+  end;
+end;
+
 // The first constellation next to Human's one that a government could sell the map of
 // (TPlanet.FindUnchartedNeighborConstellation) is taken off the map.
 procedure HideNeighbourConstellation(Human: TPlayer);
@@ -1881,6 +1958,72 @@ begin
   else if Action = 'stimulant' then Wanted := RuinsTalkScreen.BuySelectedStimulantAtMedicalCenter
   else if Action = 'modernize' then Wanted := RuinsTalkScreen.OpenStationModernization
   else if Action = 'nomodernize' then Wanted := RuinsTalkScreen.DeclineStationModernization
+  else if Action = 'invest' then Wanted := RuinsTalkScreen.ShowBusinessCenterInvestmentDialog
+  else if Action = 'putinvest' then Wanted := RuinsTalkScreen.AcceptBusinessCenterInvestment
+  else if Action = 'trade' then Wanted := RuinsTalkScreen.ShowBusinessCenterTradeDialog
+  else if Action = 'buyadvice' then Wanted := RuinsTalkScreen.BuyBusinessCenterTradeAdvice
+  else if Action = 'improve' then Wanted := RuinsTalkScreen.ShowScienceBaseImprovementDialog
+  else if Action = 'improveask' then Wanted := RuinsTalkScreen.ShowScienceBaseImprovementItems
+  else if Action = 'improveitem' then Wanted := RuinsTalkScreen.ShowScienceBaseImprovementQuote
+  else if Action = 'improvekind' then Wanted := RuinsTalkScreen.SelectScienceBaseImprovementKind
+  else if Action = 'improveok' then Wanted := RuinsTalkScreen.AcceptScienceBaseImprovement
+  else if Action = 'noimprove' then Wanted := RuinsTalkScreen.DeclineScienceBaseRepeatImprovement
+  else if Action = 'sbrepair' then Wanted := RuinsTalkScreen.ShowScienceBaseRepairDialog
+  else if Action = 'sbrepairquote' then Wanted := RuinsTalkScreen.ShowScienceBaseRepairQuote
+  else if Action = 'sbrepairok' then Wanted := RuinsTalkScreen.AcceptScienceBaseRepair
+  else if Action = 'satellite' then Wanted := RuinsTalkScreen.ShowScienceBaseSatelliteOfferDialog
+  else if Action = 'buysatellite' then Wanted := RuinsTalkScreen.BuyScienceBaseSatellite
+  else if Action = 'wbrepair' then Wanted := RuinsTalkScreen.ShowMilitaryBaseRepairDialog
+  else if Action = 'wbrepairquote' then Wanted := RuinsTalkScreen.ShowMilitaryBaseRepairQuote
+  else if Action = 'wbrepairok' then Wanted := RuinsTalkScreen.AcceptMilitaryBaseRepair
+  else if Action = 'programs' then Wanted := RuinsTalkScreen.ShowMilitaryBaseProgramsDialog
+  else if Action = 'takeprograms' then Wanted := RuinsTalkScreen.AcceptMilitaryBasePrograms
+  else if Action = 'warop' then Wanted := RuinsTalkScreen.ShowMilitaryBaseWarOperationDialog
+  else if Action = 'warok' then Wanted := RuinsTalkScreen.AcceptMilitaryBaseWarOperation
+  else if Action = 'pbrepair' then Wanted := RuinsTalkScreen.ShowPirateBaseRepairDialog
+  else if Action = 'pbrepairok' then Wanted := RuinsTalkScreen.AcceptPirateBaseRepair
+  else if Action = 'pbnodes' then Wanted := RuinsTalkScreen.ShowPirateBaseNodeDialog
+  else if Action = 'buypbnodes' then Wanted := RuinsTalkScreen.BuyPirateBaseNodes
+  else if Action = 'pbprograms' then Wanted := RuinsTalkScreen.ShowPirateBaseProgramDialog
+  else if Action = 'buypbprogram' then Wanted := RuinsTalkScreen.BuyPirateBaseProgram
+  else if Action = 'side' then Wanted := RuinsTalkScreen.ShowPirateBaseSideChangeDialog
+  else if Action = 'sideok' then Wanted := RuinsTalkScreen.AcceptPirateBaseSideChange
+  else if Action = 'chameleon' then Wanted := RuinsTalkScreen.ShowPirateBaseChameleonDialog
+  else if Action = 'buychameleon' then Wanted := RuinsTalkScreen.BuyPirateBaseChameleon
+  else if Action = 'cblicense' then Wanted := RuinsTalkScreen.ShowDominionPirateLicenseDialog
+  else if Action = 'buylicense' then Wanted := RuinsTalkScreen.BuyDominionPirateLicense
+  else if Action = 'cbimprove' then Wanted := RuinsTalkScreen.ShowDominionImprovementDialog
+  else if Action = 'cbimproveask' then Wanted := RuinsTalkScreen.ShowDominionImprovementItems
+  else if Action = 'cbimproveitem' then Wanted := RuinsTalkScreen.ShowDominionImprovementQuote
+  else if Action = 'cbimproveok' then Wanted := RuinsTalkScreen.AcceptDominionImprovement
+  else if Action = 'cbnoimprove' then Wanted := RuinsTalkScreen.DeclineDominionRepeatImprovement
+  else if Action = 'cbship' then Wanted := RuinsTalkScreen.ShowDominionShipConstructionDialog
+  else if Action = 'cbpart' then
+  begin
+    // A part from the shop, else from the hold, else from the storage.
+    Result := AnswerWithCallback(RuinsTalkScreen.SelectConstructionShopItem, Nth);
+    if Result = nil then
+      Result := AnswerWithCallback(RuinsTalkScreen.SelectConstructionHeldItem, Nth);
+    if Result = nil then
+      Result := AnswerWithCallback(RuinsTalkScreen.SelectConstructionStoredItem, Nth);
+    Exit;
+  end
+  else if Action = 'cbskip' then Wanted := RuinsTalkScreen.SkipConstructionItem
+  else if Action = 'cbbuild' then Wanted := RuinsTalkScreen.CompleteDominionConstruction
+  else if Action = 'cbwar' then Wanted := RuinsTalkScreen.I_CBWarWithKlingAndCoalition
+  else if Action = 'cbraid' then Wanted := RuinsTalkScreen.ShowDominionWarOperationDialog
+  else if Action = 'raidok' then Wanted := RuinsTalkScreen.AcceptDominionWarOperation
+  else if Action = 'cbtravel' then Wanted := RuinsTalkScreen.ShowDominionTravelDialog
+  else if Action = 'travelpick' then Wanted := RuinsTalkScreen.ConfirmDominionTravel
+  else if Action = 'travelok' then Wanted := RuinsTalkScreen.AcceptDominionTravel
+  else if Action = 'cbcancel' then Wanted := RuinsTalkScreen.ShowDominionCancelTravelDialog
+  else if Action = 'cancelok' then Wanted := RuinsTalkScreen.CancelDominionTravel
+  else if Action = 'cbrelocate' then Wanted := RuinsTalkScreen.ShowDominionRelocationDialog
+  else if Action = 'relocateok' then Wanted := RuinsTalkScreen.AcceptDominionRelocation
+  else if Action = 'cbambush' then Wanted := RuinsTalkScreen.ShowDominionAmbushDialog
+  else if Action = 'ambushok' then Wanted := RuinsTalkScreen.AcceptDominionAmbush
+  else if Action = 'cbassault' then Wanted := RuinsTalkScreen.ShowDominionAssaultDialog
+  else if Action = 'assaultok' then Wanted := RuinsTalkScreen.AcceptDominionAssault
   else
     raise Exception.CreateFmt('unknown station answer "%s"', [Action]);
   Result := AnswerWithCallback(Wanted, Nth);
@@ -2131,6 +2274,21 @@ begin
       else if LowerCase(Words[1]) = 'nodes' then
         // The nodes the ranger has in the ranger centres (BaseNodes).
         HumanAt(Words[2]).BaseNodes := StrToInt(Words[3])
+      else if LowerCase(Words[1]) = 'pirateclan' then
+        // In the pirate clan: a pirate base offers it to change sides.
+        HumanAt(Words[2]).PirateClanReal := True
+      else if LowerCase(Words[1]) = 'piraterank' then
+        HumanAt(Words[2]).PirateRank := StrToInt(Words[3])
+      else if LowerCase(Words[1]) = 'dominionage' then
+      begin
+        // The energy (RelocationAge) of the dominion in the human's star.
+        if HumanAt(Words[2]).CurrentStar.Dominion = nil then
+          raise Exception.Create('no dominion in the star');
+        TRuins(HumanAt(Words[2]).CurrentStar.Dominion).RelocationAge := StrToInt(Words[3]);
+      end
+      else if LowerCase(Words[1]) = 'rankpoints' then
+        // The military rank's points (enough of them: promoted at the next military base).
+        HumanAt(Words[2]).RankPoints := StrToInt(Words[3])
       else if LowerCase(Words[1]) = 'disease' then
       begin
         // A disease (1..12) as an infection leaves it: progress below 100 (the doctor counts it).
@@ -2139,6 +2297,15 @@ begin
       end
       else if LowerCase(Words[1]) = 'uncharted' then
         HideNeighbourConstellation(HumanAt(Words[2]))
+      else if LowerCase(Words[1]) = 'dominionshop' then
+        StockDominionShop(HumanAt(Words[2]))
+      else if LowerCase(Words[1]) = 'charted' then
+      begin
+        // Every constellation on the map (a dominion's portal offers only stars there).
+        for I := 0 to Galaxy.Constellations.Count - 1 do
+          if TConstellation(Galaxy.Constellations[I]).Id <> 20 then
+            TConstellation(Galaxy.Constellations[I]).Visible := True;
+      end
       else if LowerCase(Words[1]) = 'relation' then
       begin
         if HumanAt(Words[2]).CurrentPlanet = nil then
@@ -2186,6 +2353,8 @@ begin
     end
     else if Command = 'planets' then
       LogPlanets
+    else if Command = 'stations' then
+      LogStations
     else if Command = 'scripts' then
       LogScripts
     else if Command = 'dialogues' then

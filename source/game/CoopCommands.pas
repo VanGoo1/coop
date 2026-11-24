@@ -50,7 +50,7 @@ unit CoopCommands;
 //     the items the client got (the letter of a quest taken, rewards)
 //   ckStation (fRuinsTalk, checklist p3-gov): location (the station), u8 action (sa*), u32 object
 //     id, i32 value, i32 money, i32 extra, i32 day, u16 count and u32 ids of the items the client
-//     got (see the sa* constants for what each means)
+//     got, wide string text (see the sa* constants for what each means)
 //   ckDialog (checklist p3-gov): location, then the steps of script code a screen of the client ran
 //     (a government's dialogue, the scripts started when a planet's screen opens), see CoopDialogs
 // A location is u8 kind (1 planet, 2 station, 0 none) and u32 id. A possession is u8 kind:
@@ -124,6 +124,51 @@ const
   saStimulant = 12;       // medical centre: a stimulant bought (value: 13..24, money, day: expires)
   saModernize = 13;       // any station: its modernization paid for (money)
   saSpecialShip = 14;     // pirate, military or science base: its special hull bought (money)
+  saInvest = 15;          // business centre: an investment (value: the project TCoalitionProject,
+                          // object: the star of the new station or the planet of the war
+                          // subsidy, money)
+  saTradeAdvice = 16;     // business centre: trade advice (value: 1 near, 2 far, object: the
+                          // galaxy's random state before the search, extra: routes found,
+                          // money: paid, 0 when none was found)
+  saImprove = 17;         // science base: an item improved (object: the item, value: the
+                          // TImprovementKind, extra: the detail, money)
+  saRepair = 18;          // pirate, military or science base: the ship repaired (money, extra:
+                          // nodes)
+  saSatellite = 19;       // science base: its satellite bought (object: the item, money)
+  saResearchSell = 20;    // science base: dominator things given to a research section (value:
+                          // the series, extra: 1 remains, 2 equipment, 3 the item object,
+                          // money: paid out)
+  saResearchProgram = 21; // science base: a finished research's program bought (value: the
+                          // series, money)
+  saNationality = 22;     // pirate base: a new face (value: the race, extra: the portrait, money,
+                          // text: the name)
+  saSideChange = 23;      // pirate base: to the pirates or back (value: 1 a pirate now, money)
+  saPirateNodes = 24;     // pirate base: nodes bought (value: how many, money)
+  saPirateProgram = 25;   // pirate base: a program batch for nodes (value: TProgramIndex, money:
+                          // the nodes)
+  saSubCrack = 26;        // pirate base: the sub-crack bought (value: 1 at half price, money)
+  saChameleon = 27;       // pirate base: a chameleon charge (value: the series, money)
+  saProgramRewards = 28;  // military base: the programs earned against dominators taken
+  saWarOperation = 29;    // military base: a liberation operation ordered (object: the galaxy's
+                          // random state before, value: 1 a group was sent, money: its price,
+                          // extra: the price when none could be sent)
+  saPromotion = 30;       // military base: a promotion given as the screen opened (value: the
+                          // new rank, extra: the equipment's TItemType; items: the micromodule
+                          // at rank 7, the equipment)
+  saVictoryMedal = 31;    // ranger centre: a medal for a beaten dominator series (value: the
+                          // series)
+  saDominionShip = 32;    // dominion: a ship built (value: how many items, money: the shop's
+                          // items; text: "source:id" for each, sources 0 hold, 1 storage, 2 shop)
+  saDominionImprove = 33; // dominion: an item improved (object: the item, money, extra: nodes)
+  saPirateLicense = 34;   // dominion: the pirate license bought or prolonged (money)
+  saDominionTravel = 35;  // dominion: its jump ordered (object: the star, money; object 0: the
+                          // jump called off)
+  saDominionRelocate = 36;  // dominion: moved to another star (object: the star, money)
+  saDominionAssault = 37; // dominion: an assault ordered (object: the star, value: the
+                          // TStarFaction attacked, money)
+  saDominionAmbush = 38;  // dominion: an ambush ordered (object: the star, money)
+  saDominionRaid = 39;    // dominion: a pirate raid ordered (object: the dominion's random state
+                          // before, value: 1 the raid set off, money)
 
   sfSellAll = 1;
 
@@ -207,7 +252,7 @@ procedure WriteGovernmentAction(Buffer: TBufEC; Human: TPlayer; Action: Byte; Ob
 
 // Human used a service of the station it is docked at (ckStation).
 procedure WriteStationAction(Buffer: TBufEC; Human: TPlayer; Action: Byte; ObjectId: Cardinal;
-    Value, Money, Extra, Day: Integer; const Items: array of TItem);
+    Value, Money, Extra, Day: Integer; const Items: array of TItem; const Text: WideString = '');
 
 // Item has a script that may answer being used on another item or having one used on it (its
 // script item, or an artefact's or useless item's action code).
@@ -2771,7 +2816,7 @@ begin
 end;
 
 procedure WriteStationAction(Buffer: TBufEC; Human: TPlayer; Action: Byte; ObjectId: Cardinal;
-    Value, Money, Extra, Day: Integer; const Items: array of TItem);
+    Value, Money, Extra, Day: Integer; const Items: array of TItem; const Text: WideString = '');
 var
   I: Integer;
 begin
@@ -2787,6 +2832,7 @@ begin
   Buffer.AddWord(Length(Items));
   for I := 0 to High(Items) do
     Buffer.AddDWord(Items[I].Id);
+  Buffer.AddWideStringZ(Text);
 end;
 
 // The items the host's Human got in the action (NewHumanItems) stand for the client's ClientIds
@@ -3066,6 +3112,26 @@ begin
   Result := nil;
 end;
 
+// An item in Human's hold, or the hull of one of its tranclucators, by id (the client's id noted
+// for an item it made since its snapshot).
+function StationItem(Human: TPlayer; Id: Cardinal): TEquipment;
+var
+  I: Integer;
+  Artefact: TItem;
+begin
+  Id := HostItemId(Human, Id);
+  for I := 0 to Human.Inventory.Count - 1 do
+    if TItem(Human.Inventory[I]).Id = Id then
+      Exit(TEquipment(Human.Inventory[I]));
+  for I := 0 to Human.Artefacts.Count - 1 do
+  begin
+    Artefact := Human.Artefacts[I];
+    if (Artefact is TArtefactTranclucator) and (TShip(TArtefactTranclucator(Artefact).Ship).GetHull.Id = Id) then
+      Exit(TShip(TArtefactTranclucator(Artefact).Ship).GetHull);
+  end;
+  Result := nil;
+end;
+
 // ckStation: a service of the station Human is docked at, repeated with the host's own quote
 // (StationServices). Human is the active player here.
 function StationAction(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString): Boolean;
@@ -3081,6 +3147,23 @@ var
   Module: TMicroModule;
   Hull: THull;
   Kind: TShipType;
+  Words, Paths: WideString;
+  Investments: TInvestmentOffers;
+  Project: TCoalitionProject;
+  Target: Cardinal;
+  Equipment: TEquipment;
+  Nodes, FailCost: Integer;
+  Series: TDominatorSeries;
+  Item, Extra2: TItem;
+  Medal: WideString;
+  Built: array of TEquipment;
+  Sources: array of Byte;
+  Parts: TStringList;
+  Partner: Boolean;
+  Travel: TDominionTravelOffers;
+  Stars: TList;
+  Star: TStar;
+
 
   function Wrong(const Why: UnicodeString): Boolean;
   begin
@@ -3110,6 +3193,65 @@ var
       Text := WideFormat('%s is %d here, %d at the client', [What, Host, Client]);
   end;
 
+  function DominionReady(Rank: TShipRank; Credit: Single; Age: Integer): Boolean;
+  begin
+    Result := False;
+    if not NeedStation(rstDominion) then
+      Exit;
+    if DominionStanding(Rank, Credit) <> 0 then
+      Exit(Wrong('the ranger''s pirate rank or credit is too low'));
+    if DominionBusy then
+      Exit(Wrong('the dominion has other plans'));
+    if TRuins(Human.DockedTo).RelocationAge < Age then
+      Exit(Wrong('the dominion has no energy for it'));
+    Result := True;
+  end;
+
+  function StarOf(Id: Cardinal): TStar;
+  var
+    J: Integer;
+  begin
+    for J := 0 to Galaxy.Stars.Count - 1 do
+      if TStar(Galaxy.Stars[J]).Id = Id then
+        Exit(Galaxy.Stars[J]);
+    Result := nil;
+  end;
+
+  // A construction part: in the hold, the storage at this dominion or its shop.
+  function ConstructionPart(Source: Integer; Id: Cardinal): TEquipment;
+  var
+    J: Integer;
+    Entry: PStorageEntry;
+    Shop: TList;
+  begin
+    Result := nil;
+    case Source of
+      0:
+        begin
+          Id := HostItemId(Human, Id);
+          for J := 0 to Human.Inventory.Count - 1 do
+            if (TItem(Human.Inventory[J]).Id = Id) and (TEquipment(Human.Inventory[J]).EquippedFlag = 0) then
+              Exit(TEquipment(Human.Inventory[J]));
+        end;
+      1:
+        begin
+          Id := HostItemId(Human, Id);
+          for J := 0 to Human.StorageEntries.Count - 1 do
+          begin
+            Entry := Human.StorageEntries[J];
+            if (Entry <> nil) and (Entry.LocationOwner = Human.DockedTo) and (Entry.Item <> nil) and (Entry.Item.Id = Id) then
+              Exit(TEquipment(Entry.Item));
+          end;
+        end;
+      2:
+        begin
+          Shop := TRuins(Human.DockedTo).EquipmentShop;
+          for J := 0 to Shop.Count - 1 do
+            if TItem(Shop[J]).Id = Id then
+              Exit(TEquipment(Shop[J]));
+        end;
+    end;
+  end;
 begin
   Result := False;
   Text := ReadLocation(Buffer, Human);
@@ -3123,6 +3265,7 @@ begin
   SetLength(ClientIds, Count);
   for I := 0 to Count - 1 do
     ClientIds[I] := Buffer.GetUInt32;
+  Words := Buffer.ReadWideString;
   if Text <> '' then
     Exit;
   if not (Human.DockedTo is TRuins) then
@@ -3305,6 +3448,400 @@ begin
           Exit;
         BuyStationSpecialHull;
         Text := WideFormat('the special ship bought for %d', [Money]);
+      end;
+    saInvest:
+      begin
+        if not NeedStation(rstBusinessCenter) or (Human.DebtDefaultCount >= 3) then
+          Exit(Wrong('the centre takes no investment from the ranger'));
+        if (Value < Ord(Low(TInvestmentOffers))) or (Value > Ord(High(TInvestmentOffers))) then
+          Exit(Wrong(WideFormat('no project %d', [Value])));
+        Project := TCoalitionProject(Value);
+        BusinessInvestmentOffers(Investments);
+        if not Investments[Project].Available then
+          Exit(Wrong(WideFormat('project %d is not offered here', [Value])));
+        if Investments[Project].Star <> nil then
+          Target := Investments[Project].Star.Id
+        else if Investments[Project].Planet <> nil then
+          Target := Investments[Project].Planet.Id
+        else
+          Target := 0;
+        if not SamePrice(Target, ObjectId, 'the project''s place') or not SamePrice(Investments[Project].Cost, Money, 'the project')
+            or not NeedMoney(Money) then
+          Exit;
+        MakeInvestment(Project, Investments[Project]);
+        Text := WideFormat('investment %d (place %d) for %d', [Value, ObjectId, Money]);
+      end;
+    saTradeAdvice:
+      begin
+        if not NeedStation(rstBusinessCenter) or (Human.DebtDefaultCount >= 3) then
+          Exit(Wrong('the centre gives the ranger no advice'));
+        if (Value < 1) or (Value > 2) then
+          Exit(Wrong(WideFormat('no advice %d', [Value])));
+        TradeAdviceCosts(Amounts[1], Amounts[2], I);
+        if (Extra > 0) and (not SamePrice(Amounts[Value], Money, 'the advice') or not NeedMoney(Money)) then
+          Exit;
+        Galaxy.RandomState := ObjectId;
+        Count := FindTradeAdviceRoutes(Value = 1, Paths);
+        if Count <> Extra then
+          LogGameMessage(gllInfo, 'net', WideFormat('Trade advice of %s: %d routes here, %d at the client',
+              [UnicodeString(Human.Name), Count, Extra]));
+        if Count > 0 then
+          BuyTradeAdvice(Value = 1, Amounts[Value], Paths);
+        Text := WideFormat('trade advice %d: %d routes', [Value, Count]);
+      end;
+    saImprove:
+      begin
+        if not (Kind in [rstScienceBase, rstDominion]) then
+          Exit(Wrong('the station improves nothing'));
+        Equipment := StationItem(Human, ObjectId);
+        if not CanImproveAtStation(Equipment) then
+          Exit(Wrong(WideFormat('item %d cannot be improved here', [ObjectId])));
+        if (Value < Ord(ikMinor)) or (Value > Ord(ikMajor)) then
+          Exit(Wrong(WideFormat('no improvement %d', [Value])));
+        Nodes := StationImprovementNodes(Equipment, TImprovementKind(Value));
+        if not SamePrice(Equipment.CalculateImprovementCost(TImprovementKind(Value)), Money, 'the improvement') or not NeedMoney(Money) then
+          Exit;
+        if Human.GetAvailableNodeCount(nil) < Nodes then
+          Exit(Wrong(WideFormat('it takes %d nodes, the ranger has %d', [Nodes, Human.GetAvailableNodeCount(nil)])));
+        ImproveAtStation(Equipment, TImprovementKind(Value), Extra);
+        Text := WideFormat('item %d improved (%d, detail %d) for %d', [ObjectId, Value, Extra, Money]);
+      end;
+    saRepair:
+      begin
+        if not (Kind in [rstPirateBase, rstMilitaryBase, rstScienceBase]) then
+          Exit(Wrong('the station repairs nothing'));
+        StationRepairQuote(Cost, Nodes);
+        if Cost = 0 then
+          Exit(Wrong('nothing to repair'));
+        if not SamePrice(Cost, Money, 'the repair') or not SamePrice(Nodes, Extra, 'the nodes for the repair')
+            or not NeedMoney(Money) then
+          Exit;
+        if Human.GetAvailableNodeCount(nil) < Nodes then
+          Exit(Wrong(WideFormat('it takes %d nodes, the ranger has %d', [Nodes, Human.GetAvailableNodeCount(nil)])));
+        RepairAtStation(Cost, Nodes);
+        Text := WideFormat('repaired for %d and %d nodes', [Money, Extra]);
+      end;
+    saSatellite:
+      begin
+        if not NeedStation(rstScienceBase) then
+          Exit;
+        if (TRuins(Human.DockedTo).SatelliteOffer = nil) or (TRuins(Human.DockedTo).SatelliteOffer.Id <> ObjectId) then
+          Exit(Wrong(WideFormat('the base does not sell satellite %d', [ObjectId])));
+        if not SamePrice(TRuins(Human.DockedTo).SatelliteOffer.Cost, Money, 'the satellite') then
+          Exit;
+        if BuyStationSatellite = nil then
+          Exit(Wrong('the ranger cannot have that satellite'));
+        Text := WideFormat('satellite %d bought for %d', [ObjectId, Money]);
+      end;
+    saResearchSell:
+      begin
+        if not NeedStation(rstScienceBase) then
+          Exit;
+        if (Value < Ord(dsBlazer)) or (Value > Ord(dsTerron)) then
+          Exit(Wrong(WideFormat('no series %d', [Value])));
+        Series := TDominatorSeries(Value);
+        if Galaxy.IsDominatorResearchComplete([Series]) or not Galaxy.IsDominatorSeriesUnresolved(Series) then
+          Exit(Wrong(WideFormat('series %d is not researched', [Value])));
+        case Extra of
+          1: Cost := StationServices.SellResearchRemains(Series);
+          2: Cost := StationServices.SellResearchEquipment(Series);
+          3:
+            begin
+              Item := StationItem(Human, ObjectId);
+              if not (Item is TEquipment) or (Human.Inventory.IndexOf(Item) < 0) or not IsResearchSaleItem(TEquipment(Item)) then
+                Exit(Wrong(WideFormat('item %d cannot go to the research', [ObjectId])));
+              Cost := StationServices.SellResearchItem(Series, TEquipment(Item));
+            end;
+        else
+          Exit(Wrong(WideFormat('no research sale %d', [Extra])));
+        end;
+        if Cost <> Money then
+          LogGameMessage(gllInfo, 'net', WideFormat('Research sale of %s: %d paid here, %d at the client',
+              [UnicodeString(Human.Name), Cost, Money]));
+        Text := WideFormat('research sale %d of series %d: %d', [Extra, Value, Cost]);
+      end;
+    saResearchProgram:
+      begin
+        if not NeedStation(rstScienceBase) then
+          Exit;
+        if (Value < Ord(dsBlazer)) or (Value > Ord(dsTerron)) or not ResearchProgramOffered(TDominatorSeries(Value)) then
+          Exit(Wrong(WideFormat('the program of series %d is not sold', [Value])));
+        if not SamePrice(ResearchProgramCost(TDominatorSeries(Value)), Money, 'the program') or not NeedMoney(Money) then
+          Exit;
+        BuyResearchProgram(TDominatorSeries(Value), Money);
+        Text := WideFormat('the program of series %d bought for %d', [Value, Money]);
+      end;
+    saNationality:
+      begin
+        if not NeedStation(rstPirateBase) then
+          Exit;
+        if (Value < Ord(oiMaloc)) or (Value > Ord(oiGaal)) then
+          Exit(Wrong(WideFormat('no race %d', [Value])));
+        if not SamePrice(NationalityCost(TOwnerId(Value)), Money, 'the new nationality') or not NeedMoney(Money) then
+          Exit;
+        if Words = '' then
+          Exit(Wrong('no name'));
+        ChangeNationality(TOwnerId(Value), Extra, Words, Money);
+        Text := WideFormat('a new face: race %d, portrait %d, %s, for %d', [Value, Extra, Words, Money]);
+      end;
+    saSideChange:
+      begin
+        if not NeedStation(rstPirateBase) then
+          Exit;
+        if ((Human.OwnerId = oiPirate) = (Value = 1)) then
+          Exit(Wrong('the ranger is on that side already'));
+        if not SamePrice(SideChangeCost, Money, 'the change of side') or not NeedMoney(Money) then
+          Exit;
+        ChangeSide(Money);
+        Text := WideFormat('the side changed for %d', [Money]);
+      end;
+    saPirateNodes:
+      begin
+        if not NeedStation(rstPirateBase) then
+          Exit;
+        if Human.DockedTo.NodeReserve <= 0 then
+          Exit(Wrong('the base has no nodes'));
+        PirateNodeQuote(Count, Cost);
+        if not SamePrice(Count, Value, 'the batch of nodes') or not SamePrice(Cost, Money, 'the nodes') or not NeedMoney(Money) then
+          Exit;
+        StationServices.BuyPirateNodes(Count, Cost);
+        Text := WideFormat('%d nodes bought for %d', [Count, Cost]);
+      end;
+    saPirateProgram:
+      begin
+        if not NeedStation(rstPirateBase) then
+          Exit;
+        if (Value < Ord(Low(TProgramIndex))) or (Value > Ord(High(TProgramIndex)))
+            or (PirateProgramBatchSizes[TProgramIndex(Value)] = 0) then
+          Exit(Wrong(WideFormat('the base sells no program %d', [Value])));
+        if not SamePrice(PirateProgramCost(TProgramIndex(Value)), Money, 'the program in nodes') then
+          Exit;
+        if Human.GetAvailableNodeCount(nil) + Human.BaseNodes < Money then
+          Exit(Wrong(WideFormat('it costs %d nodes, the ranger has %d', [Money, Human.GetAvailableNodeCount(nil) + Human.BaseNodes])));
+        StationServices.BuyPirateProgram(TProgramIndex(Value), Money);
+        Text := WideFormat('program %d bought for %d nodes', [Value, Money]);
+      end;
+    saSubCrack:
+      begin
+        if not NeedStation(rstPirateBase) then
+          Exit;
+        if not Human.MayTakeSubCrack then
+          Exit(Wrong('the base sells no sub-crack now'));
+        Cost := Human.GetSubCrackCost;
+        if Value = 1 then
+          Cost := Cost div 2;
+        if not SamePrice(Cost, Money, 'the sub-crack') then
+          Exit;
+        BuySubCrack(Money);
+        Text := WideFormat('the sub-crack bought for %d', [Money]);
+      end;
+    saChameleon:
+      begin
+        if not NeedStation(rstPirateBase) then
+          Exit;
+        if (Value < Ord(dsBlazer)) or (Value > Ord(dsTerron)) then
+          Exit(Wrong(WideFormat('no series %d', [Value])));
+        if not SamePrice(ChameleonCost(TDominatorSeries(Value)), Money, 'the chameleon') or not NeedMoney(Money) then
+          Exit;
+        StationServices.BuyChameleon(TDominatorSeries(Value), Money);
+        Text := WideFormat('a chameleon of series %d bought for %d', [Value, Money]);
+      end;
+    saProgramRewards:
+      begin
+        if not NeedStation(rstMilitaryBase) then
+          Exit;
+        if Human.CountProgramRewardStocks <= 0 then
+          Exit(Wrong('the ranger has earned no programs'));
+        CollectProgramRewards;
+        Text := 'the programs earned taken';
+      end;
+    saWarOperation:
+      begin
+        if not NeedStation(rstMilitaryBase) then
+          Exit;
+        if Human.OwnerId = oiPirate then
+          Exit(Wrong('the base orders no operation for a pirate'));
+        WarOperationCosts(Cost, FailCost);
+        if not SamePrice(Cost, Money, 'the operation') or not SamePrice(FailCost, Extra, 'the operation''s fee') or not NeedMoney(Money) then
+          Exit;
+        Galaxy.RandomState := ObjectId;
+        if OrderWarOperation(Money, Extra) <> (Value = 1) then
+          LogGameMessage(gllInfo, 'net', WideFormat('The operation of %s went otherwise here (%d at the client)',
+              [UnicodeString(Human.Name), Value]));
+        Text := WideFormat('a liberation operation ordered (%d)', [Value]);
+      end;
+    saPromotion:
+      begin
+        if not NeedStation(rstMilitaryBase) then
+          Exit;
+        if not PromoteAtMilitaryBase(Item, Extra2, Extra) then
+          Exit(Wrong('the ranger has not earned a promotion'));
+        if Ord(Human.Rank) <> Value then
+          LogGameMessage(gllInfo, 'net', WideFormat('%s promoted to rank %d here, %d at the client',
+              [UnicodeString(Human.Name), Ord(Human.Rank), Value]));
+        Text := WideFormat('promoted to rank %d', [Ord(Human.Rank)]);
+      end;
+    saVictoryMedal:
+      begin
+        if not NeedStation(rstRangerCenter) then
+          Exit;
+        if not ClaimDominatorVictoryMedal(Series, Medal) then
+          Exit(Wrong('no beaten dominator series to reward'));
+        if Ord(Series) <> Value then
+          LogGameMessage(gllInfo, 'net', WideFormat('The medal of %s is for series %d here, %d at the client',
+              [UnicodeString(Human.Name), Ord(Series), Value]));
+        Text := WideFormat('a medal for series %d: %s', [Ord(Series), Medal]);
+      end;
+    saDominionShip:
+      begin
+        if not NeedStation(rstDominion) then
+          Exit;
+        Parts := TStringList.Create;
+        try
+          Parts.Delimiter := ' ';
+          Parts.StrictDelimiter := True;
+          Parts.DelimitedText := UTF8Encode(Words);
+          if (Parts.Count <> Value) or (Value < 1) or (Value > 16) then
+            Exit(Wrong(WideFormat('%d parts listed, %d said', [Parts.Count, Value])));
+          SetLength(Built, Parts.Count);
+          SetLength(Sources, Parts.Count);
+          for I := 0 to Parts.Count - 1 do
+          begin
+            Sources[I] := StrToIntDef(Copy(Parts[I], 1, Pos(':', Parts[I]) - 1), -1);
+            Built[I] := ConstructionPart(Sources[I], StrToInt64Def(Copy(Parts[I], Pos(':', Parts[I]) + 1, 20), 0));
+            if Built[I] = nil then
+              Exit(Wrong(WideFormat('no part %s', [Parts[I]])));
+          end;
+        finally
+          Parts.Free;
+        end;
+        if not (Built[0] is THull) then
+          Exit(Wrong('the ship has no hull'));
+        if not SamePrice(DominionShipShopPrice(Built, Sources), Money, 'the shop''s parts') or not NeedMoney(Money) then
+          Exit;
+        BuildDominionShip(Built, Sources, Money, Partner, Count);
+        Text := WideFormat('a ship of %d parts built (shop %d)', [Value, Money]);
+      end;
+    saDominionImprove:
+      begin
+        if not NeedStation(rstDominion) then
+          Exit;
+        Equipment := StationItem(Human, ObjectId);
+        if Equipment = nil then
+          Exit(Wrong(WideFormat('no item %d', [ObjectId])));
+        Cost := DominionImprovementCost(Equipment, Nodes);
+        if not SamePrice(Cost, Money, 'the improvement') or not SamePrice(Nodes, Extra, 'the nodes') or not NeedMoney(Money) then
+          Exit;
+        if Human.GetAvailableNodeCount(nil) < Nodes then
+          Exit(Wrong(WideFormat('it takes %d nodes, the ranger has %d', [Nodes, Human.GetAvailableNodeCount(nil)])));
+        ImproveAtDominion(Equipment, Cost, Nodes);
+        Text := WideFormat('item %d improved for %d and %d nodes', [ObjectId, Money, Extra]);
+      end;
+    saPirateLicense:
+      begin
+        if not NeedStation(rstDominion) then
+          Exit;
+        if not SamePrice(PirateLicenseCost, Money, 'the license') or not NeedMoney(Money) then
+          Exit;
+        BuyPirateLicense(Money);
+        Text := WideFormat('the pirate license for %d', [Money]);
+      end;
+    saDominionTravel:
+      begin
+        if ObjectId = 0 then
+        begin
+          if not NeedStation(rstDominion) then
+            Exit;
+          Human.QueuedTravelTarget := nil;
+          Text := 'the dominion''s jump called off';
+        end
+        else
+        begin
+          if not DominionReady(2, 0.5, 45) then
+            Exit;
+          if (Human.DockedTo.CurrentStar.Battle <> 0) or Human.DockedTo.InHyperspace then
+            Exit(Wrong('the dominion cannot jump now'));
+          Star := nil;
+          for I := 1 to DominionTravelOffers(Travel) do
+            if Travel[I].Star.Id = ObjectId then
+            begin
+              Star := Travel[I].Star;
+              Cost := Travel[I].Cost;
+            end;
+          if Star = nil then
+            Exit(Wrong(WideFormat('the dominion does not jump to star %d', [ObjectId])));
+          if not SamePrice(Cost, Money, 'the jump') or not NeedMoney(Money) then
+            Exit;
+          OrderDominionTravel(Star, Money);
+          Text := WideFormat('the dominion''s jump to %s for %d', [Star.Name, Money]);
+        end;
+      end;
+    saDominionRelocate, saDominionAssault:
+      begin
+        if Action = saDominionRelocate then
+        begin
+          if not DominionReady(3, 1, 150) then
+            Exit;
+        end
+        else
+        begin
+          if (Value <> Ord(sfCoalition)) and (Value <> Ord(sfDominators)) then
+            Exit(Wrong(WideFormat('no assault on faction %d', [Value])));
+          if (Value = Ord(sfCoalition)) and not DominionReady(5, 2, 150) then
+            Exit;
+          if (Value = Ord(sfDominators)) and not DominionReady(6, 3, 150) then
+            Exit;
+        end;
+        Star := nil;
+        Stars := TList.Create;
+        try
+          DominionTargetStars(Action = saDominionAssault, TStarFaction(Max(0, Min(2, Value))), Stars);
+          for I := 0 to Stars.Count - 1 do
+            if TStar(Stars[I]).Id = ObjectId then
+              Star := Stars[I];
+        finally
+          Stars.Free;
+        end;
+        if Star = nil then
+          Exit(Wrong(WideFormat('the dominion does not go to star %d', [ObjectId])));
+        if Action = saDominionRelocate then
+          Cost := DominionRelocationCost(Star)
+        else
+          Cost := DominionAssaultCost(Star);
+        if not SamePrice(Cost, Money, 'the order') or not NeedMoney(Money) then
+          Exit;
+        if Action = saDominionRelocate then
+          RelocateDominion(Star, Money)
+        else
+          OrderDominionAssault(Star, Money);
+        Text := WideFormat('the dominion sent to %s for %d', [Star.Name, Money]);
+      end;
+    saDominionAmbush:
+      begin
+        if not DominionReady(4, 1.5, 150) then
+          Exit;
+        Star := DominionAmbushTarget(Count);
+        if (Star = nil) or (Star.Id <> ObjectId) then
+          Exit(Wrong(WideFormat('no ambush at star %d', [ObjectId])));
+        if not SamePrice(DominionAmbushCost(Star), Money, 'the ambush') or not NeedMoney(Money) then
+          Exit;
+        OrderDominionAmbush(Star, Money);
+        Text := WideFormat('an ambush at %s for %d', [Star.Name, Money]);
+      end;
+    saDominionRaid:
+      begin
+        if not NeedStation(rstDominion) then
+          Exit;
+        if DominionStanding(1, 0) <> 0 then
+          Exit(Wrong('the ranger''s pirate rank is too low'));
+        if not SamePrice(DominionWarOperationCost, Money, 'the raid') or not NeedMoney(Money) then
+          Exit;
+        Human.DockedTo.RandomState := ObjectId;
+        Star := OrderDominionWarOperation(Money, Paths);
+        if (Star <> nil) <> (Value = 1) then
+          LogGameMessage(gllInfo, 'net', WideFormat('The raid of %s went otherwise here (%d at the client)',
+              [UnicodeString(Human.Name), Value]));
+        Text := WideFormat('a pirate raid ordered (%d)', [Ord(Star <> nil)]);
       end;
   else
     Exit(Wrong(WideFormat('unknown station action %d', [Action])));

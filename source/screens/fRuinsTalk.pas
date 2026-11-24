@@ -18,17 +18,12 @@ uses
   GI_MessageLoop,
   fPanelMain,
   fPanelRuins,
-  fPanelLoad;
+  fPanelLoad,
+  StationServices;
 
 type
 
   TfRuinsTalk = class;
-
-  TDominionTravelQuote = packed record
-    Star: TStar;
-    DrawCount: Integer;
-    Cost: Integer;
-  end;
 
   TConstructionEquipment = record
     Item: TEquipment;
@@ -334,21 +329,7 @@ var
 
   MilitaryTravelDistance: Integer;
 
-  InvestmentRangerCenterStar: TStar;
-
-  InvestmentPirateBaseStar: TStar;
-
-  InvestmentMilitaryBaseStar: TStar;
-
-  InvestmentScienceBaseStar: TStar;
-
-  InvestmentBusinessCenterStar: TStar;
-
-  InvestmentMedicalBaseStar: TStar;
-
-  InvestmentDefensePlanet: TPlanet;
-
-  InvestmentQuoteCosts: array[TCoalitionProject] of Integer;
+  InvestmentOffers: TInvestmentOffers;
 
   SelectedResearchSeries: TDominatorSeries;
 
@@ -372,7 +353,9 @@ var
 
   ConstructionWeapons: array[1..5] of TConstructionEquipment;
 
-  DominionTravelQuotes: array[1..4] of TDominionTravelQuote;
+  DominionTravelQuotes: TDominionTravelOffers;
+
+  DominionAssaultFaction: TStarFaction;
 
 procedure ResetStationImprovement;
 
@@ -384,10 +367,6 @@ function GetConstructionFreeSpace: Integer;
 
 procedure SelectConstructionItem(Item: TEquipment; Source: Byte);
 
-function GetDominionRelocationCost(Star: TStar): Integer;
-
-function ApplyRecentDominionOrderSurcharge(Cost: Single): Integer;
-
 implementation
 
 uses
@@ -395,7 +374,6 @@ uses
   CoopCommands,
   CoopDialogs,
   CoopSession,
-  StationServices,
   Achievements,
   aKling,
   aPirate,
@@ -1548,54 +1526,35 @@ end;
 
 function TfRuinsTalk.ShowDominatorVictoryDialog: Boolean;
 var
-  MessageEntry: TMessagePlayer;
+  Series: TDominatorSeries;
+  Medal: WideString;
   Variant: Integer;
 begin
-  Result := False;
-  if (Galaxy.TerronSeriesResolvedTurn <> 0) or (Galaxy.KellerSeriesResolvedTurn <> 0) or (Galaxy.BlazerSeriesResolvedTurn <> 0) then
-  begin
-    MessageEntry := FindPlayerBubbleByKey('BlazerWin', False);
-    if (MessageEntry <> nil) and (MessageEntry.Kind = pmQuestActive) then
-    begin
-      MessageEntry.Kind := pmQuestSucceeded;
-      MessageEntry.WasRead := False;
-      Result := True;
-      if (BlazerShip = nil) and (Galaxy.BlazerSelfDestructTurn <> 0) then
-        Variant := 1
-      else if Galaxy.BlazerLandingPlanetId <> 0 then
-        Variant := 2
-      else
-        Variant := 3;
-      DialogText :=
-          ReplaceColoredToken(
-              LocalizedColorText('FormRuinsRC.Win.Blazer' + IntToStr(Variant)),
-              '<Date>',
-              FormatGameTurnDate(Galaxy.BlazerSeriesResolvedTurn),
-              TextHighlightColorTag
-          );
-      if (Variant = 2) and (BlazerShip <> nil) and (BlazerShip.CurrentPlanet <> nil) then
-        DialogText := ReplaceColoredToken(DialogText, '<Planet>', BlazerShip.CurrentPlanet.Name, TextHighlightColorTag);
-      DialogText :=
-          DialogText
-              + #13#10
-              + ' '
-              + #13#10
-              + ReplaceColoredToken(
-                  LocalizedColorText('FormRuinsRC.Win.Reward'),
-                  '<Reward>',
-                  GetPlayer.AwardRandomMedal,
-                  TextHighlightColorTag);
-      ClearChoices;
-      AddChoice('- ' + LocalizedColorText('FormRuinsRC.Continue'), 0, ContinueDominatorVictoryDialog);
-    end
-    else
-    begin
-      MessageEntry := FindPlayerBubbleByKey('KellerWin', False);
-      if (MessageEntry <> nil) and (MessageEntry.Kind = pmQuestActive) then
+  Result := ClaimDominatorVictoryMedal(Series, Medal);
+  if not Result then
+    Exit;
+  CoopSendStationAction(saVictoryMedal, 0, Ord(Series));
+  case Series of
+    dsBlazer:
       begin
-        MessageEntry.Kind := pmQuestSucceeded;
-        MessageEntry.WasRead := False;
-        Result := True;
+        if (BlazerShip = nil) and (Galaxy.BlazerSelfDestructTurn <> 0) then
+          Variant := 1
+        else if Galaxy.BlazerLandingPlanetId <> 0 then
+          Variant := 2
+        else
+          Variant := 3;
+        DialogText :=
+            ReplaceColoredToken(
+                LocalizedColorText('FormRuinsRC.Win.Blazer' + IntToStr(Variant)),
+                '<Date>',
+                FormatGameTurnDate(Galaxy.BlazerSeriesResolvedTurn),
+                TextHighlightColorTag
+            );
+        if (Variant = 2) and (BlazerShip <> nil) and (BlazerShip.CurrentPlanet <> nil) then
+          DialogText := ReplaceColoredToken(DialogText, '<Planet>', BlazerShip.CurrentPlanet.Name, TextHighlightColorTag);
+      end;
+    dsKeller:
+      begin
         if KellerShip = nil then
           Variant := 1
         else
@@ -1607,70 +1566,46 @@ begin
                 FormatGameTurnDate(Galaxy.KellerSeriesResolvedTurn),
                 TextHighlightColorTag
             );
-        DialogText :=
-            DialogText
-                + #13#10
-                + ' '
-                + #13#10
-                + ReplaceColoredToken(
-                    LocalizedColorText('FormRuinsRC.Win.Reward'),
-                    '<Reward>',
-                    GetPlayer.AwardRandomMedal,
-                    TextHighlightColorTag);
-        ClearChoices;
-        AddChoice('- ' + LocalizedColorText('FormRuinsRC.Continue'), 0, ContinueDominatorVictoryDialog);
-      end
+      end;
+  else
+    begin
+      if Galaxy.TerronToStarTurn <> 0 then
+        Variant := 1
+      else if Galaxy.TerronWeaponLockTurn <> 0 then
+        Variant := 2
+      else if Galaxy.TerronGrowLockTurn <> 0 then
+        Variant := 3
+      else if Galaxy.TerronLandingLockTurn <> 0 then
+        Variant := 4
       else
       begin
-        MessageEntry := FindPlayerBubbleByKey('TerronWin', False);
-        if (MessageEntry <> nil) and (MessageEntry.Kind = pmQuestActive) then
+        if TerronShip = nil then
+          Variant := 5
+        else
         begin
-          MessageEntry.Kind := pmQuestSucceeded;
-          MessageEntry.WasRead := False;
-          Result := True;
-          if Galaxy.TerronToStarTurn <> 0 then
-            Variant := 1
-          else if Galaxy.TerronWeaponLockTurn <> 0 then
-            Variant := 2
-          else if Galaxy.TerronGrowLockTurn <> 0 then
-            Variant := 3
-          else if Galaxy.TerronLandingLockTurn <> 0 then
-            Variant := 4
-          else
-          begin
-            if TerronShip = nil then
-              Variant := 5
-            else
-            begin
-              Variant := 1;
-              RaiseWideMessage('Terron status');
-            end;
-          end;
-          DialogText :=
-              ReplaceColoredToken(
-                  LocalizedColorText('FormRuinsRC.Win.Terron' + IntToStr(Variant)),
-                  '<Date>',
-                  FormatGameTurnDate(Galaxy.TerronSeriesResolvedTurn),
-                  TextHighlightColorTag
-              );
-          if (Variant = 1) and (TerronShip <> nil) and (TerronShip.CurrentStar <> nil) then
-            DialogText := ReplaceColoredToken(DialogText, '<Star>', TerronShip.CurrentStar.Name, TextHighlightColorTag);
-          DialogText :=
-              DialogText
-                  + #13#10
-                  + ' '
-                  + #13#10
-                  + ReplaceColoredToken(
-                      LocalizedColorText('FormRuinsRC.Win.Reward'),
-                      '<Reward>',
-                      GetPlayer.AwardRandomMedal,
-                      TextHighlightColorTag);
-          ClearChoices;
-          AddChoice('- ' + LocalizedColorText('FormRuinsRC.Continue'), 0, ContinueDominatorVictoryDialog);
+          Variant := 1;
+          RaiseWideMessage('Terron status');
         end;
       end;
+      DialogText :=
+          ReplaceColoredToken(
+              LocalizedColorText('FormRuinsRC.Win.Terron' + IntToStr(Variant)),
+              '<Date>',
+              FormatGameTurnDate(Galaxy.TerronSeriesResolvedTurn),
+              TextHighlightColorTag
+          );
+      if (Variant = 1) and (TerronShip <> nil) and (TerronShip.CurrentStar <> nil) then
+        DialogText := ReplaceColoredToken(DialogText, '<Star>', TerronShip.CurrentStar.Name, TextHighlightColorTag);
     end;
   end;
+  DialogText :=
+      DialogText
+          + #13#10
+          + ' '
+          + #13#10
+          + ReplaceColoredToken(LocalizedColorText('FormRuinsRC.Win.Reward'), '<Reward>', Medal, TextHighlightColorTag);
+  ClearChoices;
+  AddChoice('- ' + LocalizedColorText('FormRuinsRC.Continue'), 0, ContinueDominatorVictoryDialog);
 end;
 
 procedure TfRuinsTalk.ContinueDominatorVictoryDialog(Action: PtrInt);
@@ -1685,15 +1620,10 @@ const
 var
   Script: TScript;
   Text, Prefix: WideString;
-  Item: TItem;
-  I, J, SelectedIndex, BestPriority, ModuleIndex, Place, ExcludedBefore, RangerCount, Parts: Integer;
+  Item, Module: TItem;
+  I, J, SelectedIndex, BestPriority, Place, ExcludedBefore, RangerCount, Parts: Integer;
   Ranger: TRanger;
   SwapEntry: TObject;
-  Seed: Cardinal;
-  ItemType: TItemType;
-  Weight, Level: Integer;
-  Info: PWeaponInfo;
-  MinimumSizeFactor, MaximumSizeFactor: Single;
   Stage: Integer;
 begin
   Stage := 0;
@@ -1896,65 +1826,23 @@ begin
             end
             else
             begin
-              if (GetPlayer.OwnerId <> oiPirate) and GetPlayer.TryPromoteRank then
+              if PromoteAtMilitaryBase(Item, Module) then
               begin
                 Stage := 12;
+                if Module <> nil then
+                  CoopSendStationAction(saPromotion, 0, Ord(GetPlayer.Rank), 0, Ord(Item.ItemType), 0, [Module, Item])
+                else
+                  CoopSendStationAction(saPromotion, 0, Ord(GetPlayer.Rank), 0, Ord(Item.ItemType), 0, [Item]);
                 DialogText := LocalizedColorText('FormRuins.WB.' + CoalitionRankNames[GetPlayer.Rank] + '.NewRank');
-                GetPlayer.AchievementStats.CheckCommanderAchievement;
                 ReplaceTextToken(
                     DialogText,
                     '<PredPoints>',
                     IntToStr(CoalitionRankPointThresholds[GetPlayer.Rank - 1]),
                     TextHighlightColorTag
                 );
-                if GetPlayer.Rank = 7 then
-                begin
-                  ModuleIndex := FindMicroModuleTemplateByCustomTag('AkrinAmplifier');
-                  Item := TMicroModule.Create;
-                  if ModuleIndex >= 0 then
-                    (Item as TMicroModule).Init(ModuleIndex)
-                  else
-                    (Item as TMicroModule)
-                        .Init(Galaxy.SelectMicroModule(1, 15, Galaxy.GenerationSeed + Cardinal(Galaxy.CurrentTurn), GetPlayer.DockedTo));
-                  GetPlayer.Inventory.Add(Item);
-                  ReplaceTextToken(DialogText, '<MMName>', (Item as TMicroModule).GetPlainName, TextHighlightColorTag);
-                end;
-                Seed := Galaxy.CurrentTurn div 50 * (GetPlayer.DockedTo.Id * (GetPlayer.Rank + 11));
-                MinimumSizeFactor := EquipmentSizeFactors[4];
-                MaximumSizeFactor := EquipmentSizeFactors[2];
-                if NextRandomIntRange(1, 100, Seed) > 70 then
-                begin
-                  Info :=
-                      Galaxy.SelectWeaponInfo(
-                          Seed,
-                          [waFree, waCoalitionOnly, OwnerWeaponAvailability[StationOwner]],
-                          Min(Galaxy.TechLevel + 2, 8),
-                          Galaxy.TechLevel
-                      );
-                  Seed := Galaxy.CurrentTurn div 33 * (GetPlayer.DockedTo.Id * (GetPlayer.Rank + 17));
-                  Weight :=
-                      NextRandomIntRange(Round(Info.AverageSize * MinimumSizeFactor), Round(Info.AverageSize * MaximumSizeFactor), Seed);
-                  Level := Round(RemapClamped(Round(RemapClamped(Ord(GetPlayer.Rank), 0, 7, 1, 5)), 1, 5, 3, 8));
-                  Item := CreateGeneratedWeapon(Info, Weight, Level, StationOwner);
-                end
-                else
-                begin
-                  ItemType := TItemType(PickRandomItemType(UtilityEquipmentTypes));
-                  Seed := Galaxy.CurrentTurn div 33 * (GetPlayer.DockedTo.Id * (GetPlayer.Rank + 17));
-                  Weight :=
-                      NextRandomIntRange(
-                          Round(GetAverageItemSize(ItemType) * MinimumSizeFactor),
-                          Round(GetAverageItemSize(ItemType) * MaximumSizeFactor),
-                          Seed
-                      );
-                  Level := Round(RemapClamped(Ord(GetPlayer.Rank), 0, 7, 3, 8));
-                  Item := CreateGeneratedEquipment(ItemType, Weight, Level, StationOwner);
-                end;
-                if Item <> nil then
-                  ReplaceTextToken(DialogText, '<ItemName>', Item.GetDisplayName, TextHighlightColorTag)
-                else
-                  RaiseWideMessage('eq=nil');
-                GetPlayer.Inventory.Add(Item);
+                if Module <> nil then
+                  ReplaceTextToken(DialogText, '<MMName>', (Module as TMicroModule).GetPlainName, TextHighlightColorTag);
+                ReplaceTextToken(DialogText, '<ItemName>', Item.GetDisplayName, TextHighlightColorTag);
               end
               else
                 DialogText := LocalizedColorText('FormRuins.WB.' + CoalitionRankNames[GetPlayer.Rank] + '.Greeting');
@@ -3229,67 +3117,37 @@ begin
 end;
 
 procedure TfRuinsTalk.AcceptPirateBaseNationality(Action: PtrInt);
-const
-  RelationShipTypes = [htRanger, htPirate..htDiplomat];
 var
-  RangerIndex, J: Integer;
-  Relation: Byte;
-  I: Integer;
-  Event: TGalaxyEvent;
-  Factor: Double;
+  Race: TOwnerId;
 begin
-  Factor := 1;
-  for I := Galaxy.GalaxyEvents.Count - 1 downto 0 do
-  begin
-    if TGalaxyEvent(Galaxy.GalaxyEvents[I]).Turn + TurnsPerYear < Galaxy.CurrentTurn then
-      Break;
-    if TGalaxyEvent(Galaxy.GalaxyEvents[I]).EventType = 'PlayerChangesNationality' then
-      Factor := Factor * 1.5;
-  end;
   SelectFaceScreen.PlayerRace := GetPlayer.PilotRace;
   SelectFaceScreen.CaptainPortraitIndex := GetPlayer.PortraitFaceId;
   SelectFaceScreen.PlayerName := GetPlayer.Name;
-  SelectFaceScreen.NationalityCosts[oiMaloc] := Round(Galaxy.ComputeScaledBigMoney(oiMaloc) * Factor);
-  SelectFaceScreen.NationalityCosts[oiPeleng] := Round(Galaxy.ComputeScaledBigMoney(oiPeleng) * Factor);
-  SelectFaceScreen.NationalityCosts[oiHuman] := Round(Galaxy.ComputeScaledBigMoney(oiHuman) * Factor);
-  SelectFaceScreen.NationalityCosts[oiFeyan] := Round(Galaxy.ComputeScaledBigMoney(oiFeyan) * Factor);
-  SelectFaceScreen.NationalityCosts[oiGaal] := Round(Galaxy.ComputeScaledBigMoney(oiGaal) * Factor);
+  for Race := oiMaloc to oiGaal do
+    SelectFaceScreen.NationalityCosts[Race] := NationalityCost(Race);
   SelectFaceScreen.AvailableMoney := GetPlayer.Money;
   Galaxy.PrimeIntegrityChecksum(320);
   if RunSelectFaceDialog(Self) then
   begin
     Galaxy.CheckIntegrityChecksum(321);
-    GetPlayer.PortraitFaceId := SelectFaceScreen.CaptainPortraitIndex;
-    GetPlayer.PilotRace := SelectFaceScreen.PlayerRace;
-    if GetPlayer.OwnerId <> oiPirate then
-      GetPlayer.OwnerId := RaceToOwner(SelectFaceScreen.PlayerRace);
-    GetPlayer.Name := SelectFaceScreen.PlayerName;
+    ChangeNationality(
+        SelectFaceScreen.PlayerRace,
+        SelectFaceScreen.CaptainPortraitIndex,
+        SelectFaceScreen.PlayerName,
+        SelectFaceScreen.AcceptedCost
+    );
     LastLoadedPlayerName := GetPlayer.Name;
-    GetPlayer.SetMoney(Max(0, GetPlayer.Money - Max(0, SelectFaceScreen.AcceptedCost)));
-    GetPlayer.AddPirateCareerActivity(8);
-    Inc(GetPlayer.NationalityChangeCount);
-    TryAddAchievementProgress('MANYFACES', 1);
-    for J := 1 to 12 do
-      if not CaptainHealthDefinitions[TCaptainHealthEffect(J)].Disabled then
-        if not (RaceToOwner(GetPlayer.PilotRace) in CaptainHealthDefinitions[TCaptainHealthEffect(J)].AllowedOwners)
-            and (GetPlayer.CaptainHealth[TCaptainHealthEffect(J)].Progress < 100) then
-        begin
-          GetPlayer.CaptainHealth[TCaptainHealthEffect(J)].Progress := 0;
-          GetPlayer.StatusEffectSourceNames[TCaptainHealthEffect(J)] := '';
-        end;
-    GetPlayer.ChangePlanetRelations(nil, rcmRaiseTo, 70, PlanetOwnerMasks.Coalition);
-    GetPlayer.ChangeShipRelations(nil, rcmRaiseTo, 70, RelationShipTypes, PlanetOwnerMasks.Coalition);
-    if MainPiratePlanet <> nil then
-    begin
-      RangerIndex := Galaxy.Rangers.IndexOf(GetPlayer);
-      Relation := Byte(MainPiratePlanet.RangerRelations[RangerIndex]);
-      if Relation < 45 then
-        MainPiratePlanet.RangerRelations[RangerIndex] := Pointer(45);
-    end;
-    GetPlayer.ChangeShipRelations(nil, rcmRaiseTo, 45, RelationShipTypes, PlanetOwnerMasks.PirateClan);
+    CoopSendStationAction(
+        saNationality,
+        0,
+        Ord(SelectFaceScreen.PlayerRace),
+        SelectFaceScreen.AcceptedCost,
+        SelectFaceScreen.CaptainPortraitIndex,
+        0,
+        [],
+        GetPlayer.Name
+    );
     SoundManager.PlaySound('Sound.Sell');
-    Event := AddGalaxyEvent('PlayerChangesNationality');
-    Event.AddData(Ord(GetPlayer.PilotRace));
     case SelectFaceScreen.PlayerRace of
       oiMaloc: DialogText := LocalizedColorText('FormRuins.PB.ChangeNationality.AfterOperationMaloc');
       oiPeleng: DialogText := LocalizedColorText('FormRuins.PB.ChangeNationality.AfterOperationPeleng');
@@ -3328,14 +3186,7 @@ begin
     DialogText := LocalizedColorText('FormRuins.PB.ChangeSide.AnswerChangeSideToNormal')
   else
     DialogText := LocalizedColorText('FormRuins.PB.ChangeSide.AnswerChangeSideToPirate');
-  StationServiceQuoteCost := Galaxy.ComputeScaledHugeMoney(oiHuman);
-  for I := Galaxy.GalaxyEvents.Count - 1 downto 0 do
-  begin
-    if TGalaxyEvent(Galaxy.GalaxyEvents[I]).Turn + TurnsPerYear < Galaxy.CurrentTurn then
-      Break;
-    if TGalaxyEvent(Galaxy.GalaxyEvents[I]).EventType = 'PlayerChangesSide' then
-      StationServiceQuoteCost := Min(Int64(MaxMonetaryValue), Round(StationServiceQuoteCost * 1.5));
-  end;
+  StationServiceQuoteCost := SideChangeCost;
   ReplaceTextToken(DialogText, '<Cost>', IntToStr(StationServiceQuoteCost), TextHighlightColorTag);
   ClearChoices;
   if GetPlayer.Money >= StationServiceQuoteCost then
@@ -3346,54 +3197,15 @@ begin
 end;
 
 procedure TfRuinsTalk.AcceptPirateBaseSideChange(Action: PtrInt);
-const
-  RelationShipTypes = [htRanger, htPirate..htDiplomat];
-var
-  Event: TGalaxyEvent;
-  I, RangerIndex: Integer;
-  Relation: Byte;
 begin
-  if GetPlayer.OwnerId = oiPirate then
-    GetPlayer.OwnerId := RaceToOwner(GetPlayer.PilotRace)
-  else
-    GetPlayer.OwnerId := oiPirate;
-  StationServiceQuoteCost := Galaxy.ComputeScaledHugeMoney(oiHuman);
-  for I := Galaxy.GalaxyEvents.Count - 1 downto 0 do
-  begin
-    if TGalaxyEvent(Galaxy.GalaxyEvents[I]).Turn + TurnsPerYear < Galaxy.CurrentTurn then
-      Break;
-    if TGalaxyEvent(Galaxy.GalaxyEvents[I]).EventType = 'PlayerChangesSide' then
-      StationServiceQuoteCost := Min(Int64(MaxMonetaryValue), Round(StationServiceQuoteCost * 1.5));
-  end;
-  GetPlayer.SetMoney(GetPlayer.Money - StationServiceQuoteCost);
+  StationServiceQuoteCost := SideChangeCost;
+  ChangeSide(StationServiceQuoteCost);
+  CoopSendStationAction(saSideChange, 0, Ord(GetPlayer.OwnerId = oiPirate), StationServiceQuoteCost);
   SoundManager.PlaySound('Sound.Sell');
-  Inc(GetPlayer.SideChangeCount);
-  TrySetAchievementProgress('SIDECHANGER', GetPlayer.SideChangeCount);
-  RangerIndex := Galaxy.Rangers.IndexOf(GetPlayer);
-  if MainPiratePlanet <> nil then
-    Relation := Byte(MainPiratePlanet.RangerRelations[RangerIndex])
-  else
-    Relation := 0;
   if GetPlayer.OwnerId = oiPirate then
-  begin
-    if (Relation < 45) and (MainPiratePlanet <> nil) then
-      MainPiratePlanet.RangerRelations[RangerIndex] := Pointer(45);
-    GetPlayer.ChangeShipRelations(nil, rcmRaiseTo, 45, RelationShipTypes, PlanetOwnerMasks.PirateClan);
-    GetPlayer.ChangePlanetRelations(nil, rcmCapAt, 20, PlanetOwnerMasks.Coalition);
-    GetPlayer.ChangeShipRelations(nil, rcmCapAt, 20, RelationShipTypes, PlanetOwnerMasks.Coalition);
-    DialogText := LocalizedColorText('FormRuins.PB.ChangeSide.AnswerPlayerOkPirate');
-  end
+    DialogText := LocalizedColorText('FormRuins.PB.ChangeSide.AnswerPlayerOkPirate')
   else
-  begin
-    GetPlayer.ChangePlanetRelations(nil, rcmRaiseTo, 45, PlanetOwnerMasks.Coalition);
-    GetPlayer.ChangeShipRelations(nil, rcmRaiseTo, 45, RelationShipTypes, PlanetOwnerMasks.Coalition);
-    if (Relation > 20) and (MainPiratePlanet <> nil) then
-      MainPiratePlanet.RangerRelations[RangerIndex] := Pointer(20);
-    GetPlayer.ChangeShipRelations(nil, rcmCapAt, 20, RelationShipTypes, PlanetOwnerMasks.PirateClan);
     DialogText := LocalizedColorText('FormRuins.PB.ChangeSide.AnswerPlayerOkNormal');
-  end;
-  Event := AddGalaxyEvent('PlayerChangesSide');
-  Event.AddData(Ord(GetPlayer.OwnerId = oiPirate));
   ClearChoices;
   M_Main(True);
 end;
@@ -3417,10 +3229,9 @@ var
 begin
   if GetPlayer.DockedTo.NodeReserve > 0 then
   begin
-    Count := (GetPlayer.DockedTo as TRuins).GetNodeSaleBatchSize;
+    PirateNodeQuote(Count, DiscountedCost);
     Cost := Galaxy.ScaleGoodsPriceByGalaxyAge(Count * 10 * 3);
     Discount := GetPlayer.GetPirateServiceDiscount;
-    DiscountedCost := Max(Int64(1), Cost - Round(Cost / 100 * Discount));
     Text := LocalizedColorText('FormRuins.PB.Nod.PBStart');
     ReplaceTextToken(Text, '<Count>', IntToStr(Count), TextHighlightColorTag);
     ReplaceTextToken(Text, '<MoneyAll>', IntToStr(Cost), TextHighlightColorTag);
@@ -3450,38 +3261,13 @@ end;
 
 procedure TfRuinsTalk.BuyPirateBaseNodes(Action: PtrInt);
 var
-  Count, Cost, DiscountedCost: Integer;
-  Stack: TProtoplasm;
-  Item: TItem;
-  I: Integer;
-  NewStack: Boolean;
-  Discount: Byte;
+  Count, Cost: Integer;
+  Before: TItemIds;
 begin
-  Count := (GetPlayer.DockedTo as TRuins).GetNodeSaleBatchSize;
-  Cost := Galaxy.ScaleGoodsPriceByGalaxyAge(Count * 10 * 3);
-  Discount := GetPlayer.GetPirateServiceDiscount;
-  DiscountedCost := Max(Int64(1), Cost - Round(Cost / 100 * Discount));
-  GetPlayer.SetMoney(GetPlayer.Money - DiscountedCost);
-  Dec(GetPlayer.DockedTo.NodeReserve, Count);
-  GetPlayer.AddPirateCareerActivity(4);
-  NewStack := True;
-  for I := 1 to GetPlayer.Inventory.Count - 1 do
-  begin
-    Item := GetPlayer.Inventory[I];
-    if Item is TProtoplasm then
-    begin
-      Stack := Item as TProtoplasm;
-      Stack.Init(Stack.StackCount + Count, 1);
-      NewStack := False;
-      Break;
-    end;
-  end;
-  if NewStack then
-  begin
-    Stack := TProtoplasm.Create;
-    Stack.Init(Count, 1);
-    GetPlayer.Inventory.Add(Stack);
-  end;
+  PirateNodeQuote(Count, Cost);
+  Before := HumanItemIds(GetPlayer);
+  StationServices.BuyPirateNodes(Count, Cost);
+  CoopSendStationAction(saPirateNodes, 0, Count, Cost, 0, 0, NewHumanItems(GetPlayer, Before));
   DialogText := LocalizedColorText('FormRuins.PB.Nod.PBSell');
   SoundManager.PlaySound('Sound.Sell');
   ClearChoices;
@@ -3528,7 +3314,7 @@ begin
                   '<Count>',
                   IntToStr(PirateProgramBatchSizes[I]))
               + #13#10;
-      PirateProgramQuoteCosts[I] := Max(Int64(100), PirateProgramBaseCosts[I] - Round(PirateProgramBaseCosts[I] / 100 * Discount));
+      PirateProgramQuoteCosts[I] := PirateProgramCost(I);
       Text :=
           Text
               + FormatText1(
@@ -3567,13 +3353,9 @@ begin
   BaseNodes := GetPlayer.BaseNodes;
   if CarriedNodes + BaseNodes >= Cost then
   begin
-    if CarriedNodes > 0 then
-      GetPlayer.ConsumeAvailableNodes(Cost, nil);
-    if Cost > CarriedNodes then
-      GetPlayer.BaseNodes := Max(0, GetPlayer.BaseNodes - (Cost - CarriedNodes));
-    Inc(GetPlayer.ProgramCounts[ProgramIndex], PirateProgramBatchSizes[ProgramIndex]);
+    StationServices.BuyPirateProgram(ProgramIndex, Cost);
+    CoopSendStationAction(saPirateProgram, 0, Ord(ProgramIndex), Cost);
     SoundManager.PlaySound('Sound.Sell');
-    GetPlayer.AddPirateCareerActivity(3);
     DialogText :=
         FormatText1(
             LocalizedColorText('FormRuins.PB.Program.PBAfterOk'),
@@ -3653,36 +3435,13 @@ end;
 
 procedure TfRuinsTalk.AcceptPirateBaseRepair(Action: PtrInt);
 var
-  Cost, DiscountedCost: Integer;
-  Discount: Byte;
-  I, NodeCost: Integer;
-  Item: TEquipment;
+  Cost, NodeCost: Integer;
 begin
-  NodeCost := 0;
-  for I := 0 to GetPlayer.Inventory.Count - 1 do
+  StationRepairQuote(Cost, NodeCost);
+  if (GetPlayer.Money >= Cost) and (GetPlayer.GetAvailableNodeCount(nil) >= NodeCost) then
   begin
-    Item := GetPlayer.Inventory[I];
-    if Item.EquippedFlag <> 0 then
-      if (Item is TWeapon) and (TWeapon(Item).GetWeaponInfo.Availability = waNotSoldAndNodeRepair) and Item.NeedsRepair then
-        if (GetPlayer.DockedTo as TRuins).CanRepairEquipmentTech(Item) then
-          Inc(NodeCost, Item.CalculateRepairCost);
-  end;
-  if NodeCost > 0 then
-  begin
-    NodeCost := Round(NodeCost * 0.0025);
-    if NodeCost = 0 then
-      NodeCost := 1;
-  end;
-  Cost := (GetPlayer.DockedTo as TRuins).GetRepairCost(GetPlayer);
-  Discount := GetPlayer.GetPirateServiceDiscount;
-  DiscountedCost := Max(Int64(1), Cost - Round(Cost / 100 * Discount));
-  if (GetPlayer.Money >= DiscountedCost) and (GetPlayer.GetAvailableNodeCount(nil) >= NodeCost) then
-  begin
-    GetPlayer.ConsumeAvailableNodes(NodeCost, nil);
-    GetPlayer.SetMoney(GetPlayer.Money + (Cost - DiscountedCost));
-    (GetPlayer.DockedTo as TRuins).RepairShipEquipment(GetPlayer);
-    GetPlayer.RefreshDerivedStats(True);
-    GetPlayer.AddPirateCareerActivity(4);
+    RepairAtStation(Cost, NodeCost);
+    CoopSendStationAction(saRepair, 0, 0, Cost, NodeCost);
     DialogText := LocalizedColorText('FormRuins.PB.Repair.PBAfterOk');
     SoundManager.PlaySound('Sound.Repair');
     ClearChoices;
@@ -3731,10 +3490,10 @@ end;
 procedure TfRuinsTalk.BuyPirateBaseSubCrack(Action: PtrInt);
 begin
   DialogText := LocalizedColorText('FormRuins.PB.SabCrack.PBAfterOk');
-  GetPlayer.SetMoney(GetPlayer.Money - GetPlayer.GetSubCrackCost);
+  BuySubCrack(GetPlayer.GetSubCrackCost);
+  CoopSendStationAction(saSubCrack, 0, 0, GetPlayer.GetSubCrackCost);
   ReplaceTextToken(DialogText, '<PB>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
   ReplaceTextToken(DialogText, '<Money>', IntToStr(GetPlayer.GetSubCrackCost), TextHighlightColorTag);
-  GetPlayer.ProgramCounts[prgSabCrack] := 1;
   ClearChoices;
   M_Main(True);
 end;
@@ -3747,8 +3506,8 @@ begin
   DialogText := LocalizedColorText('FormRuins.PB.SabCrack.PBAfterOkHalf');
   ReplaceTextToken(DialogText, '<PB>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
   ReplaceTextToken(DialogText, '<Money>', IntToStr(Cost), TextHighlightColorTag);
-  GetPlayer.SetMoney(GetPlayer.Money - Cost);
-  GetPlayer.ProgramCounts[prgSabCrack] := 1;
+  BuySubCrack(Cost);
+  CoopSendStationAction(saSubCrack, 0, 1, Cost);
   ClearChoices;
   M_Main(True);
 end;
@@ -3768,17 +3527,8 @@ var
   Value, Cost: Integer;
   SeriesCost, BaseCost: Single;
 begin
-  BaseCost := Max(1000, Galaxy.ComputeScaledBigMoney(GetPlayer.DockedTo.OwnerId));
-  SeriesCost := 0;
   for I := Low(TDominatorSeries) to High(TDominatorSeries) do
-  begin
-    case I of
-      dsKeller: SeriesCost := BaseCost * 1.1;
-      dsBlazer: SeriesCost := BaseCost * 1.2;
-      dsTerron: SeriesCost := BaseCost * 1.3;
-    end;
-    PirateChameleonQuoteCosts[I] := Round(SeriesCost + GetPlayer.ChameleonCharges[I] * SeriesCost * 0.1);
-  end;
+    PirateChameleonQuoteCosts[I] := ChameleonCost(I);
   Text := '-----------------------' + #13#10;
   for I := Low(TDominatorSeries) to High(TDominatorSeries) do
   begin
@@ -3827,8 +3577,8 @@ var
 begin
   Series := TDominatorSeries(Action);
   Cost := PirateChameleonQuoteCosts[Series];
-  Inc(GetPlayer.ChameleonCharges[Series]);
-  GetPlayer.SetMoney(Max(0, GetPlayer.Money - Cost));
+  StationServices.BuyChameleon(Series, Cost);
+  CoopSendStationAction(saChameleon, 0, Ord(Series), Cost);
   SoundManager.PlaySound('Sound.Sell');
   DialogText := LocalizedColorText('FormRuins.PB.Chameleon.PBAfterOk');
   ClearChoices;
@@ -3966,9 +3716,12 @@ begin
 end;
 
 procedure TfRuinsTalk.AcceptMilitaryBaseRepair(Action: PtrInt);
+var
+  Cost, NodeCost: Integer;
 begin
-  (GetPlayer.DockedTo as TRuins).RepairShipEquipment(GetPlayer);
-  GetPlayer.RefreshDerivedStats(True);
+  StationRepairQuote(Cost, NodeCost);
+  RepairAtStation(Cost, NodeCost);
+  CoopSendStationAction(saRepair, 0, 0, Cost, NodeCost);
   DialogText := LocalizedColorText('FormRuins.WB.Repair.WBAfterOk');
   SoundManager.PlaySound('Sound.Repair');
   M_Main(True);
@@ -4016,35 +3769,16 @@ begin
 end;
 
 procedure TfRuinsTalk.AcceptMilitaryBasePrograms(Action: PtrInt);
-var
-  I: TProgramIndex;
 begin
-  for I := Low(ProgramNames) to High(ProgramNames) do
-    if GetPlayer.ProgramRewardStocks[I] > 0 then
-    begin
-      Inc(GetPlayer.ProgramCounts[I], GetPlayer.ProgramRewardStocks[I]);
-      GetPlayer.ProgramRewardStocks[I] := 0;
-    end;
-  GetPlayer.LastDominatorProgramRewardTurn := Galaxy.CurrentTurn;
-  GetPlayer.DestroyedDominatorHullMass := 0;
+  CollectProgramRewards;
+  CoopSendStationAction(saProgramRewards);
   DialogText := LocalizedColorText('FormRuins.WB.Programms.WBAfterOk');
   M_Main(True);
 end;
 
 procedure TfRuinsTalk.ShowMilitaryBaseWarOperationDialog(Action: PtrInt);
 begin
-  BusinessQuoteSmallAmount := RoundAndTruncateToTens(Galaxy.ComputeScaledSmallMoney(oiHuman));
-  StationServiceQuoteCost := RoundAndTruncateToHundreds(Galaxy.ComputeScaledHugeMoney(oiHuman));
-  StationServiceQuoteCost :=
-      RoundAndTruncateToHundreds(
-          StationServiceQuoteCost
-              * RemapClamped(
-                  Galaxy.CurrentTurn - GetPlayer.StationServiceLastUseTurns[cpWarOperation],
-                  0,
-                  StationServiceRepeatPeriods[cpWarOperation],
-                  7.7,
-                  1)
-      );
+  WarOperationCosts(StationServiceQuoteCost, BusinessQuoteSmallAmount);
   DialogText := LocalizedColorText('FormRuins.WB.WarOperation.WB');
   ReplaceTextToken(DialogText, '<DecMoney>', IntToStr(BusinessQuoteSmallAmount), TextHighlightColorTag);
   ReplaceTextToken(DialogText, '<Money>', IntToStr(StationServiceQuoteCost), TextHighlightColorTag);
@@ -4081,16 +3815,17 @@ var
   Ship: TShip;
   Group: TGroup;
   FromStar, ToStar: TStar;
+  RandomStateBefore: Cardinal;
+  Sent: Boolean;
 begin
+  Names := '';
   DialogText := LocalizedColorText('FormRuins.WB.WarOperation.WBAfterOk');
-  if Galaxy.TryCreateLiberationGroup then
+  RandomStateBefore := Galaxy.RandomState;
+  Sent := OrderWarOperation(StationServiceQuoteCost, BusinessQuoteSmallAmount);
+  CoopSendStationAction(saWarOperation, RandomStateBefore, Ord(Sent), StationServiceQuoteCost, BusinessQuoteSmallAmount);
+  if Sent then
   begin
     Group := Galaxy.LiberationGroups[Galaxy.LiberationGroups.Count - 1];
-    GetPlayer.SetMoney(GetPlayer.Money - StationServiceQuoteCost);
-    GetPlayer.StationServiceLastUseTurns[cpWarOperation] := Galaxy.CurrentTurn;
-    GetPlayer.ChangePlanetRelations(nil, rcmIncrease, 25, [oiMaloc]);
-    GetPlayer.ChangePlanetRelations(nil, rcmIncrease, 15, [oiHuman, oiFeyan, oiGaal]);
-    GetPlayer.ChangePlanetRelations(nil, rcmIncrease, 5, [oiPeleng]);
     for I := Group.Ships.Count - 1 downto 0 do
     begin
       Ship := Group.Ships[I];
@@ -4112,7 +3847,6 @@ begin
   end
   else
   begin
-    GetPlayer.SetMoney(GetPlayer.Money - BusinessQuoteSmallAmount);
     DialogText := DialogText + #13#10 + LocalizedColorText('FormRuins.WB.WarOperation.WBAfterOkBad');
     ReplaceTextToken(DialogText, '<DecMoney>', IntToStr(BusinessQuoteSmallAmount), TextHighlightColorTag);
   end;
@@ -4398,18 +4132,11 @@ begin
   Item := StationImprovementItem;
   Kind := StationImprovementKind;
   Cost := Item.CalculateImprovementCost(Kind);
-  if Item.OwnerId = oiDominator then
-    Nodes := Round(Cost * 0.01)
-  else
-    Nodes := 0;
+  Nodes := StationImprovementNodes(Item, Kind);
   if (GetPlayer.Money >= Cost) and (GetPlayer.GetAvailableNodeCount(nil) >= Nodes) then
   begin
-    GetPlayer.SetMoney(GetPlayer.Money - Cost);
-    if Item.OwnerId = oiDominator then
-      GetPlayer.ConsumeAvailableNodes(Nodes, nil);
-    Item.DetailImprovement := StationImprovementDetail;
-    Item.Improve(Kind);
-    GetPlayer.RefreshDerivedStats(True);
+    ImproveAtStation(Item, Kind, StationImprovementDetail);
+    CoopSendStationAction(saImprove, Item.Id, Ord(Kind), Cost, StationImprovementDetail);
     case Kind of
       ikMinor: DialogText := LocalizedColorText('FormRuins.SB.Improvement.SBAfterOkMin');
       ikMedium: DialogText := LocalizedColorText('FormRuins.SB.Improvement.SBAfterOkAverage');
@@ -4494,29 +4221,13 @@ end;
 
 procedure TfRuinsTalk.AcceptScienceBaseRepair(Action: PtrInt);
 var
-  I, NodeCost: Integer;
-  Item: TEquipment;
+  Cost, NodeCost: Integer;
 begin
-  NodeCost := 0;
-  for I := 0 to GetPlayer.Inventory.Count - 1 do
-  begin
-    Item := GetPlayer.Inventory[I];
-    if Item.EquippedFlag <> 0 then
-      if (Item is TWeapon) and (TWeapon(Item).GetWeaponInfo.Availability = waNotSoldAndNodeRepair) and Item.NeedsRepair then
-        if (GetPlayer.DockedTo as TRuins).CanRepairEquipmentTech(Item) then
-          Inc(NodeCost, Item.CalculateRepairCost);
-  end;
-  if NodeCost > 0 then
-  begin
-    NodeCost := Round(NodeCost * 0.0025);
-    if NodeCost = 0 then
-      NodeCost := 1;
-  end;
+  StationRepairQuote(Cost, NodeCost);
   if GetPlayer.GetAvailableNodeCount(nil) >= NodeCost then
   begin
-    GetPlayer.ConsumeAvailableNodes(NodeCost, nil);
-    (GetPlayer.DockedTo as TRuins).RepairShipEquipment(GetPlayer);
-    GetPlayer.RefreshDerivedStats(True);
+    RepairAtStation(Cost, NodeCost);
+    CoopSendStationAction(saRepair, 0, 0, Cost, NodeCost);
     DialogText := LocalizedColorText('FormRuins.SB.Repair.SBAfterOk');
     SoundManager.PlaySound('Sound.Repair');
     M_Main(True);
@@ -4579,10 +4290,9 @@ begin
   Satellite := (GetPlayer.DockedTo as TRuins).SatelliteOffer;
   DialogText := LocalizedColorText('FormRuins.SB.Satellite.SBAfterOk');
   ReplaceTextToken(DialogText, '<SatName>', Satellite.GetDisplayName, TextHighlightColorTag);
-  GetPlayer.SetMoney(GetPlayer.Money - Satellite.Cost);
-  GetPlayer.Inventory.Add(Satellite);
-  (GetPlayer.DockedTo as TRuins).SatelliteOffer := nil;
-  (GetPlayer.DockedTo as TRuins).RegenerateSatelliteOffer;
+  if BuyStationSatellite = nil then
+    Exit;
+  CoopSendStationAction(saSatellite, Satellite.Id, 0, Satellite.Cost, 0, 0, [Satellite]);
   SoundManager.PlaySound('Sound.Sell');
   M_Main(True);
 end;
@@ -4668,28 +4378,11 @@ end;
 procedure TfRuinsTalk.SellResearchRemains(Action: PtrInt);
 var
   Text: WideString;
-  Money, I: Integer;
-  Item: TEquipment;
+  Money: Integer;
 begin
-  Money := 0;
-  for I := GetPlayer.Inventory.Count - 1 downto 0 do
-  begin
-    Item := GetPlayer.Inventory[I];
-    if (Item.OwnerId = oiDominator)
-        and (Item.DominatorSeries = SelectedResearchSeries)
-        and (Item.NoDropFlag = 0)
-        and (Item is TUselessItem) then
-      if not IsResearchItemQuestLetter(Item as TUselessItem) and (Item.CustomFaction = '') then
-      begin
-        Inc(Galaxy.DominatorResearch[SelectedResearchSeries].Material, Item.Weight);
-        Inc(Money, 2 * Item.Cost);
-        GetPlayer.Inventory.Delete(I);
-        Item.Free;
-      end;
-  end;
+  Money := StationServices.SellResearchRemains(SelectedResearchSeries);
+  CoopSendStationAction(saResearchSell, 0, Ord(SelectedResearchSeries), Money, 1);
   SoundManager.PlaySound('Sound.Sell');
-  GetPlayer.SetMoney(GetPlayer.Money + Money);
-  GetPlayer.RefreshDerivedStats(True);
   ClearChoices;
   BuildResearchItemChoices(SelectedResearchSeries, Text);
   DialogText := LocalizedColorText('FormRuins.SB.Scn.SBSection2');
@@ -4715,30 +4408,11 @@ end;
 procedure TfRuinsTalk.SellResearchEquipment(Action: PtrInt);
 var
   Text: WideString;
-  Money, I: Integer;
-  Item: TEquipment;
+  Money: Integer;
 begin
-  Money := 0;
-  for I := GetPlayer.Inventory.Count - 1 downto 0 do
-  begin
-    Item := GetPlayer.Inventory[I];
-    if (Item.OwnerId = oiDominator)
-        and not (Item is TUselessItem)
-        and (Item.EquippedFlag = 0)
-        and (Item.NoDropFlag = 0)
-        and (Item.ItemType <> t_Protoplasm)
-        and (Item.ItemType <> t_MicroModule)
-        and (Item.CustomFaction = '') then
-    begin
-      Inc(Galaxy.DominatorResearch[SelectedResearchSeries].Material, Item.Weight);
-      Inc(Money, Item.Cost);
-      GetPlayer.Inventory.Delete(I);
-      Item.Free;
-    end;
-  end;
+  Money := StationServices.SellResearchEquipment(SelectedResearchSeries);
+  CoopSendStationAction(saResearchSell, 0, Ord(SelectedResearchSeries), Money, 2);
   SoundManager.PlaySound('Sound.Sell');
-  GetPlayer.SetMoney(GetPlayer.Money + Money);
-  GetPlayer.RefreshDerivedStats(True);
   ClearChoices;
   BuildResearchItemChoices(SelectedResearchSeries, Text);
   DialogText := LocalizedColorText('FormRuins.SB.Scn.SBSection2');
@@ -4766,18 +4440,13 @@ var
   Text: WideString;
   Money: Integer;
   Item: TEquipment;
+  ItemId: Cardinal;
 begin
   Item := GetPlayer.Inventory[Action];
-  Inc(Galaxy.DominatorResearch[SelectedResearchSeries].Material, Item.Weight);
-  if (Item.DominatorSeries = SelectedResearchSeries) and (Item is TUselessItem) then
-    Money := Item.Cost * 2
-  else
-    Money := Item.Cost;
-  GetPlayer.SetMoney(GetPlayer.Money + Money);
+  ItemId := Item.Id;
+  Money := StationServices.SellResearchItem(SelectedResearchSeries, Item);
+  CoopSendStationAction(saResearchSell, ItemId, Ord(SelectedResearchSeries), Money, 3);
   SoundManager.PlaySound('Sound.Sell');
-  GetPlayer.Inventory.Delete(GetPlayer.Inventory.IndexOf(Item));
-  GetPlayer.RefreshDerivedStats(True);
-  Item.Free;
   ClearChoices;
   BuildResearchItemChoices(SelectedResearchSeries, Text);
   DialogText := LocalizedColorText('FormRuins.SB.Scn.SBSection2');
@@ -4818,10 +4487,7 @@ var
   Cost: Integer;
 begin
   SelectedResearchSeries := TDominatorSeries(Action - 1);
-  Cost :=
-      RoundAndTruncateToHundreds(
-          Min(Galaxy.ComputeScaledHugeMoney(oiHuman) * 2, GetPlayer.Wealth div 30) * ResearchProgramCostFactors[SelectedResearchSeries]
-      );
+  Cost := ResearchProgramCost(SelectedResearchSeries);
   DialogText := LocalizedColorText('FormRuins.SB.Scn.SBBuyTech' + DominatorSeriesNames[SelectedResearchSeries]);
   ReplaceTextToken(DialogText, '<Money>', IntToStr(Cost), TextHighlightColorTag);
   ReplaceTextToken(DialogText, '<SB>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
@@ -4846,13 +4512,9 @@ var
   Cost: Integer;
 begin
   Cost := Action;
-  GetPlayer.SetMoney(GetPlayer.Money - Cost);
+  BuyResearchProgram(SelectedResearchSeries, Cost);
+  CoopSendStationAction(saResearchProgram, 0, Ord(SelectedResearchSeries), Cost);
   SoundManager.PlaySound('Sound.Sell');
-  case SelectedResearchSeries of
-    dsBlazer: GetPlayer.ProgramCounts[prgLogicalNegation] := 1;
-    dsKeller: GetPlayer.ProgramCounts[prgDematerial] := 1;
-    dsTerron: GetPlayer.ProgramCounts[prgEnergotron] := 1;
-  end;
   DialogText := LocalizedColorText('FormRuins.SB.Scn.SBAfterPlayerBuyTech' + DominatorSeriesNames[SelectedResearchSeries]);
   ReplaceTextToken(DialogText, '<Money>', IntToStr(Cost), TextHighlightColorTag);
   ReplaceTextToken(DialogText, '<SB>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
@@ -5177,1116 +4839,105 @@ begin
 end;
 
 procedure TfRuinsTalk.ShowBusinessCenterInvestmentDialog(Action: PtrInt);
-const
-  StationTypes = [rstRangerCenter..rstDominion];
 var
-  I, Index, BoundA, BoundB, BestScore, Score: Integer;
   Kind: TCoalitionProject;
-  Choice: Byte;
-  Offers, Text, Name: WideString;
-  Star, BestStar: TStar;
-  Planet, BestPlanet: TPlanet;
+  Offers: TInvestmentOffers;
+  Listed, Text, Name, Answer: WideString;
 begin
-  Offers := '';
+  Listed := '';
   ClearChoices;
-  for Kind := Low(CoalitionProjectNames) to High(CoalitionProjectNames) do
+  BusinessInvestmentOffers(Offers);
+  for Kind := Low(Offers) to High(Offers) do
   begin
-    Choice := Integer(Kind);
-    Text := '';
-    BoundA := 1;
-    BoundB := Galaxy.Stars.Count - 1;
-    Index :=
-        SeededRandomIntRange(
-            BoundA,
-            BoundB,
-            GetPlayer.DockedTo.Seed + Galaxy.GenerationSeed + Galaxy.CurrentTurn div 60 + 1743 + 731 * Integer(Kind)
-        );
-    if GetPlayer.StationServiceLastUseTurns[Kind] <= Galaxy.CurrentTurn - StationServiceRepeatPeriods[Kind] then
+    InvestmentOffers[Kind] := Offers[Kind];
+    if not Offers[Kind].Available then
+      Continue;
+    Name := LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Name');
+    if Offers[Kind].Star <> nil then
+      ReplaceTextToken(Name, '<Star>', Offers[Kind].Star.Name, TextHighlightColorTag);
+    if Offers[Kind].Planet <> nil then
     begin
-      case Kind of
-        cpCreateRangerCenter:
-        begin
-          if Galaxy.ShipTypeCounts[rstRangerCenter] > Galaxy.CountFactionStars(sfCoalition) * 0.33 then
-            Continue;
-          BestStar := nil;
-          BestScore := 0;
-          for I := 1 to Galaxy.Stars.Count - 1 do
-          begin
-            IncrementWrapped(Index, BoundA, BoundB);
-            Star := GetPlayer.CurrentStar.StarDistances[Index].Star;
-            if (SeededRandomUnitFloat(GetPlayer.DockedTo.Seed + Star.GenerationSeed + Galaxy.CurrentTurn div 60 + 7281) >= 0.6)
-                and (Star.Constellation.Id <> 20)
-                and (Star.Constellation.ShipTypeCounts[rstRangerCenter] <= 0)
-                and (Star.Constellation.CountShipsByTypeMask(StationTypes) < Star.Constellation.Stars.Count)
-                and (Star.ShipTypeCounts[rstRangerCenter] <= 0)
-                and (Star.CountShipsByTypeMask(StationTypes) <= 2)
-                and (Star.ShipTypeCounts[stKling] <= 0)
-                and (Star.ControlFaction = sfCoalition)
-                and ((Star.Battle = 0) or (Star.CountPirateShips(False) <= 0))
-                and (Star.Status.CustomFaction = '')
-                and (GetPlayer.CurrentStar <> Star)
-                and (Star.DaysSincePlayerVisit >= 30)
-                and Star.IsConstellationVisible then
-            begin
-              Score :=
-                  Min(40, Star.DaysSincePlayerVisit)
-                      + 200
-                      - SeededRandomIntRange(1, 50, Star.GenerationSeed)
-                      - 10 * Star.Constellation.ShipTypeCounts[rstRangerCenter]
-                      - Star.CountShipsByTypeMask(StationTypes)
-                      - Round(PointDistance(GetPlayer.CurrentStar.Position, Star.Position));
-              if BestScore <= Score then
-              begin
-                BestScore := Score;
-                BestStar := Star;
-              end;
-            end;
-          end;
-          if BestStar = nil then
-            Continue;
-          InvestmentRangerCenterStar := BestStar;
-          StationServiceQuoteCost :=
-              SeededRandomIntRange(
-                  Galaxy.ComputeScaledHugeMoney(RaceToOwner(GetPlayer.PilotRace)) div 2,
-                  2 * Galaxy.ComputeScaledHugeMoney(RaceToOwner(GetPlayer.PilotRace)),
-                  1171 * (Integer(Kind) + 13) + InvestmentRangerCenterStar.GenerationSeed
-              );
-          Name := LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Name');
-          ReplaceTextToken(Name, '<Star>', BestStar.Name, TextHighlightColorTag);
-          ReplaceTextToken(Name, '<Money>', IntToStr(StationServiceQuoteCost), TextHighlightColorTag);
-          Text := LocalizedColorText('FormRuins.BK.Investment.BKInvestment');
-          ReplaceTextToken(Text, '<InvestmentFullName>', Name, '');
-          if Offers = '' then
-            Offers := Offers + Text
-          else
-            Offers := Offers + #13#10 + Text;
-          if GetPlayer.Money >= StationServiceQuoteCost then
-            AddChoice(
-                '- '
-                    + FormatText1(
-                        LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
-                        TextHighlightColorTag,
-                        '<Money>',
-                        IntToStr(StationServiceQuoteCost)),
-                Choice,
-                AcceptBusinessCenterInvestment
-            )
-          else
-            AddChoice(
-                '- '
-                    + FormatText1(
-                        LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
-                        TextHighlightColorTag,
-                        '<Money>',
-                        IntToStr(StationServiceQuoteCost)),
-                0,
-                ScriptDialogBlockCallback
-            );
-        end;
-        cpCreatePirateBase:
-        begin
-          if Galaxy.ShipTypeCounts[rstPirateBase] > Galaxy.CountFactionStars(sfCoalition) * 0.22 then
-            Continue;
-          BestStar := nil;
-          BestScore := 0;
-          for I := 1 to Galaxy.Stars.Count - 1 do
-          begin
-            IncrementWrapped(Index, BoundA, BoundB);
-            Star := GetPlayer.CurrentStar.StarDistances[Index].Star;
-            if (SeededRandomUnitFloat(GetPlayer.DockedTo.Seed + Star.GenerationSeed + Galaxy.CurrentTurn div 60 + 113223) >= 0.6)
-                and (Star.Constellation.Id <> 20)
-                and (Star.Constellation.ShipTypeCounts[rstPirateBase] <= 0)
-                and (Star.Constellation.CountShipsByTypeMask(StationTypes) < Star.Constellation.Stars.Count)
-                and (Star.ShipTypeCounts[rstPirateBase] <= 0)
-                and (Star.CountShipsByTypeMask(StationTypes) <= 1)
-                and (Star.ShipTypeCounts[stKling] <= 0)
-                and (Star.ControlFaction in [sfCoalition, sfPirates])
-                and (Star.Status.CustomFaction = '')
-                and (GetPlayer.CurrentStar <> Star)
-                and (Star.DaysSincePlayerVisit >= 30)
-                and Star.IsConstellationVisible then
-            begin
-              Score :=
-                  Min(40, Star.DaysSincePlayerVisit)
-                      + 200
-                      - SeededRandomIntRange(1, 50, Star.GenerationSeed)
-                      - 10 * Star.Constellation.ShipTypeCounts[rstPirateBase]
-                      - Star.CountShipsByTypeMask(StationTypes)
-                      - Round(PointDistance(GetPlayer.CurrentStar.Position, Star.Position));
-              if BestScore <= Score then
-              begin
-                BestScore := Score;
-                BestStar := Star;
-              end;
-            end;
-          end;
-          if BestStar = nil then
-            Continue;
-          InvestmentPirateBaseStar := BestStar;
-          StationServiceQuoteCost :=
-              SeededRandomIntRange(
-                  Galaxy.ComputeScaledHugeMoney(RaceToOwner(GetPlayer.PilotRace)) div 2,
-                  2 * Galaxy.ComputeScaledHugeMoney(RaceToOwner(GetPlayer.PilotRace)),
-                  1171 * (Integer(Kind) + 13) + InvestmentPirateBaseStar.GenerationSeed
-              );
-          Name := LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Name');
-          ReplaceTextToken(Name, '<Star>', BestStar.Name, TextHighlightColorTag);
-          ReplaceTextToken(Name, '<Money>', IntToStr(StationServiceQuoteCost), TextHighlightColorTag);
-          Text := LocalizedColorText('FormRuins.BK.Investment.BKInvestment');
-          ReplaceTextToken(Text, '<InvestmentFullName>', Name, '');
-          if Offers = '' then
-            Offers := Offers + Text
-          else
-            Offers := Offers + #13#10 + Text;
-          if GetPlayer.Money >= StationServiceQuoteCost then
-            AddChoice(
-                '- '
-                    + FormatText1(
-                        LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
-                        TextHighlightColorTag,
-                        '<Money>',
-                        IntToStr(StationServiceQuoteCost)),
-                Choice,
-                AcceptBusinessCenterInvestment
-            )
-          else
-            AddChoice(
-                '- '
-                    + FormatText1(
-                        LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
-                        TextHighlightColorTag,
-                        '<Money>',
-                        IntToStr(StationServiceQuoteCost)),
-                0,
-                ScriptDialogBlockCallback
-            );
-        end;
-        cpCreateMilitaryBase:
-        begin
-          if Galaxy.ShipTypeCounts[rstMilitaryBase] > Galaxy.CountFactionStars(sfCoalition) * 0.22 then
-            Continue;
-          BestStar := nil;
-          BestScore := 0;
-          for I := 1 to Galaxy.Stars.Count - 1 do
-          begin
-            IncrementWrapped(Index, BoundA, BoundB);
-            Star := GetPlayer.CurrentStar.StarDistances[Index].Star;
-            if (SeededRandomUnitFloat(GetPlayer.DockedTo.Seed + Star.GenerationSeed + Galaxy.CurrentTurn div 60 + 17823) >= 0.6)
-                and (Star.Constellation.Id <> 20)
-                and (Star.Constellation.ShipTypeCounts[rstMilitaryBase] <= 0)
-                and (Star.Constellation.CountShipsByTypeMask(StationTypes) < Star.Constellation.Stars.Count)
-                and (Star.ShipTypeCounts[rstMilitaryBase] <= 0)
-                and (Star.CountShipsByTypeMask(StationTypes) <= 1)
-                and (Star.ShipTypeCounts[stKling] <= 0)
-                and (Star.ControlFaction = sfCoalition)
-                and ((Star.Battle = 0) or (Star.CountPirateShips(False) <= 0))
-                and (Star.Status.CustomFaction = '')
-                and (GetPlayer.CurrentStar <> Star)
-                and (Star.DaysSincePlayerVisit >= 30)
-                and Star.IsConstellationVisible then
-            begin
-              Score :=
-                  Min(40, Star.DaysSincePlayerVisit)
-                      + 200
-                      - SeededRandomIntRange(1, 50, Star.GenerationSeed)
-                      - 10 * Star.Constellation.ShipTypeCounts[rstMilitaryBase]
-                      - Star.CountShipsByTypeMask(StationTypes)
-                      - Round(PointDistance(GetPlayer.CurrentStar.Position, Star.Position));
-              if BestScore <= Score then
-              begin
-                BestScore := Score;
-                BestStar := Star;
-              end;
-            end;
-          end;
-          if BestStar = nil then
-            Continue;
-          InvestmentMilitaryBaseStar := BestStar;
-          StationServiceQuoteCost :=
-              SeededRandomIntRange(
-                  Galaxy.ComputeScaledHugeMoney(RaceToOwner(GetPlayer.PilotRace)) div 2,
-                  3 * Galaxy.ComputeScaledHugeMoney(RaceToOwner(GetPlayer.PilotRace)),
-                  1171 * (Integer(Kind) + 13) + InvestmentMilitaryBaseStar.GenerationSeed
-              );
-          Name := LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Name');
-          ReplaceTextToken(Name, '<Star>', BestStar.Name, TextHighlightColorTag);
-          ReplaceTextToken(Name, '<Money>', IntToStr(StationServiceQuoteCost), TextHighlightColorTag);
-          Text := LocalizedColorText('FormRuins.BK.Investment.BKInvestment');
-          ReplaceTextToken(Text, '<InvestmentFullName>', Name, '');
-          if Offers = '' then
-            Offers := Offers + Text
-          else
-            Offers := Offers + #13#10 + Text;
-          if GetPlayer.Money >= StationServiceQuoteCost then
-            AddChoice(
-                '- '
-                    + FormatText1(
-                        LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
-                        TextHighlightColorTag,
-                        '<Money>',
-                        IntToStr(StationServiceQuoteCost)),
-                Choice,
-                AcceptBusinessCenterInvestment
-            )
-          else
-            AddChoice(
-                '- '
-                    + FormatText1(
-                        LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
-                        TextHighlightColorTag,
-                        '<Money>',
-                        IntToStr(StationServiceQuoteCost)),
-                0,
-                ScriptDialogBlockCallback
-            );
-        end;
-        cpCreateScienceBase:
-        begin
-          if Galaxy.ShipTypeCounts[rstScienceBase] > Galaxy.CountFactionStars(sfCoalition) * 0.15 then
-            Continue;
-          BestStar := nil;
-          BestScore := 0;
-          for I := 1 to Galaxy.Stars.Count - 1 do
-          begin
-            IncrementWrapped(Index, BoundA, BoundB);
-            Star := GetPlayer.CurrentStar.StarDistances[Index].Star;
-            if (SeededRandomUnitFloat(GetPlayer.DockedTo.Seed + Star.GenerationSeed + Galaxy.CurrentTurn div 60 + 11123) >= 0.6)
-                and (Star.Constellation.Id <> 20)
-                and (Star.Constellation.ShipTypeCounts[rstScienceBase] <= 0)
-                and (Star.Constellation.CountShipsByTypeMask(StationTypes) < Star.Constellation.Stars.Count)
-                and (Star.ShipTypeCounts[rstScienceBase] <= 0)
-                and (Star.CountShipsByTypeMask(StationTypes) <= 1)
-                and (Star.ShipTypeCounts[stKling] <= 0)
-                and (Star.ControlFaction = sfCoalition)
-                and ((Star.Battle = 0) or (Star.CountPirateShips(False) <= 0))
-                and (Star.Status.CustomFaction = '')
-                and (GetPlayer.CurrentStar <> Star)
-                and (Star.DaysSincePlayerVisit >= 30)
-                and Star.IsConstellationVisible then
-            begin
-              Score :=
-                  Min(40, Star.DaysSincePlayerVisit)
-                      + 200
-                      - SeededRandomIntRange(1, 50, Star.GenerationSeed)
-                      - 10 * Star.Constellation.ShipTypeCounts[rstScienceBase]
-                      - Star.CountShipsByTypeMask(StationTypes)
-                      - Round(PointDistance(GetPlayer.CurrentStar.Position, Star.Position));
-              if BestScore <= Score then
-              begin
-                BestScore := Score;
-                BestStar := Star;
-              end;
-            end;
-          end;
-          if BestStar = nil then
-            Continue;
-          InvestmentScienceBaseStar := BestStar;
-          StationServiceQuoteCost :=
-              SeededRandomIntRange(
-                  Galaxy.ComputeScaledHugeMoney(RaceToOwner(GetPlayer.PilotRace)),
-                  4 * Galaxy.ComputeScaledHugeMoney(RaceToOwner(GetPlayer.PilotRace)),
-                  1172 * (Integer(Kind) + 13) + InvestmentScienceBaseStar.GenerationSeed
-              );
-          Name := LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Name');
-          ReplaceTextToken(Name, '<Star>', BestStar.Name, TextHighlightColorTag);
-          ReplaceTextToken(Name, '<Money>', IntToStr(StationServiceQuoteCost), TextHighlightColorTag);
-          Text := LocalizedColorText('FormRuins.BK.Investment.BKInvestment');
-          ReplaceTextToken(Text, '<InvestmentFullName>', Name, '');
-          if Offers = '' then
-            Offers := Offers + Text
-          else
-            Offers := Offers + #13#10 + Text;
-          if GetPlayer.Money >= StationServiceQuoteCost then
-            AddChoice(
-                '- '
-                    + FormatText1(
-                        LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
-                        TextHighlightColorTag,
-                        '<Money>',
-                        IntToStr(StationServiceQuoteCost)),
-                Choice,
-                AcceptBusinessCenterInvestment
-            )
-          else
-            AddChoice(
-                '- '
-                    + FormatText1(
-                        LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
-                        TextHighlightColorTag,
-                        '<Money>',
-                        IntToStr(StationServiceQuoteCost)),
-                0,
-                ScriptDialogBlockCallback
-            );
-        end;
-        cpCreateBusinessCenter:
-        begin
-          if Galaxy.ShipTypeCounts[rstBusinessCenter] > Galaxy.CountFactionStars(sfCoalition) * 0.1 then
-            Continue;
-          BestStar := nil;
-          BestScore := 0;
-          for I := 1 to Galaxy.Stars.Count - 1 do
-          begin
-            IncrementWrapped(Index, BoundA, BoundB);
-            Star := GetPlayer.CurrentStar.StarDistances[Index].Star;
-            if (SeededRandomUnitFloat(GetPlayer.DockedTo.Seed + Star.GenerationSeed + Galaxy.CurrentTurn div 60 + 9112323) >= 0.6)
-                and (Star.Constellation.Id <> 20)
-                and (Star.Constellation.ShipTypeCounts[rstBusinessCenter] <= 0)
-                and (Star.Constellation.CountShipsByTypeMask(StationTypes) < Star.Constellation.Stars.Count)
-                and (Star.ShipTypeCounts[rstBusinessCenter] <= 0)
-                and (Star.CountShipsByTypeMask(StationTypes) <= 1)
-                and (Star.ShipTypeCounts[stKling] <= 0)
-                and (Star.ControlFaction = sfCoalition)
-                and ((Star.Battle = 0) or (Star.CountPirateShips(False) <= 0))
-                and (Star.Status.CustomFaction = '')
-                and (GetPlayer.CurrentStar <> Star)
-                and (Star.DaysSincePlayerVisit >= 30)
-                and Star.IsConstellationVisible then
-            begin
-              Score :=
-                  Min(40, Star.DaysSincePlayerVisit)
-                      + 200
-                      - SeededRandomIntRange(1, 50, Star.GenerationSeed)
-                      - 10 * Star.Constellation.ShipTypeCounts[rstBusinessCenter]
-                      - Star.CountShipsByTypeMask(StationTypes)
-                      - Round(PointDistance(GetPlayer.CurrentStar.Position, Star.Position));
-              if BestScore <= Score then
-              begin
-                BestScore := Score;
-                BestStar := Star;
-              end;
-            end;
-          end;
-          if BestStar = nil then
-            Continue;
-          InvestmentBusinessCenterStar := BestStar;
-          StationServiceQuoteCost :=
-              SeededRandomIntRange(
-                  Galaxy.ComputeScaledHugeMoney(RaceToOwner(GetPlayer.PilotRace)) div 2,
-                  2 * Galaxy.ComputeScaledHugeMoney(RaceToOwner(GetPlayer.PilotRace)),
-                  1173 * (Integer(Kind) + 13) + InvestmentBusinessCenterStar.GenerationSeed
-              );
-          Name := LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Name');
-          ReplaceTextToken(Name, '<Star>', BestStar.Name, TextHighlightColorTag);
-          ReplaceTextToken(Name, '<Money>', IntToStr(StationServiceQuoteCost), TextHighlightColorTag);
-          Text := LocalizedColorText('FormRuins.BK.Investment.BKInvestment');
-          ReplaceTextToken(Text, '<InvestmentFullName>', Name, '');
-          if Offers = '' then
-            Offers := Offers + Text
-          else
-            Offers := Offers + #13#10 + Text;
-          if GetPlayer.Money >= StationServiceQuoteCost then
-            AddChoice(
-                '- '
-                    + FormatText1(
-                        LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
-                        TextHighlightColorTag,
-                        '<Money>',
-                        IntToStr(StationServiceQuoteCost)),
-                Choice,
-                AcceptBusinessCenterInvestment
-            )
-          else
-            AddChoice(
-                '- '
-                    + FormatText1(
-                        LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
-                        TextHighlightColorTag,
-                        '<Money>',
-                        IntToStr(StationServiceQuoteCost)),
-                0,
-                ScriptDialogBlockCallback
-            );
-        end;
-        cpCreateMedicalBase:
-        begin
-          if Galaxy.ShipTypeCounts[rstMedicalBase] > Galaxy.CountFactionStars(sfCoalition) * 0.15 then
-            Continue;
-          BestStar := nil;
-          BestScore := 0;
-          for I := 1 to Galaxy.Stars.Count - 1 do
-          begin
-            IncrementWrapped(Index, BoundA, BoundB);
-            Star := GetPlayer.CurrentStar.StarDistances[Index].Star;
-            if (SeededRandomUnitFloat(GetPlayer.DockedTo.Seed + Star.GenerationSeed + Galaxy.CurrentTurn div 60 + 1123087) >= 0.6)
-                and (Star.Constellation.Id <> 20)
-                and (Star.Constellation.ShipTypeCounts[rstMedicalBase] <= 0)
-                and (Star.Constellation.CountShipsByTypeMask(StationTypes) < Star.Constellation.Stars.Count)
-                and (Star.ShipTypeCounts[rstMedicalBase] <= 0)
-                and (Star.CountShipsByTypeMask(StationTypes) <= 1)
-                and (Star.ShipTypeCounts[stKling] <= 0)
-                and (Star.ControlFaction = sfCoalition)
-                and ((Star.Battle = 0) or (Star.CountPirateShips(False) <= 0))
-                and (Star.Status.CustomFaction = '')
-                and (GetPlayer.CurrentStar <> Star)
-                and (Star.DaysSincePlayerVisit >= 30)
-                and Star.IsConstellationVisible then
-            begin
-              Score :=
-                  Min(40, Star.DaysSincePlayerVisit)
-                      + 200
-                      - SeededRandomIntRange(1, 50, Star.GenerationSeed)
-                      - 10 * Star.Constellation.ShipTypeCounts[rstMedicalBase]
-                      - Star.CountShipsByTypeMask(StationTypes)
-                      - Round(PointDistance(GetPlayer.CurrentStar.Position, Star.Position));
-              if BestScore <= Score then
-              begin
-                BestScore := Score;
-                BestStar := Star;
-              end;
-            end;
-          end;
-          if BestStar = nil then
-            Continue;
-          InvestmentMedicalBaseStar := BestStar;
-          StationServiceQuoteCost :=
-              SeededRandomIntRange(
-                  Galaxy.ComputeScaledHugeMoney(RaceToOwner(GetPlayer.PilotRace)) div 2,
-                  2 * Galaxy.ComputeScaledHugeMoney(RaceToOwner(GetPlayer.PilotRace)),
-                  1174 * (Integer(Kind) + 13) + InvestmentMedicalBaseStar.GenerationSeed
-              );
-          Name := LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Name');
-          ReplaceTextToken(Name, '<Star>', BestStar.Name, TextHighlightColorTag);
-          ReplaceTextToken(Name, '<Money>', IntToStr(StationServiceQuoteCost), TextHighlightColorTag);
-          Text := LocalizedColorText('FormRuins.BK.Investment.BKInvestment');
-          ReplaceTextToken(Text, '<InvestmentFullName>', Name, '');
-          if Offers = '' then
-            Offers := Offers + Text
-          else
-            Offers := Offers + #13#10 + Text;
-          if GetPlayer.Money >= StationServiceQuoteCost then
-            AddChoice(
-                '- '
-                    + FormatText1(
-                        LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
-                        TextHighlightColorTag,
-                        '<Money>',
-                        IntToStr(StationServiceQuoteCost)),
-                Choice,
-                AcceptBusinessCenterInvestment
-            )
-          else
-            AddChoice(
-                '- '
-                    + FormatText1(
-                        LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
-                        TextHighlightColorTag,
-                        '<Money>',
-                        IntToStr(StationServiceQuoteCost)),
-                0,
-                ScriptDialogBlockCallback
-            );
-        end;
-        cpRangersSubsidy:
-        begin
-          if Galaxy.CountEligibleRangers < 20 then
-            Continue;
-          if SeededRandomUnitFloat(Galaxy.CurrentTurn div 71 + GetPlayer.DockedTo.Seed + 16689) < 0.5 then
-            Continue;
-          StationServiceQuoteCost :=
-              SeededRandomIntRange(
-                  Galaxy.ComputeScaledHugeMoney(RaceToOwner(GetPlayer.PilotRace)) div 4,
-                  2 * Galaxy.ComputeScaledHugeMoney(RaceToOwner(GetPlayer.PilotRace)),
-                  1123475 * (Integer(Kind) + 13)
-              );
-          Name := LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Name');
-          ReplaceTextToken(Name, '<Money>', IntToStr(StationServiceQuoteCost), TextHighlightColorTag);
-          Text := LocalizedColorText('FormRuins.BK.Investment.BKInvestment');
-          ReplaceTextToken(Text, '<InvestmentFullName>', Name, '');
-          if Offers = '' then
-            Offers := Offers + Text
-          else
-            Offers := Offers + #13#10 + Text;
-          if GetPlayer.Money >= StationServiceQuoteCost then
-            AddChoice(
-                '- '
-                    + FormatText1(
-                        LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
-                        TextHighlightColorTag,
-                        '<Money>',
-                        IntToStr(StationServiceQuoteCost)),
-                Choice,
-                AcceptBusinessCenterInvestment
-            )
-          else
-            AddChoice(
-                '- '
-                    + FormatText1(
-                        LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
-                        TextHighlightColorTag,
-                        '<Money>',
-                        IntToStr(StationServiceQuoteCost)),
-                0,
-                ScriptDialogBlockCallback
-            );
-        end;
-        cpPiratesSubsidy:
-        begin
-          if SeededRandomUnitFloat(Galaxy.CurrentTurn div 71 + GetPlayer.DockedTo.Seed + 5789) < 0.7 then
-            Continue;
-          StationServiceQuoteCost :=
-              SeededRandomIntRange(
-                  Galaxy.ComputeScaledHugeMoney(RaceToOwner(GetPlayer.PilotRace)) div 2,
-                  2 * Galaxy.ComputeScaledHugeMoney(RaceToOwner(GetPlayer.PilotRace)),
-                  1175234 * (Integer(Kind) + 13)
-              );
-          Name := LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Name');
-          ReplaceTextToken(Name, '<Money>', IntToStr(StationServiceQuoteCost), TextHighlightColorTag);
-          Text := LocalizedColorText('FormRuins.BK.Investment.BKInvestment');
-          ReplaceTextToken(Text, '<InvestmentFullName>', Name, '');
-          if Offers = '' then
-            Offers := Offers + Text
-          else
-            Offers := Offers + #13#10 + Text;
-          if GetPlayer.Money >= StationServiceQuoteCost then
-            AddChoice(
-                '- '
-                    + FormatText1(
-                        LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
-                        TextHighlightColorTag,
-                        '<Money>',
-                        IntToStr(StationServiceQuoteCost)),
-                Choice,
-                AcceptBusinessCenterInvestment
-            )
-          else
-            AddChoice(
-                '- '
-                    + FormatText1(
-                        LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
-                        TextHighlightColorTag,
-                        '<Money>',
-                        IntToStr(StationServiceQuoteCost)),
-                0,
-                ScriptDialogBlockCallback
-            );
-        end;
-        cpTransportSubsidy:
-        begin
-          if SeededRandomUnitFloat(Galaxy.CurrentTurn div 71 + GetPlayer.DockedTo.Seed + 23739) < 0.5 then
-            Continue;
-          StationServiceQuoteCost :=
-              SeededRandomIntRange(
-                  Galaxy.ComputeScaledHugeMoney(RaceToOwner(GetPlayer.PilotRace)) div 4,
-                  Galaxy.ComputeScaledHugeMoney(RaceToOwner(GetPlayer.PilotRace)),
-                  117627 * (Integer(Kind) + 13)
-              );
-          Name := LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Name');
-          ReplaceTextToken(Name, '<Money>', IntToStr(StationServiceQuoteCost), TextHighlightColorTag);
-          Text := LocalizedColorText('FormRuins.BK.Investment.BKInvestment');
-          ReplaceTextToken(Text, '<InvestmentFullName>', Name, '');
-          if Offers = '' then
-            Offers := Offers + Text
-          else
-            Offers := Offers + #13#10 + Text;
-          if GetPlayer.Money >= StationServiceQuoteCost then
-            AddChoice(
-                '- '
-                    + FormatText1(
-                        LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
-                        TextHighlightColorTag,
-                        '<Money>',
-                        IntToStr(StationServiceQuoteCost)),
-                Choice,
-                AcceptBusinessCenterInvestment
-            )
-          else
-            AddChoice(
-                '- '
-                    + FormatText1(
-                        LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
-                        TextHighlightColorTag,
-                        '<Money>',
-                        IntToStr(StationServiceQuoteCost)),
-                0,
-                ScriptDialogBlockCallback
-            );
-        end;
-        cpLostSubsidy:
-        begin
-          StationServiceQuoteCost :=
-              SeededRandomIntRange(
-                  Galaxy.ComputeScaledHugeMoney(RaceToOwner(GetPlayer.PilotRace)),
-                  4 * Galaxy.ComputeScaledHugeMoney(RaceToOwner(GetPlayer.PilotRace)),
-                  1177961 * (Integer(Kind) + 13)
-              );
-          Name := LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Name');
-          ReplaceTextToken(Name, '<Money>', IntToStr(StationServiceQuoteCost), TextHighlightColorTag);
-          Text := LocalizedColorText('FormRuins.BK.Investment.BKInvestment');
-          ReplaceTextToken(Text, '<InvestmentFullName>', Name, '');
-          if Offers = '' then
-            Offers := Offers + Text
-          else
-            Offers := Offers + #13#10 + Text;
-          if GetPlayer.Money >= StationServiceQuoteCost then
-            AddChoice(
-                '- '
-                    + FormatText1(
-                        LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
-                        TextHighlightColorTag,
-                        '<Money>',
-                        IntToStr(StationServiceQuoteCost)),
-                Choice,
-                AcceptBusinessCenterInvestment
-            )
-          else
-            AddChoice(
-                '- '
-                    + FormatText1(
-                        LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
-                        TextHighlightColorTag,
-                        '<Money>',
-                        IntToStr(StationServiceQuoteCost)),
-                0,
-                ScriptDialogBlockCallback
-            );
-        end;
-        cpWarSubsidy:
-        begin
-          BestPlanet := nil;
-          BestScore := 0;
-          BoundA := 0;
-          BoundB := Galaxy.Planets.Count - 1;
-          Index :=
-              SeededRandomIntRange(
-                  BoundA,
-                  BoundB,
-                  GetPlayer.DockedTo.Seed + Galaxy.GenerationSeed + Galaxy.CurrentTurn div 60 + 174313 + 73163 * Integer(Kind)
-              );
-          for I := 0 to Galaxy.Planets.Count - 1 do
-          begin
-            IncrementWrapped(Index, BoundA, BoundB);
-            Planet := Galaxy.Planets[Index];
-            if Planet.IsCoalitionOwned
-                and not Planet.IsMainPiratePlanet
-                and (SeededRandomUnitFloat(GetPlayer.DockedTo.Seed + Planet.GenerationSeed + Galaxy.CurrentTurn div 60 + 5889) >= 0.9)
-                and (Planet.CurrentStar.ShipTypeCounts[stKling] <= 0)
-                and (Planet.OwnerId <> oiPirate)
-                and ((Planet.CurrentStar.Battle = 0) or (Planet.CurrentStar.CountPirateShips(False) <= 0))
-                and (Planet.CurrentStar.DaysSincePlayerVisit >= 30)
-                and Planet.CurrentStar.IsConstellationVisible then
-            begin
-              Score :=
-                  Min(40, Planet.CurrentStar.DaysSincePlayerVisit)
-                      + 200
-                      - SeededRandomIntRange(1, 50, Planet.GenerationSeed)
-                      - 10 * Planet.Warriors.Count
-                      - Round(PointDistance(GetPlayer.CurrentStar.Position, Planet.CurrentStar.Position));
-              if BestScore <= Score then
-              begin
-                BestScore := Score;
-                BestPlanet := Planet;
-              end;
-            end;
-          end;
-          if BestPlanet = nil then
-            Continue;
-          InvestmentDefensePlanet := BestPlanet;
-          StationServiceQuoteCost :=
-              SeededRandomIntRange(
-                  Galaxy.ComputeScaledHugeMoney(RaceToOwner(GetPlayer.PilotRace)),
-                  5 * Galaxy.ComputeScaledHugeMoney(RaceToOwner(GetPlayer.PilotRace)),
-                  1178 * (Integer(Kind) + 13) + InvestmentDefensePlanet.GenerationSeed
-              );
-          Name := LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Name');
-          ReplaceTextToken(Name, '<Planet>', BestPlanet.Name, TextHighlightColorTag);
-          ReplaceTextToken(Name, '<Star>', BestPlanet.CurrentStar.Name, TextHighlightColorTag);
-          ReplaceTextToken(Name, '<Money>', IntToStr(StationServiceQuoteCost), TextHighlightColorTag);
-          Text := LocalizedColorText('FormRuins.BK.Investment.BKInvestment');
-          ReplaceTextToken(Text, '<InvestmentFullName>', Name, '');
-          if Offers = '' then
-            Offers := Offers + Text
-          else
-            Offers := Offers + #13#10 + Text;
-          if GetPlayer.Money >= StationServiceQuoteCost then
-            AddChoice(
-                '- '
-                    + FormatText1(
-                        LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
-                        TextHighlightColorTag,
-                        '<Planet>',
-                        InvestmentDefensePlanet.Name),
-                Choice,
-                AcceptBusinessCenterInvestment
-            )
-          else
-            AddChoice(
-                '- '
-                    + FormatText1(
-                        LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
-                        TextHighlightColorTag,
-                        '<Planet>',
-                        InvestmentDefensePlanet.Name),
-                0,
-                ScriptDialogBlockCallback
-            );
-        end;
-      end;
-      InvestmentQuoteCosts[Kind] := StationServiceQuoteCost;
+      ReplaceTextToken(Name, '<Planet>', Offers[Kind].Planet.Name, TextHighlightColorTag);
+      ReplaceTextToken(Name, '<Star>', Offers[Kind].Planet.CurrentStar.Name, TextHighlightColorTag);
     end;
+    ReplaceTextToken(Name, '<Money>', IntToStr(Offers[Kind].Cost), TextHighlightColorTag);
+    Text := LocalizedColorText('FormRuins.BK.Investment.BKInvestment');
+    ReplaceTextToken(Text, '<InvestmentFullName>', Name, '');
+    if Listed = '' then
+      Listed := Text
+    else
+      Listed := Listed + #13#10 + Text;
+    if Kind = cpWarSubsidy then
+      Answer :=
+          FormatText1(
+              LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
+              TextHighlightColorTag,
+              '<Planet>',
+              Offers[Kind].Planet.Name
+          )
+    else
+      Answer :=
+          FormatText1(
+              LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.PlayerSend'),
+              TextHighlightColorTag,
+              '<Money>',
+              IntToStr(Offers[Kind].Cost)
+          );
+    if GetPlayer.Money >= Offers[Kind].Cost then
+      AddChoice('- ' + Answer, Ord(Kind), AcceptBusinessCenterInvestment)
+    else
+      AddChoice('- ' + Answer, 0, ScriptDialogBlockCallback);
   end;
   DialogText := LocalizedColorText('FormRuins.BK.Investment.BK');
   ReplaceTextToken(DialogText, '<BK>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
-  ReplaceTextToken(DialogText, '<BKInvestment>', Offers, '');
+  ReplaceTextToken(DialogText, '<BKInvestment>', Listed, '');
   AddChoice('- ' + LocalizedColorText('FormRuins.BK.Investment.PlayerNo'), 0, DeclineBusinessCenterInvestment);
 end;
 
 procedure TfRuinsTalk.AcceptBusinessCenterInvestment(Action: PtrInt);
-const
-  RangerTypes = [htRanger];
-  FriendlyTypes = [htRanger, htTransport..htDiplomat];
-  PirateTypes = [htPirate];
-  TransportTypes = [htRanger..htFlagship] - [htRanger..htPirate, htDiplomat..htFlagship];
 var
   Kind: TCoalitionProject;
-  RangerCenter, PirateBase, MilitaryBase, ScienceBase, BusinessCenter, MedicalBase: TRuins;
-  I, J, Experience, RankPoints, Count: Integer;
-  Star: TStar;
-  Ship: TShip;
-  Ranger: TRanger;
-  Warrior: TWarrior;
-  Text, ShipNames: WideString;
+  Offer: TInvestmentOffer;
+  Done: TInvestmentResult;
+  Target: Cardinal;
 begin
   Kind := TCoalitionProject(Action);
-  StationServiceQuoteCost := InvestmentQuoteCosts[Kind];
-  GetPlayer.StationServiceLastUseTurns[Kind] := Galaxy.CurrentTurn;
+  Offer := InvestmentOffers[Kind];
+  Done := MakeInvestment(Kind, Offer);
+  if Offer.Star <> nil then
+    Target := Offer.Star.Id
+  else if Offer.Planet <> nil then
+    Target := Offer.Planet.Id
+  else
+    Target := 0;
+  CoopSendStationAction(saInvest, Target, Ord(Kind), Offer.Cost);
+  DialogText := LocalizedColorText('FormRuins.BK.Investment.BKAfterInvestment');
+  if (Kind = cpCreateMilitaryBase) and (GetPlayer.OwnerId = oiPirate) then
+    ReplaceTextToken(DialogText, '<InvestmentText>', LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.TextAlt'), '')
+  else
+    ReplaceTextToken(DialogText, '<InvestmentText>', LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Text'), '');
+  ReplaceTextToken(DialogText, '<BK>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
+  if Done.Station <> nil then
+  begin
+    ReplaceTextToken(DialogText, '<Name>', Done.Station.Name, TextHighlightColorTag);
+    ReplaceTextToken(DialogText, '<Star>', Done.Station.CurrentStar.Name, TextHighlightColorTag);
+  end;
   case Kind of
     cpCreateRangerCenter:
-    begin
-      GetPlayer.SetMoney(GetPlayer.Money - StationServiceQuoteCost);
-      RangerCenter := TRuins.Create;
-      RangerCenter.Init(rstRangerCenter, InvestmentRangerCenterStar, '');
-      Galaxy.AddPlanetNewsWithPlayerBubble(
-          gnStationCreated,
-          FormatText3(
-              PickLocalizedTextVariant('GalaxyNews.CreateNewObject.RC', Galaxy.CurrentTurn div 10 * GetPlayer.DockedTo.Seed),
-              TextHighlightColorTag,
-              '<Name>',
-              RangerCenter.GetName,
-              '<Star>',
-              RangerCenter.CurrentStar.Name,
-              '<Sector>',
-              RangerCenter.CurrentStar.Constellation.GetName
-          )
-      );
-      DialogText := LocalizedColorText('FormRuins.BK.Investment.BKAfterInvestment');
-      ReplaceTextToken(DialogText, '<InvestmentText>', LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Text'), '');
-      ReplaceTextToken(DialogText, '<BK>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Name>', RangerCenter.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Star>', RangerCenter.CurrentStar.Name, TextHighlightColorTag);
-      Experience := SeededRandomIntRange(1000, 1500, RangerCenter.Seed);
-      GetPlayer.GainExperience(Experience, esUnscaled);
-      ReplaceTextToken(DialogText, '<Point>', IntToStr(Experience), TextHighlightColorTag);
-      Galaxy.UpdateConstellationMilitaryStats;
-      GetPlayer.ChangePlanetRelations(nil, rcmIncrease, 10, PlanetOwnerMasks.Coalition);
-      GetPlayer.ChangeShipRelations(nil, rcmIncrease, 40, RangerTypes, PlanetOwnerMasks.Coalition);
-      TryAddAchievementProgress('RUINS', 1);
-    end;
-    cpCreatePirateBase:
-    begin
-      GetPlayer.SetMoney(GetPlayer.Money - StationServiceQuoteCost);
-      PirateBase := TRuins.Create;
-      PirateBase.Init(rstPirateBase, InvestmentPirateBaseStar, '');
-      Galaxy.AddPlanetNewsWithPlayerBubble(
-          gnStationCreated,
-          FormatText3(
-              PickLocalizedTextVariant('GalaxyNews.CreateNewObject.PB', Galaxy.CurrentTurn div 10 * GetPlayer.DockedTo.Seed),
-              TextHighlightColorTag,
-              '<Name>',
-              PirateBase.GetName,
-              '<Star>',
-              PirateBase.CurrentStar.Name,
-              '<Sector>',
-              PirateBase.CurrentStar.Constellation.GetName
-          )
-      );
-      DialogText := LocalizedColorText('FormRuins.BK.Investment.BKAfterInvestment');
-      ReplaceTextToken(DialogText, '<InvestmentText>', LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Text'), '');
-      ReplaceTextToken(DialogText, '<BK>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Name>', PirateBase.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Star>', PirateBase.CurrentStar.Name, TextHighlightColorTag);
-      Galaxy.UpdateConstellationMilitaryStats;
-      GetPlayer.ChangePlanetRelations(nil, rcmDecreaseWithFloor20, 30, [oiFeyan, oiGaal]);
-      GetPlayer.ChangePlanetRelations(nil, rcmDecreaseWithFloor20, 10, [oiMaloc, oiHuman]);
-      GetPlayer.ChangePlanetRelations(nil, rcmIncrease, 20, [oiPeleng]);
-    end;
+      ReplaceTextToken(DialogText, '<Point>', IntToStr(Done.Experience), TextHighlightColorTag);
     cpCreateMilitaryBase:
-    begin
-      GetPlayer.SetMoney(GetPlayer.Money - StationServiceQuoteCost);
-      MilitaryBase := TRuins.Create;
-      MilitaryBase.Init(rstMilitaryBase, InvestmentMilitaryBaseStar, '');
-      Galaxy.AddPlanetNewsWithPlayerBubble(
-          gnStationCreated,
-          FormatText3(
-              PickLocalizedTextVariant('GalaxyNews.CreateNewObject.WB', Galaxy.CurrentTurn div 10 * GetPlayer.DockedTo.Seed),
-              TextHighlightColorTag,
-              '<Name>',
-              MilitaryBase.GetName,
-              '<Star>',
-              MilitaryBase.CurrentStar.Name,
-              '<Sector>',
-              MilitaryBase.CurrentStar.Constellation.GetName
-          )
-      );
-      DialogText := LocalizedColorText('FormRuins.BK.Investment.BKAfterInvestment');
       if GetPlayer.OwnerId <> oiPirate then
-        ReplaceTextToken(DialogText, '<InvestmentText>', LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Text'), '')
-      else
-        ReplaceTextToken(DialogText, '<InvestmentText>', LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.TextAlt'), '');
-      ReplaceTextToken(DialogText, '<BK>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Name>', MilitaryBase.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Star>', MilitaryBase.CurrentStar.Name, TextHighlightColorTag);
-      if GetPlayer.OwnerId <> oiPirate then
-      begin
-        RankPoints := SeededRandomIntRange(50, 200, MilitaryBase.Seed);
-        GetPlayer.AddRankPoints(RankPoints);
-        ReplaceTextToken(DialogText, '<Point>', IntToStr(RankPoints), TextHighlightColorTag);
-      end;
-      Galaxy.UpdateConstellationMilitaryStats;
-      GetPlayer.ChangePlanetRelations(nil, rcmIncrease, 30, PlanetOwnerMasks.Coalition);
-      GetPlayer.ChangeShipRelations(nil, rcmIncrease, 10, FriendlyTypes, PlanetOwnerMasks.Coalition);
-      GetPlayer.ChangeShipRelations(nil, rcmDecreaseWithFloor20, 30, PirateTypes, PlanetOwnerMasks.Coalition);
-      TryAddAchievementProgress('RUINS', 1);
-    end;
-    cpCreateScienceBase:
-    begin
-      GetPlayer.SetMoney(GetPlayer.Money - StationServiceQuoteCost);
-      ScienceBase := TRuins.Create;
-      ScienceBase.Init(rstScienceBase, InvestmentScienceBaseStar, '');
-      Galaxy.AddPlanetNewsWithPlayerBubble(
-          gnStationCreated,
-          FormatText3(
-              PickLocalizedTextVariant('GalaxyNews.CreateNewObject.SB', Galaxy.CurrentTurn div 10 * GetPlayer.DockedTo.Seed),
-              TextHighlightColorTag,
-              '<Name>',
-              ScienceBase.GetName,
-              '<Star>',
-              ScienceBase.CurrentStar.Name,
-              '<Sector>',
-              ScienceBase.CurrentStar.Constellation.GetName
-          )
-      );
-      DialogText := LocalizedColorText('FormRuins.BK.Investment.BKAfterInvestment');
-      ReplaceTextToken(DialogText, '<InvestmentText>', LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Text'), '');
-      ReplaceTextToken(DialogText, '<BK>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Name>', ScienceBase.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Star>', ScienceBase.CurrentStar.Name, TextHighlightColorTag);
-      Galaxy.UpdateConstellationMilitaryStats;
-      GetPlayer.ChangeShipRelations(nil, rcmIncrease, 25, RangerTypes, PlanetOwnerMasks.Coalition);
-      TryAddAchievementProgress('RUINS', 1);
-    end;
-    cpCreateBusinessCenter:
-    begin
-      GetPlayer.SetMoney(GetPlayer.Money - StationServiceQuoteCost);
-      BusinessCenter := TRuins.Create;
-      BusinessCenter.Init(rstBusinessCenter, InvestmentBusinessCenterStar, '');
-      Galaxy.AddPlanetNewsWithPlayerBubble(
-          gnStationCreated,
-          FormatText3(
-              PickLocalizedTextVariant('GalaxyNews.CreateNewObject.BK', Galaxy.CurrentTurn div 10 * GetPlayer.DockedTo.Seed),
-              TextHighlightColorTag,
-              '<Name>',
-              BusinessCenter.GetName,
-              '<Star>',
-              BusinessCenter.CurrentStar.Name,
-              '<Sector>',
-              BusinessCenter.CurrentStar.Constellation.GetName
-          )
-      );
-      DialogText := LocalizedColorText('FormRuins.BK.Investment.BKAfterInvestment');
-      ReplaceTextToken(DialogText, '<InvestmentText>', LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Text'), '');
-      ReplaceTextToken(DialogText, '<BK>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Name>', BusinessCenter.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Star>', BusinessCenter.CurrentStar.Name, TextHighlightColorTag);
-      Galaxy.UpdateConstellationMilitaryStats;
-      GetPlayer.ChangeShipRelations(nil, rcmIncrease, 30, TransportTypes, PlanetOwnerMasks.Coalition);
-      TryAddAchievementProgress('RUINS', 1);
-    end;
-    cpCreateMedicalBase:
-    begin
-      GetPlayer.SetMoney(GetPlayer.Money - StationServiceQuoteCost);
-      MedicalBase := TRuins.Create;
-      MedicalBase.Init(rstMedicalBase, InvestmentMedicalBaseStar, '');
-      Galaxy.AddPlanetNewsWithPlayerBubble(
-          gnStationCreated,
-          FormatText3(
-              PickLocalizedTextVariant('GalaxyNews.CreateNewObject.MC', Galaxy.CurrentTurn div 10 * GetPlayer.DockedTo.Seed),
-              TextHighlightColorTag,
-              '<Name>',
-              MedicalBase.GetName,
-              '<Star>',
-              MedicalBase.CurrentStar.Name,
-              '<Sector>',
-              MedicalBase.CurrentStar.Constellation.GetName
-          )
-      );
-      DialogText := LocalizedColorText('FormRuins.BK.Investment.BKAfterInvestment');
-      ReplaceTextToken(DialogText, '<InvestmentText>', LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Text'), '');
-      ReplaceTextToken(DialogText, '<BK>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Name>', MedicalBase.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Star>', MedicalBase.CurrentStar.Name, TextHighlightColorTag);
-      Galaxy.UpdateConstellationMilitaryStats;
-      GetPlayer.ChangeShipRelations(nil, rcmIncrease, 30, FriendlyTypes, PlanetOwnerMasks.Coalition);
-      TryAddAchievementProgress('RUINS', 1);
-    end;
-    cpRangersSubsidy:
-    begin
-      GetPlayer.SetMoney(GetPlayer.Money - StationServiceQuoteCost);
-      Count := 0;
-      for I := 1 to Galaxy.Rangers.Count - 1 do
-      begin
-        Ranger := Galaxy.Rangers[I];
-        if (GetPlayer <> Ranger) and not Ranger.ExcludedFromRating and (Ranger.Wealth <= Galaxy.AverageRangerCapital) then
-          Inc(Count);
-      end;
-      for I := 1 to Galaxy.Rangers.Count - 1 do
-      begin
-        Ranger := Galaxy.Rangers[I];
-        if (GetPlayer <> Ranger) and not Ranger.ExcludedFromRating and (Ranger.Wealth <= Galaxy.AverageRangerCapital) then
-          Ranger.SetMoney(Ranger.Money + Round(StationServiceQuoteCost / Count));
-      end;
-      Galaxy.AddPlanetNewsWithPlayerBubble(
-          gnCoalitionInvestment,
-          FormatText1(
-              PickLocalizedTextVariant(
-                  'Investment.' + CoalitionProjectNames[Kind] + '.GalaxyMessage',
-                  Integer(Kind) + Galaxy.CurrentTurn div 10 * GetPlayer.DockedTo.Seed
-              ),
-              TextHighlightColorTag,
-              '<Money>',
-              IntToStr(StationServiceQuoteCost)
-          )
-      );
-      DialogText := LocalizedColorText('FormRuins.BK.Investment.BKAfterInvestment');
-      ReplaceTextToken(DialogText, '<InvestmentText>', LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Text'), '');
-      ReplaceTextToken(DialogText, '<BK>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Money>', IntToStr(StationServiceQuoteCost), TextHighlightColorTag);
-    end;
-    cpPiratesSubsidy:
-    begin
-      GetPlayer.SetMoney(GetPlayer.Money - StationServiceQuoteCost);
-      Count := Max(1, Galaxy.ShipTypeCounts[stPirate]);
-      for I := 0 to Galaxy.Stars.Count - 1 do
-      begin
-        Star := Galaxy.Stars[I];
-        for J := 0 to Star.Ships.Count - 1 do
-        begin
-          Ship := Star.Ships[J];
-          if Ship.TypeId = stPirate then
-            Ship.SetMoney(Ship.Money + StationServiceQuoteCost div Count);
-        end;
-      end;
-      Galaxy.AddPlanetNewsWithPlayerBubble(
-          gnCoalitionInvestment,
-          FormatText2(
-              PickLocalizedTextVariant(
-                  'Investment.' + CoalitionProjectNames[Kind] + '.GalaxyMessage',
-                  Integer(Kind) + Galaxy.CurrentTurn div 10 * GetPlayer.DockedTo.Seed
-              ),
-              TextHighlightColorTag,
-              '<Money>',
-              IntToStr(StationServiceQuoteCost),
-              '<BK>',
-              GetPlayer.DockedTo.Name
-          )
-      );
-      DialogText := LocalizedColorText('FormRuins.BK.Investment.BKAfterInvestment');
-      ReplaceTextToken(DialogText, '<InvestmentText>', LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Text'), '');
-      ReplaceTextToken(DialogText, '<BK>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Money>', IntToStr(StationServiceQuoteCost), TextHighlightColorTag);
-    end;
-    cpTransportSubsidy:
-    begin
-      GetPlayer.SetMoney(GetPlayer.Money - StationServiceQuoteCost);
-      Count := Max(1, Galaxy.ShipTypeCounts[stTransport]);
-      for I := 0 to Galaxy.Stars.Count - 1 do
-      begin
-        Star := Galaxy.Stars[I];
-        for J := 0 to Star.Ships.Count - 1 do
-        begin
-          Ship := Star.Ships[J];
-          if Ship.TypeId = stTransport then
-            Ship.SetMoney(Ship.Money + StationServiceQuoteCost div Count);
-        end;
-      end;
-      Galaxy.AddPlanetNewsWithPlayerBubble(
-          gnCoalitionInvestment,
-          FormatText2(
-              PickLocalizedTextVariant(
-                  'Investment.' + CoalitionProjectNames[Kind] + '.GalaxyMessage',
-                  Integer(Kind) + Galaxy.CurrentTurn div 10 * GetPlayer.DockedTo.Seed
-              ),
-              TextHighlightColorTag,
-              '<Money>',
-              IntToStr(StationServiceQuoteCost),
-              '<BK>',
-              GetPlayer.DockedTo.Name
-          )
-      );
-      DialogText := LocalizedColorText('FormRuins.BK.Investment.BKAfterInvestment');
-      ReplaceTextToken(DialogText, '<InvestmentText>', LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Text'), '');
-      ReplaceTextToken(DialogText, '<BK>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Money>', IntToStr(StationServiceQuoteCost), TextHighlightColorTag);
-    end;
-    cpLostSubsidy:
-    begin
-      GetPlayer.SetMoney(GetPlayer.Money - StationServiceQuoteCost);
-      Galaxy.AddPlanetNewsWithPlayerBubble(
-          gnCoalitionInvestment,
-          FormatText2(
-              PickLocalizedTextVariant(
-                  'Investment.' + CoalitionProjectNames[Kind] + '.GalaxyMessage',
-                  Integer(Kind) + Galaxy.CurrentTurn div 10 * GetPlayer.DockedTo.Seed
-              ),
-              TextHighlightColorTag,
-              '<Money>',
-              IntToStr(StationServiceQuoteCost),
-              '<BK>',
-              GetPlayer.DockedTo.Name
-          )
-      );
-      DialogText := LocalizedColorText('FormRuins.BK.Investment.BKAfterInvestment');
-      ReplaceTextToken(DialogText, '<InvestmentText>', LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Text'), '');
-      ReplaceTextToken(DialogText, '<BK>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Money>', IntToStr(StationServiceQuoteCost), TextHighlightColorTag);
-      GetPlayer.ChangePlanetRelations(nil, rcmIncrease, 30, PlanetOwnerMasks.Coalition);
-      GetPlayer.ChangeShipRelations(nil, rcmIncrease, 20, FriendlyTypes, PlanetOwnerMasks.Coalition);
-      GetPlayer.ChangeShipRelations(nil, rcmDecreaseWithFloor20, 20, PirateTypes, PlanetOwnerMasks.Coalition);
-    end;
+        ReplaceTextToken(DialogText, '<Point>', IntToStr(Done.RankPoints), TextHighlightColorTag);
+    cpRangersSubsidy..cpLostSubsidy:
+      ReplaceTextToken(DialogText, '<Money>', IntToStr(Offer.Cost), TextHighlightColorTag);
     cpWarSubsidy:
-    begin
-      GetPlayer.SetMoney(GetPlayer.Money - StationServiceQuoteCost);
-      Count := SeededRandomIntRange(4, 7, InvestmentDefensePlanet.GenerationSeed + Galaxy.CurrentTurn div 60);
-      ShipNames := #13#10;
-      for I := 1 to Count do
       begin
-        Warrior := TObject(InvestmentDefensePlanet.BuyWarrior(100)) as TWarrior;
-        Warrior.Name := Warrior.Name + ' ' + GetPlayer.Name;
-        ShipNames := ShipNames + Warrior.GetName + #13#10;
+        ReplaceTextToken(DialogText, '<ShipsName>', Done.ShipNames, '');
+        ReplaceTextToken(DialogText, '<Count>', IntToStr(Done.Count), TextHighlightColorTag);
+        ReplaceTextToken(DialogText, '<Planet>', Offer.Planet.Name, TextHighlightColorTag);
+        ReplaceTextToken(DialogText, '<Star>', Offer.Planet.CurrentStar.Name, TextHighlightColorTag);
+        ReplaceTextToken(DialogText, '<Money>', IntToStr(Offer.Cost), TextHighlightColorTag);
       end;
-      Text :=
-          PickLocalizedTextVariant(
-              'Investment.' + CoalitionProjectNames[Kind] + '.GalaxyMessage',
-              Integer(Kind) + Galaxy.CurrentTurn div 10 * GetPlayer.DockedTo.Seed
-          );
-      ReplaceTextToken(Text, '<BK>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
-      ReplaceTextToken(Text, '<Count>', IntToStr(Count), TextHighlightColorTag);
-      ReplaceTextToken(Text, '<Planet>', InvestmentDefensePlanet.Name, TextHighlightColorTag);
-      ReplaceTextToken(Text, '<Star>', InvestmentDefensePlanet.CurrentStar.Name, TextHighlightColorTag);
-      ReplaceTextToken(Text, '<Money>', IntToStr(StationServiceQuoteCost), TextHighlightColorTag);
-      Galaxy.AddPlanetNewsWithPlayerBubble(gnCoalitionInvestment, Text);
-      DialogText := LocalizedColorText('FormRuins.BK.Investment.BKAfterInvestment');
-      ReplaceTextToken(DialogText, '<InvestmentText>', LocalizedColorText('Investment.' + CoalitionProjectNames[Kind] + '.Text'), '');
-      ReplaceTextToken(DialogText, '<BK>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<ShipsName>', ShipNames, '');
-      ReplaceTextToken(DialogText, '<Count>', IntToStr(Count), TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Planet>', InvestmentDefensePlanet.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Star>', InvestmentDefensePlanet.CurrentStar.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Money>', IntToStr(StationServiceQuoteCost), TextHighlightColorTag);
-      InvestmentDefensePlanet.ChangeRelationToRanger(GetPlayer, 100);
-      GetPlayer.ChangePlanetRelations(nil, rcmIncrease, 20, PlanetOwnerMasks.Coalition);
-      GetPlayer.ChangeShipRelations(nil, rcmDecreaseWithFloor20, 30, PirateTypes, PlanetOwnerMasks.Coalition);
-    end;
   end;
   M_Main(True);
 end;
@@ -6300,31 +4951,10 @@ end;
 
 procedure TfRuinsTalk.ShowBusinessCenterTradeDialog(Action: PtrInt);
 var
-  Discount: Byte;
+  Discount: Integer;
 begin
   DialogText := LocalizedColorText('FormRuins.BK.Trade.BK');
-  NearbyTradeAdviceCost :=
-      RoundAndTruncateToTens(
-          Min(
-                  GetPlayer.Money div 100,
-                  SeededRandomIntRange(
-                      Galaxy.ComputeScaledMiniMoney(oiHuman) div 2,
-                      2 * Galaxy.ComputeScaledMiniMoney(oiHuman),
-                      Galaxy.GenerationSeed + Galaxy.CurrentTurn div 10
-                  ))
-              + 30
-      );
-  DistantTradeAdviceCost :=
-      RoundAndTruncateToTens(
-          SeededRandomIntRange(
-                  NearbyTradeAdviceCost div 3,
-                  NearbyTradeAdviceCost div 2,
-                  Galaxy.GenerationSeed + Galaxy.CurrentTurn div 10 + 1231341)
-              + 10
-      );
-  Discount := Round(GetPlayer.CareerStatus[rcTrader] / 1.3) + 1;
-  NearbyTradeAdviceCost := Max(Int64(10), NearbyTradeAdviceCost - Round(NearbyTradeAdviceCost / 100 * Discount));
-  DistantTradeAdviceCost := Max(Int64(5), DistantTradeAdviceCost - Round(DistantTradeAdviceCost / 100 * Discount));
+  TradeAdviceCosts(NearbyTradeAdviceCost, DistantTradeAdviceCost, Discount);
   ReplaceTextToken(DialogText, '<BK>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
   ReplaceTextToken(DialogText, '<NeaMoney>', IntToStr(NearbyTradeAdviceCost), TextHighlightColorTag);
   ReplaceTextToken(DialogText, '<FarMoney>', IntToStr(DistantTradeAdviceCost), TextHighlightColorTag);
@@ -6379,102 +5009,19 @@ end;
 
 procedure TfRuinsTalk.BuyBusinessCenterTradeAdvice(Action: PtrInt);
 var
-  Text: WideString;
-  Count: Integer;
-  Paths: WideString;
-  Nearby, Found: Boolean;
-  Dialog, Greeting, Panel: WideString;
-
-  procedure FindBusinessCenterTradeRoutes;
-  type
-    TRoute = record
-      FromPlanet, ToPlanet: TPlanet;
-      GoodsIndex: Byte;
-    end;
-  var
-    I, Attempts, J: Integer;
-    GoodsMask: TItemTypeMask;
-    Routes: array[1..3] of TRoute;
-  begin
-    GoodsMask := [Ord(t_Food)..Ord(t_Narcotics)];
-    for I := Low(Routes) to High(Routes) do
-    begin
-      Routes[I].FromPlanet := nil;
-      Routes[I].ToPlanet := nil;
-    end;
-    for I := Low(Routes) to High(Routes) do
-    begin
-      Attempts := 0;
-      repeat
-        Inc(Attempts);
-        if Attempts > 100 then
-        begin
-          if I = Low(Routes) then
-          begin
-            Count := 0;
-            Paths := '';
-          end;
-          Exit;
-        end;
-        Found :=
-            GetPlayer.FindProfitableTradeRoute(
-                Nearby,
-                AdvanceRandomSeed(Galaxy.RandomState) + Byte(Nearby),
-                Routes[I].FromPlanet,
-                Routes[I].ToPlanet,
-                Routes[I].GoodsIndex,
-                GoodsMask
-            );
-        for J := Low(Routes) to I - 1 do
-          if Routes[I].GoodsIndex = Routes[J].GoodsIndex then
-            Found := False;
-      until Found;
-      Exclude(GoodsMask, Routes[I].GoodsIndex);
-      Inc(Count);
-      Text := LocalizedColorText('FormRuins.BK.Trade.BKFindTradePath');
-      ReplaceTextToken(Text, '<Num>', IntToStr(I), '');
-      ReplaceTextToken(Text, '<Goods>', GoodsMarket[Routes[I].GoodsIndex].DisplayName, TextHighlightColorTag);
-      ReplaceTextToken(Text, '<FromPlanet>', Routes[I].FromPlanet.Name, TextHighlightColorTag);
-      ReplaceTextToken(Text, '<FromStar>', Routes[I].FromPlanet.CurrentStar.Name, TextHighlightColorTag);
-      ReplaceTextToken(
-          Text,
-          '<Buy>',
-          IntToStr(GetPlayer.ShopGoodsPurchasePrice(Routes[I].GoodsIndex, Routes[I].FromPlanet)),
-          TextHighlightColorTag
-      );
-      ReplaceTextToken(Text, '<Cnt>', IntToStr(Routes[I].FromPlanet.Goods[Routes[I].GoodsIndex].Count), TextHighlightColorTag);
-      ReplaceTextToken(Text, '<ToPlanet>', Routes[I].ToPlanet.Name, TextHighlightColorTag);
-      ReplaceTextToken(Text, '<ToStar>', Routes[I].ToPlanet.CurrentStar.Name, TextHighlightColorTag);
-      ReplaceTextToken(
-          Text,
-          '<Sale>',
-          IntToStr(GetPlayer.ShopGoodsSellPrice(Routes[I].GoodsIndex, Routes[I].ToPlanet)),
-          TextHighlightColorTag
-      );
-      if Paths = '' then
-        Paths := Text
-      else
-        Paths := Paths + #13#10 + Text;
-    end;
-  end;
+  Count, Cost: Integer;
+  Paths, Dialog, Greeting: WideString;
+  Nearby: Boolean;
+  RandomStateBefore: Cardinal;
 begin
-  Paths := '';
-  Count := 0;
-  if Action = 1 then
-    Nearby := True
-  else
-    Nearby := False;
+  Nearby := Action = 1;
   if Nearby then
     Greeting := LocalizedColorText('FormRuins.BK.Trade.BKAfterOkNea')
   else
     Greeting := LocalizedColorText('FormRuins.BK.Trade.BKAfterOkFar');
-  if Nearby then
-    Panel := LocalizedColorText('FormRuins.BK.Trade.BKAfterOkNeaPanel')
-  else
-    Panel := LocalizedColorText('FormRuins.BK.Trade.BKAfterOkFarPanel');
-  ReplaceTextToken(Panel, '<Date>', Galaxy.FormatTurnDate(Galaxy.CurrentTurn), GreenColorTag);
-  ReplaceTextToken(Panel, '<BK>', GetPlayer.DockedTo.Name, GreenColorTag);
-  FindBusinessCenterTradeRoutes;
+  Cost := 0;
+  RandomStateBefore := Galaxy.RandomState;
+  Count := FindTradeAdviceRoutes(Nearby, Paths);
   if Count = 0 then
     DialogText := Greeting + #13#10 + LocalizedColorText('FormRuins.BK.Trade.BKNotVariant')
   else
@@ -6483,14 +5030,16 @@ begin
     ReplaceTextToken(Dialog, '<BKFindTradePath>', Paths, '');
     ReplaceTextToken(Dialog, '<Count>', IntToStr(Count), TextHighlightColorTag);
     DialogText := Dialog;
-    if Action = 1 then
-      GetPlayer.SetMoney(GetPlayer.Money - NearbyTradeAdviceCost)
+    if Nearby then
+      Cost := NearbyTradeAdviceCost
     else
-      GetPlayer.SetMoney(GetPlayer.Money - DistantTradeAdviceCost);
+      Cost := DistantTradeAdviceCost;
+    BuyTradeAdvice(Nearby, Cost, Paths);
     SoundManager.PlaySound('Sound.Sell');
-    AddOrUpdatePlayerBubble(pmUserNote, Galaxy.CurrentTurn, Panel + #13#10 + Paths, '');
     MainPanel.RebuildMessageButtons(False);
   end;
+  // The search moves the galaxy's random state on, whether a route was found or not.
+  CoopSendStationAction(saTradeAdvice, RandomStateBefore, Action, Cost, Count);
   ReplaceTextToken(DialogText, '<BK>', GetPlayer.DockedTo.Name, TextHighlightColorTag);
   M_Main(True);
 end;
@@ -7493,104 +6042,59 @@ end;
 
 procedure TfRuinsTalk.CompleteDominionConstruction(Action: PtrInt);
 var
-  Ship: TPirate;
-  Planet: TPlanet;
-  TotalCost, Price: Integer;
+  Items: array of TEquipment;
+  Sources: array of Byte;
+  Count, J, Months, Price: Integer;
   Kind: TItemType;
-  J, Months: Integer;
-  Item: TEquipment;
+  Partner, FromShop: Boolean;
+  Codes: WideString;
+  Ship: TShip;
 
-  procedure RemoveConstructionStoredItem(Item: TEquipment);
-  var
-    I: Integer;
-    Entry: PStorageEntry;
+  procedure Take(const Slot: TConstructionEquipment);
   begin
-    for I := 0 to GetPlayer.StorageEntries.Count - 1 do
-    begin
-      Entry := GetPlayer.StorageEntries[I];
-      if (Entry <> nil) and (Entry.Item = Item) then
-      begin
-        GetPlayer.StorageEntries.Delete(I);
-        GetPlayer.RefreshStorageBubbles;
-        Dispose(Entry);
-        Break;
-      end;
-    end;
-  end;
-
-  procedure RemoveConstructionShopItem(Item: TEquipment);
-  var
-    Station: TRuins;
-  begin
-    if TemporaryShopSlots <> nil then
-    begin
-      RestoreTemporaryShopStock;
-      Station := TRuins(GetPlayer.DockedTo);
-      Station.EquipmentShop.Delete(Station.EquipmentShop.IndexOf(Item));
-      BuildTemporaryShopSlotGrid;
-      EquipmentShopScreen.ClearGoodsControls;
-      EquipmentShopScreen.BuildGoodsControls;
-      EquipmentShopScreen.UpdateScrollButtons;
-    end;
+    if Slot.Item = nil then
+      Exit;
+    SetLength(Items, Count + 1);
+    SetLength(Sources, Count + 1);
+    Items[Count] := Slot.Item;
+    Sources[Count] := Slot.Source;
+    if Codes <> '' then
+      Codes := Codes + ' ';
+    Codes := Codes + WideString(IntToStr(Slot.Source) + ':' + IntToStr(Slot.Item.Id));
+    Inc(Count);
   end;
 
 begin
-  Price := GetConstructionShopCost;
-  if Price > 0 then
-  begin
-    GetPlayer.SetMoney(Max(0, GetPlayer.Money - Price));
-    SoundManager.PlaySound('Sound.Sell');
-  end;
-  Ship := TPirate.Create;
-  Planet := GetPlayer.DockedTo.CurrentStar.SelectRandomInhabitedPlanet;
-  TotalCost := 0;
+  Count := 0;
+  Codes := '';
   for Kind := t_Hull to t_DefGenerator do
-    if ConstructionEquipment[Kind].Item <> nil then
-    begin
-      Item := ConstructionEquipment[Kind].Item;
-      if ConstructionEquipment[Kind].Source = 0 then
-        GetPlayer.Inventory.Delete(GetPlayer.Inventory.IndexOf(Item))
-      else if ConstructionEquipment[Kind].Source = 1 then
-        RemoveConstructionStoredItem(Item)
-      else
-        RemoveConstructionShopItem(Item);
-      Ship.Inventory.Add(Item);
-      Ship.EquipItem(Item);
-      Inc(TotalCost, ConstructionEquipment[Kind].Item.Cost);
-    end;
+    Take(ConstructionEquipment[Kind]);
   for J := 1 to 5 do
-    if ConstructionWeapons[J].Item <> nil then
-    begin
-      Item := ConstructionWeapons[J].Item;
-      if ConstructionWeapons[J].Source = 0 then
-        GetPlayer.Inventory.Delete(GetPlayer.Inventory.IndexOf(Item))
-      else if ConstructionWeapons[J].Source = 1 then
-        RemoveConstructionStoredItem(Item)
-      else
-        RemoveConstructionShopItem(Item);
-      Ship.Inventory.Add(Item);
-      Ship.EquipItem(Item);
-      Inc(TotalCost, ConstructionWeapons[J].Item.Cost);
-    end;
-  Ship.InitGenerated(Planet, TotalCost div 10 + 1000, 0);
-  Ship.DockedTo := GetPlayer.DockedTo;
-  Ship.TrainSkillsAutomatically;
-  Ship.RefreshEquipmentEvaluationMetrics;
-  Ship.ChangeRelationToRanger(GetPlayer, 100);
-  if GetPlayer.GetMaxDominionShips > GetPlayer.PiratePartners.Count then
+    Take(ConstructionWeapons[J]);
+  Price := DominionShipShopPrice(Items, Sources);
+  FromShop := False;
+  for J := 0 to Count - 1 do
+    if Sources[J] = 2 then
+      FromShop := True;
+  // The shop's items wait in the shop screen's grid while it is open.
+  FromShop := FromShop and (TemporaryShopSlots <> nil);
+  if FromShop then
+    RestoreTemporaryShopStock;
+  Ship := BuildDominionShip(Items, Sources, Price, Partner, Months) as TShip;
+  CoopSendStationAction(saDominionShip, 0, Count, Price, 0, 0, [], Codes);
+  if Price > 0 then
+    SoundManager.PlaySound('Sound.Sell');
+  if FromShop then
   begin
-    Ship.PartnerShip := GetPlayer;
-    Months := Ship.CalculatePartnershipMonths(TotalCost, Ship);
-    Ship.PartnershipDaysRemaining := 30 * Months;
-    GetPlayer.PiratePartners.Add(Ship);
-    GetPlayer.AchievementStats.CheckMasterAchievement;
-    DialogText := LocalizedColorText('FormRuins.CB.ConstructPirate.CompletionText');
-  end
-  else
-  begin
-    Months := 0;
-    DialogText := LocalizedColorText('FormRuins.CB.ConstructPirate.CompletionTextNotPartner');
+    BuildTemporaryShopSlotGrid;
+    EquipmentShopScreen.ClearGoodsControls;
+    EquipmentShopScreen.BuildGoodsControls;
+    EquipmentShopScreen.UpdateScrollButtons;
   end;
+  if Partner then
+    DialogText := LocalizedColorText('FormRuins.CB.ConstructPirate.CompletionText')
+  else
+    DialogText := LocalizedColorText('FormRuins.CB.ConstructPirate.CompletionTextNotPartner');
   ReplaceTextToken(DialogText, '<FullName>', Ship.GetFullName(' '), TextHighlightColorTag);
   ReplaceTextToken(DialogText, '<CntMonth>', IntToStr(Months), TextHighlightColorTag);
   M_Main(True);
@@ -7705,23 +6209,13 @@ procedure TfRuinsTalk.AcceptDominionImprovement(Action: PtrInt);
 var
   Item: TEquipment;
   Cost, Nodes: Integer;
-  Discount: Byte;
 begin
-  Discount := GetPlayer.GetPirateServiceDiscount;
   Item := TEquipment(Action);
-  Cost := Item.CalculateImprovementCost(ikMajor);
-  if Item.OwnerId = oiDominator then
-    Nodes := Round(Cost * 0.01 * 1.5 * (100 - Discount) / 100)
-  else
-    Nodes := 0;
-  Cost := Round(Cost * (100 - Discount) / 100);
+  Cost := DominionImprovementCost(Item, Nodes);
   if (GetPlayer.Money >= Cost) and (GetPlayer.GetAvailableNodeCount(nil) >= Nodes) then
   begin
-    GetPlayer.SetMoney(GetPlayer.Money - Cost);
-    if Item.OwnerId = oiDominator then
-      GetPlayer.ConsumeAvailableNodes(Nodes, nil);
-    Item.ImproveAtScientificBase;
-    GetPlayer.RefreshDerivedStats(True);
+    ImproveAtDominion(Item, Cost, Nodes);
+    CoopSendStationAction(saDominionImprove, Item.Id, 0, Cost, Nodes);
     DialogText := LocalizedColorText('FormRuins.CB.Improvement.CBAfterOk');
     ReplaceTextToken(DialogText, '<ShortName>', WideLowerCase(Item.GetShortName), '');
     SoundManager.PlaySound('Sound.Sell');
@@ -7753,7 +6247,7 @@ begin
   Cost := RoundAndTruncateToTens(RemapClamped(GetPlayer.PirateLicenseTicks, 0, TurnsPerYear, Galaxy.ComputeScaledAverageMoney(oiHuman), 0));
   ReplaceTextToken(DialogText, '<Money>', IntToStr(Cost), TextHighlightColorTag);
   ReplaceTextToken(DialogText, '<Discount>', IntToStr(Discount), TextHighlightColorTag);
-  Cost := Round(Cost * (100 - Discount) / 100);
+  Cost := PirateLicenseCost;
   ReplaceTextToken(DialogText, '<DiscountMoney>', IntToStr(Cost), TextHighlightColorTag);
   ClearChoices;
   if GetPlayer.PirateLicenseTicks = 0 then
@@ -7779,8 +6273,8 @@ begin
     DialogText := LocalizedColorText('FormRuins.CB.PirateLicense.CBAfterOk')
   else
     DialogText := LocalizedColorText('FormRuins.CB.PirateLicense.CBAfterOkProlongate');
-  GetPlayer.SetMoney(GetPlayer.Money - Action);
-  GetPlayer.PirateLicenseTicks := TurnsPerYear;
+  BuyPirateLicense(Action);
+  CoopSendStationAction(saPirateLicense, 0, 0, Action);
   SoundManager.PlaySound('Sound.Sell');
   M_Main(True);
 end;
@@ -7808,7 +6302,7 @@ begin
         TextHighlightColorTag
     );
   end
-  else if (Galaxy.AverageRangerCapital * CreditCost / 600 > GetPlayer.PirateLicenseCash) and (GetPlayer.PirateRank < 7) then
+  else if DominionStanding(RequiredRank, CreditCost) = 2 then
   begin
     if GetPlayer.PirateLicenseTicks > 0 then
       DialogText := Prefix + ' ' + LocalizedColorText('FormRuins.CB.GenericRefuseNeedPoints')
@@ -7821,12 +6315,12 @@ end;
 
 procedure TfRuinsTalk.SpendDominionServiceCredit(CreditCost: Single);
 begin
-  GetPlayer.PirateLicenseCash := Max(0, Round((GetPlayer.PirateLicenseCash - Galaxy.AverageRangerCapital * CreditCost / 600) * 0.85));
+  SpendDominionCredit(CreditCost);
 end;
 
 function TfRuinsTalk.CheckDominionAvailable: Boolean;
 begin
-  if (TRuins(GetPlayer.DockedTo).FlyToStar <> nil) or (GetPlayer.DockedTo.Order = soTeleport) or GetPlayer.DockedTo.HasScriptControl then
+  if DominionBusy then
   begin
     DialogText := LocalizedColorText('FormRuins.CB.GenericRefuseHaveOtherPlans');
     Result := False;
@@ -7838,29 +6332,9 @@ end;
 procedure TfRuinsTalk.ShowDominionTravelDialog(Action: PtrInt);
 var
   Text: WideString;
-  Seed: Cardinal;
-  Star: TStar;
-  I, J, Count: Integer;
-  Duplicate: Boolean;
-  Discount: Byte;
+  I, Count: Integer;
 
-  function GetDominionTravelQuoteCost(Index: Integer): Integer;
-  begin
-    Result :=
-        Min(
-            MaxMonetaryValue,
-            Round(
-                Galaxy.ComputeScaledHugeMoney(oiHuman)
-                    / DominionTravelQuotes[Index].DrawCount
-                    * PointDistanceSquared(GetPlayer.CurrentStar.Position, DominionTravelQuotes[Index].Star.Position)
-                    / 1600
-                    * (100 - Discount)
-                    / 100
-            )
-        );
-  end;
 begin
-  Discount := GetPlayer.GetPirateServiceDiscount;
   if GetPlayer.DockedTo.CurrentStar.Battle <> 0 then
   begin
     DialogText := LocalizedColorText('FormRuins.CB.GenericRefuseBattle');
@@ -7889,32 +6363,7 @@ begin
     M_Main(True);
     Exit;
   end;
-  Seed := GetPlayer.DockedTo.Seed + Galaxy.CurrentTurn div 31 + GetPlayer.CurrentStar.GenerationSeed;
-  Count := 0;
-  for I := 1 to 4 do
-  begin
-    Star := Galaxy.Stars[NextRandomIntRange(0, Galaxy.Stars.Count - 1, Seed)];
-    if (GetPlayer.CurrentStar <> Star)
-        and Star.IsConstellationVisible
-        and ((Star.Constellation.Id <> 20) or (Galaxy.CoalitionDefeatedTurn <> 0)) then
-    begin
-      Duplicate := False;
-      for J := 1 to Count do
-        if DominionTravelQuotes[J].Star = Star then
-        begin
-          Duplicate := True;
-          Inc(DominionTravelQuotes[J].DrawCount);
-          DominionTravelQuotes[J].Cost := GetDominionTravelQuoteCost(J);
-        end;
-      if not Duplicate then
-      begin
-        Inc(Count);
-        DominionTravelQuotes[Count].Star := Star;
-        DominionTravelQuotes[Count].DrawCount := 1;
-        DominionTravelQuotes[Count].Cost := GetDominionTravelQuoteCost(Count);
-      end;
-    end;
-  end;
+  Count := DominionTravelOffers(DominionTravelQuotes);
   if Count <= 0 then
   begin
     DialogText := LocalizedColorText('FormRuins.CB.ShuffleTeleport.CBNoPath');
@@ -7965,10 +6414,8 @@ end;
 procedure TfRuinsTalk.AcceptDominionTravel(Action: PtrInt);
 begin
   DialogText := LocalizedColorText('FormRuins.CB.ShuffleTeleport.CBAfterConfirm');
-  GetPlayer.QueuedTravelTarget := DominionTravelQuotes[Action].Star;
-  GetPlayer.SetMoney(GetPlayer.Money - DominionTravelQuotes[Action].Cost);
-  SpendDominionServiceCredit(0.5);
-  TRuins(GetPlayer.DockedTo).RelocationAge := (TRuins(GetPlayer.DockedTo).RelocationAge - 45) div 2;
+  OrderDominionTravel(DominionTravelQuotes[Action].Star, DominionTravelQuotes[Action].Cost);
+  CoopSendStationAction(saDominionTravel, DominionTravelQuotes[Action].Star.Id, 0, DominionTravelQuotes[Action].Cost);
   SoundManager.PlaySound('Sound.Sell');
   ReplaceTextToken(DialogText, '<FlyToStar>', GetPlayer.QueuedTravelTarget.Name, TextHighlightColorTag);
   M_Main(True);
@@ -7992,6 +6439,7 @@ procedure TfRuinsTalk.CancelDominionTravel(Action: PtrInt);
 begin
   DialogText := LocalizedColorText('FormRuins.CB.ShuffleTeleport.CBAfterCancelTeleport');
   GetPlayer.QueuedTravelTarget := nil;
+  CoopSendStationAction(saDominionTravel);
   M_Main(True);
 end;
 
@@ -8002,34 +6450,11 @@ begin
   M_Main(True);
 end;
 
-function GetDominionRelocationCost(Star: TStar): Integer;
-var
-  Discount: Byte;
-begin
-  Discount := GetPlayer.GetPirateServiceDiscount;
-  Result :=
-      Min(
-          MaxMonetaryValue,
-          Round(
-              (PointDistanceSquared(GetPlayer.DockedTo.CurrentStar.Position, Star.Position) + 6400)
-                  * SeededRandomIntRange(
-                      Galaxy.ComputeScaledHugeMoney(oiHuman) div 2,
-                      Galaxy.ComputeScaledHugeMoney(oiHuman) * 2,
-                      Star.GenerationSeed + 1171 + GetPlayer.DockedTo.CurrentStar.GenerationSeed)
-                  / 6400
-                  * (100 - Discount)
-                  / 100
-          )
-      );
-end;
-
 procedure TfRuinsTalk.ShowDominionRelocationDialog(Action: PtrInt);
-const
-  StationMask = [rstRangerCenter..rstDominion];
 var
-  I, Count, Index, First, Last, Cost: Integer;
+  I, Count, Cost: Integer;
   Star: TStar;
-  Constellations: TList;
+  Stars: TList;
 begin
   ClearChoices;
   if not CheckDominionServiceStanding(3, LocalizedColorText('FormRuins.CB.WarPlans.Relocate.CBRefusePrefix'), 1) then
@@ -8048,64 +6473,45 @@ begin
     BuildDominionWarOptions;
     Exit;
   end;
-  Count := 0;
-  First := 1;
-  Last := Galaxy.Stars.Count - 1;
-  Index := SeededRandomIntRange(First, Last, GetPlayer.DockedTo.Seed + Galaxy.GenerationSeed + Galaxy.CurrentTurn div 60 + 1141);
-  Constellations := TList.Create;
-  for I := 1 to Galaxy.Stars.Count - 1 do
-    if not GetPlayer.NoJump then
+  Stars := TList.Create;
+  try
+    DominionTargetStars(False, sfPirates, Stars);
+    Count := Stars.Count;
+    for I := 0 to Stars.Count - 1 do
     begin
-      IncrementWrapped(Index, First, Last);
-      Star := GetPlayer.CurrentStar.StarDistances[Index].Star;
-      if not Star.NoComeKling and (Constellations.IndexOf(Star.Constellation) < 0) then
-        if (SeededRandomUnitFloat(GetPlayer.DockedTo.Seed + Star.GenerationSeed + Galaxy.CurrentTurn div 60 + 1387) >= 0.6)
-            and (Star.Constellation.Id <> 20)
-            and ((Star.Constellation.ShipTypeCounts[rstDominion] <= 0)
-                or (GetPlayer.DockedTo.CurrentStar.Constellation = Star.Constellation))
-            and (Star.Constellation.CountShipsByTypeMask(StationMask) < Star.Constellation.Stars.Count)
-            and (Star.Dominion = nil)
-            and (Star.CountShipsByTypeMask(StationMask) <= 2)
-            and (Star.ShipTypeCounts[stKling] <= 0)
-            and (Star.ControlFaction = sfPirates)
-            and (Star.Battle = 0)
-            and (Star.Status.CustomFaction = '')
-            and (GetPlayer.DockedTo.CurrentStar <> Star)
-            and Star.IsConstellationVisible then
-        begin
-          Inc(Count);
-          Cost := GetDominionRelocationCost(Star);
-          if GetPlayer.Money < Cost then
-            AddChoice(
-                '- '
-                    + FormatText2(
-                        LocalizedColorText('FormRuins.CB.WarPlans.Relocate.ToStar'),
-                        TextHighlightColorTag,
-                        '<ToStar>',
-                        Star.Name,
-                        '<Money>',
-                        IntToStr(StationServiceQuoteCost)),
-                0,
-                ScriptDialogBlockCallback
-            )
-          else
-            AddChoice(
-                '- '
-                    + FormatText2(
-                        LocalizedColorText('FormRuins.CB.WarPlans.Relocate.ToStar'),
-                        TextHighlightColorTag,
-                        '<ToStar>',
-                        Star.Name,
-                        '<Cost>',
-                        IntToStr(Cost)),
-                PtrInt(Star),
-                AcceptDominionRelocation
-            );
-          // Native disabled choice uses the shared quote and <Money>, unlike the enabled choice.
-          Constellations.Add(Star.Constellation);
-        end;
+      Star := Stars[I];
+      Cost := DominionRelocationCost(Star);
+      // Native disabled choice uses the shared quote and <Money>, unlike the enabled choice.
+      if GetPlayer.Money < Cost then
+        AddChoice(
+            '- '
+                + FormatText2(
+                    LocalizedColorText('FormRuins.CB.WarPlans.Relocate.ToStar'),
+                    TextHighlightColorTag,
+                    '<ToStar>',
+                    Star.Name,
+                    '<Money>',
+                    IntToStr(StationServiceQuoteCost)),
+            0,
+            ScriptDialogBlockCallback
+        )
+      else
+        AddChoice(
+            '- '
+                + FormatText2(
+                    LocalizedColorText('FormRuins.CB.WarPlans.Relocate.ToStar'),
+                    TextHighlightColorTag,
+                    '<ToStar>',
+                    Star.Name,
+                    '<Cost>',
+                    IntToStr(Cost)),
+            PtrInt(Star),
+            AcceptDominionRelocation
+        );
     end;
-  Constellations.Free;
+  finally
+    Stars.Free;
+  end;
   if Count <= 0 then
   begin
     DialogText := LocalizedColorText('FormRuins.CB.WarPlans.Relocate.CBNoPath');
@@ -8125,13 +6531,10 @@ begin
   DialogText := LocalizedColorText('FormRuins.CB.WarPlans.Relocate.CBAfterConfirm');
   Star := TStar(Action);
   ReplaceTextToken(DialogText, '<ToStar>', Star.Name, TextHighlightColorTag);
-  GetPlayer.SetMoney(GetPlayer.Money - GetDominionRelocationCost(Star));
-  SpendDominionServiceCredit(1);
-  TRuins(GetPlayer.DockedTo).RelocationAge := (TRuins(GetPlayer.DockedTo).RelocationAge - 150) div 2;
+  StationServiceQuoteCost := DominionRelocationCost(Star);
+  RelocateDominion(Star, StationServiceQuoteCost);
+  CoopSendStationAction(saDominionRelocate, Star.Id, 0, StationServiceQuoteCost);
   SoundManager.PlaySound('Sound.Sell');
-  GetPlayer.DockedTo.OrderTeleport(Star, TRuins(GetPlayer.DockedTo).SelectTeleportArrivalPoint(Star), 10, True);
-  GetPlayer.DockedTo.CurrentStar.Dominion := nil;
-  Star.Dominion := GetPlayer.DockedTo;
   ClearChoices;
   AddChoice('- ' + LocalizedColorText('FormRuins.CB.WarPlans.Relocate.ToHangar'), 0, OpenHangar);
   AddChoice('- ' + LocalizedColorText('FormRuins.CB.WarPlans.Relocate.IgnoreWarning'), 0, ReturnToMain);
@@ -8236,22 +6639,6 @@ begin
   BuildDominionWarOptions;
 end;
 
-function ApplyRecentDominionOrderSurcharge(Cost: Single): Integer;
-var
-  I: Integer;
-  EventType: WideString;
-begin
-  for I := Galaxy.GalaxyEvents.Count - 1 downto 0 do
-  begin
-    if TGalaxyEvent(Galaxy.GalaxyEvents[I]).Turn + 60 < Galaxy.CurrentTurn then
-      Break;
-    EventType := TGalaxyEvent(Galaxy.GalaxyEvents[I]).EventType;
-    if (EventType = 'PlayerOrdersPirateAmbush') or (EventType = 'PlayerOrdersPirateRaid') or (EventType = 'PlayerOrdersPirateAssault') then
-      Cost := Min(100000000.0, Cost * 1.5);
-  end;
-  Result := RoundAndTruncateToHundreds(Cost);
-end;
-
 procedure TfRuinsTalk.ShowDominionWarOperationDialog(Action: PtrInt);
 begin
   if not CheckDominionServiceStanding(1, LocalizedColorText('FormRuins.CB.WarPlans.WarOperation.CBRefusePrefix'), 0) then
@@ -8259,7 +6646,7 @@ begin
     BuildDominionWarOptions;
     Exit;
   end;
-  StationServiceQuoteCost := ApplyRecentDominionOrderSurcharge(Galaxy.ComputeScaledHugeMoney(oiHuman));
+  StationServiceQuoteCost := DominionWarOperationCost;
   DialogText := LocalizedColorText('FormRuins.CB.WarPlans.WarOperation.CBAboutWarOperation');
   ReplaceTextToken(DialogText, '<Money>', IntToStr(StationServiceQuoteCost), TextHighlightColorTag);
   ClearChoices;
@@ -8291,118 +6678,27 @@ end;
 procedure TfRuinsTalk.AcceptDominionWarOperation(Action: PtrInt);
 var
   Names: WideString;
-  I, J, K, Available, BestAvailable, Total, BestTotal: Integer;
-  Ship: TShip;
-  Strength: Extended;
-  Target, Candidate, Origin: TStar;
-  Event: TGalaxyEvent;
+  Target: TStar;
+  RandomStateBefore: Cardinal;
 begin
   DialogText := LocalizedColorText('FormRuins.CB.WarPlans.WarOperation.CBAfterOk');
   SoundManager.PlaySound('Sound.Sell');
-  StationServiceQuoteCost := ApplyRecentDominionOrderSurcharge(Galaxy.ComputeScaledHugeMoney(oiHuman));
-  GetPlayer.SetMoney(GetPlayer.Money - StationServiceQuoteCost);
-  if MainPiratePlanet <> nil then
-    MainPiratePlanet.ChangeRelationToRanger(GetPlayer, 10);
-  Target := nil;
-  BestAvailable := 0;
-  BestTotal := 0;
-  for I := 0 to Galaxy.Stars.Count - 1 do
-  begin
-    Candidate := Galaxy.Stars[I];
-    if (Candidate.Constellation.Id <> 20)
-        and Candidate.IsConstellationVisible
-        and not Candidate.NoComeKling
-        and not IsStarProtectedByScript(Candidate)
-        and (Candidate.ControlFaction <> sfPirates) then
-    begin
-      Available := 0;
-      Total := 0;
-      for J := 0 to Galaxy.Stars.Count - 1 do
-      begin
-        Origin := Galaxy.Stars[J];
-        if (Candidate <> Origin)
-            and (Origin.ControlFaction = sfPirates)
-            and (Origin.Status.CustomFaction = '')
-            and (Origin.Battle = 0)
-            and (Origin.CountForcesByOwnerGroups(Strength, True, True, False, False) <= 0) then
-          for K := 0 to Origin.Ships.Count - 1 do
-          begin
-            Ship := Origin.Ships[K];
-            if (Ship is TPirate) and (Ship.OwnerId = oiPirate) and (Ship.PartnerShip = nil) then
-              if not ((Ship.GetFuelTanks = nil)
-                  or (Ship.GetEngine = nil)
-                  or (PointDistance(Origin.Position, Candidate.Position)
-                      > Min(Ship.GetFuelTanks.Capacity, Ship.GetEngine.JumpRange) + 10)) then
-              begin
-                Inc(Total);
-                if not Ship.OrderAbsolute
-                    and (Ship.AbsoluteScriptOrder = 0)
-                    and not Ship.IsOutsideStarSpace
-                    and (Ship.ScriptShip = nil) then
-                  Inc(Available);
-              end;
-          end;
-      end;
-      if Available > BestAvailable then
-      begin
-        BestAvailable := Available;
-        BestTotal := Total;
-        Target := Candidate;
-      end;
-    end;
-  end;
-  if (Target = nil) or (BestTotal < 10) or (BestAvailable < 7) then
-  begin
-    DialogText := DialogText + #13#10 + LocalizedColorText('FormRuins.CB.WarPlans.WarOperation.CBAfterOkBad');
-    ClearChoices;
-    M_Main(True);
-  end
+  StationServiceQuoteCost := DominionWarOperationCost;
+  RandomStateBefore := GetPlayer.DockedTo.RandomState;
+  Target := OrderDominionWarOperation(StationServiceQuoteCost, Names);
+  CoopSendStationAction(saDominionRaid, RandomStateBefore, Ord(Target <> nil), StationServiceQuoteCost);
+  if Target = nil then
+    DialogText := DialogText + #13#10 + LocalizedColorText('FormRuins.CB.WarPlans.WarOperation.CBAfterOkBad')
   else
   begin
-    BestAvailable := Min(GetPlayer.PirateRank + 7, BestAvailable);
-    // Native completes each pass even after the requested ship count is reached.
-    while BestAvailable > 0 do
-      for J := 1 to Galaxy.Stars.Count - 1 do
-      begin
-        Origin := Target.StarDistances[J].Star;
-        if (Origin.ControlFaction = sfPirates)
-            and (Origin.Status.CustomFaction = '')
-            and (Origin.Battle = 0)
-            and (Origin.CountForcesByOwnerGroups(Strength, True, True, False, False) <= 0) then
-          for K := 0 to Origin.Ships.Count - 1 do
-          begin
-            Ship := Origin.Ships[K];
-            if (Ship is TPirate) and (Ship.OwnerId = oiPirate) and (Ship.PartnerShip = nil) then
-              if not ((Ship.GetFuelTanks = nil)
-                  or (Ship.GetEngine = nil)
-                  or (PointDistance(Origin.Position, Target.Position)
-                      > Min(Ship.GetFuelTanks.Capacity, Ship.GetEngine.JumpRange) + 10)) then
-                if not Ship.OrderAbsolute
-                    and (Ship.AbsoluteScriptOrder = 0)
-                    and not Ship.IsOutsideStarSpace
-                    and (Ship.ScriptShip = nil) then
-                  if NextRandomIntRange(1, 10, GetPlayer.DockedTo.RandomState) < 3 then
-                  begin
-                    Ship.OrderJump(Target, True);
-                    TPirate(Ship).RaidPressure := TPirate(Ship).RaidPressure + 10;
-                    if Names = '' then
-                      Names := Ship.GetFullName(' ')
-                    else
-                      Names := Names + #13#10 + Ship.GetFullName(' ');
-                    Dec(BestAvailable);
-                  end;
-          end;
-      end;
-    Event := AddGalaxyEvent('PlayerOrdersPirateRaid');
-    Event.AddData(Target.Id);
     DialogText := DialogText + #13#10 + LocalizedColorText('FormRuins.CB.WarPlans.WarOperation.CBAfterOkGood');
     ReplaceTextToken(DialogText, '<Names>', Names, '');
     ReplaceTextToken(DialogText, '<Money>', IntToStr(StationServiceQuoteCost), TextHighlightColorTag);
     ReplaceTextToken(DialogText, '<StarEnemy>', Target.Name, TextHighlightColorTag);
     ReplaceTextToken(DialogText, '<SectorEnemy>', Target.Constellation.GetName, TextHighlightColorTag);
-    ClearChoices;
-    M_Main(True);
   end;
+  ClearChoices;
+  M_Main(True);
 end;
 
 procedure TfRuinsTalk.DeclineDominionWarOperation(Action: PtrInt);
@@ -8415,10 +6711,7 @@ procedure TfRuinsTalk.ShowDominionAmbushDialog(Action: PtrInt);
 var
   I, Count, Turn: Integer;
   Star, Target: TStar;
-  Group: TGroup;
-  Base: TRuins;
   Ship: TShip;
-  Entry: TGroupRouteOrder;
 begin
   if not CheckDominionServiceStanding(4, LocalizedColorText('FormRuins.CB.WarPlans.Ambush.CBRefusePrefix'), 1.5) then
   begin
@@ -8436,43 +6729,7 @@ begin
     BuildDominionWarOptions;
     Exit;
   end;
-  Target := nil;
-  Turn := 0;
-  for I := 0 to Galaxy.LiberationGroups.Count - 1 do
-  begin
-    Group := Galaxy.LiberationGroups[I];
-    if (Group = nil) or (Group.Ships.Count <= 0) then
-      Continue;
-    Entry := Group.Route[Length(Group.Route) - 1];
-    if Entry.Kind = soJump then
-    begin
-      Star := TStar(Entry.Target);
-      if Star = nil then
-        Continue;
-      if Star.IsConstellationVisible
-          and ((Star.ControlFaction <> sfCoalition) or (Star.Status.CustomFaction <> ''))
-          and ((Group.Route[2].WaitUntilTurn < Turn) or (Target = nil)) then
-      begin
-        Target := Star;
-        Turn := Group.Route[2].WaitUntilTurn;
-      end;
-    end;
-  end;
-  Base := Galaxy.FindMilitaryBaseInTransit;
-  if Base <> nil then
-  begin
-    Star := Base.FlyToStar;
-    // The native fallback is outside the destination eligibility conjunction.
-    if ((Star <> nil)
-            and Star.IsConstellationVisible
-            and ((Star.ControlFaction <> sfCoalition) or (Star.Status.CustomFaction <> ''))
-            and (Base.FlyDate < Turn))
-        or (Target = nil) then
-    begin
-      Target := Star;
-      Turn := Base.FlyDate;
-    end;
-  end;
+  Target := DominionAmbushTarget(Turn);
   if Target = nil then
   begin
     DialogText := LocalizedColorText('FormRuins.CB.WarPlans.Ambush.CBAnswerNoOperations');
@@ -8525,7 +6782,7 @@ begin
   DialogText := LocalizedColorText('FormRuins.CB.WarPlans.Ambush.CBAnswerOperationSoon');
   ReplaceTextToken(DialogText, '<Star>', Target.Name, TextHighlightColorTag);
   ReplaceTextToken(DialogText, '<Date>', FormatGameTurnDate(Turn), TextHighlightColorTag);
-  StationServiceQuoteCost := ApplyRecentDominionOrderSurcharge(GetDominionRelocationCost(Target) * 1.5);
+  StationServiceQuoteCost := DominionAmbushCost(Target);
   ReplaceTextToken(DialogText, '<Cost>', IntToStr(StationServiceQuoteCost), TextHighlightColorTag);
   if GetPlayer.Money >= StationServiceQuoteCost then
     AddChoice('- ' + LocalizedColorText('FormRuins.CB.WarPlans.Ambush.Confirm'), PtrInt(Target), AcceptDominionAmbush)
@@ -8537,23 +6794,14 @@ end;
 procedure TfRuinsTalk.AcceptDominionAmbush(Action: PtrInt);
 var
   Star: TStar;
-  Event: TGalaxyEvent;
 begin
   Star := TStar(Action);
   DialogText := LocalizedColorText('FormRuins.CB.WarPlans.Ambush.CBAfterOk');
   ReplaceTextToken(DialogText, '<ToStar>', Star.Name, TextHighlightColorTag);
-  StationServiceQuoteCost := ApplyRecentDominionOrderSurcharge(GetDominionRelocationCost(Star) * 1.5);
-  Event := AddGalaxyEvent('PlayerOrdersPirateAmbush');
-  Event.AddData(Star.Id);
+  StationServiceQuoteCost := DominionAmbushCost(Star);
+  OrderDominionAmbush(Star, StationServiceQuoteCost);
+  CoopSendStationAction(saDominionAmbush, Star.Id, 0, StationServiceQuoteCost);
   SoundManager.PlaySound('Sound.Sell');
-  GetPlayer.SetMoney(GetPlayer.Money - StationServiceQuoteCost);
-  SpendDominionServiceCredit(1.5);
-  TRuins(GetPlayer.DockedTo).RelocationAge := (TRuins(GetPlayer.DockedTo).RelocationAge - 150) div 2;
-  TRuins(GetPlayer.DockedTo).FlyToStar := Star;
-  if Star.ControlFaction = sfPirates then
-    TRuins(GetPlayer.DockedTo).FlyDate := Galaxy.CurrentTurn + 12
-  else
-    TRuins(GetPlayer.DockedTo).FlyDate := Galaxy.CurrentTurn + 16;
   M_Main(True);
 end;
 
@@ -8565,9 +6813,9 @@ end;
 
 procedure TfRuinsTalk.ShowDominionAssaultDialog(Action: PtrInt);
 var
-  I, Count, Index, First, Last, Cost: Integer;
+  I, Count, Cost: Integer;
   Star: TStar;
-  Constellations: TList;
+  Stars: TList;
   Faction: TStarFaction;
   Rank: TShipRank;
   CreditCost: Single;
@@ -8585,6 +6833,7 @@ begin
     Rank := 6;
     CreditCost := 3;
   end;
+  DominionAssaultFaction := Faction;
   if not CheckDominionServiceStanding(Rank, LocalizedColorText('FormRuins.CB.WarPlans.Assault.CBRefusePrefix'), CreditCost) then
   begin
     BuildDominionWarOptions;
@@ -8601,59 +6850,45 @@ begin
     BuildDominionWarOptions;
     Exit;
   end;
-  Count := 0;
-  First := 1;
-  Last := Galaxy.Stars.Count - 1;
-  Index := SeededRandomIntRange(First, Last, GetPlayer.DockedTo.Seed + Galaxy.GenerationSeed + Galaxy.CurrentTurn div 60 + 1141);
-  Constellations := TList.Create;
-  for I := 1 to Galaxy.Stars.Count - 1 do
-    if not GetPlayer.NoJump then
+  Stars := TList.Create;
+  try
+    DominionTargetStars(True, Faction, Stars);
+    Count := Stars.Count;
+    for I := 0 to Stars.Count - 1 do
     begin
-      IncrementWrapped(Index, First, Last);
-      Star := GetPlayer.CurrentStar.StarDistances[Index].Star;
-      if not Star.NoComeKling and (Constellations.IndexOf(Star.Constellation) < 0) then
-        if (SeededRandomUnitFloat(GetPlayer.DockedTo.Seed + Star.GenerationSeed + Galaxy.CurrentTurn div 60 + 1387) >= 0.8)
-            and (Star.Constellation.Id <> 20)
-            and (Star.Constellation.ShipTypeCounts[rstDominion] <= 0)
-            and (Star.Dominion = nil)
-            and (Star.ControlFaction = Faction)
-            and (Star.Status.CustomFaction = '')
-            and (GetPlayer.DockedTo.CurrentStar <> Star)
-            and Star.IsConstellationVisible then
-        begin
-          Inc(Count);
-          Cost := ApplyRecentDominionOrderSurcharge(GetDominionRelocationCost(Star) * 2.5);
-          if GetPlayer.Money < Cost then
-            AddChoice(
-                '- '
-                    + FormatText2(
-                        LocalizedColorText('FormRuins.CB.WarPlans.Assault.ToStar'),
-                        TextHighlightColorTag,
-                        '<ToStar>',
-                        Star.Name,
-                        '<Money>',
-                        IntToStr(StationServiceQuoteCost)),
-                0,
-                ScriptDialogBlockCallback
-            )
-          else
-            AddChoice(
-                '- '
-                    + FormatText2(
-                        LocalizedColorText('FormRuins.CB.WarPlans.Assault.ToStar'),
-                        TextHighlightColorTag,
-                        '<ToStar>',
-                        Star.Name,
-                        '<Cost>',
-                        IntToStr(Cost)),
-                PtrInt(Star),
-                AcceptDominionAssault
-            );
-          // Native disabled choice uses the shared quote and <Money>, unlike the enabled choice.
-          Constellations.Add(Star.Constellation);
-        end;
+      Star := Stars[I];
+      Cost := DominionAssaultCost(Star);
+      // Native disabled choice uses the shared quote and <Money>, unlike the enabled choice.
+      if GetPlayer.Money < Cost then
+        AddChoice(
+            '- '
+                + FormatText2(
+                    LocalizedColorText('FormRuins.CB.WarPlans.Assault.ToStar'),
+                    TextHighlightColorTag,
+                    '<ToStar>',
+                    Star.Name,
+                    '<Money>',
+                    IntToStr(StationServiceQuoteCost)),
+            0,
+            ScriptDialogBlockCallback
+        )
+      else
+        AddChoice(
+            '- '
+                + FormatText2(
+                    LocalizedColorText('FormRuins.CB.WarPlans.Assault.ToStar'),
+                    TextHighlightColorTag,
+                    '<ToStar>',
+                    Star.Name,
+                    '<Cost>',
+                    IntToStr(Cost)),
+            PtrInt(Star),
+            AcceptDominionAssault
+        );
     end;
-  Constellations.Free;
+  finally
+    Stars.Free;
+  end;
   if Count <= 0 then
   begin
     DialogText := LocalizedColorText('FormRuins.CB.WarPlans.Assault.CBNoPath');
@@ -8673,12 +6908,10 @@ begin
   DialogText := LocalizedColorText('FormRuins.CB.WarPlans.Assault.CBAfterConfirm');
   Star := TStar(Action);
   ReplaceTextToken(DialogText, '<ToStar>', Star.Name, TextHighlightColorTag);
-  GetPlayer.SetMoney(GetPlayer.Money - ApplyRecentDominionOrderSurcharge(GetDominionRelocationCost(Star) * 2.5));
-  SpendDominionServiceCredit(1);
-  TRuins(GetPlayer.DockedTo).RelocationAge := (TRuins(GetPlayer.DockedTo).RelocationAge - 150) div 2;
+  StationServiceQuoteCost := DominionAssaultCost(Star);
+  OrderDominionAssault(Star, StationServiceQuoteCost);
+  CoopSendStationAction(saDominionAssault, Star.Id, Ord(DominionAssaultFaction), StationServiceQuoteCost);
   SoundManager.PlaySound('Sound.Sell');
-  TRuins(GetPlayer.DockedTo).FlyToStar := Star;
-  TRuins(GetPlayer.DockedTo).FlyDate := Galaxy.CurrentTurn + 12;
   M_Main(True);
 end;
 

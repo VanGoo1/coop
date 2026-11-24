@@ -1,0 +1,225 @@
+# p3-gov, the bases' services, client side (with net-bases-host.txt): the second human, with the
+# same money, nodes, rank points and a damaged hull on both copies, leaves the ranger centre and
+# flies on one day each to the business centre (trade advice, an investment), the science base
+# (repair, its satellite, an improvement of an item), the military base (the promotion given as
+# its screen opens, a liberation operation) and the pirate base (a program for nodes, a
+# chameleon, then the side changed; nodes are sold only under custom rules). Repair is tried
+# once: the hull is damaged on both copies only at the start.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+wait 5000                                  # the host has made its changes by now
+cheat money 2 3000000
+cheat nodes 2 3000
+cheat rankpoints 2 60000
+cheat hull 2 20
+cheat pirateclan 2
+wait 1500
+answer 1                                   # MS_Begin: message 0 -> 26
+wait 800
+answer 1                                   # 26 -> 1
+wait 800
+answer 1                                   # the flight quest, message 3
+wait 800
+answer 1                                   # hangar~
+waitfor screen=hangar timeout=60
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor idle
+assert net:mismatched == 0
+# --- business centre
+dock bk
+endturns docked 2 == 1 timeout=900
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+wait 1500
+answers
+assert net:mismatched == 0
+stationanswer trade
+wait 1000
+answers
+shot client-bk-trade
+set a net:actions
+stationanswer buyadvice 1                  # the nearby routes
+wait 1000
+answers
+shot client-bk-advice
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+stationanswer invest
+wait 1000
+answers
+shot client-bk-invest
+set m0 money 2
+set a net:actions
+stationanswer putinvest                    # the first project offered
+wait 1000
+answers
+assert money 2 < $m0
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+set m1 money 2
+click PR_Hangar
+waitfor screen=hangar timeout=60
+waitfor idle
+set n net:applied
+click ButTakeOff
+waitfor net:applied > $n timeout=300
+waitfor idle
+assert net:mismatched == 0
+assert net:refused == 0
+# --- science base
+dock sb
+endturns docked 2 == 1 timeout=900
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+wait 1500
+answers
+assert net:mismatched == 0
+stationanswer sbrepair
+wait 800
+stationanswer sbrepairquote
+wait 1000
+answers
+shot client-sb-repair
+set m0 money 2
+set a net:actions
+stationanswer sbrepairok
+wait 1000
+assert money 2 < $m0
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+stationanswer satellite
+wait 1000
+answers
+shot client-sb-satellite
+set i0 items 2
+set a net:actions
+stationanswer buysatellite
+wait 1000
+assert items 2 > $i0
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+stationanswer improve
+wait 800
+stationanswer improveask
+wait 1000
+answers
+shot client-sb-improve-items
+stationanswer improveitem                  # the first item listed
+wait 1000
+answers
+set m0 money 2
+set a net:actions
+stationanswer improvekind                  # the first kind offered; a hull has no detail to pick
+wait 1000
+answers
+shot client-sb-improved
+assert money 2 < $m0
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+stationanswer noimprove
+wait 800
+click PR_Hangar
+waitfor screen=hangar timeout=60
+waitfor idle
+set n net:applied
+click ButTakeOff
+waitfor net:applied > $n timeout=300
+waitfor idle
+assert net:mismatched == 0
+assert net:refused == 0
+# --- military base: the promotion as the screen opens
+set r0 rank 2
+dock wb
+endturns docked 2 == 1 timeout=900
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+wait 1500
+answers
+shot client-wb-promotion
+assert net:mismatched == 0
+assert rank 2 > $r0
+set r1 rank 2
+stationanswer warop
+wait 1000
+answers
+shot client-wb-warop
+set m0 money 2
+set a net:actions
+stationanswer warok
+wait 1000
+answers
+shot client-wb-warop-done
+assert money 2 < $m0
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+click PR_Hangar
+waitfor screen=hangar timeout=60
+waitfor idle
+set n net:applied
+click ButTakeOff
+waitfor net:applied > $n timeout=300
+waitfor idle
+assert net:mismatched == 0
+assert net:refused == 0
+assert rank 2 == $r1                       # the host's snapshot keeps the promotion
+# --- pirate base
+dock pb
+endturns docked 2 == 1 timeout=900
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+wait 1500
+answers
+shot client-pb
+assert net:mismatched == 0
+stationanswer pbprograms
+wait 1000
+answers
+shot client-pb-programs
+set a net:actions
+stationanswer buypbprogram                 # the first program offered
+wait 1000
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+stationanswer chameleon
+wait 1000
+answers
+set m0 money 2
+set a net:actions
+stationanswer buychameleon
+wait 1000
+assert money 2 < $m0
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+stationanswer side
+wait 1000
+answers
+shot client-pb-side
+set m0 money 2
+set a net:actions
+stationanswer sideok
+wait 1000
+answers
+shot client-pb-side-done
+assert money 2 < $m0
+waitfor net:actions > $a timeout=60
+assert net:refused == 0
+set m2 money 2
+click PR_Hangar
+waitfor screen=hangar timeout=60
+waitfor idle
+set n net:applied
+click ButTakeOff
+waitfor net:applied > $n timeout=300
+waitfor idle
+assert net:mismatched == 0
+assert net:refused == 0
+assert rank 2 == $r1
+shot client-last
+end
