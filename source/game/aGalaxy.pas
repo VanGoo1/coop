@@ -367,6 +367,8 @@ type
     function HasOtherHuman(Star: TObject): Boolean;
     function HasOtherHumanInSpace(Star: TObject): Boolean;
     procedure RunDeferredHumanStars(SkipStar: TObject);
+    function FilmedOtherHuman(Star: TObject): TObject;
+    procedure RecordStarDayFilm(Star, Viewer: TObject);
     function TakePendingStarFilm(Star, Viewer: TObject; out View: TPointF): Boolean;
     procedure NoteHyperspaceEntries(DayStart: Boolean);
     function HasHuman(Star: TObject): Boolean;
@@ -3691,12 +3693,10 @@ var
   Prepared: Boolean;
   Star: TStar;
   Human, Viewer: TPlayer;
-  SavedFilm: TEFilm;
 begin
   if DeferredHumanStars.Count = 0 then
     Exit;
   Prepared := Globals.PlayerStarDayPrepared;
-  SavedFilm := PrimaryFilm;
   try
     for I := 0 to DeferredHumanStars.Count - 1 do
       if DeferredHumanStars[I] <> Pointer(SkipStar) then
@@ -3718,35 +3718,68 @@ begin
           if Viewer = nil then
             Viewer := Human;
         end;
-        CoopFilmHuman := Viewer;
-        try
-          if (Viewer <> nil) and IsHumanFilmed(Viewer) then
-          begin
-            if Star.CoopTurnFilm = nil then
-            begin
-              Star.CoopTurnFilm := TEFilm.Create;
-              if CoopStarFilms = nil then
-                CoopStarFilms := TList.Create;
-              CoopStarFilms.Add(Star.CoopTurnFilm);
-            end;
-            TEFilm(Star.CoopTurnFilm).Clear;
-            Star.CoopTurnFilmView := Viewer.Position;
-            Star.CoopTurnFilmViewer := Viewer;
-            PrimaryFilm := TEFilm(Star.CoopTurnFilm);
-            Star.NextDay(True);
-            Star.CoopTurnFilmPending := True;
-          end
-          else
+        if (Viewer <> nil) and IsHumanFilmed(Viewer) then
+          RecordStarDayFilm(Star, Viewer)
+        else
+        begin
+          CoopFilmHuman := Viewer;
+          try
             Star.NextDay(False);
-        finally
-          PrimaryFilm := SavedFilm;
-          CoopFilmHuman := nil;
+          finally
+            CoopFilmHuman := nil;
+          end;
         end;
       end;
   finally
     Globals.PlayerStarDayPrepared := Prepared;
     DeferredHumanStars.Clear;
     PreparedDeferredStars.Clear;
+  end;
+end;
+
+// Co-op: the first human of Star other than the active player who would be filmed
+// (IsHumanFilmed), in HumanPlayers order; nil if none.
+function TGalaxy.FilmedOtherHuman(Star: TObject): TObject;
+var
+  I: Integer;
+  Human: TPlayer;
+begin
+  Result := nil;
+  for I := 0 to HumanPlayers.Count - 1 do
+  begin
+    Human := TPlayer(HumanPlayers[I]);
+    if (Human <> GetPlayer) and (Human.CurrentStar = Star) and IsHumanFilmed(Human) then
+      Exit(Human);
+  end;
+end;
+
+// Co-op (checklist p2-film): runs the day of Star into its own film (TStar.CoopTurnFilm) for
+// Viewer (FilmHuman: camera, radar, combat flag), and marks the film pending. For a deferred
+// star (RunDeferredHumanStars), and for the player star when its player is not filmed (on a
+// planet or a station) but another human there is (checklist p4-film).
+procedure TGalaxy.RecordStarDayFilm(Star, Viewer: TObject);
+var
+  SavedFilm: TEFilm;
+begin
+  SavedFilm := PrimaryFilm;
+  CoopFilmHuman := TPlayer(Viewer);
+  try
+    if TStar(Star).CoopTurnFilm = nil then
+    begin
+      TStar(Star).CoopTurnFilm := TEFilm.Create;
+      if CoopStarFilms = nil then
+        CoopStarFilms := TList.Create;
+      CoopStarFilms.Add(TStar(Star).CoopTurnFilm);
+    end;
+    TEFilm(TStar(Star).CoopTurnFilm).Clear;
+    TStar(Star).CoopTurnFilmView := TPlayer(Viewer).Position;
+    TStar(Star).CoopTurnFilmViewer := Viewer;
+    PrimaryFilm := TEFilm(TStar(Star).CoopTurnFilm);
+    TStar(Star).NextDay(True);
+    TStar(Star).CoopTurnFilmPending := True;
+  finally
+    PrimaryFilm := SavedFilm;
+    CoopFilmHuman := nil;
   end;
 end;
 

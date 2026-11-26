@@ -7053,6 +7053,8 @@ var
   Index: Integer;
   Stage: Integer;
   Replaying: Boolean;
+  NetworkDeparture: Boolean;
+  NetworkTarget: TGameScreenId;
 begin
   Stage := 0;
   try
@@ -7128,7 +7130,42 @@ begin
     begin
       Stage := 11;
       Replaying := CoopReplayingFilm;
-      if (GetPlayer = nil) and (SecondaryFilm.Turn >= Galaxy.CurrentTurn) then
+      // Co-op network client (checklist p4-film): the film of the host's day is over, and the
+      // client goes where the snapshot put its ranger, as before films came. It prepares no
+      // day and starts no screen of the day's end itself (hyperspace, a Terron battle): the
+      // host computes them.
+      if Replaying and CoopIsNetworkClient and (GetPlayer <> nil) then
+      begin
+        Stage := 31;
+        NetworkDeparture := CoopDepartureReplay;
+        StopTurnFilm(True);
+        CoopNetworkFilmFinished;
+        NetworkTarget := PlayerScreen(GetPlayer);
+        if (NetworkTarget = screenStarMap) and not NetworkDeparture then
+        begin
+          AnimateSpacePanelOnResume := True;
+          StartOrderMode;
+        end
+        else
+        begin
+          // A departure played in the star the ship left: the star map opens again on its
+          // own star.
+          if NetworkTarget = screenStarMap then
+          begin
+            ResumeMode := smrNormal;
+            ScreenLoadMode := 2;
+            PostLoadScreenId := screenStarMap;
+            RequestedScreenId := screenLoad;
+          end
+          else
+            RequestedScreenId := NetworkTarget;
+          LoadPanel.SelectBackgroundStyle(0);
+          LoadPanel.RefreshBackgroundImages;
+          LoadPanel.StartClosingShutters;
+          ReleaseAllTextureSurfaces;
+        end;
+      end
+      else if (GetPlayer = nil) and (SecondaryFilm.Turn >= Galaxy.CurrentTurn) then
         TrailingEffectSteps := 200
       else if (GetPlayer <> nil) and GetPlayer.InHyperspace and not GetPlayer.Graphic.IsAttachedToSpace then
       begin

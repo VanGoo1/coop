@@ -24,7 +24,7 @@ uses
   CoopSocket;
 
 const
-  CoopProtocolVersion = 16;
+  CoopProtocolVersion = 17;
   CoopDefaultPort = 47100;
   CoopFrameMagic = $50435253;   // "SRCP"
   CoopFrameHeaderSize = 12;
@@ -37,6 +37,7 @@ const
   cmLobbyRoster = 4;
   cmSnapshot = 10;
   cmSnapshotAck = 11;
+  cmFilm = 12;
   cmOrders = 20;
   cmOrdersTaken = 21;
   cmTurnStatus = 22;

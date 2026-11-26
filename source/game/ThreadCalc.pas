@@ -122,6 +122,7 @@ var
   RecordFilm: Boolean;
   Stage: Integer;
   Started, OwnDone: Double;
+  Viewer: TObject;
 begin
   Stage := 0;
   try
@@ -131,7 +132,16 @@ begin
     RecordFilm := IsHumanFilmed(GetPlayer);
     Galaxy.NoteHyperspaceEntries(True);
     Started := GamePreciseMs;
-    PlayerStar.NextDay(RecordFilm);
+    // Co-op (checklist p4-film): a player on a planet or a station is not filmed, but another
+    // human of its star in space gets the day as a film of the star's own, as a deferred star
+    // does.
+    Viewer := nil;
+    if not RecordFilm then
+      Viewer := Galaxy.FilmedOtherHuman(PlayerStar);
+    if Viewer <> nil then
+      Galaxy.RecordStarDayFilm(PlayerStar, Viewer)
+    else
+      PlayerStar.NextDay(RecordFilm);
     OwnDone := GamePreciseMs;
     CoopOtherStarCount := Galaxy.DeferredHumanStars.Count;
     if Galaxy.DeferredHumanStars.IndexOf(PlayerStar) >= 0 then

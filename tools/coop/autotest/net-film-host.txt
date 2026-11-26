@@ -1,0 +1,24 @@
+# p4-film, host side: a new game with two humans; the client (net-film-client.txt) takes off
+# from its station and flies about its star while the host stays docked at the ranger centre.
+# Every day the host sends the client the film of its star (cmFilm). Runs with:
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-film-host.txt -ClientScript tools/coop/autotest/net-film-client.txt -HostArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+endturns net:clients == 0 timeout=900      # until the client has landed and left
+assert net:films >= 3                      # a film every day the client was in space
+assert net:mismatched == 0
+waitfor idle
+shot host-last
+end

@@ -317,6 +317,58 @@ before selecting the guest's ranger and opening that ranger's location.
   Two extracted copies passed the English take-off and disconnect scenario in
   `20261126-155310-net`.
 
+### Network day films (2026-11-26, checklist `p4-film`, part of `p3-msgs`)
+
+Protocol 17 adds `cmFilm` (12). With every new day's snapshot the host first sends each
+client the film of its ranger's star for the day just computed
+(`CoopSession.SendDayFilm`, `CoopFilms.FindHumanDayFilm`). Payload: u32 snapshot sequence,
+i32 film day, u8 departure, f32 x/y of the view (where the ship began the day, recorded by
+`RememberDayViews` after the orders are applied), then `TEFilm.SaveToBuffer`. A resent
+snapshot (reconnect) carries no film.
+
+- Where the host has the film. A star with no active player ran as a deferred star into
+  `TStar.CoopTurnFilm`. The host's own star went into `PrimaryFilm`, and by the time the
+  host is back in its orders its star map has swapped it into `SecondaryFilm`. A film
+  belongs to a star when its `StarGenerationSeed` and `SystemProcessName` match and
+  `Turn + 1 = CurrentTurn`. A departure film follows its viewer only.
+- The original records the player star only when its player is filmed (`IsHumanFilmed`:
+  normal space, taking off, entering hyperspace). With the host docked at its ranger centre
+  and a client in space in the same star nothing was recorded (run `20261126-183012-net`).
+  Now `ProcessPlayerStarTurn` runs such a star through `TGalaxy.RecordStarDayFilm` (the
+  deferred-star code, moved out of `RunDeferredHumanStars`) for the first other filmed human
+  (`FilmedOtherHuman`). This also gives hot-seat a replay for that human
+  (`TakePendingStarFilm`).
+- The film format has no day: `TFilmFile` keeps it beside the film. The client sets
+  `PrimaryFilm.Turn` from the payload, or the date panel shows day 0.
+- Client. `ApplyPending` keeps the film whose sequence matches the snapshot being applied.
+  On the loader thread `TakeLoadedFilm` loads it into `PrimaryFilm`, centres the view, sets
+  the star map as the next screen and, for a departure, makes the origin star the player star
+  (as `HotSeatPassTurn` does). On the UI thread `fGameLoad` calls `CoopStartLoadedFilm`
+  right after it sets `smrOrders`; that switches to `smrTurnFilm` with `CoopReplayingFilm`.
+- A loaded film has no scene objects. Creating them all, as `TfFilm` does, would draw every
+  ship twice, since the star map's scene already holds the loaded galaxy's objects
+  (`TStar.OpenSpaceScene`). `CoopFilms.BindFilmToStar` binds each film object to the scene
+  object of the same game object in the client's star (id, `ClassSEtoName`, `GraphKey`: star,
+  planets, satellites, asteroids, ships and interceptors, items, missiles, holes). It creates
+  the rest with `CreateSpaceObjectByName`: effects and gates (id 0), missiles that hit, and
+  containers that are gone by the end of the day.
+- The end of a network replay (`ProcessTurnFilm`, stage 31) prepares no day and starts no
+  end-of-day screen (hyperspace, Terron battle, uninhabited-planet engine wear). It goes
+  where the snapshot put the ranger (`PlayerScreen`): the orders on the star map, the planet
+  after a landing, or the star map reopened on its own star after a departure.
+- The host needs no wait for viewing. A client gives its orders after its film, and the host
+  waits for orders anyway. A film lasts 3–4 s at default speed.
+- Runs (all on one PC, loopback): `net-film-*.txt` (new): the client takes off, flies and
+  lands while the host stays docked; 4 films a game, each played to its end (64-bit client
+  `20261126-183533-net`, 32-bit client `20261126-184401-net`). In the lobby first flight from
+  different stars, the guest's own star Атлан gave a film of 14298 commands and 181 KB, with
+  75 of 118 objects bound. Only 9 missiles had to be made (`20261126-184935-net`).
+  `net-attack` with pirates (`20261126-185014-net`): 5 films, made only for 1 container. `net-orders`, `net-takeoff`
+  (lobby) and hot-seat `space.txt` and `separate.txt` also passed. Films were 86–181 KB.
+- Not done yet: a player option to skip films, films of the days a long flight goes on by
+  itself (`p4-autotravel`), and the film's talk and battle starts on the client (they stay
+  with the host's scripts and the radio).
+
 ### Network snapshots (2026-11-23, checklists `p3-tcp`, `p3-snapshot`)
 
 `--coop-host[=port]` (default 47100) and `--coop-join=address[:port]` start a session

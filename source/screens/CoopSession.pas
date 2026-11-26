@@ -142,6 +142,11 @@ procedure CoopSendShipLayout(Hold: TShip = nil);
 // PendingLoadFileName; CoopLoadPendingSnapshot loads it (on the loader thread).
 function CoopSnapshotLoadPending: Boolean;
 function CoopLoadPendingSnapshot: Boolean;
+// Client, on the game load screen (UI thread), after a snapshot has loaded: when the host
+// sent the film of this ranger's last day (checklist p4-film), the star map plays it first.
+procedure CoopStartLoadedFilm;
+// Client: the star map has played that film to its end.
+procedure CoopNetworkFilmFinished;
 
 // Autotest values net:<name>: clients, sent, acked, mismatched, orders (applied), rejected,
 // aimed (orders with weapon targets), commands (applied), refused (commands) (host); connected,
@@ -150,7 +155,8 @@ function CoopLoadPendingSnapshot: Boolean;
 // sent), actions (commands done by the host other than dialogue traces) (client); dialogues
 // (dialogue traces applied, counted in commands too), actions (applied commands other than
 // dialogue traces), dialoguediffs (dialogues whose scripts ended otherwise
-// than the client's) (host).
+// than the client's) (host); films (films of the last day sent, host; started, client),
+// filmsdone (films played to the end, client).
 // False for an unknown name.
 function CoopSessionValue(const Name: string; out Value: Int64): Boolean;
 
@@ -181,12 +187,14 @@ uses
   aScript,
   CoopCommands,
   CoopDialogs,
+  CoopFilms,
   CoopHotSeat,
   CoopNet,
   CoopOrders,
   fPanelLoad,
   fPanelMain,
   fShip2,
+  aEFilm,
   fStarMap;
 
 const
@@ -224,6 +232,11 @@ var
   CommandsApplied, CommandsRefused: Integer;
   // Host: the applied commands that carried a client's dialogue steps (ckDialog).
   DialoguesApplied: Integer;
+  // Host: the films of the last day sent to clients (cmFilm), and where each human's ship was
+  // when its day began (the view a film starts from).
+  FilmsSent: Integer;
+  DayViewTurn: array[0..MaxHumanPlayers - 1] of Integer;
+  DayView: array[0..MaxHumanPlayers - 1] of TPointF;
   AwaitingOrders: Boolean = False;
   HostReadyTurn: Integer = -1;
   StatusTurn: Integer = -1;
@@ -255,6 +268,19 @@ var
   CommandsIssued, CommandsDone, CommandsDenied: Integer;
   // Client: dialogue traces sent (CoopDialogs).
   DialoguesSent: Integer;
+  // Client: the film of the last day that came before the snapshot it belongs to (cmFilm),
+  // then with the snapshot being loaded, then loaded into PrimaryFilm for the star map.
+  PendingFilm: TBufEC = nil;
+  PendingFilmSequence: Cardinal;
+  PendingFilmTurn: Integer;
+  PendingFilmDeparture: Boolean;
+  PendingFilmView: TPointF;
+  LoadingFilm: TBufEC = nil;
+  LoadingFilmTurn: Integer;
+  LoadingFilmDeparture: Boolean;
+  LoadingFilmView: TPointF;
+  FilmReady: Boolean = False;
+  FilmsStarted, FilmsFinished: Integer;
   // Client: the sequence numbers of the dialogue traces sent and not answered yet, and the traces
   // the host did.
   DialogueSequences: array of Cardinal;
@@ -733,6 +759,47 @@ end;
 function PeerHuman(Peer: TCoopPeer): TPlayer; forward;
 procedure PublishTurnStatus(Force: Boolean = False); forward;
 
+// Host: the film of the day just computed for Peer's ranger goes ahead of the snapshot that
+// shows the day's end (cmFilm). Format: u32 snapshot sequence, i32 film day, u8 departure,
+// f32 x, f32 y (the view at the film's start), then the film (TEFilm.SaveToBuffer).
+procedure SendDayFilm(Peer: TCoopPeer);
+var
+  Human: TPlayer;
+  Film: TEFilm;
+  Departure: Boolean;
+  View: TPointF;
+  Data, Payload: TBufEC;
+begin
+  Human := PeerHuman(Peer);
+  if Human = nil then
+    Exit;
+  Film := FindHumanDayFilm(Human, Departure);
+  if Film = nil then
+    Exit;
+  if DayViewTurn[Peer.Slot] = Film.Turn then
+    View := DayView[Peer.Slot]
+  else
+    View := Human.Position;
+  Data := TBufEC.Create;
+  Payload := TBufEC.Create;
+  try
+    Film.SaveToBuffer(Data);
+    Payload.AddDWord(SnapshotSequence);
+    Payload.AddInt32(Film.Turn);
+    Payload.AddByte(Ord(Departure));
+    Payload.AddSingle(View.X);
+    Payload.AddSingle(View.Y);
+    Payload.AddBytes(Data.Data, Data.DataSize);
+    Peer.Send(cmFilm, Payload);
+    Inc(FilmsSent);
+    LogGameMessage(gllInfo, 'net', WideFormat('Film of day %d for %s (%s, departure %d): %d commands, %d bytes',
+        [Film.Turn, Human.Name, Film.SystemProcessName, Ord(Departure), Film.CommandCount, Data.DataSize]));
+  finally
+    Payload.Free;
+    Data.Free;
+  end;
+end;
+
 procedure Publish(NewTurn: Boolean);
 var
   Header, Preview, SecondaryPreview, GameState, Films, Image, Payload: TBufEC;
@@ -777,6 +844,8 @@ begin
       Peer := TCoopPeer(Peers[I]);
       if Peer.Welcomed and (NewTurn or Peer.NeedsSnapshot) then
       begin
+        if NewTurn then
+          SendDayFilm(Peer);
         Peer.Send(cmSnapshot, Payload);
         Peer.NeedsSnapshot := False;
         // Ids of items that client made are its own no more once it loads this.
@@ -1122,6 +1191,19 @@ end;
 
 // CoopBeforePlayerStarTurn on the host: the day starts when every client that owes orders
 // has sent them (or left). The window keeps answering meanwhile; the screens get no input.
+// Host: where every human's ship starts the day being computed (SendDayFilm).
+procedure RememberDayViews;
+var
+  I: Integer;
+begin
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+    if I <= High(DayView) then
+    begin
+      DayViewTurn[I] := Galaxy.CurrentTurn;
+      DayView[I] := TPlayer(Galaxy.HumanPlayers[I]).Position;
+    end;
+end;
+
 procedure AwaitRemoteOrders;
 var
   StartedAt: QWord;
@@ -1143,6 +1225,7 @@ begin
     // A client's commands come before its orders, so they are done before its ship moves.
     ApplyRemoteCommands;
     ApplyRemoteOrders;
+    RememberDayViews;
   finally
     AwaitingOrders := False;
   end;
@@ -1171,6 +1254,26 @@ begin
   finally
     Payload.Free;
   end;
+end;
+
+procedure ClientFilm(Payload: TBufEC);
+var
+  Size: Integer;
+begin
+  FreeAndNil(PendingFilm);
+  PendingFilmSequence := Payload.GetUInt32;
+  PendingFilmTurn := Payload.GetInt32;
+  PendingFilmDeparture := Payload.GetByte <> 0;
+  PendingFilmView.X := Payload.GetSingle;
+  PendingFilmView.Y := Payload.GetSingle;
+  Size := Payload.DataSize - Payload.Position;
+  PendingFilm := TBufEC.Create;
+  PendingFilm.SetSize(Size);
+  if Size > 0 then
+    Payload.ReadBytes(PendingFilm.Data, Size);
+  PendingFilm.SetPosition(0);
+  LogGameMessage(gllInfo, 'net', Format('Film of day %d received for snapshot %d: %d bytes',
+      [PendingFilmTurn, PendingFilmSequence, Size]));
 end;
 
 procedure ClientSnapshot(Payload: TBufEC);
@@ -1210,6 +1313,18 @@ begin
   LoadingSequence := PendingSequence;
   LoadingFingerprint := PendingFingerprint;
   Pending := nil;
+  FreeAndNil(LoadingFilm);
+  FilmReady := False;
+  if (PendingFilm <> nil) and (PendingFilmSequence = LoadingSequence) then
+  begin
+    LoadingFilm := PendingFilm;
+    LoadingFilmTurn := PendingFilmTurn;
+    LoadingFilmDeparture := PendingFilmDeparture;
+    LoadingFilmView := PendingFilmView;
+    PendingFilm := nil;
+  end
+  else
+    FreeAndNil(PendingFilm);
   LogGameMessage(gllInfo, 'net', Format('Applying snapshot %d of day %d from screen %d', [LoadingSequence, PendingTurn, Ord(CurrentScreenId)]));
   RequestedScreenId := screenGameLoad;
 end;
@@ -1763,6 +1878,37 @@ end;
 
 // The loaded game shows this client's own ranger: the active player, its star in detail,
 // the screen where it is.
+// Loader thread, after SelectOwnRanger: the film of this ranger's last day, if the host sent
+// one, goes into PrimaryFilm, and the star map opens on it where the ship was at the day's
+// start; a departure plays in the star the ship left (as in CoopHotSeat.HotSeatPassTurn).
+procedure TakeLoadedFilm;
+var
+  FilmStar: TStar;
+begin
+  FilmReady := False;
+  if (LoadingFilm = nil) or (GetPlayer = nil) or (LoadingFilmTurn + 1 <> Galaxy.CurrentTurn) then
+    Exit;
+  if LoadingFilmDeparture then
+    FilmStar := GetPlayer.TransitOriginStar
+  else
+    FilmStar := GetPlayer.CurrentStar;
+  if FilmStar = nil then
+    Exit;
+  LoadingFilm.SetPosition(0);
+  PrimaryFilm.LoadFromBuffer(LoadingFilm);
+  // The film's day is not in its own format (TFilmFile keeps it beside the film).
+  PrimaryFilm.Turn := LoadingFilmTurn;
+  if LoadingFilmDeparture then
+  begin
+    PlayerStar := FilmStar;
+    Galaxy.GenerateSpaceBackground(PlayerStar.BackgroundImage);
+  end;
+  SpaceViewPosition := LoadingFilmView;
+  StarMapScreen.SetMapCenterManually(TruncatePointF(SpaceViewPosition));
+  RequestedScreenId := screenStarMap;
+  FilmReady := True;
+end;
+
 procedure SelectOwnRanger;
 var
   Human: TPlayer;
@@ -1835,10 +1981,37 @@ begin
           [AckSequence, AckTurn, Fingerprint, LoadingFingerprint]));
     end;
     SelectOwnRanger;
+    TakeLoadedFilm;
     InterLockedExchange(AckReady, 1);
   finally
     FreeAndNil(Loading);
+    FreeAndNil(LoadingFilm);
   end;
+end;
+
+procedure CoopStartLoadedFilm;
+var
+  Bound: Integer;
+  Unmatched: WideString;
+begin
+  if not FilmReady then
+    Exit;
+  FilmReady := False;
+  if (GetPlayer = nil) or (PlayerStar = nil) or (RequestedScreenId <> screenStarMap) then
+    Exit;
+  Bound := BindFilmToStar(PrimaryFilm, PlayerStar, Unmatched);
+  StarMapScreen.ResumeMode := smrTurnFilm;
+  StarMapScreen.CoopReplayingFilm := True;
+  StarMapScreen.CoopDepartureReplay := LoadingFilmDeparture;
+  Inc(FilmsStarted);
+  LogGameMessage(gllInfo, 'net', WideFormat('%s watches the film of day %d in %s: %d commands, %d of %d objects in the star; made for the film: %s',
+      [GetPlayer.Name, PrimaryFilm.Turn, PlayerStar.Name, PrimaryFilm.CommandCount, Bound, PrimaryFilm.ObjectCount, Unmatched]));
+end;
+
+procedure CoopNetworkFilmFinished;
+begin
+  Inc(FilmsFinished);
+  LogGameMessage(gllInfo, 'net', Format('Film of day %d played to its end', [SecondaryFilm.Turn]));
 end;
 
 { both }
@@ -1923,6 +2096,9 @@ begin
             end;
             Peer.Close;
           end;
+        cmFilm:
+          if CoopRole = crClient then
+            ClientFilm(Message.Payload);
         cmSnapshot:
           if CoopRole = crClient then
             ClientSnapshot(Message.Payload);
@@ -2171,6 +2347,15 @@ begin
     else
       Value := CommandsDone - DialoguesDone;
   end
+  else if Name = 'films' then
+  begin
+    if CoopRole = crHost then
+      Value := FilmsSent
+    else
+      Value := FilmsStarted;
+  end
+  else if Name = 'filmsdone' then
+    Value := FilmsFinished
   else if Name = 'dialoguediffs' then
     Value := DialogStateDiffs
   else if Name = 'refused' then

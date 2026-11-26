@@ -1,0 +1,32 @@
+# p4-film, client side (with net-film-host.txt): the second human takes off; every new day
+# opens on the star map with the film of the day the host computed, then the orders. At the
+# end it lands on the first planet: the film of the landing ends on the planet's screen.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+assert docked 2 == 1
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn: the take-off goes to the host
+waitfor net:films >= 1 timeout=300         # the take-off's film
+waitfor screen=starmap timeout=120
+wait 1500
+shot client-takeoff-film
+waitfor net:filmsdone >= 1 timeout=120
+waitfor idle
+shot client-orders
+assert docked 2 == 0
+assert net:mismatched == 0
+planets
+land 1
+set p target 2
+endturns planet 2 == $p timeout=600
+waitfor idle
+assert net:filmsdone >= 2
+set f net:films
+assert net:filmsdone == $f                 # every film started was played to its end
+assert net:mismatched == 0
+shot client-landed
+end

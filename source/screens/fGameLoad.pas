@@ -254,6 +254,8 @@ begin
     begin
       Loads := TList.Create;
       StarMapScreen.ResumeMode := smrOrders;
+      // Co-op client (checklist p4-film): the film of the ranger's last day comes first.
+      CoopStartLoadedFilm;
       if ScreenUsesCompositeLoadAssets(RequestedScreenId) then
         QueueSpaceLoadingAssets(Loads, RootUiObject);
       if Loads.Count < 1 then
