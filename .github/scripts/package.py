@@ -47,6 +47,7 @@ def windows_runtime_files(binary: Path, readobj: Path) -> list[Path]:
         "user32.dll",
         "version.dll",
         "winmm.dll",
+        "ws2_32.dll",
     }
     pending = [binary]
     files = {}
