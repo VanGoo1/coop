@@ -305,6 +305,7 @@ var
   Hints: TAddrInfo;
   Info: PAddrInfo;
   Name: AnsiString;
+  Code: Integer;
 {$ENDIF}
 begin
   Error := '';
@@ -312,14 +313,21 @@ begin
     Exit(True);
   Result := False;
 {$IFDEF MSWINDOWS}
+  // A guest joining by computer name calls Winsock before creating its first socket.
+  if not CoopSocketsAvailable then
+  begin
+    Error := 'sockets are not available';
+    Exit;
+  end;
   FillChar(Hints, SizeOf(Hints), 0);
   Hints.ai_family := AF_INET;
   Hints.ai_socktype := SOCK_STREAM;
   Info := nil;
   Name := AnsiString(Host);
-  if (getaddrinfo(PAnsiChar(Name), nil, @Hints, @Info) <> 0) or (Info = nil) or (Info^.ai_addr = nil) then
+  Code := getaddrinfo(PAnsiChar(Name), nil, @Hints, @Info);
+  if (Code <> 0) or (Info = nil) then
   begin
-    Error := Format('cannot resolve %s: %s', [Host, LastErrorText]);
+    Error := Format('cannot resolve %s: WSA error %d', [Host, Code]);
     Exit;
   end;
   Address := TSockAddrIn(Info^.ai_addr^).sin_addr;
