@@ -24,6 +24,34 @@ uses
 const
   CoopTextRus: WideString =
     'Coop ^{' + #13#10 +
+    '    Lobby=Сетевая игра' + #13#10 +
+    '    Host=Ведущий' + #13#10 +
+    '    Create=Создать игру' + #13#10 +
+    '    Join=Присоединиться' + #13#10 +
+    '    Address=Адрес хоста' + #13#10 +
+    '    Name=Имя рейнджера' + #13#10 +
+    '    Ranger=Рейнджер' + #13#10 +
+    '    EmptySlot=Свободно' + #13#10 +
+    '    Players=Игроков' + #13#10 +
+    '    Slot=Место' + #13#10 +
+    '    Career0=Воин' + #13#10 +
+    '    Career1=Торговец' + #13#10 +
+    '    Career2=Пират' + #13#10 +
+    '    Configure=Настроить кампанию' + #13#10 +
+    '    WaitPlayers=Ожидание игроков' + #13#10 +
+    '    Wait=Ожидание старта кампании' + #13#10 +
+    '    Connecting=Соединение с хостом…' + #13#10 +
+    '    JoinFailed=Не удалось войти в игру.' + #13#10 +
+    '    WrongMode=Ведущий должен создать игру через сетевое меню.' + #13#10 +
+    '    SlotUnavailable=Место недоступно. Вернитесь и выберите другое.' + #13#10 +
+    '    InvalidRanger=Проверьте имя и параметры рейнджера.' + #13#10 +
+    '    AlreadyStarted=Кампания уже началась.' + #13#10 +
+    '    HostFailed=Не удалось открыть игру.' + #13#10 +
+    '    CommandRefused=Хост отклонил действие.' + #13#10 +
+    '    AwaitOrders=Ждём приказов от рейнджеров' + #13#10 +
+    '    OrdersSent=Ваш приказ отправлен' + #13#10 +
+    '    Calculating=Ведущий рассчитывает ход…' + #13#10 +
+    '    HostLost=Связь с ведущим потеряна. Ход приостановлен.' + #13#10 +
     '    HotSeat ^{' + #13#10 +
     '        Turn=Ход рейнджера <Player>.' + #13#10 +
     '    }' + #13#10 +
@@ -31,6 +59,34 @@ const
 
   CoopTextEng: WideString =
     'Coop ^{' + #13#10 +
+    '    Lobby=LAN game' + #13#10 +
+    '    Host=Host' + #13#10 +
+    '    Create=Create game' + #13#10 +
+    '    Join=Join game' + #13#10 +
+    '    Address=Host address' + #13#10 +
+    '    Name=Ranger name' + #13#10 +
+    '    Ranger=Ranger' + #13#10 +
+    '    EmptySlot=Open slot' + #13#10 +
+    '    Players=Players' + #13#10 +
+    '    Slot=Slot' + #13#10 +
+    '    Career0=Warrior' + #13#10 +
+    '    Career1=Trader' + #13#10 +
+    '    Career2=Pirate' + #13#10 +
+    '    Configure=Set up campaign' + #13#10 +
+    '    WaitPlayers=Waiting for players' + #13#10 +
+    '    Wait=Waiting for the campaign to start' + #13#10 +
+    '    Connecting=Connecting to host…' + #13#10 +
+    '    JoinFailed=Could not join the game.' + #13#10 +
+    '    WrongMode=Ask the host to create a room from the LAN game menu.' + #13#10 +
+    '    SlotUnavailable=Slot unavailable. Go back and select another.' + #13#10 +
+    '    InvalidRanger=Check the ranger name and selection.' + #13#10 +
+    '    AlreadyStarted=The campaign has already started.' + #13#10 +
+    '    HostFailed=Could not host the game.' + #13#10 +
+    '    CommandRefused=The host declined this action.' + #13#10 +
+    '    AwaitOrders=Waiting for orders from' + #13#10 +
+    '    OrdersSent=Your order is in' + #13#10 +
+    '    Calculating=The host is calculating the turn…' + #13#10 +
+    '    HostLost=Connection to the host lost. The turn is paused.' + #13#10 +
     '    HotSeat ^{' + #13#10 +
     '        Turn=Ranger <Player>''s turn.' + #13#10 +
     '    }' + #13#10 +

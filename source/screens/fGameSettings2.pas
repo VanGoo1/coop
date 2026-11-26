@@ -123,6 +123,7 @@ implementation
 
 uses
   GameDiagnostics,
+  CoopSession,
   fGameSettings,
   Classes,
   GameInput,
@@ -1386,6 +1387,8 @@ var
   I: Integer;
 begin
   FilmHistory.Clear;
+  for I := Low(NewGameGenerationThread.Guests) to High(NewGameGenerationThread.Guests) do
+    NewGameGenerationThread.Guests[I] := CoopRoomChoice(I);
   NewGameGenerationThread.IronWill := IronWill;
   NewGameGenerationThread.PlayerRace := PlayerRace;
   NewGameGenerationThread.CharacterPreset := CharacterPreset;

@@ -84,9 +84,14 @@ begin
   Screen := TMessageLoopGI(RegisteredScreens[CurrentScreenId]);
   if CoopIsNetworkClient then
   begin
-    // Checklists p3-snapshot, p3-orders: the client sends its orders and waits for the
-    // host's day on the screen of its ship.
-    CoopSendOrders;
+    if CoopWaitForNextSnapshot then
+    begin
+      // The caller may still need to close its shutters. The loader opens the
+      // location from the host's new day after the current screen has closed.
+      if CloseScreen then Screen.RequestClose(1);
+      Exit;
+    end;
+    // The connection was lost. Restore a usable screen while the client reconnects.
     Target := PlayerScreen(GetPlayer);
     LogGameMessage(gllInfo, 'net', WideFormat('%s ends the turn on a client; the host computes the day',
         [GetPlayer.Name]));

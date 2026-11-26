@@ -24,7 +24,7 @@ uses
   CoopSocket;
 
 const
-  CoopProtocolVersion = 14;
+  CoopProtocolVersion = 16;
   CoopDefaultPort = 47100;
   CoopFrameMagic = $50435253;   // "SRCP"
   CoopFrameHeaderSize = 12;
@@ -34,10 +34,12 @@ const
   cmHello = 1;
   cmWelcome = 2;
   cmReject = 3;
+  cmLobbyRoster = 4;
   cmSnapshot = 10;
   cmSnapshotAck = 11;
   cmOrders = 20;
   cmOrdersTaken = 21;
+  cmTurnStatus = 22;
   cmCommand = 30;
   cmCommandResult = 31;
 
@@ -132,6 +134,7 @@ type
   end;
 
   TConnectorThread = class(TThread)
+    Generation: Integer;
     Host: string;
     Port: Word;
     RetryMs: Integer;
@@ -381,21 +384,26 @@ begin
       CoopCloseSocket(Socket);
       Break;
     end;
-    Peer := TCoopPeer.Create(Socket, Address);
-    LogGameMessage(gllInfo, 'net', Format('Peer %d connected from %s', [Peer.Id, Address]));
-    Post(Peer, cmConnected, nil);
+    // The reader must not post a greeting or disconnect before the UI owns this peer.
+    InboxLock.Enter;
+    try
+      Peer := TCoopPeer.Create(Socket, Address);
+      Post(Peer, cmConnected, nil);
+      LogGameMessage(gllInfo, 'net', Format('Peer %d connected from %s', [Peer.Id, Address]));
+    finally
+      InboxLock.Leave;
+    end;
   end;
 end;
 
 procedure TConnectorThread.Execute;
 var
-  Generation, Attempts: Integer;
+  Attempts: Integer;
   Socket: TCoopSocket;
   Error: string;
   Peer: TCoopPeer;
   Waited: Integer;
 begin
-  Generation := ConnectorGeneration;
   Attempts := 0;
   try
     while ConnectorGeneration = Generation do
@@ -404,14 +412,19 @@ begin
       Socket := CoopConnect(Host, Port, Error);
       if Socket <> CoopNoSocket then
       begin
-        if ConnectorGeneration <> Generation then
-        begin
-          CoopCloseSocket(Socket);
-          Break;
+        InboxLock.Enter;
+        try
+          if ConnectorGeneration <> Generation then
+            CoopCloseSocket(Socket)
+          else
+          begin
+            Peer := TCoopPeer.Create(Socket, Format('%s:%d', [Host, Port]));
+            Post(Peer, cmConnected, nil);
+            LogGameMessage(gllInfo, 'net', Format('Connected to %s:%d (attempt %d), peer %d', [Host, Port, Attempts, Peer.Id]));
+          end;
+        finally
+          InboxLock.Leave;
         end;
-        Peer := TCoopPeer.Create(Socket, Format('%s:%d', [Host, Port]));
-        LogGameMessage(gllInfo, 'net', Format('Connected to %s:%d (attempt %d), peer %d', [Host, Port, Attempts, Peer.Id]));
-        Post(Peer, cmConnected, nil);
         Break;
       end;
       if (Attempts = 1) or (Attempts mod 30 = 0) then
@@ -454,6 +467,7 @@ begin
   if InterLockedExchange(ConnectorRunning, 1) <> 0 then
     Exit;
   Thread := TConnectorThread.Create(True);
+  Thread.Generation := ConnectorGeneration;
   Thread.Host := Host;
   Thread.Port := Port;
   Thread.RetryMs := RetryMs;
@@ -471,7 +485,12 @@ var
   I: Integer;
   Message: TCoopMessage;
 begin
-  InterLockedIncrement(ConnectorGeneration);
+  InboxLock.Enter;
+  try
+    InterLockedIncrement(ConnectorGeneration);
+  finally
+    InboxLock.Leave;
+  end;
   if ListenerThread <> nil then
   begin
     ListenerThread.Terminate;

@@ -14,13 +14,15 @@ The script waits for both copies to exit (scripts end with "end") or kills them 
 both scripts passed. Documents\SpaceRangersHD is not used.
 -Client32 runs the client from the 32-bit build (python tools/build.py --target=win32), to
 check that snapshots of a 64-bit host load in a 32-bit client.
+-Lobby opens both copies at the ordinary main menu without network arguments. The lobby
+uses port 47100 and the scripts (or players with -Interactive) create and join the room.
 .EXAMPLE
 ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-host.txt -ClientScript tools/coop/autotest/net-client.txt -HostArgs '--coop-players=2'
 .EXAMPLE
 ./tools/coop/run-net.ps1 -Interactive -HostArgs '--coop-players=2'   # play the host, watch the client
 #>
 param([string]$HostScript = '', [string]$ClientScript = '', [string[]]$HostArgs = @(), [string[]]$ClientArgs = @(),
-      [string]$Load = '', [int]$Port = 47100, [switch]$Visible, [switch]$Interactive, [switch]$Client32,
+      [string]$Load = '', [int]$Port = 47100, [switch]$Visible, [switch]$Interactive, [switch]$Client32, [switch]$Lobby,
       [int]$TimeoutSeconds = 900, [string]$Language = 'russian', [int]$Width = 1024, [int]$Height = 768)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
@@ -80,11 +82,13 @@ function Start-Copy([string]$Exe, [string]$Profile, [string[]]$Extra, [string]$S
 $hostDir = New-Profile 'host' $xHost $false
 $clientDir = New-Profile 'client' $xClient $true
 $hostExtra = @("--coop-host=$Port") + $HostArgs
+$clientExtra = @("--coop-join=127.0.0.1:$Port") + $ClientArgs
+if ($Lobby) { $hostExtra = $HostArgs; $clientExtra = $ClientArgs }
 if ($Load) { $hostExtra += "`"--load=$Load`"" }
 $procs = [ordered]@{}
 $procs.host = Start-Copy $exe64 $hostDir $hostExtra $HostScript
 Start-Sleep -Seconds 2
-$procs.client = Start-Copy $clientExe $clientDir (@("--coop-join=127.0.0.1:$Port") + $ClientArgs) $ClientScript
+$procs.client = Start-Copy $clientExe $clientDir $clientExtra $ClientScript
 
 $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
 $codes = [ordered]@{}

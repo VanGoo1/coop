@@ -58,10 +58,14 @@ waitfor idle
 click Tov0
 waitfor dialog
 click Ok
+waitfor net:refused >= 1 timeout=60        # the host's ranger has no money
+waitfor message the ranger has 0          # the host's reason is visible over the shop
+assert screen=goodsshop
+assert cargo 2 < $c1
+shot client-refused
+key ENTER
 waitfor nodialog
 waitfor idle
-assert cargo 2 < $c1
-waitfor net:refused >= 1 timeout=60        # the host's ranger has no money
 assert net:actions == 5                  # four trades and notes, the layout of the hold sent with the orders
 click PM_EndTurn
 waitfor net:taken >= 2 timeout=120

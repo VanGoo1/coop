@@ -407,3 +407,12 @@ method on its own hidden talk screen. That keeps every one of the 85 choices wit
 of its own. The talk and the trade it opens make one trace, sent when the talk ends, so the
 trade with the partner ship is checked against the host's copy of that ship's hold, as the
 client saw it.
+
+## 2026-11-25: Use the game's main menu for the first LAN lobby
+
+The room opens from the main menu and uses the game's own controls and TCP session. The
+host sets the room size, then uses the original new-game screen for campaign difficulty and
+their ranger. Each guest chooses a numbered place, name, race and career before joining.
+The host generates the galaxy with those choices. The launcher in the distribution plan
+still locates and checks the original installation. This keeps one network connection
+per guest from the lobby through play and reuses the existing scripted network tests.

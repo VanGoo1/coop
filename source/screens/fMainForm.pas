@@ -17,6 +17,7 @@ type
   TfMainForm = class(TMessageLoopGI)
   private
     procedure FitMobileMenu;
+    procedure CoopClicked(Sender: TObjectGI);
   public
     BackgroundTimer: PCallbackTimerGI;
     BackgroundScrollOffset: Integer;
@@ -56,6 +57,8 @@ implementation
 
 uses
   GameDiagnostics,
+  fCoopLobby,
+  CoopSession,
   aGalaxy,
   aSaveLoad,
   Classes,
@@ -349,6 +352,9 @@ procedure TfMainForm.OnOpen;
 var
   I: Integer;
 begin
+  LeaveCoopRoom;
+  if (CoopRole = crNone) and (ContentPanel.FindByNameRecursive('CoopLobby') = nil) then
+    AddCoopMenuButton(Self, CoopClicked);
   SuppressModRetryPrompt := True;
   LoadPanel.OnOpen;
   LastMenuShipAnimation := -1;
@@ -510,6 +516,11 @@ begin
   ShipScreen.SelectedHoldItem := nil;
   RequestedScreenId := screenNewGame;
   RequestClose(1);
+end;
+
+procedure TfMainForm.CoopClicked(Sender: TObjectGI);
+begin
+  if ShowCoopLobby(Self) then NewGameClicked(Sender);
 end;
 
 procedure TfMainForm.AchievementsClicked(Sender: TObjectGI);

@@ -1,0 +1,28 @@
+waitfor screen=mainmenu timeout=180
+waitfor idle
+click CoopLobby
+click LobbyJoin
+click LobbyRace
+click LobbyName
+key END
+type Guest
+click LobbyAccept
+waitfor net:applied == 1 timeout=400
+waitfor screen=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+assert star 1 != star 2
+waitfor net:missing == 2
+wait 1200
+click ButTakeOff
+waitfor net:applied == 2 timeout=180
+waitfor screen=starmap
+waitfor idle
+assert day == 302
+assert docked 1 == 0 && planet 1 == 0
+assert docked 2 == 0 && planet 2 == 0
+assert net:ready == 1 && net:taken == 1 && net:mismatched == 0
+shot guest-in-space
+end

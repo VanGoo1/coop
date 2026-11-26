@@ -18,18 +18,21 @@ unit CoopSession;
 // scripts' dialogues in the government as traces of their steps (CoopDialogs); station services
 // and talks are still lost with the next snapshot.
 //
-// Start: --coop-host[=port] on the host, --coop-join=<address>[:port] on the client
+// Start: LAN game in the main menu, or --coop-host[=port] / --coop-join=<address>[:port]
 // (default port CoopDefaultPort). The host's game must have a human for every client: a
 // client gets slot 1, 2, ... (Galaxy.HumanPlayers index; slot 0 is the host's first human).
 //
 // Messages (CoopNet frames, little-endian; strings are UTF-16 with a zero terminator):
-//   Hello     client -> host  u16 protocol, str game version, u32 save version, u8 pointer size
+//   Hello     client -> host  u16 protocol, str game version, u32 save version, u8 pointer size,
+//                             u8 slot (0: automatic CLI slot; otherwise str name, u8 race, u8 preset)
+//   LobbyRoster host -> client  u8 players, str name per guest slot (empty: available)
 //   Welcome   host -> client  u16 protocol, u8 slot, u8 host pointer size
 //   Reject    host -> client  u16 reason, str text; the client stops trying
 //   Snapshot  host -> client  u32 sequence, u32 day, u32 fingerprint, save file bytes
 //   SnapshotAck client -> host  u32 sequence, u32 day, u32 fingerprint, u32 load ms
 //   Orders    client -> host  u32 day, the orders (CoopOrders); the client is ready for the day
 //   OrdersTaken host -> client  u32 day, u8 1 taken / 0 too late, str text
+//   TurnStatus host -> client  u32 day, u8 mask of slots whose order is still needed
 //   Command   client -> host  u32 day, u32 sequence, the command (CoopCommands)
 //   CommandResult host -> client  u32 sequence, u8 1 done / 0 refused, str text
 // The fingerprint is a CRC32 of the world as serialized when the snapshot was taken
@@ -40,6 +43,7 @@ interface
 
 uses
   EC_Buf,
+  aGalaxyStruct,
   aItem,
   aShip;
 
@@ -48,6 +52,18 @@ type
 
 var
   CoopRole: TCoopRole = crNone;
+
+// Menu lobby. Slot zero belongs to the host, who uses the original new-game screen.
+function OpenCoopRoom(Players: Integer): Boolean;
+procedure JoinCoopRoom(const Address: string; RangerSlot: Integer; const Choice: TCoopRangerChoice);
+procedure LeaveCoopRoom;
+function CoopRoomFull: Boolean;
+function LockCoopRoom: Boolean;
+function CoopRoomHasSnapshot: Boolean;
+function CoopJoinRefused: Boolean;
+function CoopRoomStatus: UnicodeString;
+function CoopRoomChoice(Index: Integer): TCoopRangerChoice;
+function ValidCoopRangerName(const Name: UnicodeString): Boolean;
 
 // A startup argument of the session (see above); True if Argument was one.
 function ParseCoopSessionArgument(const Argument: string): Boolean;
@@ -60,8 +76,8 @@ procedure StopCoopSession;
 
 function CoopIsNetworkClient: Boolean;
 
-// Client: the active player ended its turn; its orders go to the host.
-procedure CoopSendOrders;
+// Submit once and wait on the current screen until the host supplies the new day.
+function CoopWaitForNextSnapshot: Boolean;
 
 // Client: the active player trades at the market where it is (before the trade is made), or
 // saves the market's prices as a note; the command goes to the host. Nothing on the host or in
@@ -148,7 +164,10 @@ uses
   GameDiagnostics,
   GameSystem,
   EC_BlockPar,
+  GI_MessageBox,
   GI_MessageLoop,
+  GI_Label,
+  GI_Main,
   GR_Main,
   Globals,
   GlobalsV,
@@ -173,6 +192,10 @@ uses
 const
   RejectVersion = 1;
   RejectFull = 2;
+  RejectRoomMode = 3;
+  RejectSlot = 4;
+  RejectSelection = 5;
+  RejectStarted = 6;
   // The snapshot's game state is masked with a fixed seed: a random one would advance the
   // game's own Random on the host.
   SnapshotSeed = 1;
@@ -202,6 +225,11 @@ var
   // Host: the applied commands that carried a client's dialogue steps (ckDialog).
   DialoguesApplied: Integer;
   AwaitingOrders: Boolean = False;
+  HostReadyTurn: Integer = -1;
+  StatusTurn: Integer = -1;
+  MissingMask: Byte;
+  WaitParent: TMessageLoopGI;
+  WaitCaption: UnicodeString;
 
   // Client.
   Server: TCoopPeer = nil;
@@ -214,12 +242,15 @@ var
   PendingFingerprint: Cardinal;
   Loading: TBufEC = nil;               // handed to the loader thread
   LoadingSequence: Cardinal;
+  LoadingSlot: Integer;
   LoadingFingerprint: Cardinal;
   AckReady: LongInt = 0;               // set by the loader thread, sent by the UI thread
   AckSequence, AckFingerprint, AckMs: Cardinal;
   AckTurn: Integer;
   Applied, AppliedTurn, Matched, Mismatched: Integer;
   OrdersSent, OrdersTaken: Integer;
+  SubmittedTurn: Integer = -1;
+  HostLost, NotifyHostLost: Boolean;
   CommandSequence: Cardinal = 0;
   CommandsIssued, CommandsDone, CommandsDenied: Integer;
   // Client: dialogue traces sent (CoopDialogs).
@@ -234,6 +265,108 @@ var
   // The host refused a command: this copy is ahead of the host's galaxy until the next snapshot,
   // and the host would refuse a layout made on it.
   LayoutHeld: Boolean = False;
+  PendingRefusals: array of UnicodeString;
+  MenuRoom, RoomLocked: Boolean;
+  RoomPlayers, PreviousPlayers, RequestedSlot: Integer;
+  RoomChoices: array[0..MaxHumanPlayers - 1] of TCoopRangerChoice;
+  RoomRoster, RoomError: UnicodeString;
+
+function CoopRoomChoice(Index: Integer): TCoopRangerChoice;
+begin
+  Result := RoomChoices[Index];
+end;
+
+function ValidCoopRangerName(const Name: UnicodeString): Boolean;
+var
+  C: WideChar;
+begin
+  Result := (Length(Name) in [1..24]) and (Trim(Name) = Name);
+  for C in Name do
+    if (C < ' ') or (C = '<') or (C = '>') or (C = '{') or (C = '}') then
+      Exit(False);
+end;
+
+function OpenCoopRoom(Players: Integer): Boolean;
+begin
+  MenuRoom := True;
+  PreviousPlayers := CoopNewGamePlayers;
+  RoomPlayers := Players;
+  CoopRole := crHost;
+  StartCoopSession;
+  Result := RoomError = '';
+end;
+
+procedure JoinCoopRoom(const Address: string; RangerSlot: Integer; const Choice: TCoopRangerChoice);
+begin
+  MenuRoom := True;
+  PreviousPlayers := CoopNewGamePlayers;
+  RequestedSlot := RangerSlot;
+  RoomChoices[RangerSlot] := Choice;
+  JoinHost := Address;
+  CoopRole := crClient;
+  StartCoopSession;
+end;
+
+function CoopRoomFull: Boolean;
+var
+  I: Integer;
+begin
+  for I := 1 to RoomPlayers - 1 do
+    if RoomChoices[I].Name = '' then
+      Exit(False);
+  Result := True;
+end;
+
+function LockCoopRoom: Boolean;
+begin
+  if not CoopRoomFull then Exit(False);
+  RoomLocked := True;
+  CoopNewGamePlayers := RoomPlayers;
+  Result := True;
+end;
+
+function CoopRoomHasSnapshot: Boolean;
+begin
+  Result := Pending <> nil;
+end;
+
+function CoopJoinRefused: Boolean;
+begin
+  Result := Rejected;
+end;
+
+function CoopRoomStatus: UnicodeString;
+begin
+  if RoomError <> '' then Exit(RoomError);
+  if (CoopRole = crClient) and (Slot < 0) then Exit(LocalizedText('Coop.Connecting'));
+  Result := RoomRoster;
+  if (CoopRole = crHost) and (GetEnvironmentVariable('COMPUTERNAME') <> '') then
+    Result := LocalizedText('Coop.Address') + '  ' + UnicodeString(GetEnvironmentVariable('COMPUTERNAME')) + #13#10#13#10 + Result;
+end;
+
+procedure LeaveCoopRoom;
+var
+  I: Integer;
+begin
+  if not MenuRoom then Exit;
+  StopCoopSession;
+  CoopRole := crNone;
+  CoopNewGamePlayers := PreviousPlayers;
+  MenuRoom := False;
+  RoomLocked := False;
+  RoomError := '';
+  RoomRoster := '';
+  Slot := -1;
+  RequestedSlot := 0;
+  ReconnectAt := 0;
+  Rejected := False;
+  PublishedTurn := -1;
+  LayoutHeld := False;
+  SetLength(DialogueSequences, 0);
+  DropDialogTrace;
+  for I := Low(RoomChoices) to High(RoomChoices) do
+    RoomChoices[I] := Default(TCoopRangerChoice);
+end;
 
 function ParseCoopSessionArgument(const Argument: string): Boolean;
 var
@@ -431,21 +564,61 @@ end;
 
 { host }
 
+function SlotOccupied(Index: Integer): Boolean;
+var
+  J: Integer;
+begin
+  for J := 0 to Peers.Count - 1 do
+    if TCoopPeer(Peers[J]).Welcomed and (TCoopPeer(Peers[J]).Slot = Index) then
+      Exit(True);
+  Result := False;
+end;
+
 function FreeSlot: Integer;
 var
-  I, J: Integer;
-  Used: Boolean;
+  I: Integer;
 begin
   for I := 1 to MaxHumanPlayers - 1 do
-  begin
-    Used := False;
-    for J := 0 to Peers.Count - 1 do
-      if TCoopPeer(Peers[J]).Welcomed and (TCoopPeer(Peers[J]).Slot = I) then
-        Used := True;
-    if not Used then
+    if not SlotOccupied(I) then
       Exit(I);
-  end;
   Result := -1;
+end;
+
+procedure ReadRoster(Buffer: TBufEC);
+var
+  I, Count: Integer;
+  Name: UnicodeString;
+begin
+  Count := Buffer.GetByte;
+  if not (Count in [2..MaxHumanPlayers]) then
+    raise Exception.Create('invalid lobby size');
+  RoomRoster := '1. ' + LocalizedText('Coop.Host');
+  for I := 1 to Count - 1 do
+  begin
+    Name := Buffer.ReadWideString;
+    if Name = '' then Name := LocalizedText('Coop.EmptySlot');
+    RoomRoster := RoomRoster + #13#10 + IntToStr(I + 1) + '. ' + Name;
+  end;
+end;
+
+procedure PublishRoster;
+var
+  Buffer: TBufEC;
+  I: Integer;
+begin
+  Buffer := TBufEC.Create;
+  try
+    Buffer.AddByte(RoomPlayers);
+    for I := 1 to RoomPlayers - 1 do
+      Buffer.AddWideStringZ(RoomChoices[I].Name);
+    for I := 0 to Peers.Count - 1 do
+      if TCoopPeer(Peers[I]).Welcomed then
+        TCoopPeer(Peers[I]).Send(cmLobbyRoster, Buffer);
+    Buffer.SetPosition(0);
+    ReadRoster(Buffer);
+  finally
+    Buffer.Free;
+  end;
 end;
 
 procedure HostHello(Peer: TCoopPeer; Payload: TBufEC);
@@ -454,8 +627,11 @@ var
   Version: UnicodeString;
   SaveVersion: Cardinal;
   Bits: Byte;
+  Wanted, Race, Preset: Integer;
+  Name: UnicodeString;
   Reply: TBufEC;
 begin
+  if Peer.Welcomed then Exit;
   Protocol := Payload.GetWord;
   if Protocol <> CoopProtocolVersion then
   begin
@@ -471,7 +647,40 @@ begin
         [Version, SaveVersion, UnicodeString(GameVersionText), CurrentSaveVersion]));
     Exit;
   end;
-  Peer.Slot := FreeSlot;
+  Wanted := Payload.GetByte;
+  if MenuRoom <> (Wanted <> 0) then
+  begin
+    SendReject(Peer, RejectRoomMode, 'use the same lobby mode as the host');
+    Exit;
+  end;
+  if MenuRoom then
+  begin
+    Name := Payload.ReadWideString;
+    Race := Payload.GetByte;
+    Preset := Payload.GetByte;
+    if (Wanted < 1) or (Wanted >= RoomPlayers) or SlotOccupied(Wanted) then
+    begin
+      SendReject(Peer, RejectSlot, 'ranger slot unavailable');
+      Exit;
+    end;
+    if not ValidCoopRangerName(Name) or (Race > Ord(oiGaal)) or not (Preset in [1..5]) then
+    begin
+      SendReject(Peer, RejectSelection, 'invalid ranger selection');
+      Exit;
+    end;
+    if RoomLocked and ((RoomChoices[Wanted].Name <> Name) or
+        (Ord(RoomChoices[Wanted].Race) <> Race) or (RoomChoices[Wanted].Preset <> Preset)) then
+    begin
+      SendReject(Peer, RejectStarted, 'campaign already started');
+      Exit;
+    end;
+    Peer.Slot := Wanted;
+    RoomChoices[Wanted].Name := Name;
+    RoomChoices[Wanted].Race := TOwnerId(Race);
+    RoomChoices[Wanted].Preset := Preset;
+  end
+  else
+    Peer.Slot := FreeSlot;
   if Peer.Slot < 0 then
   begin
     SendReject(Peer, RejectFull, 'no free ranger');
@@ -486,6 +695,7 @@ begin
     Reply.AddByte(Peer.Slot);
     Reply.AddByte(SizeOf(Pointer));
     Peer.Send(cmWelcome, Reply);
+    if MenuRoom then PublishRoster;
   finally
     Reply.Free;
   end;
@@ -521,6 +731,7 @@ begin
 end;
 
 function PeerHuman(Peer: TCoopPeer): TPlayer; forward;
+procedure PublishTurnStatus(Force: Boolean = False); forward;
 
 procedure Publish(NewTurn: Boolean);
 var
@@ -583,6 +794,7 @@ begin
     Image.Free;
   end;
   PublishedTurn := Galaxy.CurrentTurn;
+  PublishTurnStatus(True);
 end;
 
 procedure HostTick;
@@ -631,8 +843,7 @@ begin
   end;
 end;
 
-// A client is ready for the day: its orders are kept until the day starts (a newer message
-// replaces them) and applied then (AwaitRemoteOrders).
+// The first submission commits the orders for this day. A duplicate only gets its ack.
 procedure HostOrders(Peer: TCoopPeer; Payload: TBufEC);
 var
   Turn, Size: Integer;
@@ -649,6 +860,11 @@ begin
     SendOrdersTaken(Peer, Turn, False, 'too late');
     Exit;
   end;
+  if Peer.OrdersTurn = Turn then
+  begin
+    SendOrdersTaken(Peer, Turn, True, '');
+    Exit;
+  end;
   Size := Payload.DataSize - Payload.Position;
   FreeAndNil(Peer.Orders);
   Peer.Orders := TBufEC.Create;
@@ -659,6 +875,7 @@ begin
   Peer.OrdersTurn := Turn;
   LogGameMessage(gllInfo, 'net', WideFormat('%s (peer %d) is ready for day %d', [Human.Name, Peer.Id, Turn]));
   SendOrdersTaken(Peer, Turn, True, '');
+  PublishTurnStatus;
 end;
 
 // The day waits for this client: it has this day's snapshot, it has not sent its orders yet,
@@ -670,6 +887,97 @@ begin
   Human := PeerHuman(Peer);
   Result := (Human <> nil) and not Peer.IsClosed and (Peer.SentTurn = Galaxy.CurrentTurn)
       and (Peer.OrdersTurn <> Galaxy.CurrentTurn) and not Galaxy.IsHumanBusy(Human);
+end;
+
+procedure PublishTurnStatus(Force: Boolean);
+var
+  I: Integer;
+  Mask: Byte;
+  Peer: TCoopPeer;
+  Payload: TBufEC;
+begin
+  if (Galaxy = nil) or (PublishedTurn < 0) or (Galaxy.CurrentTurn <> PublishedTurn) then Exit;
+  Mask := Ord(HostReadyTurn <> PublishedTurn);
+  for I := 0 to Peers.Count - 1 do
+  begin
+    Peer := TCoopPeer(Peers[I]);
+    if PeerOwesOrders(Peer) then Mask := Mask or (1 shl Peer.Slot);
+  end;
+  if not Force and (StatusTurn = PublishedTurn) and (Mask = MissingMask) then Exit;
+  StatusTurn := PublishedTurn;
+  MissingMask := Mask;
+  Payload := TBufEC.Create;
+  try
+    Payload.AddInt32(StatusTurn);
+    Payload.AddByte(Mask);
+    for I := 0 to Peers.Count - 1 do
+      if TCoopPeer(Peers[I]).Welcomed then TCoopPeer(Peers[I]).Send(cmTurnStatus, Payload);
+  finally
+    Payload.Free;
+  end;
+end;
+
+function TurnStatusText: UnicodeString;
+var
+  Mask: Byte;
+  I: Integer;
+  Names: UnicodeString;
+begin
+  if HostLost then Exit(LocalizedText('Coop.HostLost'));
+  Result := '';
+  if (Galaxy = nil) or (StatusTurn <> Galaxy.CurrentTurn) then Exit;
+  Mask := MissingMask;
+  if (CoopRole = crClient) and (SubmittedTurn = StatusTurn) and (Slot >= 0) then
+    Mask := Mask and not (1 shl Slot);
+  if Mask = 0 then Exit(LocalizedText('Coop.Calculating'));
+  Names := '';
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+    if Mask and (1 shl I) <> 0 then
+    begin
+      if Names <> '' then Names := Names + ', ';
+      Names := Names + IntToStr(I + 1) + '. ' + TPlayer(Galaxy.HumanPlayers[I]).Name;
+    end;
+  Result := LocalizedText('Coop.AwaitOrders') + ': ' + Names;
+end;
+
+function OrderWaitCaption: UnicodeString;
+begin
+  if CoopRole = crHost then
+  begin
+    if MissingMask = 0 then Exit('');
+  end
+  else if HostLost or (Server = nil) or (Pending <> nil) then Exit('');
+  Result := LocalizedText('Coop.OrdersSent') + #13#10 + TurnStatusText;
+end;
+
+procedure SetTurnBanner(Screen: TMessageLoopGI; const Text: UnicodeString); forward;
+
+// A buttonless game dialog keeps the event and network pumps running and prevents
+// input reaching the committed turn. Tick closes it when its list or the day changes.
+procedure WaitForOrders;
+begin
+  WaitParent := GetInnermostScreenLoop;
+  try
+    repeat
+      WaitCaption := OrderWaitCaption;
+      if (WaitCaption = '') or ExitScreenLoop then Break;
+      if WaitParent.ExitCode = 0 then
+      begin
+        SetTurnBanner(WaitParent, '');
+        if ShowMessageBoxGI(WaitParent, WaitCaption, 0) = 0 then ExitScreenLoop := True;
+      end
+      else
+      begin
+        // A closing screen cannot own a modal. Finish the same barrier before
+        // letting its caller continue the transition.
+        if GR_WinMessage(nil) = 0 then ExitScreenLoop := True;
+        Sleep(5);
+      end;
+    until ExitScreenLoop;
+  finally
+    WaitParent := nil;
+    WaitCaption := '';
+  end;
 end;
 
 procedure ApplyRemoteOrders;
@@ -816,38 +1124,22 @@ end;
 // has sent them (or left). The window keeps answering meanwhile; the screens get no input.
 procedure AwaitRemoteOrders;
 var
-  I: Integer;
-  Missing: UnicodeString;
-  Logged: Boolean;
   StartedAt: QWord;
 begin
   if (CoopRole <> crHost) or (Peers = nil) or (Galaxy = nil) or AwaitingOrders then
     Exit;
   AwaitingOrders := True;
   try
-    Logged := False;
-    StartedAt := GetTickCount64;
-    repeat
-      Missing := '';
-      for I := 0 to Peers.Count - 1 do
-        if PeerOwesOrders(TCoopPeer(Peers[I])) then
-          Missing := Missing + ', ' + PeerHuman(TCoopPeer(Peers[I])).Name;
-      if Missing = '' then
-        Break;
-      if not Logged then
-      begin
-        LogGameMessage(gllInfo, 'net', WideFormat('Day %d waits for the orders of %s',
-            [Galaxy.CurrentTurn, Copy(Missing, 3, MaxInt)]));
-        Logged := True;
-      end;
-      if GR_WinMessage(nil) = 0 then
-        ExitScreenLoop := True;
-      if ExitScreenLoop then
-        Exit;
-      Sleep(5);
-    until False;
-    if Logged then
+    HostReadyTurn := Galaxy.CurrentTurn;
+    PublishTurnStatus;
+    if (StatusTurn = HostReadyTurn) and (MissingMask <> 0) then
+    begin
+      StartedAt := GetTickCount64;
+      LogGameMessage(gllInfo, 'net', TurnStatusText);
+      WaitForOrders;
+      if ExitScreenLoop then Exit;
       LogGameMessage(gllInfo, 'net', Format('Day %d waited %d ms for orders', [Galaxy.CurrentTurn, GetTickCount64 - StartedAt]));
+    end;
     // A client's commands come before its orders, so they are done before its ship moves.
     ApplyRemoteCommands;
     ApplyRemoteOrders;
@@ -868,6 +1160,13 @@ begin
     Payload.AddWideStringZ(GameVersionText);
     Payload.AddDWord(CurrentSaveVersion);
     Payload.AddByte(SizeOf(Pointer));
+    Payload.AddByte(RequestedSlot);
+    if RequestedSlot <> 0 then
+    begin
+      Payload.AddWideStringZ(RoomChoices[RequestedSlot].Name);
+      Payload.AddByte(Ord(RoomChoices[RequestedSlot].Race));
+      Payload.AddByte(RoomChoices[RequestedSlot].Preset);
+    end;
     Server.Send(cmHello, Payload);
   finally
     Payload.Free;
@@ -897,7 +1196,7 @@ end;
 // where it waits for orders.
 function ClientCanApply: Boolean;
 begin
-  if Loading <> nil then
+  if (Loading <> nil) or (WaitParent <> nil) then
     Exit(False);
   if CurrentScreenId = screenMainMenu then
     Exit(ScreenAtRest);
@@ -907,12 +1206,12 @@ end;
 procedure ApplyPending;
 begin
   Loading := Pending;
+  LoadingSlot := Slot;
   LoadingSequence := PendingSequence;
   LoadingFingerprint := PendingFingerprint;
   Pending := nil;
   LogGameMessage(gllInfo, 'net', Format('Applying snapshot %d of day %d from screen %d', [LoadingSequence, PendingTurn, Ord(CurrentScreenId)]));
   RequestedScreenId := screenGameLoad;
-  TMessageLoopGI(RegisteredScreens[CurrentScreenId]).RequestClose(1);
 end;
 
 procedure SendAck;
@@ -933,10 +1232,11 @@ end;
 
 procedure FlushDialogTrace; forward;
 
-procedure CoopSendOrders;
+function CoopWaitForNextSnapshot: Boolean;
 var
   Payload: TBufEC;
 begin
+  Result := False;
   if CoopRole <> crClient then
     Exit;
   if (Server = nil) or (Slot < 0) or (Galaxy = nil) or (GetPlayer = nil) then
@@ -944,22 +1244,26 @@ begin
     LogGameMessage(gllWarning, 'net', 'The turn ended without a connection to the host; no orders sent');
     Exit;
   end;
-  FlushDialogTrace;
-  CoopSendShipLayout;
-  Payload := TBufEC.Create;
-  try
-    Payload.AddInt32(Galaxy.CurrentTurn);
-    WriteHumanOrders(GetPlayer, Payload);
-    Server.Send(cmOrders, Payload);
-  finally
-    Payload.Free;
+  if SubmittedTurn <> Galaxy.CurrentTurn then
+  begin
+    FlushDialogTrace;
+    CoopSendShipLayout;
+    Payload := TBufEC.Create;
+    try
+      Payload.AddInt32(Galaxy.CurrentTurn);
+      WriteHumanOrders(GetPlayer, Payload);
+      Server.Send(cmOrders, Payload);
+    finally
+      Payload.Free;
+    end;
+    SubmittedTurn := Galaxy.CurrentTurn;
+    Inc(OrdersSent);
+    LogGameMessage(gllInfo, 'net', WideFormat('Orders of %s for day %d sent', [GetPlayer.Name, Galaxy.CurrentTurn]));
+    DialogTraceEnabled := False;
   end;
-  Inc(OrdersSent);
-  LogGameMessage(gllInfo, 'net', WideFormat('Orders of %s for day %d sent', [GetPlayer.Name, Galaxy.CurrentTurn]));
-  // Until the next day's snapshot the client's copy goes nowhere: a screen that opens again at
-  // the end of the turn (a station's talk) runs its scripts there unrecorded, as the host has
-  // already moved on.
-  DialogTraceEnabled := False;
+  WaitForOrders;
+  Result := (Pending <> nil) and not ExitScreenLoop;
+  if Result then ApplyPending;
 end;
 
 procedure SendCommandNow(Command: TBufEC; const What: UnicodeString);
@@ -1413,6 +1717,7 @@ begin
   begin
     Inc(CommandsDenied);
     LayoutHeld := True;
+    Insert(Text, PendingRefusals, Length(PendingRefusals));
     LogGameMessage(gllWarning, 'net', WideFormat('The host refused command %d: %s', [Sequence, Text]));
   end;
 end;
@@ -1441,11 +1746,19 @@ begin
     CoopStartConnecting(JoinHost, Port, 1000);
   if InterLockedExchange(AckReady, 0) <> 0 then
     if Server <> nil then
+    begin
+      SubmittedTurn := -1;
+      HostLost := False;
+      NotifyHostLost := False;
       SendAck;
+    end;
   if DialogTracePending then
     FlushDialogTrace;
   if (Pending <> nil) and ClientCanApply then
+  begin
     ApplyPending;
+    TMessageLoopGI(RegisteredScreens[CurrentScreenId]).RequestClose(1);
+  end;
 end;
 
 // The loaded game shows this client's own ranger: the active player, its star in detail,
@@ -1455,13 +1768,13 @@ var
   Human: TPlayer;
   OldStar: TStar;
 begin
-  if (Slot < 0) or (Slot >= Galaxy.HumanPlayers.Count) then
+  if (LoadingSlot < 0) or (LoadingSlot >= Galaxy.HumanPlayers.Count) then
   begin
     LogGameMessage(gllWarning, 'net', Format('The host''s game has %d humans, none for slot %d; showing the host''s ranger',
-        [Galaxy.HumanPlayers.Count, Slot]));
+        [Galaxy.HumanPlayers.Count, LoadingSlot]));
     Exit;
   end;
-  Human := TPlayer(Galaxy.HumanPlayers[Slot]);
+  Human := TPlayer(Galaxy.HumanPlayers[LoadingSlot]);
   if Human <> GetPlayer then
   begin
     SetActivePlayer(Human);
@@ -1557,8 +1870,20 @@ begin
           begin
             LogGameMessage(gllInfo, 'net', Format('Peer %d (%s) disconnected', [Peer.Id, Peer.Address]));
             Peers.Remove(Peer);
+            if (CoopRole = crHost) and Peer.Welcomed and not IsTurnCalculationRunning then
+              PublishTurnStatus;
+            if MenuRoom and (CoopRole = crHost) and not RoomLocked and Peer.Welcomed then
+            begin
+              RoomChoices[Peer.Slot] := Default(TCoopRangerChoice);
+              PublishRoster;
+            end;
             if Peer = Server then
             begin
+              if (Slot >= 0) and ((Applied > 0) or (Loading <> nil) or (Pending <> nil)) then
+              begin
+                HostLost := True;
+                NotifyHostLost := True;
+              end;
               Server := nil;
               Slot := -1;
               ReconnectAt := GetTickCount64 + ReconnectDelayMs;
@@ -1571,6 +1896,8 @@ begin
         cmSnapshotAck:
           if CoopRole = crHost then
             HostAck(Peer, Message.Payload);
+        cmLobbyRoster:
+          if MenuRoom and (CoopRole = crClient) then ReadRoster(Message.Payload);
         cmWelcome:
           if CoopRole = crClient then
           begin
@@ -1586,6 +1913,14 @@ begin
             Text := Message.Payload.ReadWideString;
             LogGameMessage(gllWarning, 'net', WideFormat('The host refused this game (reason %d): %s', [Reason, Text]));
             Rejected := True;
+            case Reason of
+              RejectRoomMode: RoomError := LocalizedText('Coop.WrongMode');
+              RejectSlot: RoomError := LocalizedText('Coop.SlotUnavailable');
+              RejectSelection: RoomError := LocalizedText('Coop.InvalidRanger');
+              RejectStarted: RoomError := LocalizedText('Coop.AlreadyStarted');
+            else
+              RoomError := LocalizedText('Coop.JoinFailed') + #13#10 + Text;
+            end;
             Peer.Close;
           end;
         cmSnapshot:
@@ -1597,6 +1932,12 @@ begin
         cmOrdersTaken:
           if CoopRole = crClient then
             ClientOrdersTaken(Message.Payload);
+        cmTurnStatus:
+          if CoopRole = crClient then
+          begin
+            StatusTurn := Message.Payload.GetInt32;
+            MissingMask := Message.Payload.GetByte;
+          end;
         cmCommand:
           if CoopRole = crHost then
             HostCommand(Peer, Message.Payload);
@@ -1618,7 +1959,36 @@ begin
   until False;
 end;
 
+procedure SetTurnBanner(Screen: TMessageLoopGI; const Text: UnicodeString);
+var
+  Banner: TLabelGI;
+begin
+  if (Screen.RootUiObject = nil) or (Screen.OverlayPanel = nil) then Exit;
+  Banner := TLabelGI(Screen.OverlayPanel.FindByNameRecursive('CoopTurnStatus'));
+  if (Text <> '') and (Banner = nil) then
+  begin
+    Banner := TLabelGI.Create(Screen.OverlayPanel);
+    Banner.SetName('CoopTurnStatus');
+    Banner.HitTestDisabled := True;
+    Banner.SetFontName(NormalFontName);
+    Banner.SetTextBorderWidth(1);
+    Banner.SetPosition(Classes.Point(12, 8));
+    Banner.SetSize(Classes.Point(GameScreenWidth - 24, 44));
+    Banner.SetWordWrapEnabled(True);
+    Banner.SetTextAlignY(tayTop);
+  end;
+  if (Banner <> nil) and ((Banner.Active <> (Text <> '')) or (Banner.GetText <> Text)) then
+  begin
+    Banner.SetText(Text);
+    Banner.SetActive(Text <> '');
+    if Screen.ContinuousLoop then FullFrameRedrawRequested := True;
+  end;
+end;
+
 procedure Tick;
+var
+  Screen: TMessageLoopGI;
+  Text: UnicodeString;
 begin
   if InTick then
     Exit;
@@ -1640,6 +2010,43 @@ begin
   finally
     InTick := False;
   end;
+  if WaitParent <> nil then
+  begin
+    if (WaitParent.ChildLoop <> nil) and (OrderWaitCaption <> WaitCaption) then
+      WaitParent.ChildLoop.RequestClose(1);
+    Exit;
+  end;
+  // The message box has its own event loop. Keep processing the network while it is
+  // open, and wait for any open dialog or screen transition before showing the next one.
+  if (Loading <> nil) or (Galaxy = nil)
+      or (CurrentScreenId in [screenNone, screenLoad, screenGameLoad, screenMainMenu]) then Exit;
+  if not ScreenAtRest then Exit;
+  Screen := GetInnermostScreenLoop;
+  if (Screen.ExitCode <> 0) or (Screen.RootUiObject = nil) then Exit;
+  if NotifyHostLost or (Length(PendingRefusals) > 0) then
+  begin
+    if NotifyHostLost then
+    begin
+      NotifyHostLost := False;
+      Text := LocalizedText('Coop.HostLost');
+    end
+    else
+    begin
+      Text := LocalizedText('Coop.CommandRefused') + #13#10 + PendingRefusals[0];
+      Delete(PendingRefusals, 0, 1);
+    end;
+    SetTurnBanner(Screen, '');
+    if Screen.ContinuousLoop then Screen.Present;
+    ShowMessageBoxGI(Screen, Text, mbgOK or mbgWarning);
+  end
+  else if (CurrentScreenId in [screenStarMap, screenRuinsTalk, screenPlanet, screenPlanetNO,
+      screenHangar, screenGovernment]) and not IsTurnCalculationRunning then
+  begin
+    Text := '';
+    if HostLost or ((MissingMask <> 0) and (MissingMask <> (1 shl Galaxy.HumanPlayers.Count) - 1)) then
+      Text := TurnStatusText;
+    SetTurnBanner(Screen, Text);
+  end;
 end;
 
 procedure StartCoopSession;
@@ -1655,9 +2062,15 @@ begin
     CoopNetworkHost := True;
     CoopBeforePlayerStarTurn := AwaitRemoteOrders;
     if CoopStartListening(Port, Error) then
-      LogGameMessage(gllInfo, 'net', Format('Co-op host: listening on port %d, protocol %d', [Port, CoopProtocolVersion]))
+    begin
+      LogGameMessage(gllInfo, 'net', Format('Co-op host: listening on port %d, protocol %d', [Port, CoopProtocolVersion]));
+      if MenuRoom then PublishRoster;
+    end
     else
+    begin
+      RoomError := LocalizedText('Coop.HostFailed') + #13#10 + UnicodeString(Error);
       LogGameMessage(gllError, 'net', 'Co-op host: cannot listen: ' + Error);
+    end;
   end
   else
     LogGameMessage(gllInfo, 'net', Format('Co-op client: joining %s:%d', [JoinHost, Port]));
@@ -1665,10 +2078,15 @@ begin
 end;
 
 procedure StopCoopSession;
+var
+  Id: TGameScreenId;
 begin
   if not Started then
     Exit;
   GameNetworkTick := nil;
+  for Id := Low(RegisteredScreens) to High(RegisteredScreens) do
+    if RegisteredScreens[Id] is TMessageLoopGI then
+      SetTurnBanner(TMessageLoopGI(RegisteredScreens[Id]), '');
   DialogTraceEnabled := False;
   CoopBeforePlayerStarTurn := nil;
   CoopNetworkHost := False;
@@ -1677,6 +2095,14 @@ begin
   FreeAndNil(Peers);
   FreeAndNil(Pending);
   FreeAndNil(KnownLayout);
+  PendingRefusals := nil;
+  HostReadyTurn := -1;
+  StatusTurn := -1;
+  SubmittedTurn := -1;
+  MissingMask := 0;
+  HostLost := False;
+  NotifyHostLost := False;
+  Applied := 0;
   Started := False;
   LogGameMessage(gllInfo, 'net', 'Co-op session stopped');
 end;
@@ -1702,6 +2128,8 @@ begin
     Value := AcksMismatched + Mismatched
   else if Name = 'connected' then
     Value := Ord((Server <> nil) and (Slot >= 0))
+  else if Name = 'joindenied' then
+    Value := Ord(Rejected)
   else if Name = 'applied' then
     Value := Applied
   else if Name = 'day' then
@@ -1716,6 +2144,8 @@ begin
     Value := OrdersAimed
   else if Name = 'ready' then
     Value := OrdersSent
+  else if Name = 'missing' then
+    Value := MissingMask
   else if Name = 'taken' then
     Value := OrdersTaken
   else if Name = 'issued' then

@@ -1,0 +1,31 @@
+waitfor screen=mainmenu timeout=180
+waitfor idle
+click CoopLobby
+click LobbyJoin
+click LobbySlot
+click LobbyAccept
+waitfor net:joindenied == 1 timeout=180   # slot 3 in a two-seat room
+shot unavailable-slot
+click LobbyBack
+waitfor control=LobbySlot
+click LobbySlot
+click LobbySlot                            # cycle from slot 3 back to 2
+click LobbyName
+key END
+type 2
+click LobbyRace
+click LobbyCareer
+shot guest
+click LobbyAccept
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=300
+waitfor idle
+assert humans == 2
+assert human == 2
+assert race 2 == 3
+assert career 2 == 1
+endturns net:applied >= 2 timeout=180
+waitfor idle
+assert human == 2
+assert net:mismatched == 0
+end

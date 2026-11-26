@@ -473,6 +473,12 @@ type
   {$Z1}
   TOwnerId = (oiMaloc = 0, oiPeleng = 1, oiHuman = 2, oiFeyan = 3, oiGaal = 4, oiDominator = 5, oiUninhabited = 6, oiPirate = 7);
 
+  TCoopRangerChoice = record
+    Name: UnicodeString;
+    Race: TOwnerId;
+    Preset: Byte;
+  end;
+
   TPlanetGoodsFactors = record
     PriceFactor: Double;
     StockFactor: Double;

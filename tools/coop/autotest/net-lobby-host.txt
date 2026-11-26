@@ -1,0 +1,34 @@
+# Start without network arguments. Open a two-seat room from the menu.
+waitfor screen=mainmenu timeout=180
+waitfor idle
+shot menu
+click CoopLobby
+click LobbyAccept
+click LobbyBack
+waitfor nodialog
+click CoopLobby
+waitfor control=LobbyAccept
+click LobbyAccept
+waitfor net:clients == 1 timeout=180
+shot room
+click LobbyAccept
+waitfor screen=newgame
+waitfor idle
+click RacePeople
+click Char3
+cheat seed 1720360093   # guest used to die on day 4 of galaxy generation
+click Ok
+waitfor screen=intro timeout=180
+waitfor control=Ok timeout=300
+click Ok
+waitfor net:acked >= 1 timeout=300
+assert humans == 2
+assert race 1 == 2
+assert race 2 == 3
+assert career 2 == 1
+set day0 day
+endturns day > $day0 timeout=180
+waitfor net:acked >= 2 timeout=120
+waitfor net:clients == 0 timeout=120
+assert net:mismatched == 0
+end

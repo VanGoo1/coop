@@ -7,6 +7,7 @@ interface
 uses
   Types,
   EC_Thread,
+  aConst,
   aGalaxyStruct;
 
 type
@@ -23,6 +24,7 @@ type
     CaptainPortraitIndex: Integer;
     PlayerName: WideString;
     CharacterPreset: Integer;
+    Guests: array[1..MaxHumanPlayers - 1] of TCoopRangerChoice;
     StartingItemTypes: array[0..1] of Byte;
     StartingSkills: array[0..1] of TPilotSkill;
     IronWill: Boolean;
@@ -32,6 +34,7 @@ type
 implementation
 
 uses
+  CoopAutotest,
   GameDiagnostics,
   Classes,
   GameEvents,
@@ -46,7 +49,6 @@ uses
   GR_Main,
   Globals,
   GlobalsV,
-  aConst,
   aMyFunction,
   fFilmFile,
   GI_GAI,
@@ -86,6 +88,8 @@ var
   Ranger: TRanger;
   SpecialStar: TStar;
   HomePlanet: TPlanet;
+  ReservedGuests: Integer;
+  Preset: Integer;
   Distance, MaximumDistance: Integer;
   EdgeDistance, OtherEdgeDistance: Single;
   Skill: Byte;
@@ -94,7 +98,6 @@ var
   Player: TPlayer;
   Stage, Value: Integer;
   Center: TPointF;
-  Score: Single;
   StartStar: TStar;
   OwnerId: TOwnerId;
   NameLists: array[TOwnerId] of TList;
@@ -108,11 +111,80 @@ var
   StationKind: TShipType;
   Station: TRuins;
 
+  function StartingPlanet(First: TPlanet; Race: TOwnerId): TPlanet;
+  var
+    I: Integer;
+    Star, StartStar: TStar;
+    Center: TPointF;
+    Score: Single;
+  begin
+    Result := First;
+    if Galaxy.CustomRules.StartInCenter then
+    begin
+      Center.X := GalaxySizeX * 0.5;
+      Center.Y := GalaxySizeY * 0.5;
+      StartStar := Result.CurrentStar;
+      Score :=
+          PointDistanceSquared(Center, StartStar.Position)
+              - (StartStar.Planets.Count - StartStar.CountPlanetsByOwner(oiUninhabited)) * 10
+              - PointDistanceSquared(SpecialStar.Position, StartStar.Position) * 0.25;
+      for I := 0 to Galaxy.Stars.Count - 1 do
+      begin
+        Star := Galaxy.Stars[I];
+        if (Star <> SpecialStar) and (Star <> StartStar) and (Star.CountPlanetsByOwner(RaceToOwner(Race)) >= 2) then
+          if PointDistanceSquared(Center, Star.Position)
+                  - (Star.Planets.Count - Star.CountPlanetsByOwner(oiUninhabited)) * 10
+                  - PointDistanceSquared(SpecialStar.Position, Star.Position) * 0.25
+              < Score then
+          begin
+            StartStar := Star;
+            Score :=
+                PointDistanceSquared(Center, Star.Position)
+                    - (Star.Planets.Count - Star.CountPlanetsByOwner(oiUninhabited)) * 10
+                    - PointDistanceSquared(SpecialStar.Position, Star.Position) * 0.25;
+          end;
+      end;
+      if StartStar <> Result.CurrentStar then
+        for I := 0 to StartStar.Planets.Count - 1 do
+          if TPlanet(StartStar.Planets[I]).OwnerId = RaceToOwner(Race) then
+          begin
+            Result := StartStar.Planets[I];
+            Break;
+          end;
+    end;
+  end;
+
+  function GuestPlanet(Race: TOwnerId): TPlanet;
+  var
+    S, P: Integer;
+    SystemStar: TStar;
+    Candidate: TPlanet;
+  begin
+    if Race = PlayerRace then Exit(HomePlanet);
+    Result := nil;
+    for S := 0 to Galaxy.Stars.Count - 1 do
+    begin
+      SystemStar := Galaxy.Stars[S];
+      for P := 0 to SystemStar.Planets.Count - 1 do
+      begin
+        Candidate := SystemStar.Planets[P];
+        if (Candidate.OwnerId <> oiUninhabited) and (Candidate.RaceId = Race) then
+        begin
+          if Result = nil then Result := Candidate;
+          if (SystemStar.ControlFaction = sfCoalition) and (Candidate.OwnerId = Race) then
+            Exit(StartingPlanet(Candidate, Race));
+        end;
+      end;
+    end;
+    if Result <> nil then Exit;
+    raise Exception.Create('No starting planet for ' + string(OwnerInfo[Race].InternalName));
+  end;
+
   // The career a character preset gives; the new game rolls it before and after
   // InitializePlayerAtPlanet, which resets it.
-  procedure RollCareer(Human: TPlayer);
+  procedure RollCareer(Human: TPlayer; CareerPreset: Integer);
   begin
-    case CharacterPreset of
+    case CareerPreset of
       1:
       begin
         Human.PreferredCareer := rcWarrior;
@@ -151,6 +223,48 @@ var
     end;
   end;
 
+  procedure AddGuest(Slot: Integer);
+  var
+    Guest: TPlayer;
+    Home: TPlanet;
+    CareerPreset: Integer;
+    StartSystem: TStar;
+  begin
+    Home := HomePlanet;
+    CareerPreset := CharacterPreset;
+    Guest := TPlayer.Create;
+    Guest.PortraitFaceId := CaptainPortraitIndex;
+    if Guests[Slot].Name <> '' then
+    begin
+      Home := GuestPlanet(Guests[Slot].Race);
+      CareerPreset := Guests[Slot].Preset;
+      Guest.PortraitFaceId := 0;
+    end;
+    RollCareer(Guest, CareerPreset);
+    Guest.InitializePlayerAtPlanet(Home, GalaxyDifficultyTuning[Galaxy.DifficultyLevels[1]].StartingPlayerMoney, CareerPreset);
+    RollCareer(Guest, CareerPreset);
+    Galaxy.AddHuman(Guest);
+    Home.ChangeRelationToRanger(Guest, 100);
+    if Guests[Slot].Name = '' then
+      Guest.Name := PlayerName + ' ' + IntToStr(Slot + 1)
+    else
+    begin
+      Guest.Name := Guests[Slot].Name;
+      // If every home of this race was conquered, embark at the host's centre.
+      if Guest.CurrentStar.ControlFaction <> sfCoalition then
+      begin
+        Guest.CurrentStar.Ships.Remove(Guest);
+        Guest.CurrentPlanet := HomePlanet;
+        Guest.CurrentStar := HomePlanet.CurrentStar;
+        Guest.CurrentStar.Ships.Add(Guest);
+      end;
+      StartSystem := Guest.CurrentStar;
+      StartSystem.RefreshShipTypeCounts;
+      if StartSystem.ShipTypeCounts[rstRangerCenter] = 0 then
+        TRuins.Create.Init(rstRangerCenter, StartSystem, '');
+    end;
+  end;
+
 begin
   Stage := 0;
   StartedAt := GetTickCount64;
@@ -175,6 +289,12 @@ begin
     begin
       Galaxy.GenerationSeed := ExtractDigitsToIntW(NewGameSeedText);
       Galaxy.RandomState := Galaxy.GenerationSeed;
+    end;
+    if AutotestNewGameSeed <> 0 then
+    begin
+      Galaxy.GenerationSeed := AutotestNewGameSeed;
+      Galaxy.RandomState := Galaxy.GenerationSeed;
+      AutotestNewGameSeed := 0;
     end;
     NewGameSeedText := '';
     Galaxy.SetCheatPoints(0);
@@ -449,39 +569,7 @@ begin
     end;
     for OwnerId := oiMaloc to oiPirate do
       NameLists[OwnerId].Free;
-    if Galaxy.CustomRules.StartInCenter then
-    begin
-      Center.X := GalaxySizeX * 0.5;
-      Center.Y := GalaxySizeY * 0.5;
-      StartStar := HomePlanet.CurrentStar;
-      Score :=
-          PointDistanceSquared(Center, StartStar.Position)
-              - (StartStar.Planets.Count - StartStar.CountPlanetsByOwner(oiUninhabited)) * 10
-              - PointDistanceSquared(SpecialStar.Position, StartStar.Position) * 0.25;
-      for I := 0 to Galaxy.Stars.Count - 1 do
-      begin
-        Star := Galaxy.Stars[I];
-        if (Star <> SpecialStar) and (Star <> StartStar) and (Star.CountPlanetsByOwner(RaceToOwner(PlayerRace)) >= 2) then
-          if PointDistanceSquared(Center, Star.Position)
-                  - (Star.Planets.Count - Star.CountPlanetsByOwner(oiUninhabited)) * 10
-                  - PointDistanceSquared(SpecialStar.Position, Star.Position) * 0.25
-              < Score then
-          begin
-            StartStar := Star;
-            Score :=
-                PointDistanceSquared(Center, Star.Position)
-                    - (Star.Planets.Count - Star.CountPlanetsByOwner(oiUninhabited)) * 10
-                    - PointDistanceSquared(SpecialStar.Position, Star.Position) * 0.25;
-          end;
-      end;
-      if StartStar <> HomePlanet.CurrentStar then
-        for I := 0 to StartStar.Planets.Count - 1 do
-          if TPlanet(StartStar.Planets[I]).OwnerId = RaceToOwner(PlayerRace) then
-          begin
-            HomePlanet := StartStar.Planets[I];
-            Break;
-          end;
-    end;
+    HomePlanet := StartingPlanet(HomePlanet, PlayerRace);
     Galaxy.HideSpecialConstellation;
     Stage := 6;
     if IsStopRequested then
@@ -495,27 +583,20 @@ begin
     Player.PortraitFaceId := CaptainPortraitIndex;
     Planet := HomePlanet;
     PlayerStar := Planet.CurrentStar;
-    RollCareer(Player);
+    RollCareer(Player, CharacterPreset);
     Player.InitializePlayerAtPlanet(Planet, GalaxyDifficultyTuning[Galaxy.DifficultyLevels[1]].StartingPlayerMoney, CharacterPreset);
-    RollCareer(Player);
+    RollCareer(Player, CharacterPreset);
     SetPlayer(Player, Galaxy);
     GetPlayer.HomePlanet.ChangeRelationToRanger(GetPlayer, 100);
     GetPlayer.Name := PlayerName;
     LastLoadedPlayerName := PlayerName;
-    // Co-op (checklist p1-hotseat, step C): the other humans copy the first one's race,
-    // preset and portrait and start at the same planet. They take places of AI rangers,
-    // whose number below counts every ranger. Choosing per player is the lobby's (phase 3).
-    for K := 2 to CoopNewGamePlayers do
-    begin
-      Player := TPlayer.Create;
-      Player.PortraitFaceId := CaptainPortraitIndex;
-      RollCareer(Player);
-      Player.InitializePlayerAtPlanet(HomePlanet, GalaxyDifficultyTuning[Galaxy.DifficultyLevels[1]].StartingPlayerMoney, CharacterPreset);
-      RollCareer(Player);
-      Galaxy.AddHuman(Player);
-      Player.HomePlanet.ChangeRelationToRanger(Player, 100);
-      Player.Name := PlayerName + ' ' + IntToStr(K);
-    end;
+    // Menu guests join the playable galaxy after its 300 days of simulated history.
+    ReservedGuests := 0;
+    if Guests[1].Name <> '' then
+      ReservedGuests := CoopNewGamePlayers - 1
+    else
+      for K := 2 to CoopNewGamePlayers do
+        AddGuest(K - 1);
     Stage := 8;
     if IsStopRequested then
       Exit;
@@ -652,7 +733,7 @@ begin
           Planet.SpawnTransport(0, 100);
           Planet.SpawnTransport(0, 100);
           Planet.BuyWarrior(100);
-          if Galaxy.Rangers.Count < Galaxy.CountFactionStars(sfCoalition) * 1.2 then
+          if Galaxy.Rangers.Count + ReservedGuests < Galaxy.CountFactionStars(sfCoalition) * 1.2 then
           begin
             Planet.BuyRanger(100);
             Galaxy.RefreshRangerStrengthStats;
@@ -705,19 +786,15 @@ begin
     Stage := 17;
     if IsStopRequested or ExitScreenLoop then
       Exit;
-    StartGalaxyTurnCalculation;
-    WaitForCalculation;
-    if IsStopRequested or ExitScreenLoop then
-      Exit;
     for I := 1 to GalaxyWarmupTurns do
     begin
       if I mod 20 = 0 then
         SysUtils.Sleep(1);
-      StartPlayerStarTurnCalculation;
+      StartGalaxyTurnCalculation;
       WaitForCalculation;
       if IsStopRequested or ExitScreenLoop then
         Exit;
-      StartGalaxyTurnCalculation;
+      StartPlayerStarTurnCalculation;
       WaitForCalculation;
       if IsStopRequested or ExitScreenLoop then
         Exit;
@@ -725,6 +802,13 @@ begin
     Stage := 18;
     if IsStopRequested then
       Exit;
+    for K := 1 to ReservedGuests do
+      AddGuest(K);
+    // This galaxy half opens the first playable day. Its list of stars waiting
+    // for orders must already include the newly created guests' systems.
+    StartGalaxyTurnCalculation;
+    WaitForCalculation;
+    if IsStopRequested or ExitScreenLoop then Exit;
     Galaxy.IronWill := NewGameGenerationThread.IronWill;
     // Co-op (checklist p1-hotseat, step C): every human starts the same way, the first
     // one first, as in the original.
@@ -860,7 +944,9 @@ begin
       if IsStopRequested then
         Exit;
       // Native code passes the last planet visited by the population loop above.
-      Player.ApplyCharacterPreset(Planet, GalaxyDifficultyTuning[Galaxy.DifficultyLevels[1]].StartingPlayerMoney, CharacterPreset);
+      Preset := CharacterPreset;
+      if (K > 0) and (Guests[K].Name <> '') then Preset := Guests[K].Preset;
+      Player.ApplyCharacterPreset(Planet, GalaxyDifficultyTuning[Galaxy.DifficultyLevels[1]].StartingPlayerMoney, Preset);
       Player.RefreshStorageBubbles;
     end;
     // Co-op test aid --coop-test-hole: a black hole like the random ones (type 1, an arcade

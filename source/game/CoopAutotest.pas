@@ -79,6 +79,7 @@ unit CoopAutotest;
 //   dock <rc|pb|wb|sb|bk|mc|cb>    order the active human to dock at the first station of that kind
 //                                  in its star (ranger centre, pirate base, military, science,
 //                                  business, medical base, dominion)
+//   cheat seed <n>                 use the given galaxy seed for the next new game
 //   cheat relation <human> <value>   set the relation of the planet where the human is landed
 //                                  to it (0..100)
 //   cheat satellite <human>        a satellite into the hold
@@ -117,7 +118,7 @@ unit CoopAutotest;
 //                                  ship does
 //   log <text>
 //   end                            exit code 0; a failed command exits with 3
-// Conditions: idle, dialog, nodialog, screen=<name|id>, screen!=<name|id>, control=<name>, or
+// Conditions: idle, dialog, nodialog, message <substring>, screen=<name|id>, screen!=<name|id>, control=<name>, or
 // <value> <op> <value> with op one of == != < > <= >=; "a && b" needs both, "a || b" either
 // (|| binds looser, no brackets). A value is a number, $<var>, a global
 // (day, human, humans, screen) or a human's field: money, cargo (free space), items,
@@ -146,6 +147,9 @@ unit CoopAutotest;
 
 interface
 
+var
+  AutotestNewGameSeed: Integer = 0;
+
 function CoopAutotestRequested: Boolean;
 procedure StartCoopAutotest;
 
@@ -153,7 +157,7 @@ implementation
 
 uses
   Classes, SysUtils, Types, EC_Buf, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
-  GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
+  GI_MessageBox, GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
   fRuinsTalk, fShip2, fStarMap, fTalk;
 
 type
@@ -995,6 +999,10 @@ var
 begin
   if Field = 'money' then
     Result := Human.Money
+  else if Field = 'race' then
+    Result := Ord(Human.PilotRace)
+  else if Field = 'career' then
+    Result := Ord(Human.PreferredCareer)
   else if Field = 'cargo' then
     Result := Human.GetCargoFreeSpace
   else if Field = 'items' then
@@ -1134,7 +1142,7 @@ end;
 
 function IsHumanField(const Field: string): Boolean;
 begin
-  Result := (Field = 'money') or (Field = 'cargo') or (Field = 'items') or (Field = 'exp') or (Field = 'rank')
+  Result := (Field = 'money') or (Field = 'race') or (Field = 'career') or (Field = 'cargo') or (Field = 'items') or (Field = 'exp') or (Field = 'rank')
       or (Field = 'place') or (Field = 'messages') or (Field = 'events') or (Field = 'quests')
       or (Field = 'journal') or (Field = 'news') or (Field = 'star') or (Field = 'docked') or (Field = 'debt')
       or (Field = 'planet') or (Field = 'target') or (Field = 'inrange') or (Field = 'traders') or (Field = 'hull') or (Field = 'fuel')
@@ -1587,6 +1595,9 @@ begin
       Exit(DialogOpen);
     if Head = 'nodialog' then
       Exit(not DialogOpen);
+    if Head = 'message' then
+      Exit((TopLoop is TMessageBoxGI) and
+          (Pos(Describe(Words, 1), UTF8Encode(TMessageBoxGI(TopLoop).MessageText)) > 0));
     if Copy(Head, 1, 8) = 'screen!=' then
     begin
       Detail := 'screen is ' + ScreenName(Ord(CurrentScreenId));
@@ -2376,7 +2387,9 @@ begin
     end
     else if Command = 'cheat' then
     begin
-      if LowerCase(Words[1]) = 'money' then
+      if LowerCase(Words[1]) = 'seed' then
+        AutotestNewGameSeed := StrToInt(Words[2])
+      else if LowerCase(Words[1]) = 'money' then
         HumanAt(Words[2]).SetMoney(StrToInt(Words[3]))
       else if LowerCase(Words[1]) = 'exp' then
         // As a battle or a delivered cargo gives it; the rating places follow on the next day.

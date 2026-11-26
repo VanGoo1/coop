@@ -1,0 +1,40 @@
+# run-net.ps1 -Lobby with net-takeoff-client.txt. The guest submits first.
+waitfor screen=mainmenu timeout=180
+waitfor idle
+click CoopLobby
+click LobbyAccept
+waitfor net:clients == 1 timeout=180
+click LobbyAccept
+waitfor screen=newgame
+waitfor idle
+click RacePeople
+click Char3
+cheat seed 1720360093
+click Ok
+waitfor screen=intro timeout=180
+waitfor control=Ok timeout=300
+click Ok
+waitfor net:acked == 1 timeout=300
+waitfor screen=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor net:missing == 1
+wait 1200
+shot host-owes-orders
+click ButTakeOff
+waitfor net:acked == 2 timeout=180
+waitfor screen=starmap
+waitfor idle
+assert day == 302
+assert docked 1 == 0 && planet 1 == 0
+assert docked 2 == 0 && planet 2 == 0
+assert net:orders == 1 && net:mismatched == 0
+shot host-in-space
+# Host submits first on the next day.
+click PM_EndTurn
+waitfor message Guest
+shot host-wait
+waitfor net:acked == 3 timeout=180
+waitfor net:missing == 1
+end

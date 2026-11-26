@@ -1,0 +1,38 @@
+waitfor screen=mainmenu timeout=180
+waitfor idle
+click CoopLobby
+click LobbyJoin
+click LobbyName
+key END
+type Guest
+click LobbyAccept
+waitfor net:applied == 1 timeout=400
+waitfor screen=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor message 1.
+shot guest-wait
+waitfor net:applied == 2 timeout=180
+waitfor screen=starmap
+waitfor idle
+assert day == 302
+assert docked 1 == 0 && planet 1 == 0
+assert docked 2 == 0 && planet 2 == 0
+assert net:ready == 1 && net:taken == 1 && net:mismatched == 0
+shot guest-in-space
+waitfor net:missing == 2
+wait 1200
+click PM_EndTurn
+waitfor net:applied == 3 timeout=180
+waitfor screen=starmap
+waitfor idle
+# Leave a submitted order outstanding when the host exits.
+click PM_EndTurn
+waitfor net:connected == 0 timeout=120
+waitfor message ведущим || message host
+shot guest-host-lost
+key ENTER
+end

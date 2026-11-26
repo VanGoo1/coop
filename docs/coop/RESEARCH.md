@@ -2,10 +2,10 @@
 
 Verified facts gathered while planning the LAN co-op fork, so they do not have to be
 rediscovered. Each item says how it was established. The plan, phases and checklist
-live on the plan page (https://claude.ai/artifact/NcD24KQJktizgNW5Sd7YWo); decisions and
+live on [the local plan](PLAN.md); decisions and
 their reasons are in [DECISIONS.md](DECISIONS.md).
 
-Last updated: 2026-11-24 (network script dialogues, p3-gov part 2).
+Last updated: 2026-11-26 (LAN take-off, turn readiness and host disconnect).
 
 ## 1. Workspace
 
@@ -217,6 +217,106 @@ Scripts are in `tools/coop/autotest/` (UTF-8).
   64-bit `net-tranc`/`net-planet`: 789 s); all passed (runs `20261124-120555-net` ...
   `20261124-121733-net`), as did `separate.txt` and a 2-player save probe.
 
+### LAN lobby (2026-11-25, checklist `p3-lobby`)
+
+The Windows x64 manual-test archive in the workspace is
+`artifacts/SRHD-Coop-Win64-LAN-2026-11-26.zip`. Extract it into a writable
+folder on each PC. `PlayCoop.exe` takes the data directory from the original
+`Rangers.exe` selected in a Windows file dialog and remembers it in `game-path.txt`.
+It starts the packaged engine with a separate `Profile` and Russian game text.
+The extracted launcher reached the main menu with a saved path. In loopback run
+`20261126-110121-net` two copies of the extracted engine completed the lobby and
+first-turn scenario. The package contains the Win64 test build and its runtime
+DLLs. Each PC supplies its own game data, version 2.1.2500.
+
+In a manual LAN playtest reported on 2026-11-26, the guest joined from a second
+PC, entered the campaign, took off and saw the commanded movement after loading
+the host's update. The host's take-off looked frozen with the music faded until
+the guest acted. The guest returned to a dialogue after pressing take-off and
+saw the new position without the flight animation. Quitting on the host left
+the guest on the star map unable to advance. These are player observations.
+The order and snapshot sequence for the repeated take-off was not captured.
+
+The main menu's LAN game entry opens `fCoopLobby`. A host opens 2–4 places on port 47100.
+A guest enters the host's IPv4 address or Windows computer name, chooses a numbered place,
+name, race and career, and joins. Once every place is filled, the host can open the original
+new-game screen and set the difficulty. The first snapshot takes each guest from the lobby
+directly to that ranger's screen.
+
+Protocol 15 adds the requested place to Hello. Place zero keeps automatic assignment for
+command-line sessions. Menu guests also send the ranger selection and receive a roster.
+The host copies the selections into the generation thread, applies each guest's career
+preset and equips that ranger at a ranger centre. The two optional starting skills
+and stored items still come from the host's new-game settings.
+
+Seed `1720360093` exposed a lost guest in run `20261125-223459-net`. The Feyan
+pirate died on day 4 of the galaxy's 300-day history, before the first playable turn.
+Generation now reserves the guests' places in the initial ranger population and creates
+their ships after the simulation. It chooses a coalition home of the selected race
+when available. If the home system is under hostile control, the guest embarks in
+the host's system. The two-player lobby test uses this seed. In run
+`20261126-104655-net` both players arrived on day 301 with the selected race and career
+and acknowledged the day 302 snapshot with fingerprint `843F9E78`.
+
+Run `tools/coop/run-net.ps1 -Lobby -HostScript tools/coop/autotest/net-lobby-host.txt -ClientScript tools/coop/autotest/net-lobby-client.txt`.
+The runner starts both processes without network arguments. The scripts use the visible
+menu controls. Use `-Lobby -Interactive` to play both windows manually.
+
+- In run `20261125-223231-net` the host reopened a cancelled room. A guest tried slot 3
+  in that two-seat room, received a refusal, joined as a named Feyan pirate in slot 2,
+  and played a day. Both snapshots matched the host.
+- In English Win64 run `20261125-223323-net`, three guests joined in reverse seat order
+  (4, 3, 2). Each checked their own place, race and career in the generated game. All
+  three supplied orders and acknowledged day 302 with the same fingerprint, `3F961FF5`.
+- After deferring guest creation, run `20261126-105332-net` repeated the four-seat
+  scenario with a Win64 host and three Win32 guests. All three acknowledged day 302
+  with fingerprint `C6951A95`.
+- The command-line goods scenario also passed under protocol 15 (`20261125-223246-net`):
+  a refused purchase was shown in the shop and the next snapshot restored the hold.
+  All runs used separate processes and profiles on one PC via loopback.
+
+### LAN take-off and turn readiness (2026-11-26, phase 4)
+
+First departure from different lobby starting systems: in run `20261126-174239-net`
+the host logged the guest take-off order on day 301 but computed zero other detailed
+stars. The guest was still docked on day 302. Guests had been created after the final
+galaxy half of warm-up, which had already processed their stars. Creating them between
+the final warm-up player-star half and the first playable galaxy half lets the normal
+galaxy scheduler reserve their systems. Run `20261126-175447-net` used the extracted
+Win64 build and `net-first-flight-host.txt` / `net-first-flight-client.txt` in the
+lobby. Both processes saw both ships in space on day 302 after one click each.
+
+Windows hostname join regression: run `20261126-171519-net` entered the host's computer
+name into the guest lobby of the original v16 ZIP. Every lookup failed with Winsock
+10093. Numeric IPv4 bypassed lookup and initialized Winsock in NewSocket. ResolveHost
+now initializes Winsock before getaddrinfo. With the same lobby input in two processes
+on one PC, the extracted fixed Win64 build joined on attempt 1 (`20261126-171624-net`).
+The corrected archive is `runs/hostname-20261126-171446/SRHD-Coop-Win64-LAN-v16-hostname.zip`.
+
+Protocol 16 carries the day and a bit per outstanding seat in `TurnStatus`. The host
+uses the same eligible guests for this display and for the day barrier. A guest's first
+Orders frame commits its order. The end-turn dialog pumps the network until the host
+sends the next snapshot. Previously the guest reopened `PlayerScreen(GetPlayer)` while
+its local ship was still docked, which took it back to the station dialogue.
+The new snapshot goes directly to the existing loader. Its fingerprint is checked
+before selecting the guest's ranger and opening that ranger's location.
+
+- Lobby run `20261126-114735-net`: one click on each hangar's take-off button, guest
+  first. Both processes showed both ships in space on day 302. The host submitted first
+  on the following day and saw the guest's name. On day 303 the host exited while the
+  guest was waiting. The guest received the connection-loss warning. Reproduce with
+  `tools/coop/run-net.ps1 -Lobby -HostScript tools/coop/autotest/net-takeoff-host.txt -ClientScript tools/coop/autotest/net-takeoff-client.txt`.
+- English run `20261126-114804-net` reversed the take-off order. The host waited for
+  seat 2, both ships were in space on day 302, and the host exited with the guest idle
+  on the map. A persistent status line remained after the guest dismissed the warning.
+  Both runs used Win64 processes on one PC. The protocol change requires updating both PCs.
+- Four-seat run `20261126-155049-net`: the Win64 host waited for the three Win32 guests.
+  All three acknowledged day 302 with fingerprint `1CF812B4`.
+  The updated Win64 manual-test ZIP is
+  `runs/portable-turns-20261126-155206/SRHD-Coop-Win64-LAN-v16.zip` in the workspace.
+  Two extracted copies passed the English take-off and disconnect scenario in
+  `20261126-155310-net`.
+
 ### Network snapshots (2026-11-23, checklists `p3-tcp`, `p3-snapshot`)
 
 `--coop-host[=port]` (default 47100) and `--coop-join=address[:port]` start a session
@@ -278,9 +378,9 @@ PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
   never applies the next snapshot. `TPlayer.NextDay` runs once a day
   (`LastProcessedTurn`) and the host runs it anyway for every ship of a computed star
   (`TStar.NextDay`), so the client's call needs no counterpart on the host.
-- While it waits the host pumps `GR_WinMessage(nil)`: the window and the network stay
-  alive, the screens get no input (the callback delivers it). An inactive window still
-  halts the game, as everywhere in `GR_WinMessage`.
+- In the initial network-orders build the waiting host pumped `GR_WinMessage(nil)`.
+  The network stayed active, but the screen could not explain the pause. Protocol 16
+  uses the in-game wait dialog described above.
 - A network client prepares no day of its star; the star map's warning "Player star turn
   was not prepared" is left out for it.
 - Tests (`run-net.ps1`): `net-orders-*.txt`, the client takes off from its station and
@@ -325,8 +425,15 @@ PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
   galaxy (`cheat money 2 0` right after sending the day's snapshot), the client buys with what
   its copy still shows, the host refuses ("10 units cost 330, the ranger has 0") and the next
   snapshot takes the purchase back. Passed with a 64-bit client (run `20261123-184202-net`)
-  and a 32-bit client (run `20261123-184537-net`). A refused command is only logged on the
-  client so far; showing it is `p3-reject`.
+  and a 32-bit client (run `20261123-184537-net`).
+- Client feedback (2026-11-25, `p3-reject`): a negative `CommandResult` queues the host's
+  reason for a standard warning box. It waits for the current dialog to close and keeps the
+  network running while the warning is open. The heading uses the client's language; the
+  reason is the text the host sent. In Win64 run `20261125-212048-net`, the goods test
+  matched “the ranger has 0” in the open box on the shop screen, captured
+  `shots-client/03-client-refused.png` and dismissed it with Enter. The next snapshot
+  restored the free hold space to 152 and money to 0, with matching fingerprints. The same
+  test passed in English with a Win32 client of the Win64 host (run `20261125-212747-net`).
 - Not checked: an item script that answers a trade with a talk or a screen request. On the
   host it would go to the host's UI, as the request is made while the client's human is the
   active player.
