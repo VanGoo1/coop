@@ -2,6 +2,15 @@
 waitfor screen=mainmenu timeout=180
 waitfor idle
 click CoopLobby
+waitfor idle
+click LobbyTimer                           # turn timer 1 min (checklist p4-timer)
+shot host-lobby-timer
+click LobbyTimer
+click LobbyTimer
+click LobbyTimer
+click LobbyTimer
+click LobbyTimer                           # back to no timer: this test waits as before
+shot host-lobby-notimer
 click LobbyAccept
 waitfor net:clients == 1 timeout=180
 click LobbyAccept

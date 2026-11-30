@@ -15,13 +15,17 @@ uses
   Classes, SysUtils, Types, aConst, aGalaxyStruct, CoopSession, GameInput, Globals,
   GlobalsV, GR_Main, GI_Main, GI_Window, GI_GraphButton, GI_Label, GI_Edit;
 
+const
+  // Turn timer choices of the host (CoopTurnTimerSeconds), 0: none.
+  TurnTimerChoices: array[0..5] of Integer = (0, 60, 120, 180, 300, 600);
+
 type
   TCoopLobby = class(TMessageLoopGI)
     Hosting, Waiting: Boolean;
     Players, RangerSlot, PresetIndex: Integer;
     Race: TOwnerId;
     Address, RangerName: TEditGI;
-    HostTab, JoinTab, CountButton, SlotButton, RaceButton, CareerButton: TGraphButtonGI;
+    HostTab, JoinTab, CountButton, TimerButton, SlotButton, RaceButton, CareerButton: TGraphButtonGI;
     AddressLabel, NameLabel, Status, ActionLabel: TLabelGI;
     Accept: TGraphButtonGI;
     procedure OnOpen; override;
@@ -151,6 +155,7 @@ begin
   HostTab := ChoiceButton('LobbyHost', LocalizedText('Coop.Create'), 'Switch', 34, 60, 176);
   JoinTab := ChoiceButton('LobbyJoin', LocalizedText('Coop.Join'), 'Switch', 224, 60, 178);
   CountButton := ChoiceButton('LobbyCount', '', 'TrackRight', 34, 108, 176);
+  TimerButton := ChoiceButton('LobbyTimer', '', 'TrackRight', 34, 142, 260);
   AddressLabel := Caption(LocalizedText('Coop.Address'), 34, 108, 136, 24);
   Address := Edit('LobbyAddress', '127.0.0.1', 104, 64);
   NameLabel := Caption(LocalizedText('Coop.Name'), 34, 142, 136, 24);
@@ -178,6 +183,7 @@ begin
   HostTab.SetDown(Hosting);
   JoinTab.SetDown(not Hosting);
   CountButton.SetActive(not Waiting and Hosting);
+  TimerButton.SetActive(not Waiting and Hosting);
   AddressLabel.SetActive(Guest);
   Address.SetActive(Guest);
   NameLabel.SetActive(Guest);
@@ -188,6 +194,11 @@ begin
   Status.SetActive(Waiting);
   ActionLabel.SetActive(True);
   CountButton.SetCaption(LocalizedText('Coop.Players') + ' ' + IntToStr(Players));
+  if CoopTurnTimerSeconds > 0 then
+    TimerButton.SetCaption(LocalizedText('Coop.TurnTime') + ': ' + IntToStr(CoopTurnTimerSeconds div 60) + ' '
+        + LocalizedText('Coop.Minutes'))
+  else
+    TimerButton.SetCaption(LocalizedText('Coop.TurnTime') + ': ' + LocalizedText('Coop.TurnTimeOff'));
   SlotButton.SetCaption(LocalizedText('Coop.Slot') + ' ' + IntToStr(RangerSlot + 1));
   RaceButton.SetCaption(OwnerInfo[Race].DisplayName);
   CareerButton.SetCaption(LocalizedText('Coop.Career' + IntToStr(PresetIndex)));
@@ -200,8 +211,18 @@ begin
 end;
 
 procedure TCoopLobby.Change(Sender: TObjectGI);
+var
+  I, Next: Integer;
 begin
-  if Sender = HostTab then Hosting := True
+  if Sender = TimerButton then
+  begin
+    Next := TurnTimerChoices[0];
+    for I := High(TurnTimerChoices) downto 0 do
+      if TurnTimerChoices[I] > CoopTurnTimerSeconds then
+        Next := TurnTimerChoices[I];
+    CoopTurnTimerSeconds := Next;
+  end
+  else if Sender = HostTab then Hosting := True
   else if Sender = JoinTab then Hosting := False
   else if Sender = CountButton then Players := 2 + (Players - 1) mod (MaxHumanPlayers - 1)
   else if Sender = SlotButton then RangerSlot := 1 + RangerSlot mod (MaxHumanPlayers - 1)

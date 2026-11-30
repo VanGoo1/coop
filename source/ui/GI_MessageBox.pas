@@ -23,6 +23,9 @@ const
 
   mbgLeftAlign = $40;
 
+  // Co-op: ENTER does not press a lone Cancel button (ESC still does).
+  mbgNoEnterCancel = $80;
+
   mbgResultOK = 1;
 
   mbgResultCancel = 2;
@@ -37,6 +40,9 @@ type
     UnusedOption: Integer;
     OffsetX: Integer;
     OffsetY: Integer;
+    // Co-op: the text label, so a dialog that stays open can show a new text (a countdown).
+    TextLabel: TObject;
+    procedure UpdateMessageText(const Text: WideString);
     procedure OnOpen; override;
     procedure ProcessCallbackTimers; override;
     procedure AcceptClick(Sender: TObjectGI);
@@ -115,6 +121,7 @@ begin
   Icon.SetSize(Icon.GetContentSize);
   Icon.SetPosition(Classes.Point(Borders.Left, Borders.Top));
   TextLabel := TLabelGI.Create(ContentPanel);
+  Self.TextLabel := TextLabel;
   TextLabel.SetDepth(0);
   TextLabel.SetFontName(NormalFontName);
   TextLabel.SetTextColor(CurrentPixelFormat.PackRgbBytes(0, 0, 0));
@@ -243,6 +250,18 @@ begin
   end;
 end;
 
+// The window keeps the size it got for the first text: for a text of about the same length.
+procedure TMessageBoxGI.UpdateMessageText(const Text: WideString);
+begin
+  if (TextLabel = nil) or (MessageText = Text) then
+    Exit;
+  MessageText := Text;
+  TLabelGI(TextLabel).SetText(
+      ReplaceAllWideString(ReplaceAllWideString(Text, TextHighlightColorTag, DialogHighlightColorTag), GreenColorTag, YellowColorTag)
+  );
+  ContentPanel.Invalidate;
+end;
+
 procedure TMessageBoxGI.AcceptClick(Sender: TObjectGI);
 begin
   if ExitCode = 0 then
@@ -262,7 +281,8 @@ end;
 procedure TMessageBoxGI.DialogKeyDown(Sender: TObjectGI; VirtualKey: Cardinal);
 begin
   if (Options and mbgCancel = mbgCancel)
-      and ((VirtualKey = VK_ESCAPE) or (VirtualKey = Ord('N')) or ((VirtualKey = VK_RETURN) and (Options and mbgOK <> mbgOK))) then
+      and ((VirtualKey = VK_ESCAPE) or (VirtualKey = Ord('N')) or ((VirtualKey = VK_RETURN) and (Options and mbgOK <> mbgOK)
+      and (Options and mbgNoEnterCancel <> mbgNoEnterCancel))) then
     CancelClick(Sender)
   else if (Options and mbgOK = mbgOK) and ((VirtualKey = VK_RETURN) or (VirtualKey = Ord('Y'))) then
     AcceptClick(Sender);

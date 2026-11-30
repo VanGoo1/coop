@@ -1,0 +1,65 @@
+# p4-timer and p4-ui, host side: a new game with two humans and a turn timer of 20 s. The
+# client (net-timer-client.txt) is ready first on day 1; the host does nothing and its End
+# Turn is pressed when the time is up. Day 2: the host is first, the client does nothing.
+# Day 3: the client sends its orders, takes them back (ESC in the waiting dialog) and sends
+# them again. Day 4: the host is first and the client sits in its chat window, so after the
+# grace the day does not wait for it. Runs with:
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-timer-host.txt -ClientScript tools/coop/autotest/net-timer-client.txt -HostArgs '--coop-players=2','--coop-turn-timer=20'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+# day 1: the client takes off first, the timer runs on the host's screen
+set d day
+set a net:acked
+waitfor net:timer >= 0 timeout=300
+wait 2000
+shot host-day1-banner
+waitfor net:autoended >= 1 timeout=60      # the host's End Turn when the time was up
+waitfor day > $d timeout=120
+waitfor net:acked > $a timeout=120
+waitfor idle
+# day 2: the host first; the client's End Turn is pressed for it
+set d day
+set a net:acked
+click PM_EndTurn
+wait 3000
+shot host-day2-wait
+waitfor day > $d timeout=120
+waitfor net:acked > $a timeout=120
+waitfor idle
+# day 3: the client takes its orders back and sends them again
+set d day
+set a net:acked
+waitfor net:withdrawn >= 1 timeout=120
+waitfor net:autoended >= 2 timeout=60
+waitfor day > $d timeout=120
+waitfor net:acked > $a timeout=120
+waitfor idle
+# day 4: the host first; the client stays in its chat window
+set d day
+set a net:acked
+click PM_EndTurn
+wait 3000
+shot host-day4-wait
+waitfor net:cut >= 1 timeout=90
+waitfor day > $d timeout=120
+waitfor net:acked > $a timeout=180        # once the client has closed the chat
+waitfor idle
+assert net:mismatched == 0
+assert net:withdrawn == 1
+assert net:autoended == 2
+assert net:cut == 1
+shot host-last
+wait 3000
+end

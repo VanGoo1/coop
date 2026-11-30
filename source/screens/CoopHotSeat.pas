@@ -91,10 +91,10 @@ begin
       if CloseScreen then Screen.RequestClose(1);
       Exit;
     end;
-    // The connection was lost. Restore a usable screen while the client reconnects.
+    // The connection was lost, or the host gave the orders back (p4-ui). Restore a usable
+    // screen: the client reconnects, or its human gives the orders again.
     Target := PlayerScreen(GetPlayer);
-    LogGameMessage(gllInfo, 'net', WideFormat('%s ends the turn on a client; the host computes the day',
-        [GetPlayer.Name]));
+    LogGameMessage(gllInfo, 'net', WideFormat('%s goes back to its orders on a client', [GetPlayer.Name]));
     // The star map's end of turn has left its order mode, so the star map opens again.
     if CloseScreen and (Target = CurrentScreenId) and (Target <> screenStarMap) then
       Exit;

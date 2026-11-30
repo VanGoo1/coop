@@ -54,6 +54,13 @@ const
     '    HostLost=Связь с ведущим потеряна. Ход приостановлен.' + #13#10 +
     '    Chat=Связь с рейнджерами' + #13#10 +
     '    ChatEmpty=Сообщений пока нет. Наберите текст и нажмите Enter.' + #13#10 +
+    '    TurnTime=Время хода' + #13#10 +
+    '    TurnTimeOff=без ограничения' + #13#10 +
+    '    Minutes=мин' + #13#10 +
+    '    TimeLeft=До конца хода' + #13#10 +
+    '    TimeUp=Время хода истекло' + #13#10 +
+    '    ChangeOrder=Изменить приказ: Esc или кнопка ниже.' + #13#10 +
+    '    Withdrawing=Отменяем приказ…' + #13#10 +
     '    HotSeat ^{' + #13#10 +
     '        Turn=Ход рейнджера <Player>.' + #13#10 +
     '    }' + #13#10 +
@@ -91,6 +98,13 @@ const
     '    HostLost=Connection to the host lost. The turn is paused.' + #13#10 +
     '    Chat=Ranger comms' + #13#10 +
     '    ChatEmpty=No messages yet. Type a message and press Enter.' + #13#10 +
+    '    TurnTime=Turn time' + #13#10 +
+    '    TurnTimeOff=unlimited' + #13#10 +
+    '    Minutes=min' + #13#10 +
+    '    TimeLeft=Turn ends in' + #13#10 +
+    '    TimeUp=Turn time is up' + #13#10 +
+    '    ChangeOrder=Change your order: Esc or the button below.' + #13#10 +
+    '    Withdrawing=Cancelling your order…' + #13#10 +
     '    HotSeat ^{' + #13#10 +
     '        Turn=Ranger <Player>''s turn.' + #13#10 +
     '    }' + #13#10 +

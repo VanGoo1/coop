@@ -439,6 +439,52 @@ the last 50 lines and writes each to its log as `[chat]`.
   same three lines, with Cyrillic, and day 302 matches (`20261130-171149-net`, Win64, one PC).
   `net-takeoff` (lobby) and `net-film` passed after the change.
 
+### Network turn timer and taking orders back (2026-11-30, checklists `p4-timer`, `p4-ui`)
+
+Protocol 20. `TurnStatus` ends with u32 ms left of the turn timer (`$FFFFFFFF`: none runs this
+day). New `cmWithdraw` (23, client -> host, u32 day) and `cmWithdrawn` (24, host -> client,
+u32 day, u8 taken).
+
+- The host sets `CoopTurnTimerSeconds`: the lobby's new "Время хода" button on the host tab
+  (off, 1, 2, 3, 5, 10 min; it starts at off), or `--coop-turn-timer=<s>` with the CLI host.
+  The host log's "listening" line names it.
+- The timer starts when the first human of a day is ready (a client's Orders, or the host's
+  End Turn in `AwaitRemoteOrders`), never in the galaxy's warm-up (`PublishedTurn < 0`).
+  It runs on the host's clock; a client takes the ms left from `TurnStatus` when it comes.
+- When the time is up, each copy presses its own `PM_EndTurn` (the button's `UpCallback`,
+  from the tail of the session tick, as the refusal message box is shown), once a day and
+  only when `OrdersAtRest`: the star map in order mode, a planet or a station, nothing
+  open over it. The star map's and the station's End Turn both work this way.
+- A client that is not at its orders (a shop, a dialogue, the chat window) is not waited for
+  `CoopTurnTimerGraceMs` (10 s) after the time is up: `CutTurn` takes it out of
+  `PeerOwesOrders`, the day starts, and its ship keeps the orders the last snapshot had.
+  Its new snapshot loads once it is back at its orders. The host itself is never cut: its
+  End Turn is pressed when it gets back to its orders.
+- The countdown is in the turn banner at the top of the game screens ("До конца хода: 0:18",
+  then "Время хода истекло") and in the dialog that waits for orders. The dialog is reopened
+  only when its list of names changes; the countdown changes the message box's text in place
+  (`TMessageBoxGI.UpdateMessageText`), so it does not flicker.
+- A client's waiting dialog has the Cancel button (and ESC). The host gives the orders back
+  until `DayStartedTurn` (set when its barrier has passed) and while the time is not up;
+  the client then leaves the dialog through `HotSeatPassTurn`'s existing path back to its
+  screen (as after a lost connection), with `SubmittedTurn` cleared. ENTER does not press
+  that lone Cancel (`mbgNoEnterCancel`), so `endturns` and players confirming with ENTER do
+  not take orders back by accident.
+- Not done: the host cannot take back its own End Turn. Its wait runs inside
+  `StartPlayerStarTurnCalculation`, whose callers wait for the calculation thread. After
+  sending orders a client still waits in a modal dialog; browsing the galaxy while
+  waiting belongs to continuous time (plan Part 9, step 3).
+- A take-off from the hangar that is taken back leaves the take-off in the ship's order
+  fields on the client; the next End Turn sends it again. The film after a cut is the
+  ordinary film of that day.
+- Run `net-timer-*.txt` with `--coop-turn-timer=20` (`20261130-190443-net`, Win64, one PC):
+  day 301 the client took off first and the host's End Turn was pressed after 20 s; day 302
+  the host was first and the client's star map End Turn was pressed after 20 s; day 303 the
+  client sent, took back (ESC) and sent its orders again; day 304 the client sat in the chat
+  window and the host went on 30 s after the timer started. All 5 snapshots matched.
+  `net-takeoff` (lobby, now also cycling the timer button back to off), `net-chat`,
+  `net-travel`, `net-orders` and `net-film` passed after the change.
+
 ### Network snapshots (2026-11-23, checklists `p3-tcp`, `p3-snapshot`)
 
 `--coop-host[=port]` (default 47100) and `--coop-join=address[:port]` start a session

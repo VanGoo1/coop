@@ -455,3 +455,18 @@ pursuit and attack the days go on, and the original stops them below 25 % hull
 (`FollowTarget` in `ShouldContinuePlayerTravel`). The biggest risk is applying a day on the
 client without the load screen (`p7-delta`). Until that experiment there is no estimate.
 Near-term work keeps this open: the turn timer and the waiting UI are built as the host's clock.
+
+## 2026-11-30: The turn timer presses End Turn; orders can be taken back until the day starts
+
+The timer is the host's clock. It starts with the first human ready for the day, so nobody is
+hurried while everyone is still trading, and it limits how long one player holds the others.
+When it runs out, the game presses End Turn for whoever is at their orders, the same button a
+player would press, so every screen keeps its own end-of-turn rules. A client away from its
+orders (a shop, a dialogue) cannot be ended cleanly. After 10 more seconds the day goes on
+without it, and its ship keeps its standing orders, as the continuous-time direction
+wants. The host is never left out: it computes the day. A client may take back orders it sent
+until the host's barrier passes and while the time is not up. That covers "I pressed End Turn
+too early" without a non-modal wait, which needs continuous time's step 3. Chosen over
+counting the timer from the start of the day, which would hurry players who are not holding
+anyone, and over a host that only warns, which would let one player hold the others forever.
+

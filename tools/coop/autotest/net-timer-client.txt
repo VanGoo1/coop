@@ -1,0 +1,64 @@
+# p4-timer and p4-ui, client side (with net-timer-host.txt).
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+assert net:timer == -1
+# day 1: ready first, the timer starts for the host
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor net:timer >= 0 timeout=30
+wait 1500
+shot client-day1-wait
+set a net:applied
+waitfor net:applied > $a timeout=120
+waitfor screen=starmap timeout=120
+waitfor idle
+assert docked 2 == 0
+# day 2: the host is first; this copy does nothing and its End Turn is pressed
+set a net:applied
+waitfor net:timer >= 0 timeout=120
+wait 2000
+shot client-day2-banner
+waitfor net:autoended >= 1 timeout=60
+waitfor net:applied > $a timeout=120
+waitfor screen=starmap timeout=120
+waitfor idle
+# day 3: orders sent, taken back, sent again
+set r net:ready
+click PM_EndTurn
+waitfor net:ready > $r timeout=30
+wait 1500
+shot client-day3-wait
+key ESC                                    # Cancel: take the orders back
+waitfor net:withdrawn >= 1 timeout=30
+waitfor screen=starmap timeout=60
+waitfor idle
+shot client-day3-back
+set r net:ready
+set a net:applied
+click PM_EndTurn
+waitfor net:ready > $r timeout=30
+waitfor net:applied > $a timeout=120
+waitfor screen=starmap timeout=120
+waitfor idle
+# day 4: in the chat window while the time runs out; the host goes on without this copy
+set a net:applied
+set r net:ready
+waitfor net:timer >= 0 timeout=120
+key TAB
+waitfor control=ChatInput timeout=30
+wait 35000                                 # 20 s and the grace of 10 s
+assert net:applied == $a
+assert net:ready == $r
+key ESC
+waitfor net:applied > $a timeout=60        # the new day loads once the chat is closed
+waitfor screen=starmap timeout=120
+waitfor idle
+assert net:mismatched == 0
+assert net:withdrawn == 1
+assert net:autoended == 1
+shot client-last
+end

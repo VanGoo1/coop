@@ -32,7 +32,10 @@ unit CoopSession;
 //   SnapshotAck client -> host  u32 sequence, u32 day, u32 fingerprint, u32 load ms
 //   Orders    client -> host  u32 day, the orders (CoopOrders); the client is ready for the day
 //   OrdersTaken host -> client  u32 day, u8 1 taken / 0 too late, str text
-//   TurnStatus host -> client  u32 day, u8 mask of slots whose order is still needed
+//   TurnStatus host -> client  u32 day, u8 mask of slots whose order is still needed, u32 ms left
+//                             of the turn timer ($FFFFFFFF: no timer runs this day; checklist p4-timer)
+//   Withdraw  client -> host  u32 day: take back the orders sent for the day (checklist p4-ui)
+//   Withdrawn host -> client  u32 day, u8 1 taken back / 0 too late (the day started, time is up)
 //   Command   client -> host  u32 day, u32 sequence, the command (CoopCommands)
 //   CommandResult host -> client  u32 sequence, u8 1 done / 0 refused, str text
 //   Chat      client -> host  str text (checklist p4-chat)
@@ -55,6 +58,14 @@ type
 
 var
   CoopRole: TCoopRole = crNone;
+  // Turn timer (checklist p4-timer), set by the host (lobby, --coop-turn-timer=<s>): once the
+  // first human of a day is ready, the others have this many seconds; 0 is no timer. When the
+  // time is up, End Turn is pressed for a human whose screen is at its orders; a client that
+  // is elsewhere (a shop, a dialogue) is not waited for after CoopTurnTimerGraceMs more.
+  CoopTurnTimerSeconds: Integer = 0;
+
+const
+  CoopTurnTimerGraceMs = 10000;
 
 // Menu lobby. Slot zero belongs to the host, who uses the original new-game screen.
 function OpenCoopRoom(Players: Integer): Boolean;
@@ -172,7 +183,9 @@ function CoopChatLine(Index: Integer): UnicodeString;
 // than the client's) (host); films (films of the last day sent, host; started, client),
 // filmsdone (films played to the end, client); chats (chat lines shown), chatsent (lines typed);
 // autotravel (turns a long flight ended by itself, client; days published while the host flew
-// on or was in hyperspace, host).
+// on or was in hyperspace, host); timer (ms left of the turn timer, -1 none), autoended (End
+// Turn pressed when the time was up), withdrawn (orders taken back), cut (days that did not
+// wait for a late client, host).
 // False for an unknown name.
 function CoopSessionValue(const Name: string; out Value: Int64): Boolean;
 
@@ -186,6 +199,7 @@ uses
   GameDiagnostics,
   GameSystem,
   EC_BlockPar,
+  GI_GraphButton,
   GI_MessageBox,
   GI_MessageLoop,
   GI_Edit,
@@ -262,6 +276,17 @@ var
   MissingMask: Byte;
   WaitParent: TMessageLoopGI;
   WaitCaption: UnicodeString;
+  // Host, turn timer (p4-timer): the day it runs for and when it ends; the day the late clients
+  // were no longer waited for; the day whose computation has started (no orders taken back).
+  TimerTurn: Integer = -1;
+  TimerDeadline: QWord;
+  StatusTimerTurn: Integer = -1;
+  CutTurn: Integer = -1;
+  DayStartedTurn: Integer = -1;
+  CutDays, Withdrawals: Integer;
+  // Both: the day End Turn was pressed when the time was up.
+  AutoEndedTurn: Integer = -1;
+  AutoEnds: Integer;
 
   // Client.
   Server: TCoopPeer = nil;
@@ -282,6 +307,11 @@ var
   Applied, AppliedTurn, Matched, Mismatched: Integer;
   OrdersSent, OrdersTaken: Integer;
   SubmittedTurn: Integer = -1;
+  // Client, turn timer and taking orders back (p4-timer, p4-ui).
+  ClientTimerTurn: Integer = -1;
+  ClientDeadline: QWord;
+  WithdrawTurn: Integer = -1;          // asked the host to take back the orders of this day
+  Withdrawn: Boolean = False;          // the host did: back to the orders
   HostLost, NotifyHostLost: Boolean;
   CommandSequence: Cardinal = 0;
   CommandsIssued, CommandsDone, CommandsDenied: Integer;
@@ -444,6 +474,8 @@ begin
       Value := 'localhost';
     JoinHost := Value;
   end
+  else if Copy(Argument, 1, 18) = '--coop-turn-timer=' then
+    CoopTurnTimerSeconds := StrToIntDef(Copy(Argument, 19, MaxInt), 0)
   else
     Result := False;
 end;
@@ -782,6 +814,64 @@ end;
 function PeerHuman(Peer: TCoopPeer): TPlayer; forward;
 procedure PublishTurnStatus(Force: Boolean = False); forward;
 
+{ turn timer (checklist p4-timer) }
+
+// True when the turn timer runs for this day; Ms is what is left of it (0: the time is up).
+function TurnTimeLeft(out Ms: Int64): Boolean;
+var
+  Turn: Integer;
+  Deadline, Now: QWord;
+begin
+  Ms := 0;
+  if CoopRole = crHost then
+  begin
+    Turn := TimerTurn;
+    Deadline := TimerDeadline;
+  end
+  else
+  begin
+    Turn := ClientTimerTurn;
+    Deadline := ClientDeadline;
+  end;
+  Result := (Galaxy <> nil) and (Turn >= 0) and (Turn = Galaxy.CurrentTurn);
+  Now := GetTickCount64;
+  if Result and (Now < Deadline) then
+    Ms := Deadline - Now;
+end;
+
+function TurnTimeUp: Boolean;
+var
+  Ms: Int64;
+begin
+  Result := TurnTimeLeft(Ms) and (Ms = 0);
+end;
+
+// "До конца хода: 1:05", "Время хода истекло", or '' when no timer runs.
+function TurnTimerText: UnicodeString;
+var
+  Ms: Int64;
+  Seconds: Integer;
+begin
+  Result := '';
+  if not TurnTimeLeft(Ms) then
+    Exit;
+  if Ms = 0 then
+    Exit(LocalizedText('Coop.TimeUp'));
+  Seconds := (Ms + 999) div 1000;
+  Result := WideFormat('%s: %d:%.2d', [LocalizedText('Coop.TimeLeft'), Seconds div 60, Seconds mod 60]);
+end;
+
+// Host: a human is ready for this day; the timer starts with the first one.
+procedure StartTurnTimer;
+begin
+  // Not in the galaxy's warm-up (generation thread), before the clients got a day.
+  if (CoopTurnTimerSeconds <= 0) or (Galaxy = nil) or (PublishedTurn < 0) or (TimerTurn = Galaxy.CurrentTurn) then
+    Exit;
+  TimerTurn := Galaxy.CurrentTurn;
+  TimerDeadline := GetTickCount64 + QWord(CoopTurnTimerSeconds) * 1000;
+  LogGameMessage(gllInfo, 'net', Format('Turn timer of day %d: %d s', [TimerTurn, CoopTurnTimerSeconds]));
+end;
+
 // Host: the film of the day just computed for Peer's ranger goes ahead of the snapshot that
 // shows the day's end (cmFilm). Format: u32 snapshot sequence, i32 film day, u8 flags (1 departure,
 // 2 the day stopped the ranger's long flight), f32 x, f32 y (the view at the film's start), then
@@ -969,23 +1059,27 @@ begin
   Peer.OrdersTurn := Turn;
   LogGameMessage(gllInfo, 'net', WideFormat('%s (peer %d) is ready for day %d', [Human.Name, Peer.Id, Turn]));
   SendOrdersTaken(Peer, Turn, True, '');
+  StartTurnTimer;
   PublishTurnStatus;
 end;
 
 // The day waits for this client: it has this day's snapshot, it has not sent its orders yet,
-// and its human can act (not in hyperspace, not sitting out quest days).
+// and its human can act (not in hyperspace, not sitting out quest days), and the turn timer
+// has not run out for it (CutTurn).
 function PeerOwesOrders(Peer: TCoopPeer): Boolean;
 var
   Human: TPlayer;
 begin
   Human := PeerHuman(Peer);
   Result := (Human <> nil) and not Peer.IsClosed and (Peer.SentTurn = Galaxy.CurrentTurn)
-      and (Peer.OrdersTurn <> Galaxy.CurrentTurn) and not Galaxy.IsHumanBusy(Human);
+      and (Peer.OrdersTurn <> Galaxy.CurrentTurn) and not Galaxy.IsHumanBusy(Human)
+      and (CutTurn <> Galaxy.CurrentTurn);
 end;
 
 procedure PublishTurnStatus(Force: Boolean);
 var
   I: Integer;
+  Left: Int64;
   Mask: Byte;
   Peer: TCoopPeer;
   Payload: TBufEC;
@@ -997,18 +1091,102 @@ begin
     Peer := TCoopPeer(Peers[I]);
     if PeerOwesOrders(Peer) then Mask := Mask or (1 shl Peer.Slot);
   end;
-  if not Force and (StatusTurn = PublishedTurn) and (Mask = MissingMask) then Exit;
+  if not Force and (StatusTurn = PublishedTurn) and (Mask = MissingMask) and (StatusTimerTurn = TimerTurn) then Exit;
   StatusTurn := PublishedTurn;
   MissingMask := Mask;
+  StatusTimerTurn := TimerTurn;
   Payload := TBufEC.Create;
   try
     Payload.AddInt32(StatusTurn);
     Payload.AddByte(Mask);
+    if TurnTimeLeft(Left) then
+      Payload.AddDWord(Cardinal(Left))
+    else
+      Payload.AddDWord($FFFFFFFF);
     for I := 0 to Peers.Count - 1 do
       if TCoopPeer(Peers[I]).Welcomed then TCoopPeer(Peers[I]).Send(cmTurnStatus, Payload);
   finally
     Payload.Free;
   end;
+end;
+
+// Host: CoopTurnTimerGraceMs after the time is up, the day no longer waits for the clients that
+// still owe orders: their ships go on with the orders they have (the last snapshot's).
+procedure HostTimerTick;
+var
+  I: Integer;
+  Names: UnicodeString;
+  Peer: TCoopPeer;
+begin
+  if (Galaxy = nil) or (CutTurn = Galaxy.CurrentTurn) or (DayStartedTurn = Galaxy.CurrentTurn)
+      or not TurnTimeUp or (GetTickCount64 < TimerDeadline + CoopTurnTimerGraceMs) then
+    Exit;
+  Names := '';
+  for I := 0 to Peers.Count - 1 do
+  begin
+    Peer := TCoopPeer(Peers[I]);
+    if PeerOwesOrders(Peer) then
+    begin
+      if Names <> '' then
+        Names := Names + ', ';
+      Names := Names + PeerHuman(Peer).Name;
+    end;
+  end;
+  CutTurn := Galaxy.CurrentTurn;
+  if Names = '' then
+    Exit;
+  Inc(CutDays);
+  LogGameMessage(gllInfo, 'net', WideFormat('The turn time of day %d is up; the day does not wait for %s',
+      [CutTurn, Names]));
+  PublishTurnStatus;
+end;
+
+// Host: a client takes back the orders it sent for the day (checklist p4-ui), possible until
+// the day starts and while the time is not up.
+procedure HostWithdraw(Peer: TCoopPeer; Payload: TBufEC);
+var
+  Turn: Integer;
+  Human: TPlayer;
+  Taken: Boolean;
+  Why: UnicodeString;
+  Reply: TBufEC;
+begin
+  Turn := Payload.GetInt32;
+  Human := PeerHuman(Peer);
+  if Human = nil then
+    Exit;
+  Taken := False;
+  if Turn <> Galaxy.CurrentTurn then
+    Why := WideFormat('the host is on day %d', [Galaxy.CurrentTurn])
+  else if DayStartedTurn = Turn then
+    Why := 'the day has started'
+  else if TurnTimeUp then
+    Why := 'the turn time is up'
+  else
+  begin
+    Taken := True;
+    if Peer.OrdersTurn = Turn then
+    begin
+      Peer.OrdersTurn := -1;
+      FreeAndNil(Peer.Orders);
+    end;
+  end;
+  Reply := TBufEC.Create;
+  try
+    Reply.AddInt32(Turn);
+    Reply.AddByte(Ord(Taken));
+    Peer.Send(cmWithdrawn, Reply);
+  finally
+    Reply.Free;
+  end;
+  if Taken then
+  begin
+    Inc(Withdrawals);
+    LogGameMessage(gllInfo, 'net', WideFormat('%s takes back the orders for day %d', [Human.Name, Turn]));
+    PublishTurnStatus;
+  end
+  else
+    LogGameMessage(gllInfo, 'net', WideFormat('%s cannot take back the orders for day %d: %s', [Human.Name, Turn, Why]));
 end;
 
 { chat (checklist p4-chat) }
@@ -1185,26 +1363,65 @@ begin
   Result := LocalizedText('Coop.AwaitOrders') + ': ' + Names;
 end;
 
-function OrderWaitCaption: UnicodeString;
+// Client: the orders sent for this day can still be taken back (p4-ui).
+function CanWithdraw: Boolean;
+begin
+  Result := (CoopRole = crClient) and (Server <> nil) and (Galaxy <> nil) and (SubmittedTurn = Galaxy.CurrentTurn)
+      and (WithdrawTurn < 0) and not Withdrawn and (Pending = nil) and not TurnTimeUp;
+end;
+
+// The text of the dialog that waits for the others' orders; '' when the wait is over. With
+// WithTimer the countdown of the turn timer too (the dialog shows it without reopening).
+function OrderWaitCaption(WithTimer: Boolean = False): UnicodeString;
 var
-  Chat: UnicodeString;
+  Chat, Timer: UnicodeString;
 begin
   if CoopRole = crHost then
   begin
     if MissingMask = 0 then Exit('');
   end
-  else if HostLost or (Server = nil) or (Pending <> nil) then Exit('');
+  else if HostLost or (Server = nil) or (Pending <> nil) or Withdrawn then Exit('')
+  else if WithdrawTurn >= 0 then Exit(LocalizedText('Coop.Withdrawing'));
   Result := LocalizedText('Coop.OrdersSent') + #13#10 + TurnStatusText;
+  Timer := TurnTimerText;
+  if Timer <> '' then
+  begin
+    // The line is there from the start, so the dialog keeps its size; time up reopens it.
+    if WithTimer or TurnTimeUp then
+      Result := Result + #13#10 + Timer
+    else
+      Result := Result + #13#10 + '-';
+  end;
+  if CanWithdraw then
+    Result := Result + #13#10 + LocalizedText('Coop.ChangeOrder');
   Chat := RecentChatText(ChatWaitMs);
   if Chat <> '' then
     Result := Result + #13#10#13#10 + Chat;
+end;
+
+procedure RequestWithdraw;
+var
+  Payload: TBufEC;
+begin
+  Payload := TBufEC.Create;
+  try
+    Payload.AddInt32(Galaxy.CurrentTurn);
+    Server.Send(cmWithdraw, Payload);
+  finally
+    Payload.Free;
+  end;
+  WithdrawTurn := Galaxy.CurrentTurn;
+  LogGameMessage(gllInfo, 'net', WideFormat('%s asks to take back the orders for day %d', [GetPlayer.Name, WithdrawTurn]));
 end;
 
 procedure SetTurnBanner(Screen: TMessageLoopGI; const Text: UnicodeString); forward;
 
 // A buttonless game dialog keeps the event and network pumps running and prevents
 // input reaching the committed turn. Tick closes it when its list or the day changes.
+// A client's dialog has Cancel (or ESC) to take the orders back while that is possible.
 procedure WaitForOrders;
+var
+  Options, Code: Cardinal;
 begin
   WaitParent := GetInnermostScreenLoop;
   try
@@ -1214,7 +1431,14 @@ begin
       if WaitParent.ExitCode = 0 then
       begin
         SetTurnBanner(WaitParent, '');
-        if ShowMessageBoxGI(WaitParent, WaitCaption, 0) = 0 then ExitScreenLoop := True;
+        Options := 0;
+        if CanWithdraw then
+          Options := mbgCancel or mbgNoEnterCancel;
+        Code := ShowMessageBoxGI(WaitParent, OrderWaitCaption(True), Options);
+        if Code = 0 then
+          ExitScreenLoop := True
+        else if (Code = mbgResultCancel) and CanWithdraw then
+          RequestWithdraw;
       end
       else
       begin
@@ -1414,6 +1638,7 @@ begin
       Publish(True);
     end;
     HostReadyTurn := Galaxy.CurrentTurn;
+    StartTurnTimer;
     PublishTurnStatus;
     if (StatusTurn = HostReadyTurn) and (MissingMask <> 0) then
     begin
@@ -1423,6 +1648,8 @@ begin
       if ExitScreenLoop then Exit;
       LogGameMessage(gllInfo, 'net', Format('Day %d waited %d ms for orders', [Galaxy.CurrentTurn, GetTickCount64 - StartedAt]));
     end;
+    // From here no client takes its orders back (HostWithdraw).
+    DayStartedTurn := Galaxy.CurrentTurn;
     // A client's commands come before its orders, so they are done before its ship moves.
     ApplyRemoteCommands;
     ApplyRemoteOrders;
@@ -1564,6 +1791,7 @@ begin
     LogGameMessage(gllWarning, 'net', 'The turn ended without a connection to the host; no orders sent');
     Exit;
   end;
+  Withdrawn := False;
   if SubmittedTurn <> Galaxy.CurrentTurn then
   begin
     FlushDialogTrace;
@@ -1582,6 +1810,14 @@ begin
     DialogTraceEnabled := False;
   end;
   WaitForOrders;
+  if Withdrawn and not ExitScreenLoop then
+  begin
+    // Back to the orders of the same day (HotSeatPassTurn reopens the ranger's screen).
+    Withdrawn := False;
+    DialogTraceEnabled := True;
+    LogGameMessage(gllInfo, 'net', WideFormat('%s is back at the orders for day %d', [GetPlayer.Name, Galaxy.CurrentTurn]));
+    Exit(False);
+  end;
   Result := (Pending <> nil) and not ExitScreenLoop;
   if Result then ApplyPending;
 end;
@@ -2060,6 +2296,27 @@ begin
     LogGameMessage(gllWarning, 'net', WideFormat('The host did not take the orders for day %d: %s', [Turn, Text]));
 end;
 
+procedure ClientWithdrawn(Payload: TBufEC);
+var
+  Turn: Integer;
+  Taken: Boolean;
+begin
+  Turn := Payload.GetInt32;
+  Taken := Payload.GetByte <> 0;
+  if Turn <> WithdrawTurn then
+    Exit;
+  WithdrawTurn := -1;
+  if Taken and (Galaxy <> nil) and (Turn = Galaxy.CurrentTurn) and (Pending = nil) then
+  begin
+    Withdrawn := True;
+    SubmittedTurn := -1;
+    Inc(Withdrawals);
+    LogGameMessage(gllInfo, 'net', Format('The host gave back the orders for day %d', [Turn]));
+  end
+  else
+    LogGameMessage(gllInfo, 'net', Format('The host kept the orders for day %d', [Turn]));
+end;
+
 procedure ClientTick;
 begin
   if (Server = nil) and not Rejected and not CoopConnecting and (GetTickCount64 >= ReconnectAt) then
@@ -2234,6 +2491,7 @@ var
   Peer: TCoopPeer;
   Text: UnicodeString;
   Reason: Word;
+  TimerLeft: Cardinal;
 begin
   repeat
     Message := CoopTakeMessage;
@@ -2325,7 +2583,24 @@ begin
           begin
             StatusTurn := Message.Payload.GetInt32;
             MissingMask := Message.Payload.GetByte;
+            TimerLeft := Message.Payload.GetUInt32;
+            if TimerLeft = $FFFFFFFF then
+              ClientTimerTurn := -1
+            else if ClientTimerTurn <> StatusTurn then
+            begin
+              ClientTimerTurn := StatusTurn;
+              ClientDeadline := GetTickCount64 + TimerLeft;
+              LogGameMessage(gllInfo, 'net', Format('Turn timer of day %d: %d ms left', [StatusTurn, TimerLeft]));
+            end
+            else if GetTickCount64 + TimerLeft < ClientDeadline then
+              ClientDeadline := GetTickCount64 + TimerLeft;
           end;
+        cmWithdraw:
+          if CoopRole = crHost then
+            HostWithdraw(Peer, Message.Payload);
+        cmWithdrawn:
+          if CoopRole = crClient then
+            ClientWithdrawn(Message.Payload);
         cmCommand:
           if CoopRole = crHost then
             HostCommand(Peer, Message.Payload);
@@ -2427,10 +2702,44 @@ begin
   ShowCoopChat(Loop);
 end;
 
+// When the turn time is up and this copy's human has not ended the turn, End Turn is pressed
+// for it once its screen is at its orders (p4-timer). True when it was.
+function AutoEndTurn: Boolean;
+var
+  Screen: TMessageLoopGI;
+  Button: TObjectGI;
+begin
+  Result := False;
+  if (Galaxy = nil) or (GetPlayer = nil) or not TurnTimeUp or (AutoEndedTurn = Galaxy.CurrentTurn) then
+    Exit;
+  if CoopRole = crHost then
+  begin
+    if HostReadyTurn = Galaxy.CurrentTurn then
+      Exit;
+  end
+  else if (Server = nil) or (SubmittedTurn = Galaxy.CurrentTurn) or (Pending <> nil) or (Loading <> nil) then
+    Exit;
+  if not OrdersAtRest then
+    Exit;
+  Screen := TMessageLoopGI(RegisteredScreens[CurrentScreenId]);
+  if Screen.RootUiObject = nil then
+    Exit;
+  Button := Screen.RootUiObject.FindByNameRecursive('PM_EndTurn');
+  if not (Button is TGraphButtonGI) or TGraphButtonGI(Button).Disabled or not TGraphButtonGI(Button).Active
+      or not Assigned(TGraphButtonGI(Button).UpCallback) then
+    Exit;
+  AutoEndedTurn := Galaxy.CurrentTurn;
+  Inc(AutoEnds);
+  LogGameMessage(gllInfo, 'net', WideFormat('The turn time of day %d is up: End Turn for %s',
+      [Galaxy.CurrentTurn, GetPlayer.Name]));
+  Result := True;
+  TGraphButtonGI(Button).UpCallback(Button);
+end;
+
 procedure Tick;
 var
   Screen: TMessageLoopGI;
-  Text: UnicodeString;
+  Text, Timer: UnicodeString;
 begin
   if InTick then
     Exit;
@@ -2441,6 +2750,7 @@ begin
       if CoopRole = crHost then
       begin
         ApplyRemoteCommands;
+        HostTimerTick;
         HostTick;
       end
       else
@@ -2454,8 +2764,11 @@ begin
   end;
   if WaitParent <> nil then
   begin
-    if (WaitParent.ChildLoop <> nil) and (OrderWaitCaption <> WaitCaption) then
-      WaitParent.ChildLoop.RequestClose(1);
+    if WaitParent.ChildLoop <> nil then
+      if OrderWaitCaption <> WaitCaption then
+        WaitParent.ChildLoop.RequestClose(1)
+      else if WaitParent.ChildLoop is TMessageBoxGI then
+        TMessageBoxGI(WaitParent.ChildLoop).UpdateMessageText(OrderWaitCaption(True));
     Exit;
   end;
   // The message box has its own event loop. Keep processing the network while it is
@@ -2481,12 +2794,22 @@ begin
     if Screen.ContinuousLoop then Screen.Present;
     ShowMessageBoxGI(Screen, Text, mbgOK or mbgWarning);
   end
+  else if AutoEndTurn then
+    Exit
   else if (CurrentScreenId in [screenStarMap, screenRuinsTalk, screenPlanet, screenPlanetNO,
       screenHangar, screenGovernment]) and not IsTurnCalculationRunning then
   begin
     Text := '';
-    if HostLost or ((MissingMask <> 0) and (MissingMask <> (1 shl Galaxy.HumanPlayers.Count) - 1)) then
+    Timer := '';
+    if not HostLost then
+      Timer := TurnTimerText;
+    if HostLost or (Timer <> '') or ((MissingMask <> 0) and (MissingMask <> (1 shl Galaxy.HumanPlayers.Count) - 1)) then
       Text := TurnStatusText;
+    if Timer <> '' then
+      if Text = '' then
+        Text := Timer
+      else
+        Text := Text + #13#10 + Timer;
     SetTurnBanner(Screen, Text);
   end;
   if CurrentScreenId in [screenStarMap, screenRuinsTalk, screenPlanet, screenPlanetNO,
@@ -2508,7 +2831,8 @@ begin
     CoopBeforePlayerStarTurn := AwaitRemoteOrders;
     if CoopStartListening(Port, Error) then
     begin
-      LogGameMessage(gllInfo, 'net', Format('Co-op host: listening on port %d, protocol %d', [Port, CoopProtocolVersion]));
+      LogGameMessage(gllInfo, 'net', Format('Co-op host: listening on port %d, protocol %d, turn timer %d s',
+          [Port, CoopProtocolVersion, CoopTurnTimerSeconds]));
       if MenuRoom then PublishRoster;
     end
     else
@@ -2554,6 +2878,14 @@ begin
   HostReadyTurn := -1;
   StatusTurn := -1;
   SubmittedTurn := -1;
+  TimerTurn := -1;
+  StatusTimerTurn := -1;
+  CutTurn := -1;
+  DayStartedTurn := -1;
+  AutoEndedTurn := -1;
+  ClientTimerTurn := -1;
+  WithdrawTurn := -1;
+  Withdrawn := False;
   MissingMask := 0;
   HostLost := False;
   NotifyHostLost := False;
@@ -2637,6 +2969,18 @@ begin
     Value := FilmsFinished
   else if Name = 'autotravel' then
     Value := AutoTravelDays
+  else if Name = 'timer' then
+  begin
+    // ms left of the turn timer, -1 when none runs this day
+    if not TurnTimeLeft(Value) then
+      Value := -1;
+  end
+  else if Name = 'autoended' then
+    Value := AutoEnds
+  else if Name = 'withdrawn' then
+    Value := Withdrawals
+  else if Name = 'cut' then
+    Value := CutDays
   else if Name = 'chats' then
     Value := ChatsShown
   else if Name = 'chatsent' then
