@@ -443,3 +443,15 @@ break during the film) stops only that human's flight: the others fly on, and th
 for the one that stopped. The host checks only at the end of its film, not midway as the
 original does, so its wait for the clients never freezes a film; the cost is that two flying
 rangers' days follow each other instead of overlapping.
+
+## 2026-11-30: Direction: continuous time, with events stopping the clock (not built yet)
+
+The user wants days to pass by themselves for everyone, as in HoI4 or EU4, with events
+stopping the clock. The plan's Part 9 ("На майбутнє") holds the stages and the open
+questions. The host stays authoritative, and lockstep stays out. Players get standing
+orders and are ready by default, so the host computes day N+1 during film N. A battle steered
+by hand pauses every turn, for example when the ship took damage. With the game's automatic
+pursuit and attack the days go on, and the original stops them below 25 % hull
+(`FollowTarget` in `ShouldContinuePlayerTravel`). The biggest risk is applying a day on the
+client without the load screen (`p7-delta`). Until that experiment there is no estimate.
+Near-term work keeps this open: the turn timer and the waiting UI are built as the host's clock.
