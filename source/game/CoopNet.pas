@@ -24,7 +24,7 @@ uses
   CoopSocket;
 
 const
-  CoopProtocolVersion = 17;
+  CoopProtocolVersion = 18;
   CoopDefaultPort = 47100;
   CoopFrameMagic = $50435253;   // "SRCP"
   CoopFrameHeaderSize = 12;
@@ -43,6 +43,7 @@ const
   cmTurnStatus = 22;
   cmCommand = 30;
   cmCommandResult = 31;
+  cmChat = 40;
 
   // Inbox events, never sent.
   cmConnected = $FF00;

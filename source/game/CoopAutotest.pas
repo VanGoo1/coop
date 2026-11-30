@@ -2184,6 +2184,7 @@ procedure RunCommand(const Line: string);
 var
   Words: TStringList;
   Command, Text, Detail: string;
+  Typed: UnicodeString;
   Control, Row: TObjectGI;
   Center: TPoint;
   Index, I, Aimed: Integer;
@@ -2227,8 +2228,10 @@ begin
     end
     else if Command = 'type' then
     begin
-      for I := 1 to Length(Text) do
-        AddMicro(mkChar, 0, 0, Ord(Text[I]), False, 40);
+      // The script is UTF-8: one character per WM_CHAR, as a keyboard layout sends them.
+      Typed := UTF8Decode(Text);
+      for I := 1 to Length(Typed) do
+        AddMicro(mkChar, 0, 0, Ord(Typed[I]), False, 40);
       NextTime := GetTickCount64 + QWord(StepPause);
     end
     else if (Command = 'click') or (Command = 'rclick') then

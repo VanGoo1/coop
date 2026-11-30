@@ -35,6 +35,9 @@ unit CoopSession;
 //   TurnStatus host -> client  u32 day, u8 mask of slots whose order is still needed
 //   Command   client -> host  u32 day, u32 sequence, the command (CoopCommands)
 //   CommandResult host -> client  u32 sequence, u8 1 done / 0 refused, str text
+//   Chat      client -> host  str text (checklist p4-chat)
+//             host -> client  u8 slot, str name, str text; every line of anyone, the sender's too,
+//                             so every copy shows the chat in the host's order
 // The fingerprint is a CRC32 of the world as serialized when the snapshot was taken
 // (StateFingerprint); the client computes it after loading, before it switches to its own
 // ranger, so equal values mean the client holds the host's stars, ships and humans.
@@ -148,6 +151,15 @@ procedure CoopStartLoadedFilm;
 // Client: the star map has played that film to its end.
 procedure CoopNetworkFilmFinished;
 
+// Chat between the rangers (checklist p4-chat): TAB opens the window (fCoopChat) on a game
+// screen or over the wait for orders; new lines show for a while at the top of the screen.
+const
+  CoopChatMaxLength = 200;
+function CoopChatAvailable: Boolean;
+procedure CoopSendChat(const Text: UnicodeString);
+function CoopChatCount: Integer;
+function CoopChatLine(Index: Integer): UnicodeString;
+
 // Autotest values net:<name>: clients, sent, acked, mismatched, orders (applied), rejected,
 // aimed (orders with weapon targets), commands (applied), refused (commands) (host); connected,
 // applied, day, matched, mismatched, ready (orders sent), taken, issued (commands sent),
@@ -156,7 +168,7 @@ procedure CoopNetworkFilmFinished;
 // (dialogue traces applied, counted in commands too), actions (applied commands other than
 // dialogue traces), dialoguediffs (dialogues whose scripts ended otherwise
 // than the client's) (host); films (films of the last day sent, host; started, client),
-// filmsdone (films played to the end, client).
+// filmsdone (films played to the end, client); chats (chat lines shown), chatsent (lines typed).
 // False for an unknown name.
 function CoopSessionValue(const Name: string; out Value: Int64): Boolean;
 
@@ -172,7 +184,9 @@ uses
   EC_BlockPar,
   GI_MessageBox,
   GI_MessageLoop,
+  GI_Edit,
   GI_Label,
+  GameInput,
   GI_Main,
   GR_Main,
   Globals,
@@ -191,6 +205,7 @@ uses
   CoopHotSeat,
   CoopNet,
   CoopOrders,
+  fCoopChat,
   fPanelLoad,
   fPanelMain,
   fShip2,
@@ -986,6 +1001,157 @@ begin
   end;
 end;
 
+{ chat (checklist p4-chat) }
+
+const
+  ChatKeepLines = 50;
+  ChatShowMs = 12000;    // a new line stays on the game screen this long
+  ChatWaitMs = 60000;    // and in the dialog that waits for orders
+  ChatShowLines = 5;
+
+type
+  TChatLine = record
+    Text: UnicodeString;
+    Tick: QWord;
+  end;
+
+var
+  ChatLines: array of TChatLine;
+  ChatsShown, ChatsSent: Integer;
+
+function CleanChatText(const Text: UnicodeString): UnicodeString;
+var
+  I: Integer;
+begin
+  Result := Text;
+  for I := 1 to Length(Result) do
+    if Result[I] < ' ' then
+      Result[I] := ' ';
+  Result := Trim(Result);
+  if Length(Result) > CoopChatMaxLength then
+    SetLength(Result, CoopChatMaxLength);
+end;
+
+procedure AddChatLine(const Text: UnicodeString);
+begin
+  if Length(ChatLines) >= ChatKeepLines then
+    Delete(ChatLines, 0, 1);
+  SetLength(ChatLines, Length(ChatLines) + 1);
+  ChatLines[High(ChatLines)].Text := Text;
+  ChatLines[High(ChatLines)].Tick := GetTickCount64;
+  Inc(ChatsShown);
+  LogGameMessage(gllInfo, 'chat', Text);
+end;
+
+// The last ChatShowLines lines not older than MaxAgeMs, oldest first.
+function RecentChatText(MaxAgeMs: Integer): UnicodeString;
+var
+  I, First: Integer;
+  Now: QWord;
+begin
+  Result := '';
+  Now := GetTickCount64;
+  First := Length(ChatLines) - ChatShowLines;
+  if First < 0 then
+    First := 0;
+  for I := First to High(ChatLines) do
+    if Now - ChatLines[I].Tick < QWord(MaxAgeMs) then
+    begin
+      if Result <> '' then
+        Result := Result + #13#10;
+      Result := Result + ChatLines[I].Text;
+    end;
+end;
+
+function ChatSpeaker(Index: Integer; const Fallback: UnicodeString): UnicodeString;
+begin
+  Result := Fallback;
+  if (Galaxy <> nil) and (Index >= 0) and (Index < Galaxy.HumanPlayers.Count) then
+    Result := TPlayer(Galaxy.HumanPlayers[Index]).Name;
+  if Result = '' then
+    Result := LocalizedText('Coop.Ranger') + ' ' + IntToStr(Index + 1);
+end;
+
+// Host: a line of human Speaker goes to every client and into the host's own chat.
+procedure HostBroadcastChat(Speaker: Integer; const Name, Text: UnicodeString);
+var
+  Payload: TBufEC;
+  I: Integer;
+begin
+  Payload := TBufEC.Create;
+  try
+    Payload.AddByte(Speaker);
+    Payload.AddWideStringZ(Name);
+    Payload.AddWideStringZ(Text);
+    for I := 0 to Peers.Count - 1 do
+      if TCoopPeer(Peers[I]).Welcomed then
+        TCoopPeer(Peers[I]).Send(cmChat, Payload);
+  finally
+    Payload.Free;
+  end;
+  AddChatLine(Name + ': ' + Text);
+end;
+
+procedure HostChat(Peer: TCoopPeer; Payload: TBufEC);
+var
+  Text: UnicodeString;
+begin
+  if not Peer.Welcomed then
+    Exit;
+  Text := CleanChatText(Payload.ReadWideString);
+  if Text <> '' then
+    HostBroadcastChat(Peer.Slot, ChatSpeaker(Peer.Slot, Peer.PlayerName), Text);
+end;
+
+procedure ClientChat(Payload: TBufEC);
+var
+  Name, Text: UnicodeString;
+begin
+  Payload.GetByte;
+  Name := Payload.ReadWideString;
+  Text := CleanChatText(Payload.ReadWideString);
+  if Text <> '' then
+    AddChatLine(Name + ': ' + Text);
+end;
+
+function CoopChatAvailable: Boolean;
+begin
+  Result := Started and (Galaxy <> nil) and ((CoopRole = crHost) or ((Server <> nil) and (Slot >= 0)));
+end;
+
+procedure CoopSendChat(const Text: UnicodeString);
+var
+  Clean: UnicodeString;
+  Payload: TBufEC;
+begin
+  Clean := CleanChatText(Text);
+  if (Clean = '') or not CoopChatAvailable then
+    Exit;
+  Inc(ChatsSent);
+  if CoopRole = crHost then
+    HostBroadcastChat(0, ChatSpeaker(0, ''), Clean)
+  else
+  begin
+    Payload := TBufEC.Create;
+    try
+      Payload.AddWideStringZ(Clean);
+      Server.Send(cmChat, Payload);
+    finally
+      Payload.Free;
+    end;
+  end;
+end;
+
+function CoopChatCount: Integer;
+begin
+  Result := Length(ChatLines);
+end;
+
+function CoopChatLine(Index: Integer): UnicodeString;
+begin
+  Result := ChatLines[Index].Text;
+end;
+
 function TurnStatusText: UnicodeString;
 var
   Mask: Byte;
@@ -1010,6 +1176,8 @@ begin
 end;
 
 function OrderWaitCaption: UnicodeString;
+var
+  Chat: UnicodeString;
 begin
   if CoopRole = crHost then
   begin
@@ -1017,6 +1185,9 @@ begin
   end
   else if HostLost or (Server = nil) or (Pending <> nil) then Exit('');
   Result := LocalizedText('Coop.OrdersSent') + #13#10 + TurnStatusText;
+  Chat := RecentChatText(ChatWaitMs);
+  if Chat <> '' then
+    Result := Result + #13#10#13#10 + Chat;
 end;
 
 procedure SetTurnBanner(Screen: TMessageLoopGI; const Text: UnicodeString); forward;
@@ -2120,6 +2291,11 @@ begin
         cmCommandResult:
           if CoopRole = crClient then
             ClientCommandResult(Message.Payload);
+        cmChat:
+          if CoopRole = crHost then
+            HostChat(Peer, Message.Payload)
+          else
+            ClientChat(Message.Payload);
       else
         LogGameMessage(gllWarning, 'net', Format('Peer %d: unknown message %d', [Peer.Id, Message.Kind]));
       end;
@@ -2159,6 +2335,55 @@ begin
     Banner.SetActive(Text <> '');
     if Screen.ContinuousLoop then FullFrameRedrawRequested := True;
   end;
+end;
+
+procedure SetChatOverlay(Screen: TMessageLoopGI; const Text: UnicodeString);
+var
+  Overlay: TLabelGI;
+begin
+  if (Screen.RootUiObject = nil) or (Screen.OverlayPanel = nil) then Exit;
+  Overlay := TLabelGI(Screen.OverlayPanel.FindByNameRecursive('CoopChat'));
+  if (Text <> '') and (Overlay = nil) then
+  begin
+    Overlay := TLabelGI.Create(Screen.OverlayPanel);
+    Overlay.SetName('CoopChat');
+    Overlay.HitTestDisabled := True;
+    Overlay.SetFontName(NormalFontName);
+    Overlay.SetTextBorderWidth(1);
+    Overlay.SetPosition(Classes.Point(12, 56));
+    Overlay.SetSize(Classes.Point(GameScreenWidth - 24, 110));
+    Overlay.SetWordWrapEnabled(True);
+    Overlay.SetTextAlignY(tayTop);
+  end;
+  if (Overlay <> nil) and ((Overlay.Active <> (Text <> '')) or (Overlay.GetText <> Text)) then
+  begin
+    Overlay.SetText(Text);
+    Overlay.SetActive(Text <> '');
+    if Screen.ContinuousLoop then FullFrameRedrawRequested := True;
+  end;
+end;
+
+// TAB (no modifier) opens the chat on a game screen at rest or over the wait for orders.
+function ChatKey(Loop: TMessageLoopGI; Key: Cardinal): Boolean;
+var
+  Screen: TMessageLoopGI;
+begin
+  Result := False;
+  if (Key <> VK_TAB) or CoopChatOpen or not CoopChatAvailable or (Loading <> nil) then Exit;
+  if IsVirtualKeyDown(VK_CONTROL) or IsVirtualKeyDown(VK_SHIFT) or IsVirtualKeyDown(VK_MENU) then Exit;
+  if (Loop.ExitCode <> 0) or (Loop.ChildLoop <> nil) or (Loop.RootUiObject = nil) then Exit;
+  if Loop.FocusedControl is TEditGI then Exit;
+  if CurrentScreenId in [screenNone, screenLoad, screenGameLoad, screenMainMenu] then Exit;
+  Screen := TMessageLoopGI(RegisteredScreens[CurrentScreenId]);
+  if Loop = Screen then
+  begin
+    if not ScreenAtRest then Exit;
+    SetChatOverlay(Loop, '');
+  end
+  else if (WaitParent = nil) or (Loop <> WaitParent.ChildLoop) then
+    Exit;
+  Result := True;
+  ShowCoopChat(Loop);
 end;
 
 procedure Tick;
@@ -2223,6 +2448,9 @@ begin
       Text := TurnStatusText;
     SetTurnBanner(Screen, Text);
   end;
+  if CurrentScreenId in [screenStarMap, screenRuinsTalk, screenPlanet, screenPlanetNO,
+      screenHangar, screenGovernment] then
+    SetChatOverlay(Screen, RecentChatText(ChatShowMs));
 end;
 
 procedure StartCoopSession;
@@ -2251,6 +2479,7 @@ begin
   else
     LogGameMessage(gllInfo, 'net', Format('Co-op client: joining %s:%d', [JoinHost, Port]));
   GameNetworkTick := Tick;
+  GameKeyPreview := ChatKey;
 end;
 
 procedure StopCoopSession;
@@ -2260,9 +2489,14 @@ begin
   if not Started then
     Exit;
   GameNetworkTick := nil;
+  GameKeyPreview := nil;
   for Id := Low(RegisteredScreens) to High(RegisteredScreens) do
     if RegisteredScreens[Id] is TMessageLoopGI then
+    begin
       SetTurnBanner(TMessageLoopGI(RegisteredScreens[Id]), '');
+      SetChatOverlay(TMessageLoopGI(RegisteredScreens[Id]), '');
+    end;
+  ChatLines := nil;
   DialogTraceEnabled := False;
   CoopBeforePlayerStarTurn := nil;
   CoopNetworkHost := False;
@@ -2356,6 +2590,10 @@ begin
   end
   else if Name = 'filmsdone' then
     Value := FilmsFinished
+  else if Name = 'chats' then
+    Value := ChatsShown
+  else if Name = 'chatsent' then
+    Value := ChatsSent
   else if Name = 'dialoguediffs' then
     Value := DialogStateDiffs
   else if Name = 'refused' then

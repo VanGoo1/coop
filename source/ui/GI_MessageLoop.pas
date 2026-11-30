@@ -392,6 +392,10 @@ var
 
   LastMousePosition: TPoint;
 
+  // Co-op: sees every key pressed in any loop before its controls do; True keeps the key
+  // from them (the chat hotkey, CoopSession).
+  GameKeyPreview: function(Loop: TMessageLoopGI; Key: Cardinal): Boolean = nil;
+
 procedure PushMessageLoop(Loop: TMessageLoopGI);
 
 procedure PopMessageLoop(Loop: TMessageLoopGI);
@@ -2811,11 +2815,14 @@ begin
     else if (Message = WM_KEYDOWN) or ((Message = WM_SYSKEYDOWN) and (WParam in [VK_MENU, VK_LEFT..VK_DOWN, VK_F5])) then
     begin
       Stage := 31;
-      RootUiObject.BroadcastKeyDown(WParam);
-      if FocusedControl <> nil then
+      if not (Assigned(GameKeyPreview) and GameKeyPreview(Self, WParam)) then
       begin
-        Stage := 32;
-        FocusedControl.ProcessKeyDown(WParam);
+        RootUiObject.BroadcastKeyDown(WParam);
+        if FocusedControl <> nil then
+        begin
+          Stage := 32;
+          FocusedControl.ProcessKeyDown(WParam);
+        end;
       end;
       Stage := 33;
       if IsVirtualKeyDown(VK_CONTROL) and IsVirtualKeyDown(VK_SHIFT) and not IsVirtualKeyDown(VK_MENU) and Assigned(DebugKeyCallback) then

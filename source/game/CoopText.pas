@@ -52,6 +52,8 @@ const
     '    OrdersSent=Ваш приказ отправлен' + #13#10 +
     '    Calculating=Ведущий рассчитывает ход…' + #13#10 +
     '    HostLost=Связь с ведущим потеряна. Ход приостановлен.' + #13#10 +
+    '    Chat=Связь с рейнджерами' + #13#10 +
+    '    ChatEmpty=Сообщений пока нет. Наберите текст и нажмите Enter.' + #13#10 +
     '    HotSeat ^{' + #13#10 +
     '        Turn=Ход рейнджера <Player>.' + #13#10 +
     '    }' + #13#10 +
@@ -87,6 +89,8 @@ const
     '    OrdersSent=Your order is in' + #13#10 +
     '    Calculating=The host is calculating the turn…' + #13#10 +
     '    HostLost=Connection to the host lost. The turn is paused.' + #13#10 +
+    '    Chat=Ranger comms' + #13#10 +
+    '    ChatEmpty=No messages yet. Type a message and press Enter.' + #13#10 +
     '    HotSeat ^{' + #13#10 +
     '        Turn=Ranger <Player>''s turn.' + #13#10 +
     '    }' + #13#10 +

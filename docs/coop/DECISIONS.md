@@ -424,3 +424,12 @@ closed. Chat does not depend on anything else in phase 4 and sits with the turn 
 the waiting UI. MinigameResult waits for phase 5: until a ship can be parked and a quest
 runs in `StandaloneQuestMode`, nothing would send or receive it, and its format would be a
 guess. The phase 5 items for quests, battles and the arcade carry it.
+
+## 2026-11-30: Chat goes through the host, TAB opens it
+
+Every line goes to the host, which sends it to all clients, the sender included. That
+gives one order of lines on every copy and needs no peer-to-peer links. The host also puts
+the name in front, so a client cannot speak as someone else. TAB opens the window: it is
+the one key the galaxy's screens do not use, and a modal window over the screen or over the
+waiting dialog needs no change to those screens. ENTER, the usual chat key in games, already
+confirms dialogs and answers in this game.

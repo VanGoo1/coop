@@ -1,0 +1,39 @@
+# p4-chat, host side: a new game with two humans; the client (net-chat-client.txt) writes first,
+# the host answers from its chat window (TAB), then the client writes again from the dialog that
+# waits for the host's orders. Every line reaches both copies through the host. Runs with:
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-chat-host.txt -ClientScript tools/coop/autotest/net-chat-client.txt -HostArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+waitfor net:chats >= 1 timeout=180         # the client's first line
+wait 1000
+shot host-overlay
+key TAB
+waitfor control=ChatInput timeout=30
+type Привет, рейнджер! Жду твой ход.
+key ENTER
+waitfor net:chats >= 2 timeout=30
+assert net:chatsent == 1
+shot host-chat
+key ESC
+waitfor idle
+waitfor net:chats >= 3 timeout=300         # the client writes while it waits for the host
+wait 1000
+shot host-overlay2
+endturns net:acked >= 2 timeout=600
+assert net:mismatched == 0
+assert net:chats == 3
+waitfor idle
+wait 3000
+end

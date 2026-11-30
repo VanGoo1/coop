@@ -1,0 +1,39 @@
+# p4-chat, client side (with net-chat-host.txt): the second human writes on its station screen,
+# sees the host's answer at the top of the screen, takes off and, while it waits for the host's
+# orders, opens the chat over the waiting dialog and writes again.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+key TAB
+waitfor control=ChatInput timeout=30
+type Hello from the second ranger
+key ENTER
+waitfor net:chats >= 1 timeout=30          # the line comes back from the host
+shot client-chat
+key ESC
+waitfor idle
+waitfor net:chats >= 2 timeout=300         # the host's answer
+wait 1000
+shot client-overlay
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn: the dialog waits for the host
+waitfor net:ready >= 1 timeout=60
+wait 2000
+shot client-wait
+key TAB
+waitfor control=ChatInput timeout=30
+type Взлетаю, жду тебя
+key ENTER
+waitfor net:chats >= 3 timeout=30
+shot client-chat-wait
+key ESC
+waitfor net:applied >= 2 timeout=600
+waitfor idle
+assert net:mismatched == 0
+assert net:chats == 3
+assert net:chatsent == 2
+shot client-last
+end

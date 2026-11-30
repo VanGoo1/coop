@@ -369,6 +369,34 @@ snapshot (reconnect) carries no film.
   itself (`p4-autotravel`), and the film's talk and battle starts on the client (they stay
   with the host's scripts and the radio).
 
+### Network chat (2026-11-30, checklist `p4-chat`)
+
+Protocol 18 adds `cmChat` (40). A client sends the host its line (str). The host cleans it
+(control characters become spaces, at most 200 characters), puts the speaker's ranger name
+in front and sends u8 slot, str name, str text to every client, the sender too. Every copy
+shows the lines in the host's order. The host's own lines go the same way. Each copy keeps
+the last 50 lines and writes each to its log as `[chat]`.
+
+- TAB opens the chat window (`fCoopChat`). It works with no modifier and no focused edit box,
+  on the screen that is up when that screen is at rest (`ScreenAtRest`), or over the dialog
+  that waits for the others' orders (`WaitParent.ChildLoop`). The key goes through the new
+  `GI_MessageLoop.GameKeyPreview` hook, so the screen's own controls never see it. TAB is
+  free in the galaxy's screens; the arcade, quests and the battle loader use it, but they are
+  not game screens of the session. ENTER sends and keeps the window open; an empty line or
+  ESC closes it.
+- A new line shows for 12 s at the top of the star map, planet, station, hangar and
+  government screens (`CoopChat` label under the turn status line). In the dialog that waits
+  for orders the lines of the last 60 s follow the status. A new line changes the caption,
+  and Tick reopens the dialog with it.
+- While the window is open the client does not load a new snapshot: `OrdersAtRest` needs
+  the screen at rest. Over the waiting dialog the snapshot loads once the window is closed.
+- The autotest's `type` now decodes the script's UTF-8. It used to send each byte as a
+  character, so Cyrillic text was lost.
+- Run `net-chat-*.txt`: the client writes on its station screen, the host answers from
+  its window, and the client takes off and writes from the waiting dialog. Both logs have the
+  same three lines, with Cyrillic, and day 302 matches (`20261130-171149-net`, Win64, one PC).
+  `net-takeoff` (lobby) and `net-film` passed after the change.
+
 ### Network snapshots (2026-11-23, checklists `p3-tcp`, `p3-snapshot`)
 
 `--coop-host[=port]` (default 47100) and `--coop-join=address[:port]` start a session
