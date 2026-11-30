@@ -16,13 +16,15 @@ both scripts passed. Documents\SpaceRangersHD is not used.
 check that snapshots of a 64-bit host load in a 32-bit client.
 -Lobby opens both copies at the ordinary main menu without network arguments. The lobby
 uses port 47100 and the scripts (or players with -Interactive) create and join the room.
+-Clients 2..3 starts that many clients (profiles client, client2, client3), all with
+-ClientScript and -ClientArgs, for 3-4 players (checklist p4-soak).
 .EXAMPLE
 ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-host.txt -ClientScript tools/coop/autotest/net-client.txt -HostArgs '--coop-players=2'
 .EXAMPLE
 ./tools/coop/run-net.ps1 -Interactive -HostArgs '--coop-players=2'   # play the host, watch the client
 #>
 param([string]$HostScript = '', [string]$ClientScript = '', [string[]]$HostArgs = @(), [string[]]$ClientArgs = @(),
-      [string]$Load = '', [int]$Port = 47100, [switch]$Visible, [switch]$Interactive, [switch]$Client32, [switch]$Lobby,
+      [string]$Load = '', [int]$Port = 47100, [switch]$Visible, [switch]$Interactive, [switch]$Client32, [switch]$Lobby, [int]$Clients = 1,
       [int]$TimeoutSeconds = 900, [string]$Language = 'russian', [int]$Width = 1024, [int]$Height = 768)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
@@ -89,6 +91,10 @@ $procs = [ordered]@{}
 $procs.host = Start-Copy $exe64 $hostDir $hostExtra $HostScript
 Start-Sleep -Seconds 2
 $procs.client = Start-Copy $clientExe $clientDir $clientExtra $ClientScript
+for ($i = 2; $i -le $Clients; $i++) {
+    $dir = New-Profile "client$i" ($xClient + 24 * ($i - 1)) $true
+    $procs["client$i"] = Start-Copy $clientExe $dir $clientExtra $ClientScript
+}
 
 $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
 $codes = [ordered]@{}
@@ -121,6 +127,6 @@ foreach ($name in $procs.Keys) {
 }
 Remove-TestUserDir $userBefore
 "run folder: $run"
-$ok = ($codes.host -eq 0) -and ($codes.client -eq 0)
+$ok = @($codes.Values | Where-Object { $_ -ne 0 }).Count -eq 0
 if ($HostScript -or $ClientScript) { "result: $(if ($ok) { 'PASSED' } else { 'FAILED' })" }
 if (-not $ok -and ($HostScript -or $ClientScript)) { exit 3 }

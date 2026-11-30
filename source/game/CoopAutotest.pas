@@ -98,6 +98,14 @@ unit CoopAutotest;
 //   endturns <condition> [timeout=<s>]   until the condition holds (default 600 s): confirm
 //                                  a message box with ENTER, leave a talk with its last
 //                                  answer, else press "end turn"; e.g. endturns docked 1 == 1
+//   roam <condition> [timeout=<s>]  play the active human as a simple ranger until the condition
+//                                  holds (default 3600 s; checklist p4-soak): message boxes and
+//                                  talks as endturns; landed or docked it stays 0-2 days, then
+//                                  repairs, refuels and takes off in the hangar; in space with no
+//                                  order it lands on a coalition planet or docks at a station of
+//                                  its star (not a pirate base or a dominion), and every third
+//                                  leg jumps to a coalition star in its fuel's range. Its choices
+//                                  come from a generator seeded by the human's number
 //   planets                        log the planets of the active human's star
 //   stations                       log the stations there: place, order, whether it may dock
 //   talk <nearest|pirate|trader|ship id>  talk with that ship of the active human's star, as a
@@ -217,6 +225,16 @@ var
   TurnsCondition: string;
   TurnsDeadline: QWord;
   TurnsEnded: Integer;
+  // roam (checklist p4-soak): the condition, its deadline and the bot's state.
+  RoamActive: Boolean;
+  RoamCondition: string;
+  RoamDeadline: QWord;
+  RoamRandom: Cardinal;
+  RoamLegs, RoamJumps, RoamStops, RoamTurns: Integer;
+  RoamStayLeft: Integer;
+  RoamStopTurn: Integer;      // the day of the stop where the hangar was used (-1: not yet)
+  RoamRepaired, RoamRefuelled: Boolean;
+  RoamLastTarget: TObject;
 
 function OptionValue(const Name: string): string;
 var
@@ -416,7 +434,9 @@ var
   Active: Integer;
 begin
   Result := False;
-  if IsTurnCalculationRunning then
+  // A ship that hails the player during the day's film (TShip.OpenPlayerConversation) holds
+  // the calculation until the talk is answered.
+  if IsTurnCalculationRunning and (CurrentScreenId <> screenTalk) then
     Exit;
   // The hyperspace screen waits for the days, except for a hot-seat hand-over's message box
   // ("Ход рейнджера ...", CoopHotSeat.HotSeatPassTurn) shown over it.
@@ -2490,6 +2510,27 @@ begin
       TurnsActive := True;
       LastSignature := '';
     end
+    else if Command = 'roam' then
+    begin
+      Timeout := 3600;
+      if (Words.Count > 2) and (Copy(LowerCase(Words[Words.Count - 1]), 1, 8) = 'timeout=') then
+      begin
+        Timeout := StrToInt(Copy(Words[Words.Count - 1], 9, MaxInt));
+        Words.Delete(Words.Count - 1);
+      end;
+      RoamCondition := Describe(Words, 1);
+      RoamDeadline := GetTickCount64 + QWord(Timeout) * 1000;
+      RoamRandom := 2463534242 xor Cardinal(Galaxy.HumanPlayers.IndexOf(GetPlayer) + 1) * 7919;
+      RoamLegs := 0;
+      RoamJumps := 0;
+      RoamStops := 0;
+      RoamTurns := 0;
+      RoamStayLeft := 0;
+      RoamStopTurn := -1;
+      RoamLastTarget := nil;
+      RoamActive := True;
+      LastSignature := '';
+    end
     else if Command = 'planets' then
       LogPlanets
     else if Command = 'stations' then
@@ -2568,6 +2609,217 @@ begin
       Detail := 'no galaxy yet';
     end;
   end;
+end;
+
+// --- roam (checklist p4-soak) ---------------------------------------------------------------
+
+var
+  RoamAtStop: Boolean;
+  RoamLastPlace: string;   // 'p<id>' or 's<id>': where the last landing order went
+
+function RoamNext(Range: Integer): Integer;
+begin
+  RoamRandom := RoamRandom xor (RoamRandom shl 13);
+  RoamRandom := RoamRandom xor (RoamRandom shr 17);
+  RoamRandom := RoamRandom xor (RoamRandom shl 5);
+  Result := Integer(RoamRandom mod Cardinal(Range));
+end;
+
+function RoamPlaceKey(Place: TObject): string;
+begin
+  if Place is TPlanet then
+    Result := 'p' + IntToStr(TPlanet(Place).Id)
+  else
+    Result := 's' + IntToStr(TShip(Place).Id);
+end;
+
+// In space with no order: a jump on every third leg when a coalition star is in the fuel's
+// range, else a landing at a coalition planet or a station of the star.
+procedure RoamPickDestination;
+var
+  Human: TPlayer;
+  Star, Other: TStar;
+  Places: TList;
+  I, Distance, Range: Integer;
+  Planet: TPlanet;
+  Ship: TShip;
+  Place: TObject;
+begin
+  Human := GetPlayer;
+  Star := Human.CurrentStar;
+  if Star = nil then
+    Exit;
+  Places := TList.Create;
+  try
+    if (RoamLegs mod 3 = 2) and Human.HasPositiveSpeed then
+    begin
+      Range := Human.GetFuelLimitedJumpRange;
+      for I := 0 to Galaxy.Stars.Count - 1 do
+      begin
+        Other := TStar(Galaxy.Stars[I]);
+        Distance := Round(Sqrt(Sqr(Other.Position.X - Star.Position.X) + Sqr(Other.Position.Y - Star.Position.Y)));
+        if (Other <> Star) and (Other.Status.ControlFaction = sfCoalition) and (Distance <= Range) then
+          Places.Add(Other);
+      end;
+      if Places.Count > 0 then
+      begin
+        Other := TStar(Places[RoamNext(Places.Count)]);
+        Human.OrderJump(Other, False);
+        Inc(RoamLegs);
+        Inc(RoamJumps);
+        RoamLastPlace := '';
+        TestLogW(WideFormat('  roam: jump from %s to %s (fuel %d, range %d)',
+            [Star.Name, Other.Name, Human.GetFuelTanks.Fuel, Range]));
+        Exit;
+      end;
+    end;
+    for I := 0 to Star.Planets.Count - 1 do
+    begin
+      Planet := TPlanet(Star.Planets[I]);
+      if not Planet.NoLanding and (Planet.OwnerId in [oiMaloc..oiGaal]) and (RoamPlaceKey(Planet) <> RoamLastPlace) then
+        Places.Add(Planet);
+    end;
+    for I := 0 to Star.Ships.Count - 1 do
+    begin
+      Ship := Star.Ships[I];
+      if (Ship is TRuins) and (Ship.TypeId in [rstRangerCenter, rstMilitaryBase, rstScienceBase, rstBusinessCenter, rstMedicalBase])
+          and (RoamPlaceKey(Ship) <> RoamLastPlace) then
+        Places.Add(Ship);
+    end;
+    if Places.Count = 0 then
+    begin
+      TestLogW('  roam: nowhere to land in ' + Star.Name);
+      Exit;
+    end;
+    Place := TObject(Places[RoamNext(Places.Count)]);
+    Human.OrderLanding(Place, False);
+    Inc(RoamLegs);
+    RoamLastPlace := RoamPlaceKey(Place);
+    if Place is TPlanet then
+      TestLogW(WideFormat('  roam: landing on %s in %s', [TPlanet(Place).Name, Star.Name]))
+    else
+      TestLogW(WideFormat('  roam: docking at %s in %s', [TShip(Place).Name, Star.Name]));
+  finally
+    Places.Free;
+  end;
+end;
+
+function RoamClick(const Name: string): Boolean;
+var
+  Control: TObjectGI;
+  Center: TPoint;
+begin
+  Control := FindControl(Name);
+  Result := Control <> nil;
+  if Result then
+  begin
+    Center := ControlCenter(Control);
+    QueueClick(Center.X, Center.Y, False);
+  end;
+end;
+
+function RoamEndTurn(const Why: string): Boolean;
+begin
+  Result := RoamClick('PM_EndTurn');
+  if Result then
+  begin
+    Inc(RoamTurns);
+    TestLog(Format('  roam: end turn (%s, human %d, day %d)',
+        [Why, Galaxy.HumanPlayers.IndexOf(GetPlayer) + 1, Galaxy.CurrentTurn]));
+  end;
+end;
+
+// One step of the bot when the game waits for this human. False: nothing it knows to do.
+function RoamStep: Boolean;
+var
+  Human: TPlayer;
+  Answer: TObjectGI;
+  Center: TPoint;
+begin
+  Result := True;
+  Human := GetPlayer;
+  if DialogOpen then
+  begin
+    // The co-op wait for the orders (CoopSession.WaitForOrders): nothing to answer.
+    if (TopLoop is TMessageBoxGI) and ((TMessageBoxGI(TopLoop).Options = 0)
+        or (TMessageBoxGI(TopLoop).Options and mbgNoEnterCancel <> 0)) then
+      Exit;
+    if TopLoop is TMessageBoxGI then
+      TestLogW('  roam: ENTER on "' + Copy(TMessageBoxGI(TopLoop).MessageText, 1, 100) + '"')
+    else
+      TestLog('  roam: ENTER on the dialog');
+    AddMicro(mkKey, 0, 0, VK_RETURN, True, 80);
+    AddMicro(mkKey, 0, 0, VK_RETURN, False, StepPause);
+    Exit;
+  end;
+  if (CurrentScreenId = screenTalk) and ClickAnswer('last') then
+    Exit;
+  if not Human.InNormalSpace then
+  begin
+    if not RoamAtStop then
+    begin
+      RoamAtStop := True;
+      RoamStayLeft := RoamNext(3);
+      RoamRepaired := False;
+      RoamRefuelled := False;
+      Inc(RoamStops);
+    end;
+    if CurrentScreenId = screenHangar then
+    begin
+      if not RoamRepaired then
+      begin
+        RoamRepaired := True;
+        if RoamClick('ButRepair') then
+          Exit;
+      end;
+      if not RoamRefuelled then
+      begin
+        RoamRefuelled := True;
+        if RoamClick('ButRefuel') then
+          Exit;
+      end;
+      if RoamClick('ButTakeOff') then
+      begin
+        Inc(RoamTurns);
+        TestLog(Format('  roam: take-off (human %d, day %d)', [Galaxy.HumanPlayers.IndexOf(GetPlayer) + 1, Galaxy.CurrentTurn]));
+        Exit;
+      end;
+    end
+    else if (RoamStayLeft > 0) and RoamEndTurn('stay') then
+    begin
+      Dec(RoamStayLeft);
+      Exit;
+    end
+    else if (CurrentScreenId = screenPlanetNO) and (RoamClick('ButTakeoff') or RoamClick('ButTakeOff')) then
+    begin
+      Inc(RoamTurns);
+      TestLog('  roam: take-off from an uninhabited planet');
+      Exit;
+    end
+    else if RoamClick('PR_Hangar') or RoamClick('PP_Hangar') then
+      Exit
+    else if CurrentScreenId = screenGovernment then
+    begin
+      Answer := GovernmentAnswer('exit');
+      if Answer <> nil then
+      begin
+        Center := ControlCenter(Answer);
+        QueueClick(Center.X, Center.Y, False);
+        Exit;
+      end;
+      if ClickAnswer('last') then
+        Exit;
+    end
+    else if ClickAnswer('last') then
+      Exit;
+    // Somewhere without a way out the bot knows: wait a day there.
+    Result := RoamEndTurn('no way out of ' + ScreenName(Ord(CurrentScreenId)));
+    Exit;
+  end;
+  RoamAtStop := False;
+  if (CurrentScreenId = screenStarMap) and (Human.Order = soNone) then
+    RoamPickDestination;
+  Result := RoamEndTurn('flight');
 end;
 
 procedure LogScreenChanges;
@@ -2658,6 +2910,28 @@ begin
           else
             Finish(ResultFailed, 'endturns: no message box, talk or end-turn button on screen '
                 + ScreenName(Ord(CurrentScreenId)));
+        end;
+        Exit;
+      end;
+      if RoamActive then
+      begin
+        if EvaluateWaiting(RoamCondition, Detail) then
+        begin
+          RoamActive := False;
+          TestLog(Format('  roam reached %s: %d turns, %d legs, %d jumps, %d stops',
+              [RoamCondition, RoamTurns, RoamLegs, RoamJumps, RoamStops]));
+          NextTime := Now + 100;
+        end
+        else if Now > RoamDeadline then
+          Finish(ResultFailed, Format('roam: %d turns without %s (%s)', [RoamTurns, RoamCondition, Detail]))
+        else if not GameIdle or (Galaxy = nil) or (GetPlayer = nil) then
+          NextTime := Now + 100
+        else
+        begin
+          NextTime := Now + 1200;
+          LastSignature := '';
+          if not RoamStep then
+            Finish(ResultFailed, 'roam: nothing to do on screen ' + ScreenName(Ord(CurrentScreenId)));
         end;
         Exit;
       end;

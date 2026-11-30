@@ -1,0 +1,29 @@
+# p4-soak, host side: a new game with 3-4 humans (--coop-players), each copy played by the
+# roam bot for 100+ days: stays, repairs and refuels in hangars, flies between the planets and
+# stations of its star and jumps to coalition stars. Every day's snapshot must match on every
+# client. Runs with net-soak-client.txt and -Clients 2 or 3:
+# ./tools/coop/run-net.ps1 -Clients 3 -HostScript tools/coop/autotest/net-soak-host.txt -ClientScript tools/coop/autotest/net-soak-client.txt -HostArgs '--coop-players=4','--coop-turn-timer=60' -TimeoutSeconds 7200
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+set n humans
+assert $n >= 3
+waitfor net:clients >= 2 timeout=180
+waitfor net:acked >= 2 timeout=180
+shot host-start
+roam day >= 405 timeout=6600
+waitfor idle timeout=300
+shot host-day405
+assert net:mismatched == 0
+assert humans == $n                        # nobody's ship was lost
+waitfor net:clients == 0 timeout=600       # the clients end once they have day 405
+assert net:mismatched == 0
+end

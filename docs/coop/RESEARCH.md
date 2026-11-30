@@ -485,6 +485,38 @@ u32 day, u8 taken).
   `net-takeoff` (lobby, now also cycling the timer button back to off), `net-chat`,
   `net-travel`, `net-orders` and `net-film` passed after the change.
 
+### Long game with 3-4 players (2026-11-30, checklist `p4-soak`)
+
+`roam <condition> [timeout=<s>]` (`CoopAutotest.pas`) plays the active human as a simple
+ranger: message boxes get ENTER (but not the co-op wait for orders), talks their last
+answer; landed or docked it stays 0-2 days, then repairs, refuels and takes off in the
+hangar; in space with no order it lands on a coalition planet or docks at a station of its
+star (not a pirate base or dominion), and every third leg jumps to a coalition star in the
+fuel's range. Its choices come from an xorshift seeded by the human's number.
+`run-net.ps1 -Clients 2..3` starts that many clients with the same script
+(profiles `client`, `client2`, `client3`).
+
+- Run `net-soak-host.txt`/`net-soak-client.txt`, 4 players, Win64, `--coop-turn-timer=60`
+  (`20261130-221604-net`, one PC): days 301-406 in 823 s (about 8 s a day), 106 snapshots,
+  each loaded by all three clients with the host's fingerprint (318 matches, 0
+  mismatches). The bots made 9-12 legs each, 3-4 jumps between stars (the four rangers were
+  in four different stars most of the time), 7-9 stops; nobody's ship was lost. Snapshots
+  grew from 477 KB (day 301) to 785-886 KB; made in 31-47 ms, loaded in 110-297 ms; the
+  longest wait for orders 15.4 s (films of a day with many ships).
+- The same scripts with 3 players, a Win64 host and two Win32 clients (`-Clients 2 -Client32`,
+  `20261130-223011-net`): days 301-406 in 779 s, 106 snapshots, 212 matches, 0 mismatches;
+  snapshots up to 872 KB, loaded in at most 313 ms.
+- "Orders ... came on day N+1; dropped" / "too late" (client side) appears when a client's
+  ranger is in hyperspace: the host does not wait for it, and the client's automatic empty
+  orders for the day arrive after the day was computed. Nothing is lost; no fix needed.
+- First attempt (`20261130-210220-net`) hung on day 363 for an hour: a ship hailed the host's
+  ranger during the day's film (`TShip.OpenPlayerConversation` on the calculation thread,
+  `RunTalkDialogs` from `TfStarMap.ProcessTurnFilm` on the main thread). The day waits for
+  the talk, as in the original. The bot treated the running calculation as "not idle";
+  `GameIdle` now lets a talk screen be answered during the calculation. Up to then 62 days
+  matched on all clients. A real host would just answer; note that a host who leaves such a
+  talk open holds every player, and the turn timer does not cover it.
+
 ### Network snapshots (2026-11-23, checklists `p3-tcp`, `p3-snapshot`)
 
 `--coop-host[=port]` (default 47100) and `--coop-join=address[:port]` start a session
