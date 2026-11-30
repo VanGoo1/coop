@@ -369,6 +369,48 @@ snapshot (reconnect) carries no film.
   itself (`p4-autotravel`), and the film's talk and battle starts on the client (they stay
   with the host's scripts and the radio).
 
+### Network long flight (2026-11-30, checklist `p4-autotravel`)
+
+In the original, a day of a long flight starts by itself: midway through the film
+`UpdateTurnCalculation` asks `ShouldContinuePlayerTravel` and queues the next player-star
+half. That question used to answer False with several humans unless the hot-seat rule held.
+Now each computer asks it about its own human, with the original's rules, in a network game.
+On the host that applies when no other local human can take the turn. On a client it always
+applies, because a client's copy has no hot-seat round. The new flag
+`aGalaxy.CoopNetworkClient` marks the client.
+
+- Host. The midway check would put the wait for the clients' orders in the middle of the
+  film, so in a network game it runs only at the film's end (`UpdateTurnCalculation` with
+  `Timer = nil`, stage 21 of `ProcessTurnFilm`). `AwaitRemoteOrders` then sends the clients
+  the day (`Publish(True)`) when the host has not stopped for its orders since the last
+  snapshot. That covers a long flight and hyperspace (`fJump.AdvanceTravel`). Before this,
+  `HostTick` sent a day only at the host's orders (`OrdersAtRest`). A host that flew on
+  never sent the day, so the client waited forever. Its log line is
+  "Day N goes on without the host stopping for orders". This is not done before the first
+  day sent, and only on the main thread: the warm-up on the generation thread also calls
+  `AwaitRemoteOrders`.
+- Client. At the end of a network film (stage 31) the star map opens order mode, and when
+  `ShouldContinuePlayerTravel` holds and the player did not press `PM_Break` during the
+  film, it ends the turn by itself with `DeferredEndTurn`, 200 ms later. The log says
+  "X flies on: the turn of day N ends by itself".
+- `TStar.InterruptLongTravel` is not in the save. A pick-up by the film's human, a stopped
+  afterburner, or an accepted demand during a talk sets it. Protocol 19 carries it as bit 1
+  of the film's flags byte (bit 0 is the departure), and `TakeLoadedFilm` puts it on the
+  client's star. `PlayerCombatOccurred` is in the save.
+- When both fly, the days run one after the other: the host's film, then the day sent, then
+  the client's film and its orders. That is about 4.4 s a day, twice a film. The host could
+  send the day as soon as its galaxy half is done during its film, but the state before the
+  preparation of its star would then reach the clients: not done.
+- Run `net-travel-*.txt`: both take off and order a landing on the farthest planet
+  (`land far`, new), and each presses End Turn once. The host sent 10 days without stopping,
+  the client ended 10 turns by itself, and all 13 snapshots matched, with no warnings
+  (`20261130-180902-net`, Win64, one PC). In run `20261130-181055-net` the client also
+  pressed `PM_Break` during its fifth film. The next turn stayed for its orders, with the
+  host's status line "Ждём приказов от рейнджеров: 2. ..." on top. After one End Turn it flew
+  on by itself to the landing (8 turns by itself in all).
+- Not covered by a test: the host in hyperspace, which now sends every day, and a client
+  in hyperspace (`fJump` ends its turns as before).
+
 ### Network chat (2026-11-30, checklist `p4-chat`)
 
 Protocol 18 adds `cmChat` (40). A client sends the host its line (str). The host cleans it

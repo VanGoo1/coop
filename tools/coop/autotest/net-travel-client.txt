@@ -1,0 +1,40 @@
+# p4-autotravel, client side (with net-travel-host.txt): the second human takes off, orders a
+# landing on the farthest planet and ends the turn once. Every day after its film the turn
+# ends by itself while the ship flies on. A break during a film keeps the next turn for the
+# orders; one more end of turn and the flight goes on by itself to the landing.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn: the take-off goes to the host
+waitfor net:filmsdone >= 1 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+assert docked 2 == 0
+planets
+land far
+set p target 2
+click PM_EndTurn                           # ends the turn; then it ends by itself
+waitfor net:autotravel >= 2 timeout=300    # turns that ended by themselves
+waitfor net:films >= 5 timeout=120         # the next film: break the flight off during it
+click PM_Break
+waitfor net:filmsdone >= 5 timeout=120
+wait 2000
+set a net:autotravel
+waitfor idle
+assert docked 2 == 0
+assert planet 2 != $p
+shot client-break
+wait 3000
+assert net:autotravel == $a                # the break kept the turn for the orders
+click PM_EndTurn                           # the flight goes on by itself again
+waitfor planet 2 == $p timeout=900
+assert net:autotravel > $a
+assert net:mismatched == 0
+waitfor idle
+shot client-landed
+wait 3000
+end

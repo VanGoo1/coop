@@ -110,9 +110,10 @@ unit CoopAutotest;
 //                                  planets whose government a script has a dialogue at
 //   dialogues                      log the scripts' dialogues that start now for the active human
 //                                  (runs every dialogue's code: for finding test cases)
-//   land <n|name|empty|gov|script>   order the active human to land there (as a click on the
-//                                  planet in the star map does); script: a planet whose
-//                                  government a script has a dialogue at
+//   land <n|name|empty|gov|script|far>   order the active human to land there (as a click on
+//                                  the planet in the star map does); script: a planet whose
+//                                  government a script has a dialogue at; far: the landable
+//                                  planet farthest from it
 //   aim                            every weapon of the active human at the nearest ship (not a
 //                                  station) in its range, as selecting weapons and clicking a
 //                                  ship does
@@ -1254,6 +1255,16 @@ begin
     for I := 0 to Star.Planets.Count - 1 do
       if (TPlanet(Star.Planets[I]).OwnerId in [oiMaloc..oiGaal]) and not TPlanet(Star.Planets[I]).NoLanding then
         Exit(TPlanet(Star.Planets[I]));
+  // 'far': the landable planet farthest from the human (a flight of many days).
+  if LowerCase(Which) = 'far' then
+  begin
+    for I := 0 to Star.Planets.Count - 1 do
+      if not TPlanet(Star.Planets[I]).NoLanding
+          and ((Result = nil) or (PointDistanceSquared(GetPlayer.Position, TPlanet(Star.Planets[I]).GetPosition)
+              > PointDistanceSquared(GetPlayer.Position, Result.GetPosition))) then
+        Result := TPlanet(Star.Planets[I]);
+    Exit;
+  end;
   // 'script': the first planet whose government a script has a dialogue at.
   if LowerCase(Which) = 'script' then
     for I := 0 to Star.Planets.Count - 1 do

@@ -7145,6 +7145,16 @@ begin
         begin
           AnimateSpacePanelOnResume := True;
           StartOrderMode;
+          // A long flight (checklist p4-autotravel): the turn ends by itself, as the film of the
+          // next day would follow in the original, unless the player broke it off during the
+          // film or the day stopped it (arrival, a battle, an event).
+          if not BreakRequested and ShouldContinuePlayerTravel and (DeferredEndTurnTimer = nil) then
+          begin
+            LogGameMessage(gllInfo, 'net', WideFormat('%s flies on: the turn of day %d ends by itself',
+                [GetPlayer.Name, Galaxy.CurrentTurn]));
+            CoopNoteAutoTravel;
+            DeferredEndTurnTimer := ScheduleCallbackTimer(200, 200, DeferredEndTurn);
+          end;
         end
         else
         begin
@@ -7360,6 +7370,11 @@ end;
 
 procedure TfStarMap.UpdateTurnCalculation(Timer: PCallbackTimerGI; UserData: PtrInt);
 begin
+  // Co-op network host (checklist p4-autotravel): the next day of a long flight waits for the
+  // clients' orders, and that wait would stop the film in its middle. It starts at the film's
+  // end (Timer = nil) instead.
+  if (Timer <> nil) and CoopNetworkHost and (Galaxy.HumanPlayers.Count > 1) then
+    Exit;
   if CoopReplayingFilm then
     ContinueTurnCalculation := False
   else if BreakRequested and (GetPlayer <> nil) and not GetPlayer.IsOnPlanet then

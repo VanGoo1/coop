@@ -1,0 +1,38 @@
+# p4-autotravel, host side: a new game with two humans. Both take off, order a landing on the
+# farthest planet and end the turn once; the days go on by themselves while both fly. The host
+# sends each day to the client before it computes it (the host never stops for its own orders).
+# Runs with net-travel-client.txt:
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-travel-host.txt -ClientScript tools/coop/autotest/net-travel-client.txt -HostArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn; the host waits for the client's take-off
+waitfor screen=starmap timeout=300
+waitfor idle timeout=300
+assert docked 1 == 0
+planets
+land far
+set p target 1
+click PM_EndTurn                           # the only end of turn until the landing
+waitfor planet 1 == $p timeout=900
+assert net:autotravel >= 2                 # days sent to the client without the host's orders
+assert net:mismatched == 0
+waitfor idle
+shot host-landed
+endturns net:clients == 0 timeout=900      # the client may still be flying: the host's turns
+assert net:mismatched == 0
+end

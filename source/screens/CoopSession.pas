@@ -150,6 +150,8 @@ function CoopLoadPendingSnapshot: Boolean;
 procedure CoopStartLoadedFilm;
 // Client: the star map has played that film to its end.
 procedure CoopNetworkFilmFinished;
+// Client: its flight goes on, and the star map ends the turn by itself (checklist p4-autotravel).
+procedure CoopNoteAutoTravel;
 
 // Chat between the rangers (checklist p4-chat): TAB opens the window (fCoopChat) on a game
 // screen or over the wait for orders; new lines show for a while at the top of the screen.
@@ -168,7 +170,9 @@ function CoopChatLine(Index: Integer): UnicodeString;
 // (dialogue traces applied, counted in commands too), actions (applied commands other than
 // dialogue traces), dialoguediffs (dialogues whose scripts ended otherwise
 // than the client's) (host); films (films of the last day sent, host; started, client),
-// filmsdone (films played to the end, client); chats (chat lines shown), chatsent (lines typed).
+// filmsdone (films played to the end, client); chats (chat lines shown), chatsent (lines typed);
+// autotravel (turns a long flight ended by itself, client; days published while the host flew
+// on or was in hyperspace, host).
 // False for an unknown name.
 function CoopSessionValue(const Name: string; out Value: Int64): Boolean;
 
@@ -296,6 +300,10 @@ var
   LoadingFilmView: TPointF;
   FilmReady: Boolean = False;
   FilmsStarted, FilmsFinished: Integer;
+  // The day stopped the ranger's long flight (TStar.InterruptLongTravel, which the save
+  // leaves out): bit 1 of the film's flags.
+  PendingFilmInterrupted, LoadingFilmInterrupted: Boolean;
+  AutoTravelDays: Integer;
   // Client: the sequence numbers of the dialogue traces sent and not answered yet, and the traces
   // the host did.
   DialogueSequences: array of Cardinal;
@@ -775,13 +783,14 @@ function PeerHuman(Peer: TCoopPeer): TPlayer; forward;
 procedure PublishTurnStatus(Force: Boolean = False); forward;
 
 // Host: the film of the day just computed for Peer's ranger goes ahead of the snapshot that
-// shows the day's end (cmFilm). Format: u32 snapshot sequence, i32 film day, u8 departure,
-// f32 x, f32 y (the view at the film's start), then the film (TEFilm.SaveToBuffer).
+// shows the day's end (cmFilm). Format: u32 snapshot sequence, i32 film day, u8 flags (1 departure,
+// 2 the day stopped the ranger's long flight), f32 x, f32 y (the view at the film's start), then
+// the film (TEFilm.SaveToBuffer).
 procedure SendDayFilm(Peer: TCoopPeer);
 var
   Human: TPlayer;
   Film: TEFilm;
-  Departure: Boolean;
+  Departure, Interrupted: Boolean;
   View: TPointF;
   Data, Payload: TBufEC;
 begin
@@ -801,7 +810,8 @@ begin
     Film.SaveToBuffer(Data);
     Payload.AddDWord(SnapshotSequence);
     Payload.AddInt32(Film.Turn);
-    Payload.AddByte(Ord(Departure));
+    Interrupted := (Human.CurrentStar <> nil) and Human.CurrentStar.InterruptLongTravel;
+    Payload.AddByte(Ord(Departure) or (Ord(Interrupted) shl 1));
     Payload.AddSingle(View.X);
     Payload.AddSingle(View.Y);
     Payload.AddBytes(Data.Data, Data.DataSize);
@@ -1375,6 +1385,16 @@ begin
     end;
 end;
 
+function AnyClientWelcomed: Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to Peers.Count - 1 do
+    if TCoopPeer(Peers[I]).Welcomed and not TCoopPeer(Peers[I]).IsClosed then
+      Exit(True);
+  Result := False;
+end;
+
 procedure AwaitRemoteOrders;
 var
   StartedAt: QWord;
@@ -1383,6 +1403,16 @@ begin
     Exit;
   AwaitingOrders := True;
   try
+    // The host's day starts with no stop for its own orders (a long flight, hyperspace): the
+    // clients get the day now, as they would when the host is back at its orders (HostTick).
+    // Not before the first day the clients got (the galaxy's warm-up on the generation thread).
+    if (PublishedTurn >= 0) and (Galaxy.CurrentTurn <> PublishedTurn) and (GetCurrentThreadId = MainThreadID)
+        and AnyClientWelcomed then
+    begin
+      LogGameMessage(gllInfo, 'net', Format('Day %d goes on without the host stopping for orders', [Galaxy.CurrentTurn]));
+      Inc(AutoTravelDays);
+      Publish(True);
+    end;
     HostReadyTurn := Galaxy.CurrentTurn;
     PublishTurnStatus;
     if (StatusTurn = HostReadyTurn) and (MissingMask <> 0) then
@@ -1430,11 +1460,14 @@ end;
 procedure ClientFilm(Payload: TBufEC);
 var
   Size: Integer;
+  Flags: Byte;
 begin
   FreeAndNil(PendingFilm);
   PendingFilmSequence := Payload.GetUInt32;
   PendingFilmTurn := Payload.GetInt32;
-  PendingFilmDeparture := Payload.GetByte <> 0;
+  Flags := Payload.GetByte;
+  PendingFilmDeparture := Flags and 1 <> 0;
+  PendingFilmInterrupted := Flags and 2 <> 0;
   PendingFilmView.X := Payload.GetSingle;
   PendingFilmView.Y := Payload.GetSingle;
   Size := Payload.DataSize - Payload.Position;
@@ -1491,6 +1524,7 @@ begin
     LoadingFilm := PendingFilm;
     LoadingFilmTurn := PendingFilmTurn;
     LoadingFilmDeparture := PendingFilmDeparture;
+    LoadingFilmInterrupted := PendingFilmInterrupted;
     LoadingFilmView := PendingFilmView;
     PendingFilm := nil;
   end
@@ -2073,7 +2107,9 @@ begin
   begin
     PlayerStar := FilmStar;
     Galaxy.GenerateSpaceBackground(PlayerStar.BackgroundImage);
-  end;
+  end
+  else
+    FilmStar.InterruptLongTravel := LoadingFilmInterrupted;
   SpaceViewPosition := LoadingFilmView;
   StarMapScreen.SetMapCenterManually(TruncatePointF(SpaceViewPosition));
   RequestedScreenId := screenStarMap;
@@ -2177,6 +2213,11 @@ begin
   Inc(FilmsStarted);
   LogGameMessage(gllInfo, 'net', WideFormat('%s watches the film of day %d in %s: %d commands, %d of %d objects in the star; made for the film: %s',
       [GetPlayer.Name, PrimaryFilm.Turn, PlayerStar.Name, PrimaryFilm.CommandCount, Bound, PrimaryFilm.ObjectCount, Unmatched]));
+end;
+
+procedure CoopNoteAutoTravel;
+begin
+  Inc(AutoTravelDays);
 end;
 
 procedure CoopNetworkFilmFinished;
@@ -2477,7 +2518,10 @@ begin
     end;
   end
   else
+  begin
+    CoopNetworkClient := True;
     LogGameMessage(gllInfo, 'net', Format('Co-op client: joining %s:%d', [JoinHost, Port]));
+  end;
   GameNetworkTick := Tick;
   GameKeyPreview := ChatKey;
 end;
@@ -2500,6 +2544,7 @@ begin
   DialogTraceEnabled := False;
   CoopBeforePlayerStarTurn := nil;
   CoopNetworkHost := False;
+  CoopNetworkClient := False;
   CoopStopNetwork(Peers);
   Server := nil;
   FreeAndNil(Peers);
@@ -2590,6 +2635,8 @@ begin
   end
   else if Name = 'filmsdone' then
     Value := FilmsFinished
+  else if Name = 'autotravel' then
+    Value := AutoTravelDays
   else if Name = 'chats' then
     Value := ChatsShown
   else if Name = 'chatsent' then

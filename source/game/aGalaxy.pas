@@ -835,6 +835,8 @@ var
   // played on a client. Such a human gets no turn in the host's hot-seat round; its orders
   // come over the network before the day (TGalaxy.IsRemoteHuman).
   CoopNetworkHost: Boolean = False;
+  // Co-op network client (CoopSession): the other humans play on their own computers.
+  CoopNetworkClient: Boolean = False;
 
   // Co-op network client (CoopSession): set while it loads the host's snapshot. Loading keeps the
   // ranger wealth averages of the save (AverageRangerCapital, MaxRangerWealth) instead of counting
@@ -7233,7 +7235,12 @@ begin
   // Co-op hot-seat: every day waits for the orders of all humans, so a long flight does
   // not go on by itself (scripted scenes above still keep the film running). Days go on by
   // themselves only while the active human cannot act and no other human can take over.
-  if Galaxy.HumanPlayers.Count > 1 then
+  // Co-op network (checklist p4-autotravel): each computer has one human of its own, whose
+  // flight goes on as in the original: its turn ends by itself, and the host computes the
+  // day once every other human has given its orders or goes on flying too.
+  // (A client's copy has no hot-seat round: the other humans are all remote.)
+  if (Galaxy.HumanPlayers.Count > 1) and not CoopNetworkClient
+      and (Galaxy.HotSeatActiveWaits or Galaxy.HotSeatTurnPasses or not CoopNetworkHost) then
   begin
     Result := Galaxy.HotSeatActiveWaits and not Galaxy.HotSeatTurnPasses;
     Exit;

@@ -433,3 +433,13 @@ the name in front, so a client cannot speak as someone else. TAB opens the windo
 the one key the galaxy's screens do not use, and a modal window over the screen or over the
 waiting dialog needs no change to those screens. ENTER, the usual chat key in games, already
 confirms dialogs and answers in this game.
+
+## 2026-11-30: A long flight is each computer's own decision
+
+Each copy asks the original's `ShouldContinuePlayerTravel` about its own human and ends that
+turn by itself; the host's day barrier stays as it was. So nothing new travels over the
+network but the one star flag the save leaves out, and an interruption (arrival, battle, a
+break during the film) stops only that human's flight: the others fly on, and the host waits
+for the one that stopped. The host checks only at the end of its film, not midway as the
+original does, so its wait for the clients never freezes a film; the cost is that two flying
+rangers' days follow each other instead of overlapping.
