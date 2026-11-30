@@ -1,0 +1,32 @@
+# p5-parked, host side: a new game with two humans; the client (net-park-client.txt) takes a text
+# quest and starts it. The host goes on without waiting for it (at least 3 days), its turn banner
+# names the client as busy, and once the quest is over the day waits for the client's orders
+# again. Runs with:
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-park-host.txt -ClientScript tools/coop/autotest/net-park-client.txt -HostArgs '--coop-players=2','--coop-test-battles','--coop-test-quests' -ClientArgs '--coop-test-battles','--coop-test-quests'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+endturns net:parked >= 1 timeout=1500      # until the client is in its quest
+endturns net:parkdays >= 3 timeout=600     # days that did not wait for it
+waitfor idle
+shot host-parked-banner
+endturns net:parked == 0 timeout=1200      # the quest is over
+set w net:parkdays
+endturns net:clients == 0 timeout=900      # until the client has checked the next day and left
+assert net:parkdays == $w                  # the days after the quest waited for the client
+assert net:refused == 0
+assert net:mismatched == 0
+waitfor idle
+shot host-last
+end

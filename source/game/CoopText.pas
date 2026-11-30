@@ -61,6 +61,7 @@ const
     '    TimeUp=Время хода истекло' + #13#10 +
     '    ChangeOrder=Изменить приказ: Esc или кнопка ниже.' + #13#10 +
     '    Withdrawing=Отменяем приказ…' + #13#10 +
+    '    InMinigame=Заняты квестом или боем' + #13#10 +
     '    HotSeat ^{' + #13#10 +
     '        Turn=Ход рейнджера <Player>.' + #13#10 +
     '    }' + #13#10 +
@@ -105,6 +106,7 @@ const
     '    TimeUp=Turn time is up' + #13#10 +
     '    ChangeOrder=Change your order: Esc or the button below.' + #13#10 +
     '    Withdrawing=Cancelling your order…' + #13#10 +
+    '    InMinigame=Busy in a quest or battle' + #13#10 +
     '    HotSeat ^{' + #13#10 +
     '        Turn=Ranger <Player>''s turn.' + #13#10 +
     '    }' + #13#10 +

@@ -153,6 +153,7 @@ implementation
 uses
   GameDiagnostics,
   aSaveLoad,
+  CoopSession,
   GameInput,
   GameWindow,
   Classes,
@@ -1572,6 +1573,10 @@ begin
   Stage := 0;
   try
     SelectMusic;
+    // Co-op network game (checklist p5-parked): the ranger plays the quest away from the
+    // galaxy's days; the host does not wait for its orders meanwhile.
+    if (Galaxy <> nil) and not StandaloneQuestMode then
+      CoopSetParked(ParkQuest);
     ActiveQueuedTextQuest := nil;
     if Galaxy <> nil then
       EvictMainMenuShipCachesWhenAddressSpaceHigh;
@@ -1780,6 +1785,7 @@ begin
     GetPlayer.ProcessQuestTimersAndOutcomes;
   if (RequestedScreenId = screenMainMenu) or (RequestedScreenId = screenLoad) then
     ClearPendingScriptRequests;
+  CoopSetParked(ParkNone);
 end;
 
 function TfPlanetQuest.GetTextColorTag(StyleIndex: Integer): WideString;

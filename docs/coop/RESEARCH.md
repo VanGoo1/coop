@@ -517,6 +517,38 @@ fuel's range. Its choices come from an xorshift seeded by the human's number.
   matched on all clients. A real host would just answer; note that a host who leaves such a
   talk open holds every player, and the turn timer does not cover it.
 
+### Parked rangers (2026-12-01, checklist `p5-parked`)
+
+Protocol 21. New `cmPark` (25, client -> host, u8 kind: 0 none, 1 text quest, 2 planetary
+battle, 3 arcade). `TurnStatus` ends with a u8 mask of the slots in a minigame.
+
+- `CoopSetParked(Kind)` (`CoopSession`) is called by `TfPlanetQuest.OnOpen` (ParkQuest, when a
+  galaxy exists and the quest is not standalone) and `OnClose` (ParkNone). A client sends it to
+  the host (again after a reconnect's Welcome); the host keeps it in `TCoopPeer.Parked`. The
+  host's own ranger is only shown (bit 0), as it computes the days anyway.
+- `PeerOwesOrders` leaves a parked client out, so the day does not wait for it: a client that
+  goes into a quest while the host waits for it releases the barrier at once. The host's log
+  says "Day N starts without the rangers in a minigame: ...".
+- Nothing else had to change for the client: snapshots load only at the orders
+  (`ClientCanApply` -> `OrdersAtRest`), and the quest screen is not one, so they wait in
+  `Pending` (newer replace older) and the newest loads when the quest closes back to the planet.
+  Its ship is landed, so the host's days leave it there. Its quest's days became the client's
+  own `TimeDebt` (the hot-seat rule in `AdvanceDays`, as on a client every other human "can
+  act"); the next snapshot drops it. Results and time debt: `p5-questres`, `p5-debt`.
+- The turn banner adds "Заняты квестом или боем: 2. Name" (`Coop.InMinigame`) on every other
+  copy while someone is parked.
+- Not covered: the host in a quest. `AdvanceDays` on the host runs the quest's days in the
+  galaxy (the clients are remote, so no local human "can act") and waits for the clients'
+  orders each day over the quest screen (`p5-quest`).
+- Autotest: `land quest` (the planet of the human's text quest in its star), `questplay
+  <condition>` (random enabled choices, seeded by the human's number; ENTER on message boxes),
+  `net:parked`, `net:parkdays`, `net:parkedsnapshots`.
+- Run `net-park-*.txt` (`--coop-test-battles --coop-test-quests` on both, Win64, one PC,
+  `20261201-003957-net`): the client declines the battles, takes the text quest, lands on its
+  planet and starts it on day 311. The host played days 311-315 without waiting (5 park days),
+  the client got 4 snapshots in the quest and loaded none; after the quest (2 choices) it loaded
+  day 316 with the host's fingerprint, and the next day waited for its orders again.
+
 ### Network snapshots (2026-11-23, checklists `p3-tcp`, `p3-snapshot`)
 
 `--coop-host[=port]` (default 47100) and `--coop-join=address[:port]` start a session

@@ -33,11 +33,14 @@ unit CoopSession;
 //   Orders    client -> host  u32 day, the orders (CoopOrders); the client is ready for the day
 //   OrdersTaken host -> client  u32 day, u8 1 taken / 0 too late, str text
 //   TurnStatus host -> client  u32 day, u8 mask of slots whose order is still needed, u32 ms left
-//                             of the turn timer ($FFFFFFFF: no timer runs this day; checklist p4-timer)
+//                             of the turn timer ($FFFFFFFF: no timer runs this day; checklist p4-timer),
+//                             u8 mask of slots in a minigame (p5-parked)
 //   Withdraw  client -> host  u32 day: take back the orders sent for the day (checklist p4-ui)
 //   Withdrawn host -> client  u32 day, u8 1 taken back / 0 too late (the day started, time is up)
 //   Command   client -> host  u32 day, u32 sequence, the command (CoopCommands)
 //   CommandResult host -> client  u32 sequence, u8 1 done / 0 refused, str text
+//   Park      client -> host  u8 what the ranger does away from the galaxy's days (ParkNone,
+//                             ParkQuest, ParkBattle, ParkArcade; checklist p5-parked)
 //   Chat      client -> host  str text (checklist p4-chat)
 //             host -> client  u8 slot, str name, str text; every line of anyone, the sender's too,
 //                             so every copy shows the chat in the host's order
@@ -89,6 +92,20 @@ procedure StartCoopSession;
 procedure StopCoopSession;
 
 function CoopIsNetworkClient: Boolean;
+
+// Parking (checklist p5-parked): a ranger in a text quest, a planetary battle or the arcade plays
+// it on its own computer, away from the galaxy's days. The host does not wait for its orders, and
+// the others see it in the turn banner. Its ship stays where it is: landed (a quest, a battle) or
+// out of the star (a black hole).
+const
+  ParkNone = 0;
+  ParkQuest = 1;
+  ParkBattle = 2;
+  ParkArcade = 3;
+
+// This copy's ranger goes into a minigame (Kind) or back to the galaxy (ParkNone). A client
+// tells the host; the host shows its own in the turn status. Nothing in single player.
+procedure CoopSetParked(Kind: Byte);
 
 // Submit once and wait on the current screen until the host supplies the new day.
 function CoopWaitForNextSnapshot: Boolean;
@@ -185,7 +202,9 @@ function CoopChatLine(Index: Integer): UnicodeString;
 // autotravel (turns a long flight ended by itself, client; days published while the host flew
 // on or was in hyperspace, host); timer (ms left of the turn timer, -1 none), autoended (End
 // Turn pressed when the time was up), withdrawn (orders taken back), cut (days that did not
-// wait for a late client, host).
+// wait for a late client, host); parked (clients in a minigame now, host; this copy's kind,
+// client), parkdays (days started while a client was in a minigame, host), parkedsnapshots
+// (snapshots that came while this ranger was in a minigame, client).
 // False for an unknown name.
 function CoopSessionValue(const Name: string; out Value: Int64): Boolean;
 
@@ -274,6 +293,10 @@ var
   HostReadyTurn: Integer = -1;
   StatusTurn: Integer = -1;
   MissingMask: Byte;
+  // Both: the slots in a minigame (TurnStatus; p5-parked); this copy's own kind.
+  ParkedMask: Byte;
+  LocalParked: Byte = ParkNone;
+  ParkDays, ParkedSnapshots: Integer;
   WaitParent: TMessageLoopGI;
   WaitCaption: UnicodeString;
   // Host, turn timer (p4-timer): the day it runs for and when it ends; the day the late clients
@@ -1064,8 +1087,8 @@ begin
 end;
 
 // The day waits for this client: it has this day's snapshot, it has not sent its orders yet,
-// and its human can act (not in hyperspace, not sitting out quest days), and the turn timer
-// has not run out for it (CutTurn).
+// and its human can act (not in hyperspace, not sitting out quest days, not in a minigame), and
+// the turn timer has not run out for it (CutTurn).
 function PeerOwesOrders(Peer: TCoopPeer): Boolean;
 var
   Human: TPlayer;
@@ -1073,14 +1096,29 @@ begin
   Human := PeerHuman(Peer);
   Result := (Human <> nil) and not Peer.IsClosed and (Peer.SentTurn = Galaxy.CurrentTurn)
       and (Peer.OrdersTurn <> Galaxy.CurrentTurn) and not Galaxy.IsHumanBusy(Human)
-      and (CutTurn <> Galaxy.CurrentTurn);
+      and (Peer.Parked = ParkNone) and (CutTurn <> Galaxy.CurrentTurn);
+end;
+
+// Host: the slots in a minigame, the host's own (slot 0) too.
+function HostParkedMask: Byte;
+var
+  I: Integer;
+  Peer: TCoopPeer;
+begin
+  Result := Ord(LocalParked <> ParkNone);
+  for I := 0 to Peers.Count - 1 do
+  begin
+    Peer := TCoopPeer(Peers[I]);
+    if Peer.Welcomed and not Peer.IsClosed and (Peer.Parked <> ParkNone) then
+      Result := Result or (1 shl Peer.Slot);
+  end;
 end;
 
 procedure PublishTurnStatus(Force: Boolean);
 var
   I: Integer;
   Left: Int64;
-  Mask: Byte;
+  Mask, Parked: Byte;
   Peer: TCoopPeer;
   Payload: TBufEC;
 begin
@@ -1091,9 +1129,12 @@ begin
     Peer := TCoopPeer(Peers[I]);
     if PeerOwesOrders(Peer) then Mask := Mask or (1 shl Peer.Slot);
   end;
-  if not Force and (StatusTurn = PublishedTurn) and (Mask = MissingMask) and (StatusTimerTurn = TimerTurn) then Exit;
+  Parked := HostParkedMask;
+  if not Force and (StatusTurn = PublishedTurn) and (Mask = MissingMask) and (StatusTimerTurn = TimerTurn)
+      and (Parked = ParkedMask) then Exit;
   StatusTurn := PublishedTurn;
   MissingMask := Mask;
+  ParkedMask := Parked;
   StatusTimerTurn := TimerTurn;
   Payload := TBufEC.Create;
   try
@@ -1103,6 +1144,7 @@ begin
       Payload.AddDWord(Cardinal(Left))
     else
       Payload.AddDWord($FFFFFFFF);
+    Payload.AddByte(ParkedMask);
     for I := 0 to Peers.Count - 1 do
       if TCoopPeer(Peers[I]).Welcomed then TCoopPeer(Peers[I]).Send(cmTurnStatus, Payload);
   finally
@@ -1340,11 +1382,33 @@ begin
   Result := ChatLines[Index].Text;
 end;
 
+// The rangers of the slots in Mask: "2. Name, 3. Name".
+function SlotNames(Mask: Byte): UnicodeString;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+    if Mask and (1 shl I) <> 0 then
+    begin
+      if Result <> '' then Result := Result + ', ';
+      Result := Result + IntToStr(I + 1) + '. ' + TPlayer(Galaxy.HumanPlayers[I]).Name;
+    end;
+end;
+
+// The other rangers in a minigame (p5-parked).
+function OthersParked: Byte;
+begin
+  Result := ParkedMask;
+  if CoopRole = crHost then
+    Result := Result and not 1
+  else if Slot >= 0 then
+    Result := Result and not (1 shl Slot);
+end;
+
 function TurnStatusText: UnicodeString;
 var
   Mask: Byte;
-  I: Integer;
-  Names: UnicodeString;
 begin
   if HostLost then Exit(LocalizedText('Coop.HostLost'));
   Result := '';
@@ -1352,15 +1416,12 @@ begin
   Mask := MissingMask;
   if (CoopRole = crClient) and (SubmittedTurn = StatusTurn) and (Slot >= 0) then
     Mask := Mask and not (1 shl Slot);
-  if Mask = 0 then Exit(LocalizedText('Coop.Calculating'));
-  Names := '';
-  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
-    if Mask and (1 shl I) <> 0 then
-    begin
-      if Names <> '' then Names := Names + ', ';
-      Names := Names + IntToStr(I + 1) + '. ' + TPlayer(Galaxy.HumanPlayers[I]).Name;
-    end;
-  Result := LocalizedText('Coop.AwaitOrders') + ': ' + Names;
+  if Mask = 0 then
+    Result := LocalizedText('Coop.Calculating')
+  else
+    Result := LocalizedText('Coop.AwaitOrders') + ': ' + SlotNames(Mask);
+  if OthersParked <> 0 then
+    Result := Result + #13#10 + LocalizedText('Coop.InMinigame') + ': ' + SlotNames(OthersParked);
 end;
 
 // Client: the orders sent for this day can still be taken back (p4-ui).
@@ -1648,6 +1709,12 @@ begin
       if ExitScreenLoop then Exit;
       LogGameMessage(gllInfo, 'net', Format('Day %d waited %d ms for orders', [Galaxy.CurrentTurn, GetTickCount64 - StartedAt]));
     end;
+    if HostParkedMask and not 1 <> 0 then
+    begin
+      Inc(ParkDays);
+      LogGameMessage(gllInfo, 'net', WideFormat('Day %d starts without the rangers in a minigame: %s',
+          [Galaxy.CurrentTurn, SlotNames(HostParkedMask and not 1)]));
+    end;
     // From here no client takes its orders back (HostWithdraw).
     DayStartedTurn := Galaxy.CurrentTurn;
     // A client's commands come before its orders, so they are done before its ship moves.
@@ -1723,6 +1790,8 @@ begin
   if Size > 0 then
     Payload.ReadBytes(Pending.Data, Size);
   Pending.SetPosition(0);
+  if LocalParked <> ParkNone then
+    Inc(ParkedSnapshots);
   LogGameMessage(gllInfo, 'net', Format('Snapshot %d of day %d received: %d bytes', [PendingSequence, PendingTurn, Size]));
 end;
 
@@ -2485,6 +2554,68 @@ end;
 
 { both }
 
+{ parking (checklist p5-parked) }
+
+function ParkKindName(Kind: Byte): string;
+begin
+  case Kind of
+    ParkNone: Result := 'the galaxy';
+    ParkQuest: Result := 'a text quest';
+    ParkBattle: Result := 'a planetary battle';
+    ParkArcade: Result := 'the arcade';
+  else
+    Result := Format('minigame %d', [Kind]);
+  end;
+end;
+
+// Host: a client's ranger goes into a minigame or comes back. The day no longer waits for it
+// (PeerOwesOrders), and the others see it in the turn status.
+procedure HostPark(Peer: TCoopPeer; Payload: TBufEC);
+var
+  Kind: Byte;
+  Human: TPlayer;
+begin
+  Kind := Payload.GetByte;
+  if Kind > ParkArcade then
+    raise Exception.CreateFmt('unknown minigame %d', [Kind]);
+  if Kind = Peer.Parked then
+    Exit;
+  Peer.Parked := Kind;
+  Human := PeerHuman(Peer);
+  if Human <> nil then
+    LogGameMessage(gllInfo, 'net', WideFormat('%s (peer %d) goes into %s', [Human.Name, Peer.Id, ParkKindName(Kind)]));
+  PublishTurnStatus;
+end;
+
+// Client: tells the host where its ranger is.
+procedure SendPark;
+var
+  Payload: TBufEC;
+begin
+  if (Server = nil) or (Slot < 0) then
+    Exit;
+  Payload := TBufEC.Create;
+  try
+    Payload.AddByte(LocalParked);
+    Server.Send(cmPark, Payload);
+  finally
+    Payload.Free;
+  end;
+end;
+
+procedure CoopSetParked(Kind: Byte);
+begin
+  if (CoopRole = crNone) or (Kind = LocalParked) then
+    Exit;
+  LocalParked := Kind;
+  if GetPlayer <> nil then
+    LogGameMessage(gllInfo, 'net', WideFormat('%s goes into %s', [GetPlayer.Name, ParkKindName(Kind)]));
+  if CoopRole = crClient then
+    SendPark
+  else if Peers <> nil then
+    PublishTurnStatus;
+end;
+
 procedure TakeMessages;
 var
   Message: TCoopMessage;
@@ -2548,6 +2679,9 @@ begin
             Slot := Message.Payload.GetByte;
             LogGameMessage(gllInfo, 'net', Format('Joined the host as slot %d (host is %d-bit)',
                 [Slot, Message.Payload.GetByte * 8]));
+            // Back after a lost connection while in a minigame: the host has to know again.
+            if LocalParked <> ParkNone then
+              SendPark;
           end;
         cmReject:
           if CoopRole = crClient then
@@ -2594,7 +2728,11 @@ begin
             end
             else if GetTickCount64 + TimerLeft < ClientDeadline then
               ClientDeadline := GetTickCount64 + TimerLeft;
+            ParkedMask := Message.Payload.GetByte;
           end;
+        cmPark:
+          if CoopRole = crHost then
+            HostPark(Peer, Message.Payload);
         cmWithdraw:
           if CoopRole = crHost then
             HostWithdraw(Peer, Message.Payload);
@@ -2803,7 +2941,8 @@ begin
     Timer := '';
     if not HostLost then
       Timer := TurnTimerText;
-    if HostLost or (Timer <> '') or ((MissingMask <> 0) and (MissingMask <> (1 shl Galaxy.HumanPlayers.Count) - 1)) then
+    if HostLost or (Timer <> '') or ((MissingMask <> 0) and (MissingMask <> (1 shl Galaxy.HumanPlayers.Count) - 1))
+        or (OthersParked <> 0) then
       Text := TurnStatusText;
     if Timer <> '' then
       if Text = '' then
@@ -2887,6 +3026,8 @@ begin
   WithdrawTurn := -1;
   Withdrawn := False;
   MissingMask := 0;
+  ParkedMask := 0;
+  LocalParked := ParkNone;
   HostLost := False;
   NotifyHostLost := False;
   Applied := 0;
@@ -2981,6 +3122,22 @@ begin
     Value := Withdrawals
   else if Name = 'cut' then
     Value := CutDays
+  else if Name = 'parked' then
+  begin
+    if CoopRole = crHost then
+    begin
+      if Peers <> nil then
+        for I := 0 to Peers.Count - 1 do
+          if TCoopPeer(Peers[I]).Parked <> ParkNone then
+            Inc(Value);
+    end
+    else
+      Value := LocalParked;
+  end
+  else if Name = 'parkdays' then
+    Value := ParkDays
+  else if Name = 'parkedsnapshots' then
+    Value := ParkedSnapshots
   else if Name = 'chats' then
     Value := ChatsShown
   else if Name = 'chatsent' then

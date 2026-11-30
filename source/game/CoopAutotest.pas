@@ -118,10 +118,13 @@ unit CoopAutotest;
 //                                  planets whose government a script has a dialogue at
 //   dialogues                      log the scripts' dialogues that start now for the active human
 //                                  (runs every dialogue's code: for finding test cases)
-//   land <n|name|empty|gov|script|far>   order the active human to land there (as a click on
-//                                  the planet in the star map does); script: a planet whose
+//   land <n|name|empty|gov|script|far|quest>   order the active human to land there (as a click
+//                                  on the planet in the star map does); script: a planet whose
 //                                  government a script has a dialogue at; far: the landable
-//                                  planet farthest from it
+//                                  planet farthest from it; quest: the planet of its text quest
+//   questplay <condition> [timeout=<s>]   play the open text quest with random choices (seeded
+//                                  by the human's number) until the condition holds (default
+//                                  600 s; checklist p5-parked); message boxes get ENTER
 //   aim                            every weapon of the active human at the nearest ship (not a
 //                                  station) in its range, as selecting weapons and clicking a
 //                                  ship does
@@ -167,7 +170,7 @@ implementation
 uses
   Classes, SysUtils, Types, EC_Buf, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
   GI_MessageBox, GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
-  fRuinsTalk, fShip2, fStarMap, fTalk;
+  fRuinsTalk, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger;
 
 type
   // The galaxy is not there: no game yet, or a co-op snapshot is being loaded. A condition
@@ -235,6 +238,11 @@ var
   RoamStopTurn: Integer;      // the day of the stop where the hangar was used (-1: not yet)
   RoamRepaired, RoamRefuelled: Boolean;
   RoamLastTarget: TObject;
+  // questplay (checklist p5-parked): the condition, its deadline and the choices made.
+  QuestActive: Boolean;
+  QuestCondition: string;
+  QuestDeadline: QWord;
+  QuestSteps: Integer;
 
 function OptionValue(const Name: string): string;
 var
@@ -1285,6 +1293,16 @@ begin
         Result := TPlanet(Star.Planets[I]);
     Exit;
   end;
+  // 'quest': the planet of the human's text quest (qtPlanetQuest) in this star.
+  if LowerCase(Which) = 'quest' then
+  begin
+    for I := 0 to GetPlayer.Quests.Count - 1 do
+      if (PQuest(GetPlayer.Quests[I]).QuestType = qtPlanetQuest)
+          and (PQuest(GetPlayer.Quests[I]).ObjectiveTarget is TPlanet)
+          and (TPlanet(PQuest(GetPlayer.Quests[I]).ObjectiveTarget).CurrentStar = Star) then
+        Exit(TPlanet(PQuest(GetPlayer.Quests[I]).ObjectiveTarget));
+    Exit;
+  end;
   // 'script': the first planet whose government a script has a dialogue at.
   if LowerCase(Which) = 'script' then
     for I := 0 to Star.Planets.Count - 1 do
@@ -1925,14 +1943,14 @@ begin
 end;
 
 // Scrolls the answers panel so that the whole row is inside it.
-procedure ScrollIntoView(Row: TObjectGI);
+procedure ScrollIntoView(Row: TObjectGI; const PanelName: string = 'TalkPA');
 var
   Panel: TObjectGI;
   Bar: TObjectGI;
   PanelBounds, RowBounds: TRect;
   Delta: Integer;
 begin
-  Panel := FindControl('TalkPA');
+  Panel := FindControl(PanelName);
   if not (Panel is TPanelScrollBarGI) then
     Exit;
   Bar := TPanelScrollBarGI(Panel).VerticalScrollBar;
@@ -2510,6 +2528,21 @@ begin
       TurnsActive := True;
       LastSignature := '';
     end
+    else if Command = 'questplay' then
+    begin
+      Timeout := 600;
+      if (Words.Count > 2) and (Copy(LowerCase(Words[Words.Count - 1]), 1, 8) = 'timeout=') then
+      begin
+        Timeout := StrToInt(Copy(Words[Words.Count - 1], 9, MaxInt));
+        Words.Delete(Words.Count - 1);
+      end;
+      QuestCondition := Describe(Words, 1);
+      QuestDeadline := GetTickCount64 + QWord(Timeout) * 1000;
+      RoamRandom := 2463534242 xor Cardinal(Galaxy.HumanPlayers.IndexOf(GetPlayer) + 1) * 104729;
+      QuestSteps := 0;
+      QuestActive := True;
+      LastSignature := '';
+    end
     else if Command = 'roam' then
     begin
       Timeout := 3600;
@@ -2838,6 +2871,55 @@ begin
   end;
 end;
 
+// questplay: one step of the open text quest. False when there is nothing to do: not in the
+// quest and no message box.
+function QuestStep: Boolean;
+var
+  Panel, Control: TObjectGI;
+  Choices: TList;
+  Pick: TObjectGI;
+  Center: TPoint;
+begin
+  Result := True;
+  if DialogOpen then
+  begin
+    TestLog('  ENTER on the message box');
+    AddMicro(mkKey, 0, 0, VK_RETURN, True, 80);
+    AddMicro(mkKey, 0, 0, VK_RETURN, False, StepPause);
+    Exit;
+  end;
+  if CurrentScreenId <> screenPlanetQuest then
+    Exit(False);
+  Panel := FindControl('ActionListWindow');
+  if Panel = nil then
+    Exit;
+  Choices := TList.Create;
+  try
+    // The choices TfPlanetQuest.QuestKeyDown counts: panels that answer a click.
+    Control := Panel.FirstChild;
+    while Control <> nil do
+    begin
+      if (Control is TPanelGI) and Control.Active
+          and (@Control.LeftButtonUpCallback = @TfPlanetQuest.ChoiceMouseUp) then
+        Choices.Add(Control);
+      Control := Control.NextSibling;
+    end;
+    if Choices.Count = 0 then
+    begin
+      TestLog('  no quest choice yet');
+      Exit;
+    end;
+    Pick := TObjectGI(Choices[RoamNext(Choices.Count)]);
+  finally
+    Choices.Free;
+  end;
+  Inc(QuestSteps);
+  ScrollIntoView(Pick, 'ActionListWindow');
+  Center := ControlCenter(Pick);
+  TestLog(Format('  quest choice %d (day %d) at %d,%d', [QuestSteps, Galaxy.CurrentTurn, Center.X, Center.Y]));
+  QueueClick(Center.X, Center.Y, False);
+end;
+
 procedure Tick;
 var
   Now: QWord;
@@ -2910,6 +2992,27 @@ begin
           else
             Finish(ResultFailed, 'endturns: no message box, talk or end-turn button on screen '
                 + ScreenName(Ord(CurrentScreenId)));
+        end;
+        Exit;
+      end;
+      if QuestActive then
+      begin
+        if EvaluateWaiting(QuestCondition, Detail) then
+        begin
+          QuestActive := False;
+          TestLog(Format('  reached after %d quest choices: %s', [QuestSteps, QuestCondition]));
+          NextTime := Now + 100;
+        end
+        else if Now > QuestDeadline then
+          Finish(ResultFailed, Format('questplay: %d choices without %s (%s)', [QuestSteps, QuestCondition, Detail]))
+        else if not GameIdle or (Galaxy = nil) or (GetPlayer = nil) then
+          NextTime := Now + 100
+        else
+        begin
+          NextTime := Now + 700;
+          LastSignature := '';
+          if not QuestStep then
+            Finish(ResultFailed, 'questplay: no quest or message box on screen ' + ScreenName(Ord(CurrentScreenId)));
         end;
         Exit;
       end;

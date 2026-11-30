@@ -470,3 +470,10 @@ too early" without a non-modal wait, which needs continuous time's step 3. Chose
 counting the timer from the start of the day, which would hurry players who are not holding
 anyone, and over a host that only warns, which would let one player hold the others forever.
 
+
+## 2026-12-01: A parked ranger is one the day does not wait for
+
+Parking (`p5-parked`) is a flag on the client's connection, not ship state: the ship is landed
+during a quest or a planetary battle and out of the star in a black hole, so it is safe without
+extra invulnerability. The host only stops waiting for its orders and tells the others, who see
+it in the turn banner. The flag is not in the save; it lives as long as the minigame screen.
