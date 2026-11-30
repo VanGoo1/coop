@@ -416,3 +416,11 @@ their ranger. Each guest chooses a numbered place, name, race and career before 
 The host generates the galaxy with those choices. The launcher in the distribution plan
 still locates and checks the original installation. This keeps one network connection
 per guest from the lobby through play and reuses the existing scripted network tests.
+
+## 2026-11-30: Chat moves to phase 4, MinigameResult to phase 5
+
+Phase 3 listed six messages. Command, Ready, StateSnapshot and Film work, so the item is
+closed. Chat does not depend on anything else in phase 4 and sits with the turn timer and
+the waiting UI. MinigameResult waits for phase 5: until a ship can be parked and a quest
+runs in `StandaloneQuestMode`, nothing would send or receive it, and its format would be a
+guess. The phase 5 items for quests, battles and the arcade carry it.
