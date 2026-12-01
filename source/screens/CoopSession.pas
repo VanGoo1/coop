@@ -104,6 +104,11 @@ const
   ParkBattle = 2;
   ParkArcade = 3;
 
+  // What a minigame result the client waits for is (its wait's text).
+  rkQuest = 0;
+  rkBattle = 1;
+  rkArcade = 2;
+
 // This copy's ranger goes into a minigame (Kind) or back to the galaxy (ParkNone). A client
 // tells the host; the host shows its own in the turn status. Nothing in single player.
 procedure CoopSetParked(Kind: Byte);
@@ -127,6 +132,15 @@ procedure CoopBattleStarted;
 procedure CoopSendBattleResult(Source: Byte; MapId, Difficulty, Mode: Integer; const Statistics: TPlanetBattleStatistics;
     Money: Integer);
 procedure CoopBattleLeft;
+
+// The arcade of a black hole (checklist p5-arcade). CoopArcadeDue: on a client, the film is over
+// and the snapshot has the ranger in a black hole whose arcade it has not played yet (the host
+// flies it through like any ship meanwhile). CoopArcadeStarted: the ranger is parked; a client
+// notes its ship. CoopArcadeFinished: a client sends the host what the arcade changed and waits
+// for a snapshot with it; every copy comes back from the park.
+function CoopArcadeDue: Boolean;
+procedure CoopArcadeStarted;
+procedure CoopArcadeFinished;
 
 // Submit once and wait on the current screen until the host supplies the new day.
 function CoopWaitForNextSnapshot: Boolean;
@@ -335,8 +349,12 @@ var
   // ranger's items before it.
   BattleStartTurn: Integer = -1;
   BattleItemsBefore: TItemIds;
-  // The result that ResultWait waits for is a battle's (the wait's text).
-  ResultOfBattle: Boolean = False;
+  // What the result that ResultWait waits for is (the wait's text): rk*.
+  ResultKind: Byte = 0;
+  // The client's arcade (p5-arcade): the hole whose arcade it played (0 none), and its ship then.
+  ArcadeHoleId: Cardinal = 0;
+  ArcadeActive: Boolean = False;
+  ArcadeStart: TArcadeStart;
   ResultWait: Boolean = False;
   ResultAnswered: Boolean = False;
   ResultSequence: Cardinal;
@@ -1497,7 +1515,8 @@ begin
     if MissingMask = 0 then Exit('');
   end
   else if HostLost or (Server = nil) then Exit('')
-  else if ResultWait and ResultOfBattle then Exit(LocalizedText('Coop.BattleResultSent') + #13#10 + TurnStatusText)
+  else if ResultWait and (ResultKind = rkBattle) then Exit(LocalizedText('Coop.BattleResultSent') + #13#10 + TurnStatusText)
+  else if ResultWait and (ResultKind = rkArcade) then Exit(LocalizedText('Coop.ArcadeResultSent') + #13#10 + TurnStatusText)
   else if ResultWait then Exit(LocalizedText('Coop.QuestResultSent') + #13#10 + TurnStatusText)
   else if (Pending <> nil) or Withdrawn then Exit('')
   else if WithdrawTurn >= 0 then Exit(LocalizedText('Coop.Withdrawing'));
@@ -2346,7 +2365,7 @@ end;
 
 // A minigame's result has gone to the host (the last command sent): the client keeps its
 // screen until a snapshot with it comes, and drops the one that waits.
-procedure NoteResultSent(Battle: Boolean);
+procedure NoteResultSent(Kind: Byte);
 begin
   if (Server = nil) or (Slot < 0) then
     Exit;
@@ -2354,7 +2373,7 @@ begin
   ResultSequence := CommandSequence;
   ResultWait := True;
   ResultAnswered := False;
-  ResultOfBattle := Battle;
+  ResultKind := Kind;
   if Pending <> nil then
   begin
     Inc(StaleDropped);
@@ -2394,7 +2413,7 @@ begin
   end;
   QuestStartTurn := -1;
   QuestItemsBefore := nil;
-  NoteResultSent(False);
+  NoteResultSent(rkQuest);
 end;
 
 procedure CoopBattleStarted;
@@ -2427,7 +2446,7 @@ begin
     end;
     BattleStartTurn := -1;
     BattleItemsBefore := nil;
-    NoteResultSent(True);
+    NoteResultSent(rkBattle);
   end;
   CoopSetParked(ParkNone);
 end;
@@ -2436,6 +2455,57 @@ procedure CoopBattleLeft;
 begin
   BattleStartTurn := -1;
   BattleItemsBefore := nil;
+  CoopSetParked(ParkNone);
+end;
+
+function CoopArcadeDue: Boolean;
+var
+  Hole: Cardinal;
+begin
+  Result := False;
+  if (CoopRole <> crClient) or (Galaxy = nil) or (GetPlayer = nil) then
+    Exit;
+  if not GetPlayer.InHyperspace or (GetPlayer.Order <> soJumpHole) or not (GetPlayer.OrderTarget is THole) then
+  begin
+    // Out of the hole: the next one has its arcade again.
+    ArcadeHoleId := 0;
+    Exit;
+  end;
+  Hole := THole(GetPlayer.OrderTarget).Id;
+  if (Hole = ArcadeHoleId) or (Pos('SkipAB', THole(GetPlayer.OrderTarget).ArcadeMapName) = 1) then
+    Exit;
+  ArcadeHoleId := Hole;
+  LogGameMessage(gllInfo, 'net', WideFormat('%s is in the black hole %d on day %d: its arcade opens',
+      [GetPlayer.Name, Hole, Galaxy.CurrentTurn]));
+  Result := True;
+end;
+
+procedure CoopArcadeStarted;
+begin
+  if (Galaxy = nil) or (GetPlayer = nil) then
+    Exit;
+  CoopSetParked(ParkArcade);
+  ArcadeActive := CoopRole = crClient;
+  if ArcadeActive then
+    ArcadeStart := NoteArcadeStart(GetPlayer);
+end;
+
+procedure CoopArcadeFinished;
+var
+  Command: TBufEC;
+begin
+  if ArcadeActive and (Galaxy <> nil) and (GetPlayer <> nil) then
+  begin
+    Command := TBufEC.Create;
+    try
+      WriteArcadeResult(Command, GetPlayer, ArcadeStart);
+      SendCommand(Command, WideFormat('arcade result: hull %d', [GetPlayer.GetHull.HullPoints]));
+    finally
+      Command.Free;
+    end;
+    NoteResultSent(rkArcade);
+  end;
+  ArcadeActive := False;
   CoopSetParked(ParkNone);
 end;
 
@@ -3245,6 +3315,8 @@ begin
   ResultWait := False;
   QuestStartTurn := -1;
   BattleStartTurn := -1;
+  ArcadeHoleId := 0;
+  ArcadeActive := False;
   HostLost := False;
   NotifyHostLost := False;
   Applied := 0;

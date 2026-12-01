@@ -88,7 +88,11 @@ unit CoopAutotest;
 //   cheat satellite <human>        a satellite into the hold
 //   cheat loot <human>             a stack of 4 protoplasm found on the planet where it is landed
 //   cheat questdays <n>            the open text quest takes n days, as its steps with days do
+//   hole                           order the active human into the first black hole of its star
 //   cheat battleresult <n>         while no battle engine is loaded, planetary battles end with n
+//   cheat arcadeexit <hull>        in a black hole's arcade: the ship is left with hull points, gets
+//                                  a copy of its first equipment and 3 units of the first goods it
+//                                  has room for, and leaves the arcade (as its exit zone does)
 //                                  (2 lost, 3 won, 4 cancelled; 0 a plain win), with made-up
 //                                  statistics
 //   cheat scriptvar <script> <var> <n>   set a running script's variable (e.g. MS_Begin
@@ -175,7 +179,7 @@ procedure StartCoopAutotest;
 implementation
 
 uses
-  Classes, SysUtils, Types, EC_Buf, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
+  Classes, SysUtils, Types, EC_Buf, ab_MainForm, ab_Ship, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
   GI_MessageBox, GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
   fRuinsTalk, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, Robot;
 
@@ -1067,6 +1071,8 @@ begin
   end
   else if Field = 'docked' then
     Result := Ord(not Human.InNormalSpace)
+  else if Field = 'hyper' then
+    Result := Ord(Human.InHyperspace)
   else if Field = 'debt' then
     Result := Human.TimeDebt
   else if Field = 'inrange' then
@@ -1188,7 +1194,7 @@ begin
       or (Field = 'stored') or (Field = 'units') or (Field = 'goods') or (Field = 'skills') or (Field = 'freeexp')
       or (Field = 'hullid') or (Field = 'modules') or (Field = 'config') or (Field = 'floating')
       or (Field = 'satellites') or (Field = 'loot') or (Field = 'tranc') or (Field = 'trancgoods') or (Field = 'trancskills')
-      or (Field = 'relation') or (Field = 'battles') or (Field = 'nobattles') or (Field = 'wins') or (Field = 'closed') or (Field = 'prison')
+      or (Field = 'relation') or (Field = 'battles') or (Field = 'nobattles') or (Field = 'wins') or (Field = 'hyper') or (Field = 'closed') or (Field = 'prison')
       or (Field = 'station') or (Field = 'nodes') or (Field = 'carried') or (Field = 'loan') or (Field = 'deposit')
       or (Field = 'policy') or (Field = 'stimulants') or (Field = 'diseases');
 end;
@@ -2243,6 +2249,37 @@ begin
   PostGameMessage(WM_CLOSE, 0, 0);
 end;
 
+// cheat arcadeexit: what a flight through the arcade may leave on the ship, then its way out.
+procedure ExitArcade(Hull: Integer);
+var
+  I: Integer;
+  Human: TPlayer;
+  Item: TItem;
+begin
+  Human := GetPlayer;
+  if (CurrentScreenId <> screenArcadeBattle) or (Human = nil) or (PlayerArcadeShip = nil) then
+    raise Exception.Create('no arcade is open');
+  PlayerArcadeShip.Health := Hull;
+  for I := 0 to Human.Inventory.Count - 1 do
+  begin
+    Item := TItem(Human.Inventory[I]);
+    if (Item is TEquipment) and not (Item is THull) then
+    begin
+      Item := TEquipment(Item).Clone;
+      TEquipment(Item).EquippedFlag := 0;
+      Human.Inventory.Add(Item);
+      LogGameMessage(gllInfo, 'autotest', WideFormat('  picked up item %d', [Item.Id]));
+      Break;
+    end;
+  end;
+  if Human.GetCargoFreeSpace >= 3 then
+  begin
+    Inc(Human.CargoGoods[0].Count, 3);
+    Human.RefreshDerivedStats(True);
+  end;
+  ArcadeBattleScreen.BeginBattleExit;
+end;
+
 procedure RunCommand(const Line: string);
 var
   Words: TStringList;
@@ -2256,6 +2293,7 @@ var
   Weapon: TWeapon;
   Target: TShip;
   Slot: TShopSlot;
+  Hole: THole;
 begin
   Words := TStringList.Create;
   try
@@ -2540,6 +2578,8 @@ begin
       else if LowerCase(Words[1]) = 'battleresult' then
         // How the next planetary battles end while no battle engine is loaded (Robot.FRun).
         RobotTestResult := StrToInt(Words[2])
+      else if LowerCase(Words[1]) = 'arcadeexit' then
+        ExitArcade(StrToInt(Words[2]))
       else if LowerCase(Words[1]) = 'questdays' then
       begin
         // As a step of the open text quest that takes days does (TTextQuest -> AdvanceDays).
@@ -2629,6 +2669,23 @@ begin
       end;
       GetPlayer.OrderLanding(StarPlanet(Text), False);
       TestLogW('  landing on ' + StarPlanet(Text).Name);
+    end
+    else if Command = 'hole' then
+    begin
+      // The order a click on a black hole of the star in the star map gives (TfStarMap).
+      Hole := nil;
+      for Index := 0 to Galaxy.Holes.Count - 1 do
+        if THole(Galaxy.Holes[Index]).Star1 = GetPlayer.CurrentStar then
+        begin
+          Hole := THole(Galaxy.Holes[Index]);
+          Break;
+        end;
+      if Hole = nil then
+        raise Exception.Create('no black hole in the star');
+      GetPlayer.FollowTarget := nil;
+      GetPlayer.OrderJumpHole(Hole, False);
+      GetPlayer.BuildOrderMovementPath(FullPathNodeLimit);
+      TestLogW(WideFormat('  into the hole %d to %s', [Hole.Id, Hole.Star2.Name]));
     end
     else if Command = 'dock' then
     begin

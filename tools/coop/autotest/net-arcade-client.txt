@@ -1,0 +1,40 @@
+# p5-arcade, client side (with net-arcade-host.txt): the second human takes off and flies into the
+# test black hole of its star (--coop-test-hole). When the film shows it gone into the hole, its
+# arcade opens here; a cheat leaves it with less hull, a copied piece of equipment and 3 units of
+# goods; the result goes to the host, which flies the ship out of the hole with them.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+set s0 star 2
+hole
+endturns screen=arcade timeout=900
+waitfor idle timeout=300
+assert hyper 2 == 1
+set i1 items 2 + 1
+set g1 goods 2 + 3
+set n net:applied
+cheat arcadeexit 40
+waitfor screen=starmap timeout=300
+waitfor net:applied > $n timeout=300
+waitfor idle
+assert net:staledropped >= 1
+assert items 2 == $i1
+assert goods 2 == $g1
+assert hull 2 <= 40
+shot client-after-arcade
+endturns hyper 2 == 0 timeout=900
+waitfor idle
+assert star 2 != $s0
+assert items 2 == $i1
+assert net:mismatched == 0
+shot client-out
+end

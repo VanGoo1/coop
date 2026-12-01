@@ -64,6 +64,7 @@ const
     '    InMinigame=Заняты квестом или боем' + #13#10 +
     '    QuestResultSent=Итоги квеста переданы ведущему. Ждём ответа…' + #13#10 +
     '    BattleResultSent=Итоги боя переданы ведущему. Ждём ответа…' + #13#10 +
+    '    ArcadeResultSent=Итоги перелёта через чёрную дыру переданы ведущему. Ждём ответа…' + #13#10 +
     '    TimeDebt=Рейнджер ещё занят квестом, осталось дней' + #13#10 +
     '    HotSeat ^{' + #13#10 +
     '        Turn=Ход рейнджера <Player>.' + #13#10 +
@@ -112,6 +113,7 @@ const
     '    InMinigame=Busy in a quest or battle' + #13#10 +
     '    QuestResultSent=The quest''s outcome has gone to the host. Waiting for the reply…' + #13#10 +
     '    BattleResultSent=The battle''s outcome has gone to the host. Waiting for the reply…' + #13#10 +
+    '    ArcadeResultSent=The black hole flight''s outcome has gone to the host. Waiting for the reply…' + #13#10 +
     '    TimeDebt=The ranger is still busy with the quest, days left' + #13#10 +
     '    HotSeat ^{' + #13#10 +
     '        Turn=Ranger <Player>''s turn.' + #13#10 +

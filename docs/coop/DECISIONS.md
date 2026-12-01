@@ -517,3 +517,17 @@ snapshot again (before, only until the host had sent one: the next dialogue step
 too late and was refused). Script battles and the Terron battle are not carried yet: a script's
 sequel is not carried for its quests either, and the Terron battle on a client never starts (the
 film's end on a client starts no day-end screen).
+
+## 2026-12-01: The arcade's loot is the client's; the host's own arcade holds the day
+
+A client's ranger that enters a black hole plays the arcade on its own computer (`p5-arcade`),
+parked. What it brings out (the hull, the items picked up, made with the arcade's own random,
+the items and goods thrown out) goes to the host in `ckMinigameResult`, and the host recreates
+the new items from their saved form, as `TEquipment.Clone` does. So the loot is decided by the
+client, as the player saw it; the host does not roll it again. The way out (the hole's other
+star, the days of the passage) stays the host's.
+
+The host's own arcade holds the day like its text quest: the clients give orders and wait. In
+single play the days of the passage are computed after the arcade, so nothing is lost. Computing
+days for the others meanwhile is left to a separate built-in server (plan, part 9), where the host
+is one more player.

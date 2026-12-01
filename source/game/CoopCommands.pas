@@ -66,6 +66,12 @@ unit CoopCommands;
 //     time ms, robots built, robots destroyed, turrets built, turrets destroyed, buildings
 //     destroyed), i32 the money the client's ranger got, u16 count and u32 ids of the items it got.
 //     A battle passes no day: it is made on the day it was fought.
+//     For the arcade of a black hole (mgArcade, checklist p5-arcade): i32 the hull's points, u16
+//     count and per item gone (thrown out) u32 id, u16 count and per stack whose units changed
+//     u32 id and i32 units, u16 count and per new item u8 list (0 hold and equipment, 1
+//     artefacts), u32 the client's id, u8 item type, u32 size and the item as the save writes it
+//     (TItem.SaveToBuffer), u8 count and per good whose cargo changed u8 good, i32 units, i32 cost
+//     (both added). Made on the day the ranger went into the hole.
 // A location is u8 kind (1 planet, 2 station, 0 none) and u32 id. A possession is u8 kind:
 //   pkGoods (storage only): u8 good, i32 quantity, i32 cost; else u32 item id, u8 equipped,
 //   u32 assigned slot, then for pkCountable u8 item type, str config block, i32 dominator
@@ -110,6 +116,7 @@ const
   // Minigames whose result is a command (ckMinigameResult).
   mgTextQuest = 1;
   mgPlanetBattle = 2;
+  mgArcade = 3;
 
   // Whose planetary battle it was (ckMinigameResult, mgPlanetBattle).
   pbGovernment = 1;       // the government's, offered at this planet (fGov)
@@ -306,6 +313,20 @@ procedure WriteQuestResult(Buffer: TBufEC; Human: TPlayer; StartTurn, Days: Inte
 // the Items it got.
 procedure WriteBattleResult(Buffer: TBufEC; Human: TPlayer; Source: Byte; MapId, Difficulty, Mode: Integer;
     const Statistics: TPlanetBattleStatistics; Money: Integer; const Items: array of TItem);
+
+type
+  // What Human had when it went into the arcade (NoteArcadeStart), to tell what the arcade
+  // changed (WriteArcadeResult).
+  TArcadeStart = record
+    Ids: TItemIds;
+    Units: array of Integer;   // per id: a stack's units, -1 not a stack
+    Goods: array[TGoodsIndex] of TCargoGoodsEntry;
+  end;
+
+function NoteArcadeStart(Human: TPlayer): TArcadeStart;
+// Human is out of the arcade (ckMinigameResult, mgArcade): its hull and what it picked up and
+// threw out there since Start.
+procedure WriteArcadeResult(Buffer: TBufEC; Human: TPlayer; const Start: TArcadeStart);
 
 // Human has packed its tranclucator Ship into an artefact in its storage here.
 procedure WriteStoreTranclucator(Buffer: TBufEC; Human: TPlayer; Ship: TShip);
@@ -4058,6 +4079,255 @@ begin
   Result := True;
 end;
 
+{ The arcade }
+
+function HumanItemById(Human: TPlayer; Id: Cardinal; out List: TList): TItem;
+var
+  I: Integer;
+begin
+  Result := nil;
+  List := Human.Inventory;
+  for I := 0 to Human.Inventory.Count - 1 do
+    if TItem(Human.Inventory[I]).Id = Id then
+      Exit(TItem(Human.Inventory[I]));
+  List := Human.Artefacts;
+  for I := 0 to Human.Artefacts.Count - 1 do
+    if TItem(Human.Artefacts[I]).Id = Id then
+      Exit(TItem(Human.Artefacts[I]));
+  List := nil;
+end;
+
+function StackUnits(Item: TItem): Integer;
+begin
+  if Item is TCountableItem then
+    Result := TCountableItem(Item).StackCount
+  else
+    Result := -1;
+end;
+
+function NoteArcadeStart(Human: TPlayer): TArcadeStart;
+var
+  I: Integer;
+  List: TList;
+  Good: TGoodsIndex;
+begin
+  Result.Ids := HumanItemIds(Human);
+  SetLength(Result.Units, Length(Result.Ids));
+  for I := 0 to High(Result.Ids) do
+    Result.Units[I] := StackUnits(HumanItemById(Human, Result.Ids[I], List));
+  for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
+    Result.Goods[Good] := Human.CargoGoods[Good];
+end;
+
+procedure WriteArcadeResult(Buffer: TBufEC; Human: TPlayer; const Start: TArcadeStart);
+var
+  I, J: Integer;
+  Now, Gone, Changed: TItemIds;
+  New: TItemArray;
+  Item: TItem;
+  List: TList;
+  Found: Boolean;
+  Good: TGoodsIndex;
+  Goods: array of TGoodsIndex;
+  Saved: TBufEC;
+begin
+  Now := HumanItemIds(Human);
+  Gone := nil;
+  Changed := nil;
+  for I := 0 to High(Start.Ids) do
+  begin
+    Item := HumanItemById(Human, Start.Ids[I], List);
+    if Item = nil then
+      Insert(Start.Ids[I], Gone, Length(Gone))
+    else if StackUnits(Item) <> Start.Units[I] then
+      Insert(Start.Ids[I], Changed, Length(Changed));
+  end;
+  New := nil;
+  for I := 0 to High(Now) do
+  begin
+    Found := False;
+    for J := 0 to High(Start.Ids) do
+      if Start.Ids[J] = Now[I] then
+        Found := True;
+    if Found then
+      Continue;
+    Item := HumanItemById(Human, Now[I], List);
+    // A tranclucator is a ship too; the arcade gives none.
+    if (Item = nil) or (Item is TArtefactTranclucator) then
+      LogGameMessage(gllWarning, 'net', WideFormat('Item %d from the arcade is not carried', [Now[I]]))
+    else
+      Insert(Item, New, Length(New));
+  end;
+  Goods := nil;
+  for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
+    if (Human.CargoGoods[Good].Count <> Start.Goods[Good].Count)
+        or (Human.CargoGoods[Good].TotalCost <> Start.Goods[Good].TotalCost) then
+      Insert(Good, Goods, Length(Goods));
+  Buffer.AddByte(ckMinigameResult);
+  Buffer.AddDWord(Human.Id);
+  Buffer.AddByte(mgArcade);
+  Buffer.AddInt32(Human.GetHull.HullPoints);
+  Buffer.AddWord(Length(Gone));
+  for I := 0 to High(Gone) do
+    Buffer.AddDWord(Gone[I]);
+  Buffer.AddWord(Length(Changed));
+  for I := 0 to High(Changed) do
+  begin
+    Buffer.AddDWord(Changed[I]);
+    Buffer.AddInt32(StackUnits(HumanItemById(Human, Changed[I], List)));
+  end;
+  Buffer.AddWord(Length(New));
+  Saved := TBufEC.Create;
+  try
+    for I := 0 to High(New) do
+    begin
+      Saved.Clear;
+      New[I].SaveToBuffer(Saved);
+      Buffer.AddByte(Ord(Human.Artefacts.IndexOf(New[I]) >= 0));
+      Buffer.AddDWord(New[I].Id);
+      Buffer.AddByte(Ord(New[I].ItemType));
+      Buffer.AddInt32(Saved.DataSize);
+      if Saved.DataSize > 0 then
+        Buffer.AddBytes(Saved.Data, Saved.DataSize);
+    end;
+  finally
+    Saved.Free;
+  end;
+  Buffer.AddByte(Length(Goods));
+  for I := 0 to High(Goods) do
+  begin
+    Buffer.AddByte(Goods[I]);
+    Buffer.AddInt32(Integer(Human.CargoGoods[Goods[I]].Count) - Integer(Start.Goods[Goods[I]].Count));
+    Buffer.AddInt32(Integer(Human.CargoGoods[Goods[I]].TotalCost) - Integer(Start.Goods[Goods[I]].TotalCost));
+  end;
+end;
+
+// ckMinigameResult, mgArcade: what the client's arcade changed on Human's ship. The loot is the
+// client's (DECISIONS.md): the new items are made again from their saved form with the host's ids.
+function ArcadeResult(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString): Boolean;
+var
+  Hull, Count, I, Units, Size, Gone, Changed, Missing: Integer;
+  Id, ClientId: Cardinal;
+  Item: TItem;
+  List: TList;
+  ToArtefacts: Boolean;
+  ItemType: Byte;
+  Saved: TBufEC;
+  ClientIds: TItemIds;
+  HostItems: TItemArray;
+  Good: Byte;
+  GoodsText: UnicodeString;
+  DeltaCount, DeltaCost: Integer;
+begin
+  Result := False;
+  Hull := Buffer.GetInt32;
+  Gone := 0;
+  Changed := 0;
+  Missing := 0;
+  if Human.GetHull = nil then
+  begin
+    Text := 'the ranger has no hull';
+    Exit;
+  end;
+  Human.GetHull.HullPoints := Max(1, Min(Hull, Human.GetHull.Weight));
+  Count := Buffer.GetWord;
+  for I := 0 to Count - 1 do
+  begin
+    Id := HostItemId(Human, Buffer.GetUInt32);
+    Item := HumanItemById(Human, Id, List);
+    if (Item = nil) or (Item is THull) then
+    begin
+      Inc(Missing);
+      Continue;
+    end;
+    List.Remove(Item);
+    Item.Free;
+    Inc(Gone);
+  end;
+  Count := Buffer.GetWord;
+  for I := 0 to Count - 1 do
+  begin
+    Id := HostItemId(Human, Buffer.GetUInt32);
+    Units := Buffer.GetInt32;
+    Item := HumanItemById(Human, Id, List);
+    if (Item is TCountableItem) and (Units > 0) then
+    begin
+      TCountableItem(Item).StackCount := Units;
+      Inc(Changed);
+    end
+    else
+      Inc(Missing);
+  end;
+  Count := Buffer.GetWord;
+  SetLength(ClientIds, Count);
+  SetLength(HostItems, 0);
+  Saved := TBufEC.Create;
+  try
+    for I := 0 to Count - 1 do
+    begin
+      ToArtefacts := Buffer.GetByte <> 0;
+      ClientId := Buffer.GetUInt32;
+      ItemType := Buffer.GetByte;
+      Size := Buffer.GetInt32;
+      if (Size < 0) or (Size > Buffer.DataSize - Buffer.Position) then
+      begin
+        Text := WideFormat('item %d of %d bytes, %d left', [ClientId, Size, Buffer.DataSize - Buffer.Position]);
+        Exit;
+      end;
+      Saved.Clear;
+      Saved.SetSize(Size);
+      if Size > 0 then
+        Buffer.ReadBytes(Saved.Data, Size);
+      Saved.SetPosition(0);
+      // As TEquipment.Clone: the item as saved, with an id of the host's.
+      Id := Galaxy.NextItemId;
+      Item := CreateItemByType(MigrateSavedItemType(ItemType));
+      LoadedSaveVersion := CurrentSaveVersion;
+      Item.LoadFromBuffer(Saved, Galaxy);
+      Item.ResolveLoadedReferences(Galaxy);
+      Item.Id := Id;
+      Galaxy.NextItemId := Id + 1;
+      if Item is TEquipment then
+        TEquipment(Item).EquippedFlag := 0;
+      if ToArtefacts then
+        Human.Artefacts.Add(Item)
+      else
+        Human.Inventory.Add(Item);
+      ClientIds[Length(HostItems)] := ClientId;
+      SetLength(HostItems, Length(HostItems) + 1);
+      HostItems[High(HostItems)] := Item;
+    end;
+  finally
+    Saved.Free;
+  end;
+  SetLength(ClientIds, Length(HostItems));
+  GoodsText := '';
+  Count := Buffer.GetByte;
+  for I := 0 to Count - 1 do
+  begin
+    Good := Buffer.GetByte;
+    DeltaCount := Buffer.GetInt32;
+    DeltaCost := Buffer.GetInt32;
+    if Good > High(TGoodsIndex) then
+      Continue;
+    Human.CargoGoods[Good].Count := Max(0, Integer(Human.CargoGoods[Good].Count) + DeltaCount);
+    Human.CargoGoods[Good].TotalCost := Max(0, Integer(Human.CargoGoods[Good].TotalCost) + DeltaCost);
+    if DeltaCount >= 0 then
+      GoodsText := GoodsText + WideFormat(' %s +%d', [UnicodeString(GoodsMarket[Good].TradeName), DeltaCount])
+    else
+      GoodsText := GoodsText + WideFormat(' %s %d', [UnicodeString(GoodsMarket[Good].TradeName), DeltaCount]);
+  end;
+  Human.RefreshDerivedStats(True);
+  NoteNewItems(Human, ClientIds, HostItems);
+  Text := WideFormat('the arcade: hull %d, %d items new, %d gone, %d stacks changed', [Human.GetHull.HullPoints,
+      Length(HostItems), Gone, Changed]);
+  if Missing > 0 then
+    Text := Text + WideFormat(', %d not found', [Missing]);
+  if GoodsText <> '' then
+    Text := Text + ', goods' + GoodsText;
+  Result := True;
+end;
+
 function QuestSourceName(Source: Byte): UnicodeString;
 begin
   case Source of
@@ -4100,6 +4370,8 @@ begin
   Minigame := Buffer.GetByte;
   if Minigame = mgPlanetBattle then
     Exit(BattleResult(Human, Buffer, Text));
+  if Minigame = mgArcade then
+    Exit(ArcadeResult(Human, Buffer, Text));
   if Minigame <> mgTextQuest then
   begin
     Text := WideFormat('unknown minigame %d', [Minigame]);

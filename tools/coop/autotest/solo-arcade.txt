@@ -1,0 +1,36 @@
+# p5-arcade, regression for single play: the ranger flies into the test black hole, its arcade
+# opens after the film, and after it the days of the passage are computed here as before; the
+# co-op hooks of the arcade must change nothing without a network.
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/solo-arcade.txt -GameArgs '--coop-test-hole'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300
+click Ok                                   # the intro's arrow, once the galaxy is made
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=120
+waitfor idle
+set s0 star 1
+hole
+endturns screen=arcade timeout=900
+waitfor idle timeout=300
+set i1 items 1 + 1
+cheat arcadeexit 40
+endturns hyper 1 == 0 timeout=900
+waitfor idle
+assert star 1 != $s0
+assert items 1 == $i1
+assert hull 1 <= 40
+shot h1-out
+end

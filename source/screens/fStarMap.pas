@@ -7147,7 +7147,18 @@ begin
         StopTurnFilm(True);
         CoopNetworkFilmFinished;
         NetworkTarget := PlayerScreen(GetPlayer);
-        if (NetworkTarget = screenStarMap) and not NetworkDeparture then
+        if CoopArcadeDue then
+        begin
+          // The ranger went into a black hole during the day (p5-arcade): its arcade is played
+          // here, as after the film of a hole in single play; the host flies it through.
+          ArcadeBattleScreen.SelectedMapName := (GetPlayer.OrderTarget as THole).ArcadeMapName;
+          RequestedScreenId := screenArcadeBattle;
+          LoadPanel.SelectBackgroundStyle(2);
+          LoadPanel.RefreshBackgroundImages;
+          LoadPanel.StartClosingShutters;
+          ReleaseAllTextureSurfaces;
+        end
+        else if (NetworkTarget = screenStarMap) and not NetworkDeparture then
         begin
           AnimateSpacePanelOnResume := True;
           StartOrderMode;

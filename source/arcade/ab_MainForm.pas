@@ -242,6 +242,7 @@ implementation
 
 uses
   GameDiagnostics,
+  CoopSession,
   EC_Thread,
   GameWindow,
   GI_GI,
@@ -569,6 +570,9 @@ begin
     ActiveArcadeRequestShips := ActiveArcadeRequest.Ships
   else
     ActiveArcadeRequestShips := nil;
+  // Co-op (p5-arcade): the ranger in a black hole is parked while it plays.
+  if (Galaxy <> nil) and (GetPlayer <> nil) and (ActiveArcadeRequest = nil) and (GetPlayer.Order = soJumpHole) then
+    CoopArcadeStarted;
   if (Galaxy <> nil) and (GetPlayer <> nil) and (ActiveArcadeRequest = nil) and not Galaxy.IsChaoticRandomEnabled then
   begin
     if GetPlayer.TransitOriginStar <> nil then
@@ -3518,6 +3522,13 @@ begin
     RequestedScreenId := screenGameEnd;
     RequestClose(1);
   end
+  else if CoopNetworkClient and (RequestedScreenId = screenStarMap) then
+  begin
+    // Co-op network client (p5-arcade): the host flies the ship through the hole and computes
+    // the days; the star map waits there for the host's galaxy with the arcade's result.
+    StarMapScreen.ResumeMode := smrNormal;
+    CampaignTransitionStarted := True;
+  end
   else
   begin
     if RequestedScreenId <> screenStarMap then
@@ -4617,6 +4628,9 @@ begin
       GetPlayer.GetHull.HullPoints := PlayerArcadeShip.Health;
       if not (GetPlayer.Order in [soJump, soJumpHole]) then
         GetPlayer.InHyperspace := False;
+      // Co-op (p5-arcade): a client sends what the arcade changed; every copy unparks.
+      if ActiveArcadeRequest = nil then
+        CoopArcadeFinished;
     end;
     if ActiveArcadeRequest <> nil then
     begin

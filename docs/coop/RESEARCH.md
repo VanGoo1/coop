@@ -645,6 +645,39 @@ DECISIONS.md, 2026-12-01. No protocol change: `ckMinigameResult` gets minigame `
   script and Terron battles built in: `20261201-115253-net` passed; `net-questres` and `net-gov` (the
   changed `ResultTurn` rule) pass too (`20261201-115433-net`, `20261201-120038-net`).
 
+### The black hole's arcade in a network game (2026-12-01, checklist `p5-arcade`)
+
+- In single play the arcade opens at the end of the day's film, when the player's ship went into
+  a hole (`fStarMap`, stage 31, `RequestHyperspaceScreen`). After the arcade,
+  `TfAB.FinishCampaignTransition` computes the days of the passage itself (the galaxy, then the
+  player's star), so no day passes while the arcade is played.
+- On a network client the film's end goes another way (`NetworkTarget := PlayerScreen`), so
+  before p5-arcade a client's ranger flew through the hole with no arcade, like any ship on the
+  host (seen in the run `20261201-122241-net`: the hole entered on day 309, out at the other star
+  on day 310, every fingerprint matching).
+- Now `CoopArcadeDue` (CoopSession) opens the arcade there when the snapshot has the client's
+  ranger `InHyperspace` with `Order = soJumpHole` towards a hole it has not played yet
+  (`ArcadeHoleId`; holes whose map name begins with `SkipAB` have none). `TfAB.OnOpen` parks the
+  ranger (`ParkArcade`) when no script's arcade is running (`ActiveArcadeRequest = nil`).
+  `TfAB.BeginBattleExit` sends the result and unparks. On a client `FinishCampaignTransition`
+  computes no days: it goes back to the star map, which waits for the host's galaxy
+  (`ResultWait`).
+- The result (`ckMinigameResult`, `mgArcade`) is what changed on the ship between the start and
+  the exit: hull points, ids of the hold and artefact items that are gone, stacks whose units
+  changed, the new items in their saved form (`TItem.SaveToBuffer`, as `TEquipment.Clone`
+  copies one), and the cargo goods' change. The host makes the new items with its own ids
+  (`NoteNewItems` maps them for later commands) and clears `EquippedFlag`. A tranclucator is
+  not carried (it is a ship as well).
+- The host has flown the ship meanwhile; the result is made on the day the ranger went in and is
+  taken like the other minigames' results (`Turn <= Galaxy.CurrentTurn`).
+- Not carried yet: Keller's reward (`ArcadeKellerReward`) and the arcades that scripts start
+  (`ActiveArcadeRequest`). The host's own arcade parks the host; no day passes until it ends, so
+  the clients wait.
+- Tests: `net-arcade-*.txt` (run `20261201-124316-net`: the client in hole 5 on day 311 took
+  its result to the host; no mismatch) and the single-play regression
+  `solo-arcade.txt`, both with `--coop-test-hole`; `cheat arcadeexit <hull>` leaves the arcade
+  with less hull, a copy of the first equipment and 3 units of goods.
+
 ### Network snapshots (2026-11-23, checklists `p3-tcp`, `p3-snapshot`)
 
 `--coop-host[=port]` (default 47100) and `--coop-join=address[:port]` start a session
