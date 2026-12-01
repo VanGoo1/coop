@@ -817,6 +817,22 @@ begin
     finally
       BattleFailure.Free;
     end;
+    // Co-op (checklist rh-crash): robot_host failed, the battle did not take place. Again (the
+    // screen reopens into it), or the ranger takes off as after a cancelled battle (state 5:
+    // not recorded, the Terron stays and can be docked with again).
+    if PlanetBattleState = RobotBattleFailed then
+    begin
+      LogGameMessage(gllInfo, 'robots', 'Terron battle not counted: ' + RobotBattleFailure);
+      if ShowMessageBoxGI(Self, LocalizedColorText('Coop.BattleHostFailed'), mbgOK or mbgCancel or mbgQuestion)
+          = mbgResultOK then
+      begin
+        PlanetBattleState := 1;
+        RequestedScreenId := screenStarMap;
+        RequestClose(1);
+        Exit;
+      end;
+      PlanetBattleState := 5;
+    end;
     if PlanetBattleState <> 0 then
     begin
       if PlanetBattleState = 1 then
@@ -842,21 +858,25 @@ begin
       end;
     end;
   end
-  else if PlanetBattleState in [2, 4] then
+  else if PlanetBattleState in [2, 4, 5] then
   begin
-    SetLength(GetPlayer.PlanetBattleHistory, High(GetPlayer.PlanetBattleHistory) + 1 + 1);
-    with GetPlayer.PlanetBattleHistory[High(GetPlayer.PlanetBattleHistory)] do
+    // 5: robot_host failed and the ranger declined another try (rh-crash): no record.
+    if PlanetBattleState <> 5 then
     begin
-      MapId := PlanetBattleMapId;
-      Statistics.SignedTimeMs := RobotBattleStatistics.SignedTimeMs;
-      Statistics.RobotsBuilt := RobotBattleStatistics.RobotsBuilt;
-      Statistics.RobotsDestroyed := RobotBattleStatistics.RobotsDestroyed;
-      Statistics.TurretsBuilt := RobotBattleStatistics.TurretsBuilt;
-      Statistics.TurretsDestroyed := RobotBattleStatistics.TurretsDestroyed;
-      Statistics.BuildingsDestroyed := RobotBattleStatistics.BuildingsDestroyed;
-      ResultCode := 1;
-      CompletionMode := PlanetBattleState;
-      DateTurn := Galaxy.CurrentTurn;
+      SetLength(GetPlayer.PlanetBattleHistory, High(GetPlayer.PlanetBattleHistory) + 1 + 1);
+      with GetPlayer.PlanetBattleHistory[High(GetPlayer.PlanetBattleHistory)] do
+      begin
+        MapId := PlanetBattleMapId;
+        Statistics.SignedTimeMs := RobotBattleStatistics.SignedTimeMs;
+        Statistics.RobotsBuilt := RobotBattleStatistics.RobotsBuilt;
+        Statistics.RobotsDestroyed := RobotBattleStatistics.RobotsDestroyed;
+        Statistics.TurretsBuilt := RobotBattleStatistics.TurretsBuilt;
+        Statistics.TurretsDestroyed := RobotBattleStatistics.TurretsDestroyed;
+        Statistics.BuildingsDestroyed := RobotBattleStatistics.BuildingsDestroyed;
+        ResultCode := 1;
+        CompletionMode := PlanetBattleState;
+        DateTurn := Galaxy.CurrentTurn;
+      end;
     end;
     LogGameMessage(gllInfo, 'robots', WideFormat('Terron battle of %s ended with state %d on day %d',
         [GetPlayer.Name, PlanetBattleState, Galaxy.CurrentTurn]));

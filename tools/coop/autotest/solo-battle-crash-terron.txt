@@ -1,0 +1,58 @@
+# rh-crash, single play: robot_host dies in the middle of the Terron battle (cheat realbattles
+# crash). Declined (ESC): the ranger takes off as after a cancelled battle, but nothing is
+# recorded and the Terron stays. Docked again, it crashes again; taken (ENTER) with the host now
+# surrendering: the battle runs again and is recorded once.
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/solo-battle-crash-terron.txt -GameArgs '--coop-test-terron'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=120
+waitfor idle
+assert interron 1 == 0
+terron                                     # the jump to the Terron's star
+endturns interron 1 == 1 && hyper 1 == 0 timeout=900
+waitfor screen=starmap timeout=120
+waitfor idle
+assert battles 1 == 0
+cheat realbattles crash
+terron                                     # docking: the film's end starts the battle
+endturns message прервано timeout=900      # Coop.BattleHostFailed
+wait 1000
+shot crash-message
+key ESC
+waitfor screen=starmap timeout=300
+waitfor idle timeout=300
+wait 1500
+endturns docked 1 == 0 timeout=300
+shot crash-declined
+assert battles 1 == 0
+assert interron 1 == 1                     # the Terron is still there
+terron                                     # docking again
+endturns message прервано timeout=900
+wait 1000
+cheat realbattles surrender
+key ENTER
+endturns battles 1 >= 1 timeout=900
+waitfor screen=starmap timeout=300
+waitfor idle timeout=300
+wait 1500
+shot crash-retried
+assert battles 1 == 1
+assert wins 1 == 0
+assert interron 1 == 1
+assert docked 1 == 0
+end

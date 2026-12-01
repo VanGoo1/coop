@@ -540,6 +540,10 @@ var
 
   QueuedPlanetaryBattles: TList;
 
+  // The GRobotStatus the last script battle gave its script (2 won, 3 failed; autotest word
+  // scriptbattle: the script may end in the same frame).
+  LastScriptBattleStatus: Integer = 0;
+
   QueuedTextQuests: TList;
 
   QueuedVideos: TList;
@@ -945,6 +949,25 @@ begin
     finally
       BattleFailure.Free;
     end;
+    // Co-op (checklist rh-crash): robot_host failed, the battle did not take place. Again (the
+    // request stays queued and the screen reopens into it), or the script gets a lost battle:
+    // it waits for a result, and a crash should not leave its quest hanging.
+    if Status = RobotBattleFailed then
+    begin
+      LogGameMessage(gllInfo, 'robots', 'Script planetary battle not counted: ' + RobotBattleFailure);
+      if ShowMessageBoxGI(
+              TMessageLoopGI(RegisteredScreens[CurrentScreenId]),
+              LocalizedColorText('Coop.BattleHostFailedScript'),
+              mbgOK or mbgCancel or mbgQuestion)
+          = mbgResultOK then
+      begin
+        RequestedScreenId := CurrentScreenId;
+        TMessageLoopGI(RegisteredScreens[CurrentScreenId]).RequestClose(1);
+        Result := True;
+        Exit;
+      end;
+      Status := 2;
+    end;
     if Status = 0 then
       Exit;
     if Status = 1 then
@@ -959,6 +982,9 @@ begin
       Status := 3;
     RequestedScreenId := CurrentScreenId;
     TMessageLoopGI(RegisteredScreens[CurrentScreenId]).RequestClose(1);
+    LogGameMessage(gllInfo, 'robots', Format('Script planetary battle on %s: GRobotStatus %d',
+        [AnsiString(Request.MapName), Status]));
+    LastScriptBattleStatus := Status;
     CompleteQueuedPlanetaryBattle(Status);
     Result := True;
   end;

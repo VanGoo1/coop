@@ -179,7 +179,8 @@ unit CoopAutotest;
 // own exit, so no script's dialogue holds it), deadline (days to the deadline of its first quest
 // that fails on its day, -1000 if none), dockdays (its consecutive docked days), dominated (1: the
 // planet where it is landed is the Klissans'), questplanet (the id of the planet of its first text
-// quest, 0 if none).
+// quest, 0 if none), scriptbattle (the GRobotStatus the last script battle gave its script: 2 won,
+// 3 failed, 0 none yet).
 
 interface
 
@@ -1679,6 +1680,8 @@ begin
   end;
   if Word = 'scriptstate' then
     Exit(ScriptsFingerprint and $7FFFFFFF);
+  if Word = 'scriptbattle' then
+    Exit(LastScriptBattleStatus);
   if Word = 'govexit' then
     Exit(Ord((CurrentScreenId = screenGovernment) and (GovernmentAnswer('exit') <> nil)));
   if Word = 'day' then

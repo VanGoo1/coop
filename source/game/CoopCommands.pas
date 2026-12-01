@@ -62,7 +62,8 @@ unit CoopCommands;
 //     quest began, so the host takes it on a later day too.
 //     For a planetary battle (mgPlanetBattle, checklist p5-robots): location (the planet), u8 whose
 //     battle (pb*), i32 map id, i32 difficulty (the government's support: 1 none, 2 reinforcements,
-//     3 bombardment), i32 how it ended (2 lost, 3 won, 4 cancelled), six i32 statistics (signed
+//     3 bombardment), i32 how it ended (2 lost, 3 won, 4 cancelled; -1 it did not take place:
+//     the client's battle engine failed, checklist rh-crash, nothing applies), six i32 statistics (signed
 //     time ms, robots built, robots destroyed, turrets built, turrets destroyed, buildings
 //     destroyed), i32 the money the client's ranger got, u16 count and u32 ids of the items it got.
 //     A battle passes no day: it is made on the day it was fought.
@@ -393,7 +394,8 @@ uses
   fHangar,
   StationServices,
   fPlanetQuest,
-  CoopDialogs;
+  CoopDialogs,
+  Robot;
 
 const
   LocationPlanet = 1;
@@ -4026,6 +4028,7 @@ begin
     2: Result := 'lost';
     3: Result := 'won';
     4: Result := 'cancelled';
+    RobotBattleFailed: Result := 'did not take place (the battle engine failed)';
   else
     Result := WideFormat('ended with %d', [Mode]);
   end;
@@ -4076,10 +4079,17 @@ begin
     Text := WideFormat('no government battle map %d', [MapId]);
     Exit;
   end;
-  if not (Difficulty in [1..3]) or not (Mode in [2..4]) then
+  if not (Difficulty in [1..3]) or not ((Mode in [2..4]) or (Mode = RobotBattleFailed)) then
   begin
     Text := WideFormat('a battle of difficulty %d %s', [Difficulty, BattleModeName(Mode)]);
     Exit;
+  end;
+  if Mode = RobotBattleFailed then
+  begin
+    // Nothing to repeat; as a result, it still lets the client's screen go on (ResultTurn).
+    Text := WideFormat('the planetary battle on map %d at %s %s, difficulty %d',
+        [MapId, LocationName(Human), BattleModeName(Mode), Difficulty]);
+    Exit(True);
   end;
   Before := HumanItemIds(Human);
   FinishGovernmentPlanetBattle(MapId, Difficulty, Mode, Statistics, HostMoney);

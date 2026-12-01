@@ -93,7 +93,8 @@ uses
   aConst,
   aMyFunction,
   GameInput,
-  GI_Label;
+  GI_Label,
+  GI_MessageBox;
 
 constructor TfLoadRobot.Create;
 begin
@@ -209,6 +210,9 @@ begin
     LoadPanel.RefreshBackgroundImages;
     BattleResult := FRun(Entries[SelectedIndex].FileName, StartText, WinText, LossText, TerronName);
     PostMouseMoveMessage;
+    // Co-op (checklist rh-crash): robot_host failed; back to the list of battles.
+    if BattleResult = RobotBattleFailed then
+      ShowMessageBoxGI(Self, LocalizedColorText('Coop.BattleHostFailedMenu'), mbgOK);
     if BattleResult <> 0 then
     begin
       if Entries[SelectedIndex].MapIndex >= 0 then

@@ -2604,7 +2604,7 @@ TurretsDestroyed, BuildingsDestroyed. All six are the **player side's** counters
 - Pitfalls hit: `FindWindow` by class failed, find the window by PID with `EnumWindows`;
   log only the first `PlayMusic` call (it runs every frame).
 
-### Battles through robot_host (2026-12-01, checklists `rh-ipc`, `rh-port`, in progress)
+### Battles through robot_host (2026-12-01, checklists `rh-ipc`, `rh-port`, `rh-crash`, in progress)
 
 The game (64-bit, SDL) cannot load the 32-bit DLL, so `FRun` starts `robot_host.exe` from
 the folder of `Rangers.exe` (`robot_host/build.ps1` copies it next to every built exe) with
@@ -2636,8 +2636,8 @@ the game folder as its working directory, and forwards every callback over loopb
   its window again and sends `rmClose`, then the host exits.
 - The game's loop during the battle answers messages, polls its sounds, updates fades and
   discards its own window's input. A lost connection or a host that exits without a result
-  makes `FRun` raise as a DLL failure did in the original (the callers' existing handling;
-  `rh-crash` to decide better). The host exits by itself when the game's connection is gone.
+  ends `FRun` with `RobotBattleFailed` (below, "A failed battle host"). The host exits by itself
+  when the game's connection is gone.
 - Autotests set `RobotHostDisabled` (their battles end at once, `cheat battleresult`);
   `cheat realbattles` turns real battles on.
 - Run 2026-12-01 (`runs\20261201-171322-ui-hotseat`, windowed 1024x768, main menu ->
@@ -2743,6 +2743,44 @@ the game folder as its working directory, and forwards every callback over loopb
     `Terron.cmap`, 690 s, no warnings): host exit code 3 -> "Terron battle ... won", the Terron
     queued for destruction, the ranger took off to the star map; the game went on (menu, ship
     screen, star map) and closed normally.
+- A failed battle host (2026-12-01, checklist `rh-crash`; DECISIONS.md, 2026-12-01). The
+  original asked after a DLL failure (`FormGov.BattlePlanetQuestCrashed`: "data could be
+  corrupted; continue, the battle counts as won?", Cancel re-raised and ended the game); the same
+  box sat in `fGov`, `fStarMap` (Terron) and `TryRunQueuedPlanetaryBattle`, and `fLoadRobot` had
+  no handler at all. Now `TRobotHostSession.Run` turns every failure into `Failure` (launch
+  error, link exception, lost connection, exit without `rmResult`), and `FRun` returns
+  `RobotBattleFailed` (-1, `RobotBattleFailure` the reason) with zeroed statistics instead of
+  raising. The other exception paths (an in-process engine) are unchanged.
+  - Government: `Coop.BattleHostFailed` (OK/Cancel). OK -> `PendingTransition := 1`, the screen
+    reopens into the battle (claim and park again); Cancel -> 0, the government's greeting.
+  - Terron: the same text. OK -> `PlanetBattleState := 1`, the star map reopens into the battle;
+    Cancel -> state 5: the [2, 4] branch without a history entry (takeoff, landing lock cleared,
+    the Terron stays).
+  - Script: `Coop.BattleHostFailedScript`. OK -> the request stays queued and the screen reopens
+    (`DispatchPendingScriptRequests` starts it again); Cancel -> FRun 2 (lost) -> `GRobotStatus`
+    3. The log now names the status a script gets (`Script planetary battle on ...:
+    GRobotStatus n`), autotest word `scriptbattle` (`LastScriptBattleStatus`): PC_pla14 ends in
+    the same frame after a failure, so its `PB_status` cannot be read then.
+  - Main menu: `Coop.BattleHostFailedMenu` (OK), back to the list.
+  - Network client: the government sends `ckMinigameResult` with mode -1 (protocol comment in
+    CoopCommands); the host checks the planet, kind, map and difficulty and changes nothing. It
+    must be a result: before it, the host refused the reopened screen's dialogue steps ("made on
+    day 308, the host is on day 313", run `20261201-221052-net`), as it played days while the
+    ranger was parked.
+  - Test aid: `cheat realbattles crash`: robot_host writes to address 0 four seconds after the
+    battle's first frame (`crash_filter` logs it, exit code `0xC0000005`).
+  - Runs (Win64, hidden): `solo-battle-crash-gov.txt` (`20261201-214627`): crash -> box -> Cancel
+    -> greeting, no battle recorded; crash -> OK with surrender -> result 4, history 1.
+    `solo-battle-crash-terron.txt` (`20261201-214855`): Cancel -> took off, history 0, Terron there;
+    docked again, crash -> OK with surrender -> history 1. `solo-battle-crash-script.txt`
+    (`20261201-220649`): crash -> OK -> the battle started again -> crash -> Cancel ->
+    `GRobotStatus` 3, the script ended. `solo-battle-script.txt` still passes (`20261201-220848`).
+    `net-battle-*.txt` still passes (`20261201-222613-net`).
+    `net-battlecrash-*.txt` (`20261201-222316-net`): the client's government battle crashed twice
+    (declined, then taken again and surrendered); the host took "did not take place" twice and the
+    surrender, the client stayed connected, no refusals, every snapshot matching.
+  - Not handled: a host that hangs (alive, no frames, no exit). The game waits; killing
+    `robot_host.exe` then ends it as above.
 
 ### Death, groups, partners and the start (2026-11-21)
 

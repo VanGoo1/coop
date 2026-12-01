@@ -760,6 +760,24 @@ begin
       finally
         BattleFailure.Free;
       end;
+      // Co-op (checklist rh-crash): robot_host failed, the battle did not take place. Again, or
+      // back to the government as before the offer; nothing is recorded either way. A client
+      // still tells the host (a result that changes nothing): the host played days meanwhile, and
+      // takes this screen's next steps of the battle's day only after a result.
+      if PendingTransition = RobotBattleFailed then
+      begin
+        CoopSendBattleResult(pbGovernment, PlanetBattleMapId, GovernmentBattleDifficulty, RobotBattleFailed,
+            RobotBattleStatistics, 0);
+        LogGameMessage(gllInfo, 'robots', 'Government planetary battle not counted: ' + RobotBattleFailure);
+        if ShowMessageBoxGI(Self, LocalizedColorText('Coop.BattleHostFailed'), mbgOK or mbgCancel or mbgQuestion)
+            = mbgResultOK then
+          PendingTransition := 1
+        else
+          PendingTransition := 0;
+        RequestedScreenId := screenGovernment;
+        RequestClose(1);
+        Exit;
+      end;
       if PendingTransition in [0, 1] then
         CoopBattleLeft;
       if PendingTransition = 0 then

@@ -591,3 +591,25 @@ the game over loopback TCP; the game answers with the same code the original ran
 music are the game's own anyway, the host needs no game data or 32-bit port build, and TCP
 (unlike a named pipe) also crosses into Wine for a later Linux/macOS answer (`rh-nonwin`). The
 cost is one round trip per rendered text and per loading frame.
+
+## 2026-12-01: A failed battle process means the battle did not take place, and it can be fought again
+
+When `MatrixGame.dll` failed inside the original, the game asked "an error happened, game data may
+be damaged; continue (the battle counts as won)?", and Cancel ended the game. With the battle in
+`robot_host.exe` a failure (the host crashes, cannot start, or the connection breaks) cannot damage
+the game's data, and ending the game would also end a network session. So (checklist `rh-crash`):
+
+- `FRun` raises nothing for it and returns `RobotBattleFailed` (-1): no statistics, nothing
+  recorded. The game says the battle was interrupted, that its data is intact, and offers the
+  battle again (Coop.BattleHostFailed*, Russian and English).
+- Government and Terron battles: again, or the battle does not count. The government greets the
+  ranger as if no battle had been offered; at the Terron the ranger takes off as after a cancelled
+  battle, the Terron stays and can be docked with again. Not a win as in the original: killing the
+  battle's process must not be a way to win, and a free retry is nothing new (the engine already
+  lets a player restart the map from its menu before any result).
+- A script's battle (`StartRobots`): again, or it counts as lost. The script waits for a result,
+  so "not counted" would leave its quest hanging.
+- The main menu's battles: back to their list.
+- A network client sends the host a result that changes nothing (mode -1). The host played days
+  while the ranger was parked, and takes the screen's following steps of the battle's day only
+  after a result, as after any minigame.

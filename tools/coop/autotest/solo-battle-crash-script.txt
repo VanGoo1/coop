@@ -1,0 +1,56 @@
+# rh-crash, single play: robot_host dies in the middle of a script's planetary battle (PC_pla14,
+# as solo-battle-script.txt; cheat realbattles crash). Taken again (ENTER): the queued battle
+# starts again and crashes again; declined (ESC): the script gets a lost battle (GRobotStatus 3).
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/solo-battle-crash-script.txt
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=120
+waitfor idle
+planets
+land gov
+set p target 1
+endturns planet 1 == $p timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+cheat script 1 PC_pla14
+cheat scriptvar PC_pla14 quest_started day
+click PP_Hangar
+waitfor screen=hangar timeout=60
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=120
+waitfor idle
+land empty
+set q target 1
+cheat scriptvar PC_pla14 quest_planet $q
+cheat realbattles crash
+endturns message прервано timeout=900      # Coop.BattleHostFailedScript
+wait 1000
+shot crash-message
+assert scriptvar:PC_pla14.PB_status == 1   # still queued
+key ENTER                                  # again
+wait 3000                                  # the box closes, the battle starts again
+waitfor message прервано timeout=300
+wait 1000
+key ESC                                    # no: a lost battle
+waitfor scriptbattle == 3 timeout=120       # its GRobotStatus: failed (the script then ends)
+waitfor idle timeout=300
+wait 1500
+shot crash-lost
+scripts
+end

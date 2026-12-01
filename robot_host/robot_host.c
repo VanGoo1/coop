@@ -11,9 +11,10 @@
  *
  * Link mode (started by the game; its working directory is the game folder):
  *   robot_host.exe --connect=<port> --token=<n> --parent=<pid> [--log=<file>]
- *                  [--test-play=surrender|exit]
+ *                  [--test-play=surrender|exit|crash]
  *   --test-play (autotests, "cheat realbattles <plan>"): the host ends the battle itself with
- *   keys, its window off screen (or over the game's) and never active.
+ *   keys, its window off screen (or over the game's) and never active; crash: it dies with an
+ *   access violation once the battle has begun (checklist rh-crash).
  * Standalone mode (experiment, tools/coop/run-battle.ps1; stub sounds, GDI text):
  *   robot_host.exe <game dir> [map|-] [lang] [width] [height]
  *   Writes robot_host.log and robot_result.txt next to the executable.
@@ -927,6 +928,13 @@ static DWORD WINAPI test_play_thread(void *unused)
     while (!*(volatile LONG *)&g_musicCalls && !g_battleDone) Sleep(50);  /* the battle's first frame */
     if (!test_sleep(4000)) return 0;
     log_line("test play: %ls", g_testPlay);
+    if (wcscmp(g_testPlay, L"crash") == 0) {
+        /* rh-crash: the host dies in the middle of the battle as a DLL fault would take it
+           (an unhandled access violation: crash_filter logs it, the process ends). */
+        if (g_log) fflush(g_log);
+        *(volatile int *)0 = 0;
+        return 0;
+    }
     post_key(VK_RETURN);
     if (!test_sleep(1500)) return 0;
     if (wcscmp(g_testPlay, L"surrender") == 0 || wcscmp(g_testPlay, L"exit") == 0) {

@@ -167,6 +167,16 @@ var
   // (surrender or exit), its window off screen and never active.
   RobotTestPlay: string = '';
 
+const
+  // Co-op (checklist rh-crash): FRun's result when robot_host failed (would not start, crashed,
+  // lost the connection) before the battle had a result. The battle did not take place: no
+  // statistics, and the game's own data is untouched, since the engine ran in another process.
+  RobotBattleFailed = -1;
+
+var
+  // Why the last battle failed (the log has it too).
+  RobotBattleFailure: UnicodeString = '';
+
   SupportedMultiSamples: array of Integer;
 
   RobotSettings: TRobotDisplaySettingsPrefix = (
@@ -1383,20 +1393,24 @@ begin
         else
         begin
           // Co-op (checklist rh-port): MatrixGame.dll is 32-bit and owns its window and
-          // Direct3D device, so it runs in robot_host.exe; Result 1 (back to the menu) if
-          // the host fails before its battle starts.
+          // Direct3D device, so it runs in robot_host.exe. A failed host is no failure of the
+          // game (checklist rh-crash): the original raised here and asked whether to go on
+          // with possibly damaged data; now the callers offer the battle again.
           if LanguageDataConfig.GetBlock('RobotsMap').CountParams('CfgOverride') > 0 then
             Language := LanguageDataConfig.GetBlock('RobotsMap').GetParam('CfgOverride')
           else
             Language := LanguageInstallConfig.GetParam('Lang');
+          RobotBattleFailure := '';
           Session := TRobotHostSession.Create;
           try
             if Session.Run(MapName, Language, StartText, WinText, LossText, TerronName) then
               Result := Session.ResultCode
             else
             begin
-              LogGameMessage(gllError, 'robots', 'Planetary battle host failed: ' + Session.Failure);
-              raise EGameDiagnosticException.Create('Planetary battle host failed: ' + Session.Failure);
+              RobotBattleFailure := Session.Failure;
+              LogGameMessage(gllWarning, 'robots', 'Planetary battle host failed: ' + Session.Failure);
+              FillChar(RobotBattleStatistics, SizeOf(RobotBattleStatistics), 0);
+              Result := RobotBattleFailed;
             end;
           finally
             Session.Free;
