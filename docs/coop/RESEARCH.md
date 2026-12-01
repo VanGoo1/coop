@@ -605,6 +605,46 @@ DECISIONS.md, 2026-12-01. No protocol change: the result is a command (`ckMiniga
   with no money change), a prison quest, a client's result while the host waits for another
   client's orders.
 
+### Planetary battles in a network game (2026-12-01, checklist `p5-robots`, network part)
+
+DECISIONS.md, 2026-12-01. No protocol change: `ckMinigameResult` gets minigame `mgPlanetBattle` (2).
+
+- Government battle on a client (`TfGov.OnOpen`, `PendingTransition` 1): `CoopBattleStarted` before
+  the memory snapshot parks it (`ParkBattle`) and notes its items; after `FRun` the screen reopens
+  and applies the outcome with `FinishGovernmentPlanetBattle(Map, Difficulty, Mode, Statistics,
+  Money)` (`fGov`, shared with the host: money, relation, the reward of a win and its
+  `PlayerFinishesPlanetaryBattle` event, `PlanetBattleHistory`, `LastPlanetBattleTurn`,
+  `PlanetBattles`). The screen keeps the sounds, the choices, the robot completion data and the
+  achievement. `CoopSendBattleResult` sends the command (location, `pbGovernment`, map,
+  difficulty 1-3, mode 2 lost / 3 won / 4 cancelled, six statistics, the client's money got, new
+  item ids) and unparks; mode 0 and 1 (left) only unpark (`CoopBattleLeft`).
+- After a result the client waits as after a quest (`NoteResultSent`, text `Coop.BattleResultSent`
+  "Итоги боя переданы ведущему"), but on the government screen, which is not at rest: the snapshot
+  that comes only clears the wait and loads when the ranger is back on the planet.
+- Host: validates the planet, the kind, the map (exists, not the Terron's), difficulty and mode,
+  then runs the same routine as the client's human. Its money is its own; the log line names the
+  client's when it differs (`(31340 at the client)`: the host's galaxy was two days later).
+- While the ranger fights, the host plays days (the park), so the government screen's next
+  commands (its dialogue steps when it reopens) are of an older day. `Peer.ResultTurn` now stays
+  until the client acknowledges a snapshot (`HostAck`), not until the host sends one: in the first
+  run the snapshot went out between the result and the next dialogue step, and the step was refused
+  ("made on day 306, the host is on day 308").
+- Host's own battles, script battles (`TryRunQueuedPlanetaryBattle`) and the host's Terron battle
+  park around `FRun` (`CoopBattleStarted`/`CoopBattleLeft`). Not carried: a script battle's result on
+  a client (its script's sequel runs there only, as for script quests) and the Terron battle of a
+  client (the end of a network film starts no day-end screen, and the host starts it only for its
+  own ranger).
+- Test aid: `cheat battleresult <2|3|4>` (`Robot.RobotTestResult`): while no battle engine is
+  loaded, `FRun` ends with that mode and made-up statistics (95 s, robots 7/5, turrets 2/3). Autotest:
+  `govanswer battle|battlenone|battlehelp|battlebomb|leavebattle`, field `wins` (`PlanetBattles`).
+- Run `net-battle-*.txt` (`--coop-test-battles`, Win64, one PC, `20261201-114758-net`): the client
+  lost on Training.cmap with reinforcements, won on map 21 without support and cancelled on map 49
+  with bombardment; the host took all three (money 940, 31390, 0) on later days than the client's
+  306-307, took the dialogue steps after them, and the client loaded the host's galaxy on the
+  planet with 3 battles and 1 win, fingerprints matching, no refusals. Again with the parking of
+  script and Terron battles built in: `20261201-115253-net` passed; `net-questres` and `net-gov` (the
+  changed `ResultTurn` rule) pass too (`20261201-115433-net`, `20261201-120038-net`).
+
 ### Network snapshots (2026-11-23, checklists `p3-tcp`, `p3-snapshot`)
 
 `--coop-host[=port]` (default 47100) and `--coop-join=address[:port]` start a session
@@ -2317,6 +2357,7 @@ PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
 
 ### Planetary battles in the port
 
+- (Network part of `p5-robots`: section 3, "Planetary battles in a network game".)
 - `source/game/Robot.pas` keeps the full interface: types, all 16 callbacks
   (`RobotPlaySound` … `RobotSetMusicVolume`, using the game's sound and font code) and
   `FRun` (`:705`). Only the DLL loading is gone: `RobotInterface` stays `nil`, so `FRun`

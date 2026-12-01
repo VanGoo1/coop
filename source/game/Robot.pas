@@ -153,6 +153,11 @@ var
 
   RobotBattleStatistics: TPlanetBattleStatistics;
 
+  // Test aid (autotest "cheat battleresult", checklist p5-robots): while no battle engine is
+  // loaded, FRun ends every battle this way (2 lost, 3 won, 4 cancelled) with made-up statistics;
+  // 0 is the plain victory with none.
+  RobotTestResult: Integer = 0;
+
   SupportedMultiSamples: array of Integer;
 
   RobotSettings: TRobotDisplaySettingsPrefix = (
@@ -716,6 +721,19 @@ begin
   if RobotInterface = nil then
   begin
     FillChar(RobotBattleStatistics, SizeOf(RobotBattleStatistics), 0);
+    if RobotTestResult in [2..4] then
+    begin
+      // The engine negates the time of a won battle.
+      RobotBattleStatistics.SignedTimeMs := 95000;
+      if RobotTestResult = 3 then
+        RobotBattleStatistics.SignedTimeMs := -95000;
+      RobotBattleStatistics.RobotsBuilt := 7;
+      RobotBattleStatistics.RobotsDestroyed := 5;
+      RobotBattleStatistics.TurretsBuilt := 2;
+      RobotBattleStatistics.TurretsDestroyed := 3;
+      LogGameMessage(gllInfo, 'robots', Format('Test battle on %s ends with %d', [AnsiString(MapName), RobotTestResult]));
+      Exit(RobotTestResult);
+    end;
     Exit(3);
   end;
   FailureReport := nil;

@@ -87,7 +87,8 @@ type
     Commands: TList;      // the client's commands not applied yet (CoopSession), TBufEC, owned
     Parked: Byte;         // the client's ranger is in a minigame (CoopSession, cmPark), 0 none
     ResultTurn: Integer;  // the day a minigame of the client's began, whose result the host took
-                          // (CoopSession, p5-questres); -1 none
+                          // (CoopSession, p5-questres); -1 none. Its commands of that day are
+                          // taken until it loads a snapshot again.
     constructor Create(ASocket: TCoopSocket; const AAddress: string);
     destructor Destroy; override;
     // Queues one frame with a copy of Payload (nil: empty); any thread. Dropped once closed.

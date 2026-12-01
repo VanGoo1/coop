@@ -53,13 +53,19 @@ unit CoopCommands;
 //     got, wide string text (see the sa* constants for what each means)
 //   ckDialog (checklist p3-gov): location, then the steps of script code a screen of the client ran
 //     (a government's dialogue, the scripts started when a planet's screen opens), see CoopDialogs
-//   ckMinigameResult (checklists p5-questres, p5-debt): u8 minigame (mgTextQuest), then for a text
+//   ckMinigameResult (checklists p5-questres, p5-debt, p5-robots): u8 minigame (mg*), then for a text
 //     quest: location (the planet), i32 the day the quest began on the client, i32 the quest's
 //     days, u8 what it was (qs*), u8 how it ended (qo*), u8 1 if it completes the government's
 //     quest (CompleteOnFinish), i32 the planet's relation change on success, i32 the money the
 //     ranger got (negative: lost), u16 count and per galaxy-wide script variable it set str name,
 //     i32 value, u16 count and u32 ids of the items the client's ranger got. Made on the day the
 //     quest began, so the host takes it on a later day too.
+//     For a planetary battle (mgPlanetBattle, checklist p5-robots): location (the planet), u8 whose
+//     battle (pb*), i32 map id, i32 difficulty (the government's support: 1 none, 2 reinforcements,
+//     3 bombardment), i32 how it ended (2 lost, 3 won, 4 cancelled), six i32 statistics (signed
+//     time ms, robots built, robots destroyed, turrets built, turrets destroyed, buildings
+//     destroyed), i32 the money the client's ranger got, u16 count and u32 ids of the items it got.
+//     A battle passes no day: it is made on the day it was fought.
 // A location is u8 kind (1 planet, 2 station, 0 none) and u32 id. A possession is u8 kind:
 //   pkGoods (storage only): u8 good, i32 quantity, i32 cost; else u32 item id, u8 equipped,
 //   u32 assigned slot, then for pkCountable u8 item type, str config block, i32 dominator
@@ -74,6 +80,7 @@ interface
 
 uses
   EC_Buf,
+  aGalaxyStruct,
   aItem,
   aPlayer,
   aShip;
@@ -102,6 +109,10 @@ const
 
   // Minigames whose result is a command (ckMinigameResult).
   mgTextQuest = 1;
+  mgPlanetBattle = 2;
+
+  // Whose planetary battle it was (ckMinigameResult, mgPlanetBattle).
+  pbGovernment = 1;       // the government's, offered at this planet (fGov)
 
   // What a text quest was (ckMinigameResult).
   qsNone = 0;
@@ -290,6 +301,12 @@ procedure WriteQuestResult(Buffer: TBufEC; Human: TPlayer; StartTurn, Days: Inte
     Completed: Boolean; RelationDelta, Money: Integer; const ExtNames: array of WideString;
     const ExtValues: array of Integer; const Items: array of TItem);
 
+// Human has fought the planetary battle MapId of Source (pb*) at its planet (ckMinigameResult):
+// Difficulty, Mode (2 lost, 3 won, 4 cancelled), the battle's Statistics, the Money Human got and
+// the Items it got.
+procedure WriteBattleResult(Buffer: TBufEC; Human: TPlayer; Source: Byte; MapId, Difficulty, Mode: Integer;
+    const Statistics: TPlanetBattleStatistics; Money: Integer; const Items: array of TItem);
+
 // Human has packed its tranclucator Ship into an artefact in its storage here.
 procedure WriteStoreTranclucator(Buffer: TBufEC; Human: TPlayer; Ship: TShip);
 
@@ -326,7 +343,6 @@ uses
   aConst,
   aGalaxy,
   aGalaxyEvent,
-  aGalaxyStruct,
   aPlanet,
   aRuins,
   aScript,
@@ -3135,8 +3151,8 @@ begin
       end;
     gaPrison:
       begin
-        // After a cancelled planetary battle (a minigame result, not carried yet) the client set
-        // the relation itself (TfGov.ChoosePrisonInsteadOfBattle).
+        // After a cancelled planetary battle (its result came before: the relation is bad) the
+        // client made it hostile itself (TfGov.ChoosePrisonInsteadOfBattle).
         if (Value = 1) and not Human.InPrison then
           Planet.SetRelationLevelToRanger(Human, rlHostile);
         if Human.InPrison then
@@ -3943,6 +3959,105 @@ begin
     Buffer.AddDWord(Items[I].Id);
 end;
 
+procedure WriteBattleResult(Buffer: TBufEC; Human: TPlayer; Source: Byte; MapId, Difficulty, Mode: Integer;
+    const Statistics: TPlanetBattleStatistics; Money: Integer; const Items: array of TItem);
+var
+  I: Integer;
+begin
+  Buffer.AddByte(ckMinigameResult);
+  Buffer.AddDWord(Human.Id);
+  Buffer.AddByte(mgPlanetBattle);
+  WriteLocation(Buffer, Human);
+  Buffer.AddByte(Source);
+  Buffer.AddInt32(MapId);
+  Buffer.AddInt32(Difficulty);
+  Buffer.AddInt32(Mode);
+  Buffer.AddInt32(Statistics.SignedTimeMs);
+  Buffer.AddInt32(Statistics.RobotsBuilt);
+  Buffer.AddInt32(Statistics.RobotsDestroyed);
+  Buffer.AddInt32(Statistics.TurretsBuilt);
+  Buffer.AddInt32(Statistics.TurretsDestroyed);
+  Buffer.AddInt32(Statistics.BuildingsDestroyed);
+  Buffer.AddInt32(Money);
+  Buffer.AddWord(Length(Items));
+  for I := 0 to High(Items) do
+    Buffer.AddDWord(Items[I].Id);
+end;
+
+function BattleModeName(Mode: Integer): UnicodeString;
+begin
+  case Mode of
+    2: Result := 'lost';
+    3: Result := 'won';
+    4: Result := 'cancelled';
+  else
+    Result := WideFormat('ended with %d', [Mode]);
+  end;
+end;
+
+// ckMinigameResult, mgPlanetBattle: the client's planetary battle, repeated for Human with the
+// routine the government screen uses. Like a quest's, the result always applies; the money and
+// the reward are the host's (the reward comes from the global random).
+function BattleResult(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString): Boolean;
+var
+  Source: Byte;
+  MapId, Difficulty, Mode, Money, HostMoney, Count, I: Integer;
+  Statistics: TPlanetBattleStatistics;
+  ClientIds, Before: TItemIds;
+  Note: UnicodeString;
+begin
+  Result := False;
+  Text := ReadLocation(Buffer, Human);
+  Source := Buffer.GetByte;
+  MapId := Buffer.GetInt32;
+  Difficulty := Buffer.GetInt32;
+  Mode := Buffer.GetInt32;
+  Statistics.SignedTimeMs := Buffer.GetInt32;
+  Statistics.RobotsBuilt := Buffer.GetInt32;
+  Statistics.RobotsDestroyed := Buffer.GetInt32;
+  Statistics.TurretsBuilt := Buffer.GetInt32;
+  Statistics.TurretsDestroyed := Buffer.GetInt32;
+  Statistics.BuildingsDestroyed := Buffer.GetInt32;
+  Money := Buffer.GetInt32;
+  Count := Buffer.GetWord;
+  SetLength(ClientIds, Count);
+  for I := 0 to Count - 1 do
+    ClientIds[I] := Buffer.GetUInt32;
+  if Text <> '' then
+    Exit;
+  if not Human.IsOnPlanet then
+  begin
+    Text := 'the ranger is not on a planet';
+    Exit;
+  end;
+  if Source <> pbGovernment then
+  begin
+    Text := WideFormat('planetary battle kind %d', [Source]);
+    Exit;
+  end;
+  if (FindRobotMapById(MapId) < 0) or RobotMapDefinitions[FindRobotMapById(MapId)].Terron then
+  begin
+    Text := WideFormat('no government battle map %d', [MapId]);
+    Exit;
+  end;
+  if not (Difficulty in [1..3]) or not (Mode in [2..4]) then
+  begin
+    Text := WideFormat('a battle of difficulty %d %s', [Difficulty, BattleModeName(Mode)]);
+    Exit;
+  end;
+  Before := HumanItemIds(Human);
+  FinishGovernmentPlanetBattle(MapId, Difficulty, Mode, Statistics, HostMoney);
+  NoteNewItems(Human, ClientIds, NewHumanItems(Human, Before));
+  Note := '';
+  if HostMoney <> Money then
+    Note := WideFormat(' (%d at the client)', [Money]);
+  Text := WideFormat('the planetary battle on map %d at %s: %s, difficulty %d, %d s, robots %d/%d, turrets %d/%d, buildings %d, money %d%s',
+      [MapId, LocationName(Human), BattleModeName(Mode), Difficulty, Abs(Statistics.SignedTimeMs) div 1000,
+      Statistics.RobotsBuilt, Statistics.RobotsDestroyed, Statistics.TurretsBuilt, Statistics.TurretsDestroyed,
+      Statistics.BuildingsDestroyed, HostMoney, Note]);
+  Result := True;
+end;
+
 function QuestSourceName(Source: Byte): UnicodeString;
 begin
   case Source of
@@ -3983,6 +4098,8 @@ var
 begin
   Result := False;
   Minigame := Buffer.GetByte;
+  if Minigame = mgPlanetBattle then
+    Exit(BattleResult(Human, Buffer, Text));
   if Minigame <> mgTextQuest then
   begin
     Text := WideFormat('unknown minigame %d', [Minigame]);

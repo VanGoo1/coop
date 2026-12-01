@@ -118,6 +118,16 @@ procedure CoopQuestStarted;
 procedure CoopSendQuestResult(Source, Outcome: Byte; Days: Integer; Completed: Boolean; RelationDelta: Integer;
     const ExtNames: array of WideString; const ExtValues: array of Integer);
 
+// The active player's planetary battle (checklist p5-robots): it begins (the ranger is parked; a
+// client notes its items), and it ends: a client sends the host what the battle changed (Source
+// pb*, the map, the difficulty, Mode 2 lost / 3 won / 4 cancelled, the statistics, the money it
+// got) and waits for a snapshot with it, as after a text quest; every copy comes back from the
+// park. CoopBattleLeft: the battle ended without a result (left for the main menu).
+procedure CoopBattleStarted;
+procedure CoopSendBattleResult(Source: Byte; MapId, Difficulty, Mode: Integer; const Statistics: TPlanetBattleStatistics;
+    Money: Integer);
+procedure CoopBattleLeft;
+
 // Submit once and wait on the current screen until the host supplies the new day.
 function CoopWaitForNextSnapshot: Boolean;
 
@@ -321,6 +331,12 @@ var
   QuestStartTurn: Integer = -1;
   QuestStartMoney: Integer;
   QuestItemsBefore: TItemIds;
+  // The planetary battle that the client's ranger fights (p5-robots): its day, -1 none, and the
+  // ranger's items before it.
+  BattleStartTurn: Integer = -1;
+  BattleItemsBefore: TItemIds;
+  // The result that ResultWait waits for is a battle's (the wait's text).
+  ResultOfBattle: Boolean = False;
   ResultWait: Boolean = False;
   ResultAnswered: Boolean = False;
   ResultSequence: Cardinal;
@@ -841,6 +857,8 @@ begin
   Turn := Payload.GetInt32;
   Fingerprint := Payload.GetUInt32;
   Ms := Payload.GetUInt32;
+  // The client has the host's galaxy again: commands of the day its minigame began are over.
+  Peer.ResultTurn := -1;
   for I := 0 to High(Sent) do
     if (Sent[I].Sequence = Sequence) and (Sequence <> 0) then
     begin
@@ -1013,7 +1031,6 @@ begin
           SendDayFilm(Peer);
         Peer.Send(cmSnapshot, Payload);
         Peer.NeedsSnapshot := False;
-        Peer.ResultTurn := -1;
         // Ids of items that client made are its own no more once it loads this.
         if PeerHuman(Peer) <> nil then
           ForgetClientItemIds(PeerHuman(Peer));
@@ -1480,6 +1497,7 @@ begin
     if MissingMask = 0 then Exit('');
   end
   else if HostLost or (Server = nil) then Exit('')
+  else if ResultWait and ResultOfBattle then Exit(LocalizedText('Coop.BattleResultSent') + #13#10 + TurnStatusText)
   else if ResultWait then Exit(LocalizedText('Coop.QuestResultSent') + #13#10 + TurnStatusText)
   else if (Pending <> nil) or Withdrawn then Exit('')
   else if WithdrawTurn >= 0 then Exit(LocalizedText('Coop.Withdrawing'));
@@ -1674,10 +1692,10 @@ begin
           Text := 'no ranger for this client';
         end
         // A minigame's result is made on the copy the minigame began on (p5-questres); so are the
-        // commands the client's screen sends after it until it has the host's galaxy again (the
-        // government's end of a prison term).
+        // commands the client's screen sends after it until it has loaded the host's galaxy again
+        // (the government's end of a prison term, its dialogue after a planetary battle).
         else if (Turn <> Galaxy.CurrentTurn) and not (IsResult and (Turn <= Galaxy.CurrentTurn))
-            and not (Peer.NeedsSnapshot and (Turn = Peer.ResultTurn)) then
+            and not ((Peer.ResultTurn >= 0) and (Turn = Peer.ResultTurn)) then
         begin
           Done := False;
           Text := WideFormat('made on day %d, the host is on day %d', [Turn, Galaxy.CurrentTurn]);
@@ -2326,6 +2344,25 @@ begin
   end;
 end;
 
+// A minigame's result has gone to the host (the last command sent): the client keeps its
+// screen until a snapshot with it comes, and drops the one that waits.
+procedure NoteResultSent(Battle: Boolean);
+begin
+  if (Server = nil) or (Slot < 0) then
+    Exit;
+  Inc(ResultsSent);
+  ResultSequence := CommandSequence;
+  ResultWait := True;
+  ResultAnswered := False;
+  ResultOfBattle := Battle;
+  if Pending <> nil then
+  begin
+    Inc(StaleDropped);
+    LogGameMessage(gllInfo, 'net', Format('Snapshot %d dropped: made before the minigame''s result', [PendingSequence]));
+    FreeAndNil(Pending);
+  end;
+end;
+
 procedure CoopQuestStarted;
 begin
   if (CoopRole <> crClient) or (Galaxy = nil) or (GetPlayer = nil) then
@@ -2357,18 +2394,49 @@ begin
   end;
   QuestStartTurn := -1;
   QuestItemsBefore := nil;
-  if (Server = nil) or (Slot < 0) then
+  NoteResultSent(False);
+end;
+
+procedure CoopBattleStarted;
+begin
+  if (Galaxy = nil) or (GetPlayer = nil) then
     Exit;
-  Inc(ResultsSent);
-  ResultSequence := CommandSequence;
-  ResultWait := True;
-  ResultAnswered := False;
-  if Pending <> nil then
+  CoopSetParked(ParkBattle);
+  if CoopRole <> crClient then
+    Exit;
+  BattleStartTurn := Galaxy.CurrentTurn;
+  BattleItemsBefore := HumanItemIds(GetPlayer);
+  LogGameMessage(gllInfo, 'net', WideFormat('%s begins a planetary battle on day %d', [GetPlayer.Name, BattleStartTurn]));
+end;
+
+procedure CoopSendBattleResult(Source: Byte; MapId, Difficulty, Mode: Integer; const Statistics: TPlanetBattleStatistics;
+    Money: Integer);
+var
+  Command: TBufEC;
+begin
+  if (CoopRole = crClient) and (Galaxy <> nil) and (GetPlayer <> nil) and (BattleStartTurn >= 0) then
   begin
-    Inc(StaleDropped);
-    LogGameMessage(gllInfo, 'net', Format('Snapshot %d dropped: made before the quest''s result', [PendingSequence]));
-    FreeAndNil(Pending);
+    Command := TBufEC.Create;
+    try
+      WriteBattleResult(Command, GetPlayer, Source, MapId, Difficulty, Mode, Statistics, Money,
+          NewHumanItems(GetPlayer, BattleItemsBefore));
+      SendCommand(Command, WideFormat('planetary battle result: kind %d, map %d, difficulty %d, mode %d, money %d',
+          [Source, MapId, Difficulty, Mode, Money]));
+    finally
+      Command.Free;
+    end;
+    BattleStartTurn := -1;
+    BattleItemsBefore := nil;
+    NoteResultSent(True);
   end;
+  CoopSetParked(ParkNone);
+end;
+
+procedure CoopBattleLeft;
+begin
+  BattleStartTurn := -1;
+  BattleItemsBefore := nil;
+  CoopSetParked(ParkNone);
 end;
 
 function SameBuffers(A, B: TBufEC): Boolean;
@@ -3176,6 +3244,7 @@ begin
   LocalParked := ParkNone;
   ResultWait := False;
   QuestStartTurn := -1;
+  BattleStartTurn := -1;
   HostLost := False;
   NotifyHostLost := False;
   Applied := 0;

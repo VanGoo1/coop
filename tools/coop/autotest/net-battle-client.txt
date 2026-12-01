@@ -1,0 +1,108 @@
+# p5-robots, client side (with net-battle-host.txt): the second human lands on the first coalition
+# planet of its star and waits for the host's money and relation there. In the government it
+# takes the planetary battle offered (--coop-test-battles) three times; with no battle engine
+# loaded a test step decides how each ends: lost with reinforcements, won without support, and
+# cancelled (then it leaves without the prison). Each time the ranger is parked during the battle,
+# the result goes to the host as a command, and the screen waits for a snapshot with it. The host
+# plays days meanwhile (the battle parks the ranger), so the client's later dialogue steps are of
+# an older day; the host takes them until the client loads its galaxy back on the planet, with the
+# battles and wins in it.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+assert docked 2 == 1
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+planets
+land gov
+set p target 2
+endturns planet 2 == $p && money 2 == 200000 timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+assert net:mismatched == 0
+set m0 money 2
+set r0 relation 2
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+answers
+cheat battleresult 2                       # lost
+govanswer quest                            # a planetary battle (--coop-test-battles)
+wait 1500
+govanswer battle
+wait 1500
+shot client-support
+govanswer battlehelp
+waitfor net:results >= 1 timeout=120
+waitfor screen=government timeout=120
+waitfor idle timeout=300                   # until the host's snapshot with the result has come
+wait 1500
+shot client-lost
+assert battles 2 == 1
+assert wins 2 == 0
+assert relation 2 < $r0
+assert money 2 > $m0
+assert net:parked == 0
+assert net:refused == 0
+set m1 money 2
+answers
+cheat battleresult 3                       # won
+govanswer quest
+wait 1500
+govanswer battle
+wait 1500
+govanswer battlenone
+waitfor net:results >= 2 timeout=120
+waitfor screen=government timeout=120
+waitfor idle timeout=300
+wait 1500
+shot client-won
+assert battles 2 == 2
+assert wins 2 == 1
+assert money 2 > $m1
+assert net:refused == 0
+answers
+cheat battleresult 4                       # cancelled
+govanswer quest
+wait 1500
+govanswer battle
+wait 1500
+govanswer battlebomb
+waitfor net:results >= 3 timeout=120
+waitfor screen=government timeout=120
+waitfor idle timeout=300
+wait 1500
+shot client-cancelled
+assert battles 2 == 3
+assert net:refused == 0
+answers
+govanswer leavebattle
+wait 1500
+set n net:applied
+assert net:staledropped >= 1               # the host played days during the battles
+govanswer exit
+waitfor screen=planet timeout=60
+waitfor net:applied > $n timeout=300       # the snapshot with every result loads at the planet
+waitfor idle
+assert net:mismatched == 0
+assert net:refused == 0
+assert battles 2 == 3
+assert wins 2 == 1
+assert money 2 > $m0                        # the host's sums: its galaxy may be days later
+set n net:applied
+click PM_EndTurn
+waitfor net:applied > $n timeout=300
+waitfor idle
+assert net:mismatched == 0
+assert battles 2 == 3
+shot client-last
+end

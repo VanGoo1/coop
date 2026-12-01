@@ -500,3 +500,20 @@ too long.
 
 A script's own quest (one a dialogue queued) sends its money and days, but its script's sequel
 (`GQuestStatus`, the script's turn code) is not carried yet, nor a death in a quest.
+
+## 2026-12-01: Planetary battles: a result command, the host's sums, the old day's dialogue taken
+
+A government's planetary battle on a client (`p5-robots`) parks the ranger and ends with the same
+command as a text quest (`ckMinigameResult`, minigame `mgPlanetBattle`): the map, the support
+chosen, how it ended and the battle's statistics. The host repeats it with the government screen's
+own routine (`FinishGovernmentPlanetBattle`), so the money, the relation, the reward and the
+battle history are made the same way on both copies. The money and the reward are the host's: its
+galaxy may be days ahead (it plays on while the ranger fights), and the reward comes from the
+global random. The client's sum is only logged next to the host's.
+
+The battle passes no day, and the client goes back to the government screen on its own older
+day. The host takes that screen's commands of the battle's day until the client has loaded a
+snapshot again (before, only until the host had sent one: the next dialogue step came a moment
+too late and was refused). Script battles and the Terron battle are not carried yet: a script's
+sequel is not carried for its quests either, and the Terron battle on a client never starts (the
+film's end on a client starts no day-end screen).

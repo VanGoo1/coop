@@ -789,7 +789,13 @@ begin
     try
       try
         BattleFailed := False;
-        PlanetBattleState := FRun(RobotMapDefinitions[MapIndex].Map, StartText, WinText, LossText, TerronName);
+        // Co-op (p5-robots): the host's own Terron battle parks it; a client's never starts.
+        CoopBattleStarted;
+        try
+          PlanetBattleState := FRun(RobotMapDefinitions[MapIndex].Map, StartText, WinText, LossText, TerronName);
+        finally
+          CoopBattleLeft;
+        end;
       except
         on E: Exception do
         begin

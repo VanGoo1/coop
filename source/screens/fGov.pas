@@ -15,6 +15,7 @@ uses
   EC_BlockPar,
   EC_CacheFont,
   GI_Label,
+  aGalaxyStruct,
   aItem,
   aShip,
   Types;
@@ -147,6 +148,12 @@ function TakeGovernmentQuest(const Offer: TQuest): TItem;
 procedure CloseGovernmentQuest(const Offer: TQuest);
 // The planetary battle BattleMapId is declined.
 procedure RecordDeclinedPlanetBattle(BattleMapId: Integer);
+// The government's planetary battle BattleMapId has ended: Mode 2 lost, 3 won, 4 cancelled, at
+// Difficulty (1 without support, 2 with reinforcements, 3 with bombardment); BattleStatistics from the
+// battle. The money (a loss pays a little too), the relation, the reward of a win, the battle
+// history. Returns the government's text for a loss or a win; Money: what the ranger got.
+function FinishGovernmentPlanetBattle(BattleMapId, Difficulty, Mode: Integer;
+    const BattleStatistics: TPlanetBattleStatistics; out Money: Integer): WideString;
 // The ranger goes to the planet's prison, and leaves it after its term (the prison quest).
 procedure GoToPrison;
 procedure LeavePrison;
@@ -176,7 +183,6 @@ uses
   GI_ScrollBar,
   GI_GraphButton,
   aGalaxy,
-  aGalaxyStruct,
   aConst,
   aPlayer,
   aPlanet,
@@ -314,6 +320,79 @@ begin
     DateTurn := Galaxy.CurrentTurn;
   end;
   GetPlayer.LastPlanetBattleTurn := Galaxy.CurrentTurn;
+end;
+
+function FinishGovernmentPlanetBattle(BattleMapId, Difficulty, Mode: Integer;
+    const BattleStatistics: TPlanetBattleStatistics; out Money: Integer): WideString;
+var
+  MapIndex, ExperienceAwarded: Integer;
+  Event: TGalaxyEvent;
+begin
+  Result := '';
+  Money := 0;
+  MapIndex := FindRobotMapById(BattleMapId);
+  if Mode = 2 then
+  begin
+    Money :=
+        RoundAndTruncateToTens(
+            Min(GetPlayer.Wealth * 0.03, Min(Galaxy.ComputeScaledAverageMoney(oiHuman) * 7, Galaxy.ComputeScaledHugeMoney(oiHuman) * 1.5))
+        );
+    Money := Round(Money * GalaxyDifficultyTuning[Galaxy.DifficultyLevels[5]].ArcadeRewardScale);
+    case Difficulty of
+      1: Money := RoundAndTruncateToTens(Money * 0.5);
+      2: Money := RoundAndTruncateToTens(Money * 0.2);
+      3: Money := RoundAndTruncateToTens(Money * 0.1);
+    end;
+    GetPlayer.SetMoney(GetPlayer.Money + Money);
+    GetPlayer.CurrentPlanet.ChangeRelationToRanger(GetPlayer, -40);
+    Result := RobotMapDefinitions[MapIndex].GovTextLoss;
+  end
+  else if Mode = 3 then
+  begin
+    Money := RoundAndTruncateToTens(Max(GetPlayer.Wealth * 0.03, Galaxy.ComputeScaledBigMoney(oiHuman)));
+    Money := Round(Money * GalaxyDifficultyTuning[Galaxy.DifficultyLevels[5]].QuestMoneyFactor);
+    if GetPlayer.IsHealthEffectActive(heDoubleplex) then
+      Money :=
+          Round(SeededRandomFloatRange((Integer(GetPlayer.CurrentPlanet.GenerationSeed) + Galaxy.CurrentTurn) div 33, 1.3, 2.3) * Money);
+    Inc(Money, Round(Money * GetPlayer.GetEffectiveSkillLevel(psCharisma) * 0.1));
+    case Difficulty of
+      1: Money := RoundAndTruncateToTens(Money * 4.0);
+      2: Money := RoundAndTruncateToTens(Money * 1.6);
+      3: Money := RoundAndTruncateToTens(Money * 0.8);
+    end;
+    GetPlayer.SetMoney(GetPlayer.Money + Money);
+    Result := RobotMapDefinitions[MapIndex].GovTextWin;
+  end
+  else
+    GetPlayer.CurrentPlanet.SetRelationLevelToRanger(GetPlayer, rlBad);
+  if Result <> '' then
+  begin
+    ReplaceTextToken(Result, '<Star>', GetPlayer.CurrentStar.Name, TextHighlightColorTag);
+    ReplaceTextToken(Result, '<Planet>', GetPlayer.CurrentPlanet.Name, TextHighlightColorTag);
+    ReplaceTextToken(Result, '<Player>', GetPlayer.Name, TextHighlightColorTag);
+    ReplaceTextToken(Result, '<Money>', WideString(IntToStr(Money)), TextHighlightColorTag);
+  end;
+  if Mode = 3 then
+  begin
+    ExperienceAwarded := 0;
+    Result := Result + GetPlayer.GrantPlanetQuestReward(Difficulty, ExperienceAwarded);
+    Event := AddGalaxyEvent('PlayerFinishesPlanetaryBattle');
+    Event.AddData(BattleMapId);
+    Event.AddData(Money);
+    Event.AddData(ExperienceAwarded);
+  end;
+  SetLength(GetPlayer.PlanetBattleHistory, High(GetPlayer.PlanetBattleHistory) + 1 + 1);
+  with GetPlayer.PlanetBattleHistory[High(GetPlayer.PlanetBattleHistory)] do
+  begin
+    MapId := BattleMapId;
+    Statistics := BattleStatistics;
+    ResultCode := Difficulty;
+    CompletionMode := Mode;
+    DateTurn := Galaxy.CurrentTurn;
+  end;
+  GetPlayer.LastPlanetBattleTurn := Galaxy.CurrentTurn;
+  if Mode = 3 then
+    Inc(GetPlayer.PlanetBattles);
 end;
 
 procedure GoToPrison;
@@ -631,6 +710,7 @@ begin
       Stage := 9;
       if IsTurnCalculationRunning and (WaitGameEvent(ScriptUiRequestEvent, 0) <> WAIT_OBJECT_0) then
         WaitForTurnCalculation;
+      CoopBattleStarted;
       if not MemorySnapshotActive then
         SaveGameToMemorySnapshot;
       LoadPanel.OnOpen;
@@ -666,6 +746,8 @@ begin
       finally
         BattleFailure.Free;
       end;
+      if PendingTransition in [0, 1] then
+        CoopBattleLeft;
       if PendingTransition = 0 then
         Exit;
       if PendingTransition = 1 then
@@ -688,148 +770,58 @@ begin
       RequestClose(1);
       Exit;
     end;
-    if PendingTransition = 2 then
+    if PendingTransition in [2, 3, 4] then
     begin
       Stage := 13;
-      MapIndex := FindRobotMapById(PlanetBattleMapId);
-      Money :=
-          RoundAndTruncateToTens(
-              Min(GetPlayer.Wealth * 0.03, Min(Galaxy.ComputeScaledAverageMoney(oiHuman) * 7, Galaxy.ComputeScaledHugeMoney(oiHuman) * 1.5))
-          );
-      Money := Round(Money * GalaxyDifficultyTuning[Galaxy.DifficultyLevels[5]].ArcadeRewardScale);
-      case GovernmentBattleDifficulty of
-        1: Money := RoundAndTruncateToTens(Money * 0.5);
-        2: Money := RoundAndTruncateToTens(Money * 0.2);
-        3: Money := RoundAndTruncateToTens(Money * 0.1);
-      end;
+      DialogText := FinishGovernmentPlanetBattle(PlanetBattleMapId, GovernmentBattleDifficulty, PendingTransition,
+          RobotBattleStatistics, Money);
+      // Co-op (checklist p5-robots): what the battle changed goes to the host.
+      CoopSendBattleResult(pbGovernment, PlanetBattleMapId, GovernmentBattleDifficulty, PendingTransition,
+          RobotBattleStatistics, Money);
       Stage := 14;
-      GetPlayer.SetMoney(GetPlayer.Money + Money);
-      SoundManager.PlaySound('Sound.Sell');
-      GetPlayer.CurrentPlanet.ChangeRelationToRanger(GetPlayer, -40);
-      DialogText := RobotMapDefinitions[MapIndex].GovTextLoss;
-      ReplaceTextToken(DialogText, '<Star>', GetPlayer.CurrentStar.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Planet>', GetPlayer.CurrentPlanet.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Player>', GetPlayer.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Money>', WideString(IntToStr(Money)), TextHighlightColorTag);
-      Stage := 15;
-      BuildGovernmentChoices(True);
-      Stage := 16;
-      SetLength(GetPlayer.PlanetBattleHistory, High(GetPlayer.PlanetBattleHistory) + 1 + 1);
-      with GetPlayer.PlanetBattleHistory[High(GetPlayer.PlanetBattleHistory)] do
+      if PendingTransition = 2 then
       begin
-        MapId := PlanetBattleMapId;
-        Statistics.SignedTimeMs := RobotBattleStatistics.SignedTimeMs;
-        Statistics.RobotsBuilt := RobotBattleStatistics.RobotsBuilt;
-        Statistics.RobotsDestroyed := RobotBattleStatistics.RobotsDestroyed;
-        Statistics.TurretsBuilt := RobotBattleStatistics.TurretsBuilt;
-        Statistics.TurretsDestroyed := RobotBattleStatistics.TurretsDestroyed;
-        Statistics.BuildingsDestroyed := RobotBattleStatistics.BuildingsDestroyed;
-        ResultCode := GovernmentBattleDifficulty;
-        CompletionMode := PendingTransition;
-        DateTurn := Galaxy.CurrentTurn;
-      end;
-      GetPlayer.LastPlanetBattleTurn := Galaxy.CurrentTurn;
-    end
-    else if PendingTransition = 3 then
-    begin
-      Stage := 17;
-      MapIndex := FindRobotMapById(PlanetBattleMapId);
-      Money := RoundAndTruncateToTens(Max(GetPlayer.Wealth * 0.03, Galaxy.ComputeScaledBigMoney(oiHuman)));
-      Money := Round(Money * GalaxyDifficultyTuning[Galaxy.DifficultyLevels[5]].QuestMoneyFactor);
-      if GetPlayer.IsHealthEffectActive(heDoubleplex) then
-        Money :=
-            Round(SeededRandomFloatRange((Integer(GetPlayer.CurrentPlanet.GenerationSeed) + Galaxy.CurrentTurn) div 33, 1.3, 2.3) * Money);
-      Inc(Money, Round(Money * GetPlayer.GetEffectiveSkillLevel(psCharisma) * 0.1));
-      case GovernmentBattleDifficulty of
-        1: Money := RoundAndTruncateToTens(Money * 4.0);
-        2: Money := RoundAndTruncateToTens(Money * 1.6);
-        3: Money := RoundAndTruncateToTens(Money * 0.8);
-      end;
-      Stage := 18;
-      GetPlayer.SetMoney(GetPlayer.Money + Money);
-      SoundManager.PlaySound('Sound.LiberationSystem');
-      Stage := 19;
-      DialogText := RobotMapDefinitions[MapIndex].GovTextWin;
-      ReplaceTextToken(DialogText, '<Star>', GetPlayer.CurrentStar.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Planet>', GetPlayer.CurrentPlanet.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Player>', GetPlayer.Name, TextHighlightColorTag);
-      ReplaceTextToken(DialogText, '<Money>', WideString(IntToStr(Money)), TextHighlightColorTag);
-      DialogText := DialogText + GetPlayer.GrantPlanetQuestReward(GovernmentBattleDifficulty, ExperienceAwarded);
-      Event := AddGalaxyEvent('PlayerFinishesPlanetaryBattle');
-      Event.AddData(PlanetBattleMapId);
-      Event.AddData(Money);
-      Event.AddData(ExperienceAwarded);
-      Stage := 20;
-      BuildGovernmentChoices(True);
-      Stage := 21;
-      SetLength(GetPlayer.PlanetBattleHistory, High(GetPlayer.PlanetBattleHistory) + 1 + 1);
-      with GetPlayer.PlanetBattleHistory[High(GetPlayer.PlanetBattleHistory)] do
+        SoundManager.PlaySound('Sound.Sell');
+        BuildGovernmentChoices(True);
+      end
+      else if PendingTransition = 3 then
       begin
-        MapId := PlanetBattleMapId;
-        Statistics.SignedTimeMs := RobotBattleStatistics.SignedTimeMs;
-        Statistics.RobotsBuilt := RobotBattleStatistics.RobotsBuilt;
-        Statistics.RobotsDestroyed := RobotBattleStatistics.RobotsDestroyed;
-        Statistics.TurretsBuilt := RobotBattleStatistics.TurretsBuilt;
-        Statistics.TurretsDestroyed := RobotBattleStatistics.TurretsDestroyed;
-        Statistics.BuildingsDestroyed := RobotBattleStatistics.BuildingsDestroyed;
-        ResultCode := GovernmentBattleDifficulty;
-        CompletionMode := PendingTransition;
-        DateTurn := Galaxy.CurrentTurn;
-      end;
-      Stage := 22;
-      GetPlayer.LastPlanetBattleTurn := Galaxy.CurrentTurn;
-      Inc(GetPlayer.PlanetBattles);
-      TryAddAchievementProgress('IRONMAN', 1);
-      Stage := 23;
-      LoadRobotScreen.LoadCompletionData;
-      if GovernmentBattleDifficulty = 1 then
-        LoadRobotScreen.RecordCompletion(PlanetBattleMapId, -RobotBattleStatistics.SignedTimeMs div 1000, 2)
+        SoundManager.PlaySound('Sound.LiberationSystem');
+        BuildGovernmentChoices(True);
+        TryAddAchievementProgress('IRONMAN', 1);
+        LoadRobotScreen.LoadCompletionData;
+        if GovernmentBattleDifficulty = 1 then
+          LoadRobotScreen.RecordCompletion(PlanetBattleMapId, -RobotBattleStatistics.SignedTimeMs div 1000, 2)
+        else
+          LoadRobotScreen.RecordCompletion(PlanetBattleMapId, -RobotBattleStatistics.SignedTimeMs div 1000, 1);
+        LoadRobotScreen.SaveCompletionData;
+      end
       else
-        LoadRobotScreen.RecordCompletion(PlanetBattleMapId, -RobotBattleStatistics.SignedTimeMs div 1000, 1);
-      LoadRobotScreen.SaveCompletionData;
-    end
-    else if PendingTransition = 4 then
-    begin
-      Stage := 24;
-      GetPlayer.CurrentPlanet.SetRelationLevelToRanger(GetPlayer, rlBad);
-      DialogText :=
-          PickLocalizedTextVariant(
-              'FormGov.PlanetBattle.GovAfterCancel',
-              (Galaxy.CurrentTurn div 10) * GetPlayer.CurrentPlanet.GenerationSeed + 124
-          );
-      ClearDialogChoices;
-      AddChoice(
-          PickLocalizedTextVariant(
-              'FormGov.PlanetBattle.PlayerAfterCancelNormal',
-              (Galaxy.CurrentTurn div 10) * GetPlayer.CurrentPlanet.GenerationSeed + 123
-          ),
-          0,
-          DeclineBattleAndLeave
-      );
-      AddChoice(
-          PickLocalizedTextVariant(
-              'FormGov.PlanetBattle.PlayerAfterCancelPrison',
-              (Galaxy.CurrentTurn div 10) * GetPlayer.CurrentPlanet.GenerationSeed + 123
-          ),
-          0,
-          ChoosePrisonInsteadOfBattle
-      );
-      Stage := 25;
-      SetLength(GetPlayer.PlanetBattleHistory, High(GetPlayer.PlanetBattleHistory) + 1 + 1);
-      with GetPlayer.PlanetBattleHistory[High(GetPlayer.PlanetBattleHistory)] do
       begin
-        MapId := PlanetBattleMapId;
-        Statistics.SignedTimeMs := RobotBattleStatistics.SignedTimeMs;
-        Statistics.RobotsBuilt := RobotBattleStatistics.RobotsBuilt;
-        Statistics.RobotsDestroyed := RobotBattleStatistics.RobotsDestroyed;
-        Statistics.TurretsBuilt := RobotBattleStatistics.TurretsBuilt;
-        Statistics.TurretsDestroyed := RobotBattleStatistics.TurretsDestroyed;
-        Statistics.BuildingsDestroyed := RobotBattleStatistics.BuildingsDestroyed;
-        ResultCode := GovernmentBattleDifficulty;
-        CompletionMode := PendingTransition;
-        DateTurn := Galaxy.CurrentTurn;
+        DialogText :=
+            PickLocalizedTextVariant(
+                'FormGov.PlanetBattle.GovAfterCancel',
+                (Galaxy.CurrentTurn div 10) * GetPlayer.CurrentPlanet.GenerationSeed + 124
+            );
+        ClearDialogChoices;
+        AddChoice(
+            PickLocalizedTextVariant(
+                'FormGov.PlanetBattle.PlayerAfterCancelNormal',
+                (Galaxy.CurrentTurn div 10) * GetPlayer.CurrentPlanet.GenerationSeed + 123
+            ),
+            0,
+            DeclineBattleAndLeave
+        );
+        AddChoice(
+            PickLocalizedTextVariant(
+                'FormGov.PlanetBattle.PlayerAfterCancelPrison',
+                (Galaxy.CurrentTurn div 10) * GetPlayer.CurrentPlanet.GenerationSeed + 123
+            ),
+            0,
+            ChoosePrisonInsteadOfBattle
+        );
       end;
-      GetPlayer.LastPlanetBattleTurn := Galaxy.CurrentTurn;
+      Stage := 25;
     end;
     Stage := 26;
     if PendingTransition = 0 then

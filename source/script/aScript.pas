@@ -747,7 +747,8 @@ uses
   aRuins,
   aScriptFun,
   aTranclucator,
-  aWarrior;
+  aWarrior,
+  CoopSession;
 
 procedure AddScriptCallHistory(E: Exception);
 var
@@ -914,7 +915,14 @@ begin
     try
       try
         Failed := False;
-        Status := FRun(Request.MapName, Request.StartText, Request.SuccessText, Request.FailureText, Request.PlaceText);
+        // Co-op (p5-robots): the ranger is parked meanwhile; the result of a script's battle is
+        // not carried yet (the script's sequel runs on this copy only).
+        CoopBattleStarted;
+        try
+          Status := FRun(Request.MapName, Request.StartText, Request.SuccessText, Request.FailureText, Request.PlaceText);
+        finally
+          CoopBattleLeft;
+        end;
       except
         on E: Exception do
         begin

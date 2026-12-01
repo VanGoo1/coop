@@ -28,6 +28,9 @@ unit CoopAutotest;
 //   govanswer <action>             click the answer of the open government screen that does
 //                                  Action: quest, accept, reject, easier, harder, close (a text
 //                                  quest for good), declinebattle, declineall, declineallyes,
+//                                  battle (take the planetary battle offered), battlenone,
+//                                  battlehelp, battlebomb (start it with that support),
+//                                  leavebattle (after a cancelled one),
 //                                  bribe, paybribe, map, buymap, bail, paybail, prison, exit
 //   stationanswer <action> [n]     the same in the station screen (the nth such answer): sellnodes, takenodes,
 //                                  buymodule, givenodes, givemodule, nogive, loan, takeloan,
@@ -85,6 +88,9 @@ unit CoopAutotest;
 //   cheat satellite <human>        a satellite into the hold
 //   cheat loot <human>             a stack of 4 protoplasm found on the planet where it is landed
 //   cheat questdays <n>            the open text quest takes n days, as its steps with days do
+//   cheat battleresult <n>         while no battle engine is loaded, planetary battles end with n
+//                                  (2 lost, 3 won, 4 cancelled; 0 a plain win), with made-up
+//                                  statistics
 //   cheat scriptvar <script> <var> <n>   set a running script's variable (e.g. MS_Begin
 //                                  dFlyQuestBegin 1: its dialogue at the start planet)
 //   cheat script <human> <template>   start the script template (e.g. PC_pla01) at the human's
@@ -171,7 +177,7 @@ implementation
 uses
   Classes, SysUtils, Types, EC_Buf, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
   GI_MessageBox, GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
-  fRuinsTalk, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger;
+  fRuinsTalk, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, Robot;
 
 type
   // The galaxy is not there: no game yet, or a co-op snapshot is being loaded. A condition
@@ -1132,6 +1138,8 @@ begin
     Result := Length(Human.PlanetBattleHistory)
   else if Field = 'nobattles' then
     Result := Ord(Human.DeclinePlanetBattleOffers)
+  else if Field = 'wins' then
+    Result := Human.PlanetBattles
   else if Field = 'closed' then
     Result := Human.OldQuests.Count
   else if Field = 'prison' then
@@ -1180,7 +1188,7 @@ begin
       or (Field = 'stored') or (Field = 'units') or (Field = 'goods') or (Field = 'skills') or (Field = 'freeexp')
       or (Field = 'hullid') or (Field = 'modules') or (Field = 'config') or (Field = 'floating')
       or (Field = 'satellites') or (Field = 'loot') or (Field = 'tranc') or (Field = 'trancgoods') or (Field = 'trancskills')
-      or (Field = 'relation') or (Field = 'battles') or (Field = 'nobattles') or (Field = 'closed') or (Field = 'prison')
+      or (Field = 'relation') or (Field = 'battles') or (Field = 'nobattles') or (Field = 'wins') or (Field = 'closed') or (Field = 'prison')
       or (Field = 'station') or (Field = 'nodes') or (Field = 'carried') or (Field = 'loan') or (Field = 'deposit')
       or (Field = 'policy') or (Field = 'stimulants') or (Field = 'diseases');
 end;
@@ -2011,6 +2019,11 @@ begin
   else if Action = 'harder' then Wanted := GovernmentScreen.MakeQuestHarder
   else if Action = 'close' then Wanted := GovernmentScreen.PermanentlyDeclineQuest
   else if Action = 'declinebattle' then Wanted := GovernmentScreen.DeclinePlanetBattle
+  else if Action = 'battle' then Wanted := GovernmentScreen.ShowPlanetBattleSupport
+  else if Action = 'battlenone' then Wanted := GovernmentScreen.StartPlanetBattleWithoutSupport
+  else if Action = 'battlehelp' then Wanted := GovernmentScreen.StartPlanetBattleWithReinforcements
+  else if Action = 'battlebomb' then Wanted := GovernmentScreen.StartPlanetBattleWithBombardment
+  else if Action = 'leavebattle' then Wanted := GovernmentScreen.DeclineBattleAndLeave
   else if Action = 'declineall' then Wanted := GovernmentScreen.ConfirmDeclineAllPlanetBattles
   else if Action = 'declineallyes' then Wanted := GovernmentScreen.DeclineAllPlanetBattles
   else if Action = 'bribe' then Wanted := GovernmentScreen.ShowBribeOffer
@@ -2524,6 +2537,9 @@ begin
         StartScriptFor(HumanAt(Words[2]), Words[3])
       else if LowerCase(Words[1]) = 'scriptvar' then
         SetScriptVar(Words[2], Words[3], StrToInt(Words[4]))
+      else if LowerCase(Words[1]) = 'battleresult' then
+        // How the next planetary battles end while no battle engine is loaded (Robot.FRun).
+        RobotTestResult := StrToInt(Words[2])
       else if LowerCase(Words[1]) = 'questdays' then
       begin
         // As a step of the open text quest that takes days does (TTextQuest -> AdvanceDays).
