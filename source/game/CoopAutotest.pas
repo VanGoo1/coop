@@ -51,7 +51,7 @@ unit CoopAutotest;
 //                                  e.g. the first answer of a dialogue until it can be closed
 //   shot <name>                    <user dir>\Autotest\<name>.png
 //   dumpui                         log the visible named controls of the top screen
-//   set <var> <value>              e.g. set m1 money 1
+//   set <var> <value> [+|- <value> ...]   e.g. set m1 money 1; set e day + $t
 //   assert <condition>
 //   cheat money <human> <amount>   set the money
 //   cheat exp <human> <amount>     add experience
@@ -84,6 +84,7 @@ unit CoopAutotest;
 //                                  to it (0..100)
 //   cheat satellite <human>        a satellite into the hold
 //   cheat loot <human>             a stack of 4 protoplasm found on the planet where it is landed
+//   cheat questdays <n>            the open text quest takes n days, as its steps with days do
 //   cheat scriptvar <script> <var> <n>   set a running script's variable (e.g. MS_Begin
 //                                  dFlyQuestBegin 1: its dialogue at the start planet)
 //   cheat script <human> <template>   start the script template (e.g. PC_pla01) at the human's
@@ -2427,6 +2428,18 @@ begin
     begin
       Index := 2;
       Value := ReadValue(Words, Index);
+      // set <var> <value> [+|- <value> ...]
+      while (Index + 1 < Words.Count) and ((Words[Index] = '+') or (Words[Index] = '-')) do
+        if Words[Index] = '+' then
+        begin
+          Inc(Index);
+          Value := Value + ReadValue(Words, Index);
+        end
+        else
+        begin
+          Inc(Index);
+          Value := Value - ReadValue(Words, Index);
+        end;
       Vars.Values[LowerCase(Words[1])] := IntToStr(Value);
       TestLog(Format('  $%s = %d', [LowerCase(Words[1]), Value]));
     end
@@ -2511,6 +2524,13 @@ begin
         StartScriptFor(HumanAt(Words[2]), Words[3])
       else if LowerCase(Words[1]) = 'scriptvar' then
         SetScriptVar(Words[2], Words[3], StrToInt(Words[4]))
+      else if LowerCase(Words[1]) = 'questdays' then
+      begin
+        // As a step of the open text quest that takes days does (TTextQuest -> AdvanceDays).
+        if (CurrentScreenId <> screenPlanetQuest) or (QuestPlayerInterface = nil) or (PlanetQuestScreen.Quest = nil) then
+          raise Exception.Create('no text quest is open');
+        QuestPlayerInterface.AdvanceDays(StrToInt(Words[2]));
+      end
       else
         raise Exception.CreateFmt('unknown cheat %s', [Words[1]]);
     end

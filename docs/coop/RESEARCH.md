@@ -537,9 +537,7 @@ battle, 3 arcade). `TurnStatus` ends with a u8 mask of the slots in a minigame.
   act"); the next snapshot drops it. Results and time debt: `p5-questres`, `p5-debt`.
 - The turn banner adds "Заняты квестом или боем: 2. Name" (`Coop.InMinigame`) on every other
   copy while someone is parked.
-- Not covered: the host in a quest. `AdvanceDays` on the host runs the quest's days in the
-  galaxy (the clients are remote, so no local human "can act") and waits for the clients'
-  orders each day over the quest screen (`p5-quest`).
+- The host in a quest, results and time debt: next section.
 - Autotest: `land quest` (the planet of the human's text quest in its star), `questplay
   <condition>` (random enabled choices, seeded by the human's number; ENTER on message boxes),
   `net:parked`, `net:parkdays`, `net:parkedsnapshots`.
@@ -548,6 +546,64 @@ battle, 3 arcade). `TurnStatus` ends with a u8 mask of the slots in a minigame.
   planet and starts it on day 311. The host played days 311-315 without waiting (5 park days),
   the client got 4 snapshots in the quest and loaded none; after the quest (2 choices) it loaded
   day 316 with the host's fingerprint, and the next day waited for its orders again.
+
+### Text quests in a network game (2026-12-01, checklists `p5-quest`, `p5-questres`, `p5-debt`)
+
+DECISIONS.md, 2026-12-01. No protocol change: the result is a command (`ckMinigameResult`, 20).
+
+- `TTextQuestPlayerInterface.AdvanceDays` runs no galaxy days with `CoopNetworkClient` or
+  `CoopNetworkHost`. A client only counts them (`DaysElapsed`); the host adds them to its own
+  ranger's `TimeDebt` (not `TimeDebtFresh`). Hot-seat keeps its rule.
+- What a quest changes in the galaxy, now shared by the quest screen and the host
+  (`fPlanetQuest`): `FinishPlanetQuestSuccess(Completed, RelationDelta)` (the government quest's
+  `Successful`, the news, `PlanetQuest.ItemForPlanetQuest.<n>` as a `TUselessItem`, the planet's
+  `TextQuestId := -1`, its relation), `FinishPlanetQuestFailure` (`PublishQuestStatus`, the news,
+  `ArchiveQuest`), `FinishPrisonQuestFailure` (out of prison, the planet or the pirates' main
+  planet hostile). Besides them the quest changes the money (`ExportMoneyToPlayer`, capped at the
+  close) and `GQuestVarExt_*` script variables (`ExportExternalParameters`, a queued script's own or
+  `SharedScriptVariables`); a script's queued quest ends with `CompleteQueuedTextQuest`, which runs
+  that script's turn code with `GQuestStatus`. A served prison term ends in the government
+  (`LeavePrison`, already `gaLeavePrison`).
+- Client: `TfPlanetQuest.OnOpen` notes the kind (`qsGovernment`, `qsPrison`, `qsScript`) and calls
+  `CoopQuestStarted` (day, money, item ids); the `CompleteQuest*` routines note the outcome;
+  `OnClose` sends `CoopSendQuestResult` (money got, the shared ext variables, the outcome,
+  `CompleteOnFinish`, `SuccessRelationDelta`, the quest's days, the new item ids) before ParkNone.
+  The command carries the day the quest began, and the host takes it on any later day; commands
+  of that day that follow until the client's next snapshot are taken too (`TCoopPeer.ResultTurn`,
+  the government's `gaLeavePrison` after a prison term).
+- The client drops the snapshot that waits (`staledropped`) and every one that comes before the
+  host's answer to the result, and shows "Итоги квеста переданы ведущему" over its screen until
+  the next one. The host sets `NeedsSnapshot` after a result; `HostTick` now sends such snapshots
+  also while the day waits for orders (`AwaitingOrders` inside `WaitForOrders`, main thread, the day
+  published), as the galaxy stands before the day.
+- Host, `MinigameResult`: money (`Human.Money + got`, not below 0), the shared variables, the outcome
+  through the routines above as the active player, `ProcessQuestTimersAndOutcomes`, and the time debt
+  `start day + quest days - CurrentTurn` (if more than it has, `TimeDebtFresh` False): the ranger
+  gives orders again on the day the quest ended. Not carried: a queued script quest's sequel
+  (`qsScript`: money and days only) and a death (`qoDeath`).
+- Time debt in the network: `IsHumanBusy` keeps the day from waiting for it; the host leaves out the
+  orders of a client in debt (`debtends` on the host); the client's End Turn is pressed for it on a
+  planet or a station (`AutoEndTurn`; on the star map `StartOrderMode` did so already); the wait
+  dialog adds "Рейнджер ещё занят квестом, осталось дней: N". A failed quest no longer offers to
+  load the autosave in a network game.
+- The host's own quest: the day does not go on meanwhile (the clients give orders and wait, the turn
+  status shows the host busy, `parkedmask` bit 0). Its debt is sat out by the hot-seat loop of
+  `TfPanelMain` End Turn ("sits out day N, nobody else can act"), each day through
+  `AwaitRemoteOrders`, so every one waits for the clients.
+- Autotest: `cheat questdays <n>` (the open quest's `AdvanceDays(n)`), `set <var> <value> + <value>`,
+  `net:results`, `net:staledropped`, `net:parkedmask`, `net:debt`, `net:debtends`. Random choices
+  often end a quest in 0-1 days, so the tests add days with the cheat.
+- Runs (Win64, one PC): `net-questres-*.txt` (`20261201-110927-net`): the client's quest at Марс
+  began on day 313 and took 7 days (failure, money 0); the host had played day 313 meanwhile, so the
+  snapshot of day 314 was dropped, the host took the result on day 314 with time debt 6, the client
+  loaded day 314 with its money and quest list as the quest left them, its End Turn was pressed on
+  days 315-319 (the host left out its orders on 314-319) and day 320 waited for its own orders.
+  `net-hostquest-*.txt` (`20261201-111206-net`): the host's quest began on day 312 and ran no day
+  while the client waited; with 3 quest days its End Turn sat out days 312-314, each waiting for the
+  client's orders, and it was back at its orders on day 315.
+- Not yet run: a quest that changes money or ext variables over the network (both random runs failed
+  with no money change), a prison quest, a client's result while the host waits for another
+  client's orders.
 
 ### Network snapshots (2026-11-23, checklists `p3-tcp`, `p3-snapshot`)
 

@@ -37,7 +37,8 @@ unit CoopSession;
 //                             u8 mask of slots in a minigame (p5-parked)
 //   Withdraw  client -> host  u32 day: take back the orders sent for the day (checklist p4-ui)
 //   Withdrawn host -> client  u32 day, u8 1 taken back / 0 too late (the day started, time is up)
-//   Command   client -> host  u32 day, u32 sequence, the command (CoopCommands)
+//   Command   client -> host  u32 day, u32 sequence, the command (CoopCommands); a minigame's result
+//                             (ckMinigameResult) carries the day the minigame began
 //   CommandResult host -> client  u32 sequence, u8 1 done / 0 refused, str text
 //   Park      client -> host  u8 what the ranger does away from the galaxy's days (ParkNone,
 //                             ParkQuest, ParkBattle, ParkArcade; checklist p5-parked)
@@ -106,6 +107,16 @@ const
 // This copy's ranger goes into a minigame (Kind) or back to the galaxy (ParkNone). A client
 // tells the host; the host shows its own in the turn status. Nothing in single player.
 procedure CoopSetParked(Kind: Byte);
+
+// Client, the text quest screen (checklists p5-questres, p5-debt): the active player begins a
+// quest at its planet (its money, items and day now are noted), and the screen closes on it:
+// Source and Outcome (CoopCommands qs*, qo*), the Days the quest took, whether it completes the
+// government's quest, the planet's relation change, the galaxy-wide script variables it set. The
+// result goes to the host as a command; the snapshots made before the host took it are dropped,
+// and the client waits on its screen for the next one. Nothing on the host or in single player.
+procedure CoopQuestStarted;
+procedure CoopSendQuestResult(Source, Outcome: Byte; Days: Integer; Completed: Boolean; RelationDelta: Integer;
+    const ExtNames: array of WideString; const ExtValues: array of Integer);
 
 // Submit once and wait on the current screen until the host supplies the new day.
 function CoopWaitForNextSnapshot: Boolean;
@@ -204,7 +215,11 @@ function CoopChatLine(Index: Integer): UnicodeString;
 // Turn pressed when the time was up), withdrawn (orders taken back), cut (days that did not
 // wait for a late client, host); parked (clients in a minigame now, host; this copy's kind,
 // client), parkdays (days started while a client was in a minigame, host), parkedsnapshots
-// (snapshots that came while this ranger was in a minigame, client).
+// (snapshots that came while this ranger was in a minigame, client); results (minigame results
+// sent, client; applied, host), staledropped (snapshots dropped as older than the result, client),
+// parkedmask (the slots in a minigame, as the turn status says), debt (this copy's ranger's time
+// debt), debtends (End Turn pressed for the ranger in time debt,
+// client; orders of a ranger in time debt not applied, host).
 // False for an unknown name.
 function CoopSessionValue(const Name: string; out Value: Int64): Boolean;
 
@@ -297,6 +312,18 @@ var
   ParkedMask: Byte;
   LocalParked: Byte = ParkNone;
   ParkDays, ParkedSnapshots: Integer;
+  // Minigame results (p5-questres): sent (client) or applied (host); client: snapshots dropped as
+  // made before the host took the result, End Turn pressed for a ranger in time debt; host:
+  // orders of rangers in time debt left out.
+  ResultsSent, ResultsApplied, StaleDropped, DebtEnds: Integer;
+  // Client: the quest being played began on this day with this money and these items; the result
+  // sent last (its command sequence) is not answered yet.
+  QuestStartTurn: Integer = -1;
+  QuestStartMoney: Integer;
+  QuestItemsBefore: TItemIds;
+  ResultWait: Boolean = False;
+  ResultAnswered: Boolean = False;
+  ResultSequence: Cardinal;
   WaitParent: TMessageLoopGI;
   WaitCaption: UnicodeString;
   // Host, turn timer (p4-timer): the day it runs for and when it ends; the day the late clients
@@ -986,6 +1013,7 @@ begin
           SendDayFilm(Peer);
         Peer.Send(cmSnapshot, Payload);
         Peer.NeedsSnapshot := False;
+        Peer.ResultTurn := -1;
         // Ids of items that client made are its own no more once it loads this.
         if PeerHuman(Peer) <> nil then
           ForgetClientItemIds(PeerHuman(Peer));
@@ -1018,8 +1046,18 @@ begin
       if TCoopPeer(Peers[I]).NeedsSnapshot then
         Waiting := True;
     end;
-  if not Welcomed or (Galaxy = nil) or AwaitingOrders then
+  if not Welcomed or (Galaxy = nil) then
     Exit;
+  if AwaitingOrders then
+  begin
+    // The day waits for orders (AwaitRemoteOrders, which has published it): a client that needs
+    // the day again (a minigame's result taken, p5-questres; a reconnect) gets it now, as the
+    // galaxy stands before the day.
+    if Waiting and (WaitParent <> nil) and (PublishedTurn = Galaxy.CurrentTurn) and not IsTurnCalculationRunning
+        and (GetCurrentThreadId = MainThreadID) and not MemorySnapshotActive then
+      Publish(False);
+    Exit;
+  end;
   if (Galaxy.CurrentTurn = PublishedTurn) and not Waiting then
     Exit;
   if not OrdersAtRest then
@@ -1441,9 +1479,13 @@ begin
   begin
     if MissingMask = 0 then Exit('');
   end
-  else if HostLost or (Server = nil) or (Pending <> nil) or Withdrawn then Exit('')
+  else if HostLost or (Server = nil) then Exit('')
+  else if ResultWait then Exit(LocalizedText('Coop.QuestResultSent') + #13#10 + TurnStatusText)
+  else if (Pending <> nil) or Withdrawn then Exit('')
   else if WithdrawTurn >= 0 then Exit(LocalizedText('Coop.Withdrawing'));
   Result := LocalizedText('Coop.OrdersSent') + #13#10 + TurnStatusText;
+  if (GetPlayer <> nil) and (GetPlayer.TimeDebt > 0) then
+    Result := Result + #13#10 + LocalizedText('Coop.TimeDebt') + ': ' + IntToStr(GetPlayer.TimeDebt);
   Timer := TurnTimerText;
   if Timer <> '' then
   begin
@@ -1529,6 +1571,16 @@ begin
     Human := PeerHuman(Peer);
     if (Human = nil) or (Peer.Orders = nil) or (Peer.OrdersTurn <> Galaxy.CurrentTurn) then
       Continue;
+    // A ranger sitting out a quest's days (p5-debt) gives no orders: its End Turn was pressed
+    // for it, and its ship stays where the quest left it.
+    if Human.TimeDebt > 0 then
+    begin
+      Inc(DebtEnds);
+      LogGameMessage(gllInfo, 'net', WideFormat('Orders of %s for day %d left out: time debt %d',
+          [Human.Name, Galaxy.CurrentTurn, Human.TimeDebt]));
+      FreeAndNil(Peer.Orders);
+      Continue;
+    end;
     Peer.Orders.SetPosition(0);
     if ApplyHumanOrders(Human, Peer.Orders, Text, Aimed) then
     begin
@@ -1593,7 +1645,7 @@ var
   Command: TBufEC;
   Turn: Integer;
   Sequence: Cardinal;
-  Done, Later, IsDialogue: Boolean;
+  Done, Later, IsDialogue, IsResult: Boolean;
   Text: UnicodeString;
 begin
   if (Peers = nil) or not CommandsCanApply then
@@ -1614,13 +1666,18 @@ begin
         Turn := Command.GetInt32;
         Sequence := Command.GetUInt32;
         IsDialogue := (Command.Position < Command.DataSize) and (Command.GetByteAt(Command.Position) = ckDialog);
+        IsResult := (Command.Position < Command.DataSize) and (Command.GetByteAt(Command.Position) = ckMinigameResult);
         Human := PeerHuman(Peer);
         if Human = nil then
         begin
           Done := False;
           Text := 'no ranger for this client';
         end
-        else if Turn <> Galaxy.CurrentTurn then
+        // A minigame's result is made on the copy the minigame began on (p5-questres); so are the
+        // commands the client's screen sends after it until it has the host's galaxy again (the
+        // government's end of a prison term).
+        else if (Turn <> Galaxy.CurrentTurn) and not (IsResult and (Turn <= Galaxy.CurrentTurn))
+            and not (Peer.NeedsSnapshot and (Turn = Peer.ResultTurn)) then
         begin
           Done := False;
           Text := WideFormat('made on day %d, the host is on day %d', [Turn, Galaxy.CurrentTurn]);
@@ -1634,6 +1691,14 @@ begin
           Peer.Commands.Insert(0, Command);
           Command := nil;
           Continue;
+        end;
+        if IsResult then
+        begin
+          // The client waits for a snapshot with the result in it.
+          Peer.NeedsSnapshot := True;
+          Peer.ResultTurn := Turn;
+          if Done then
+            Inc(ResultsApplied);
         end;
         if Done then
         begin
@@ -1792,6 +1857,8 @@ begin
   Pending.SetPosition(0);
   if LocalParked <> ParkNone then
     Inc(ParkedSnapshots);
+  if ResultWait and ResultAnswered then
+    ResultWait := False;
   LogGameMessage(gllInfo, 'net', Format('Snapshot %d of day %d received: %d bytes', [PendingSequence, PendingTurn, Size]));
 end;
 
@@ -1799,7 +1866,7 @@ end;
 // where it waits for orders.
 function ClientCanApply: Boolean;
 begin
-  if (Loading <> nil) or (WaitParent <> nil) then
+  if (Loading <> nil) or (WaitParent <> nil) or ResultWait then
     Exit(False);
   if CurrentScreenId = screenMainMenu then
     Exit(ScreenAtRest);
@@ -2259,6 +2326,51 @@ begin
   end;
 end;
 
+procedure CoopQuestStarted;
+begin
+  if (CoopRole <> crClient) or (Galaxy = nil) or (GetPlayer = nil) then
+    Exit;
+  QuestStartTurn := Galaxy.CurrentTurn;
+  QuestStartMoney := GetPlayer.Money;
+  QuestItemsBefore := HumanItemIds(GetPlayer);
+  LogGameMessage(gllInfo, 'net', WideFormat('%s begins a text quest on day %d with %d money',
+      [GetPlayer.Name, QuestStartTurn, QuestStartMoney]));
+end;
+
+procedure CoopSendQuestResult(Source, Outcome: Byte; Days: Integer; Completed: Boolean; RelationDelta: Integer;
+    const ExtNames: array of WideString; const ExtValues: array of Integer);
+var
+  Command: TBufEC;
+  Money: Integer;
+begin
+  if (CoopRole <> crClient) or (Galaxy = nil) or (GetPlayer = nil) or (QuestStartTurn < 0) then
+    Exit;
+  Money := GetPlayer.Money - QuestStartMoney;
+  Command := TBufEC.Create;
+  try
+    WriteQuestResult(Command, GetPlayer, QuestStartTurn, Days, Source, Outcome, Completed, RelationDelta, Money,
+        ExtNames, ExtValues, NewHumanItems(GetPlayer, QuestItemsBefore));
+    SendCommand(Command, WideFormat('text quest result: kind %d, outcome %d, %d days from day %d, money %d',
+        [Source, Outcome, Days, QuestStartTurn, Money]));
+  finally
+    Command.Free;
+  end;
+  QuestStartTurn := -1;
+  QuestItemsBefore := nil;
+  if (Server = nil) or (Slot < 0) then
+    Exit;
+  Inc(ResultsSent);
+  ResultSequence := CommandSequence;
+  ResultWait := True;
+  ResultAnswered := False;
+  if Pending <> nil then
+  begin
+    Inc(StaleDropped);
+    LogGameMessage(gllInfo, 'net', Format('Snapshot %d dropped: made before the quest''s result', [PendingSequence]));
+    FreeAndNil(Pending);
+  end;
+end;
+
 function SameBuffers(A, B: TBufEC): Boolean;
 begin
   Result := (A <> nil) and (B <> nil) and (A.DataSize = B.DataSize)
@@ -2331,6 +2443,17 @@ begin
       SetLength(DialogueSequences, Length(DialogueSequences) - 1);
       Break;
     end;
+  if ResultWait and (Sequence = ResultSequence) then
+  begin
+    // Every snapshot from now on has the result in it; one is on its way.
+    ResultAnswered := True;
+    if Pending <> nil then
+    begin
+      Inc(StaleDropped);
+      LogGameMessage(gllInfo, 'net', Format('Snapshot %d dropped: made before the host took the minigame''s result', [PendingSequence]));
+      FreeAndNil(Pending);
+    end;
+  end;
   if Done then
   begin
     Inc(CommandsDone);
@@ -2846,16 +2969,22 @@ function AutoEndTurn: Boolean;
 var
   Screen: TMessageLoopGI;
   Button: TObjectGI;
+  InDebt: Boolean;
 begin
   Result := False;
-  if (Galaxy = nil) or (GetPlayer = nil) or not TurnTimeUp or (AutoEndedTurn = Galaxy.CurrentTurn) then
+  if (Galaxy = nil) or (GetPlayer = nil) or (AutoEndedTurn = Galaxy.CurrentTurn) then
+    Exit;
+  // A client's ranger sitting out a quest's days (p5-debt) ends its turns by itself, as a busy
+  // hot-seat human does; on the star map StartOrderMode does it.
+  InDebt := (CoopRole = crClient) and (GetPlayer.TimeDebt > 0) and (CurrentScreenId <> screenStarMap);
+  if not InDebt and not TurnTimeUp then
     Exit;
   if CoopRole = crHost then
   begin
     if HostReadyTurn = Galaxy.CurrentTurn then
       Exit;
   end
-  else if (Server = nil) or (SubmittedTurn = Galaxy.CurrentTurn) or (Pending <> nil) or (Loading <> nil) then
+  else if (Server = nil) or (SubmittedTurn = Galaxy.CurrentTurn) or (Pending <> nil) or (Loading <> nil) or ResultWait then
     Exit;
   if not OrdersAtRest then
     Exit;
@@ -2867,9 +2996,18 @@ begin
       or not Assigned(TGraphButtonGI(Button).UpCallback) then
     Exit;
   AutoEndedTurn := Galaxy.CurrentTurn;
-  Inc(AutoEnds);
-  LogGameMessage(gllInfo, 'net', WideFormat('The turn time of day %d is up: End Turn for %s',
-      [Galaxy.CurrentTurn, GetPlayer.Name]));
+  if InDebt then
+  begin
+    Inc(DebtEnds);
+    LogGameMessage(gllInfo, 'net', WideFormat('%s sits out day %d (time debt %d): End Turn',
+        [GetPlayer.Name, Galaxy.CurrentTurn, GetPlayer.TimeDebt]));
+  end
+  else
+  begin
+    Inc(AutoEnds);
+    LogGameMessage(gllInfo, 'net', WideFormat('The turn time of day %d is up: End Turn for %s',
+        [Galaxy.CurrentTurn, GetPlayer.Name]));
+  end;
   Result := True;
   TGraphButtonGI(Button).UpCallback(Button);
 end;
@@ -2931,6 +3069,14 @@ begin
     SetTurnBanner(Screen, '');
     if Screen.ContinuousLoop then Screen.Present;
     ShowMessageBoxGI(Screen, Text, mbgOK or mbgWarning);
+  end
+  else if ResultWait and (CoopRole = crClient) and (CurrentScreenId in [screenStarMap, screenRuinsTalk, screenPlanet,
+      screenPlanetNO, screenHangar, screenGovernment]) and not IsTurnCalculationRunning then
+  begin
+    // Back from a minigame (p5-questres): the screen waits for the host's galaxy with its result.
+    SetTurnBanner(Screen, '');
+    WaitForOrders;
+    Exit;
   end
   else if AutoEndTurn then
     Exit
@@ -3028,6 +3174,8 @@ begin
   MissingMask := 0;
   ParkedMask := 0;
   LocalParked := ParkNone;
+  ResultWait := False;
+  QuestStartTurn := -1;
   HostLost := False;
   NotifyHostLost := False;
   Applied := 0;
@@ -3138,6 +3286,21 @@ begin
     Value := ParkDays
   else if Name = 'parkedsnapshots' then
     Value := ParkedSnapshots
+  else if Name = 'results' then
+    Value := ResultsSent + ResultsApplied
+  else if Name = 'parkedmask' then
+    Value := ParkedMask
+  else if Name = 'staledropped' then
+    Value := StaleDropped
+  else if Name = 'debt' then
+  begin
+    if (Galaxy <> nil) and (GetPlayer <> nil) then
+      Value := GetPlayer.TimeDebt
+    else
+      Value := 0;
+  end
+  else if Name = 'debtends' then
+    Value := DebtEnds
   else if Name = 'chats' then
     Value := ChatsShown
   else if Name = 'chatsent' then

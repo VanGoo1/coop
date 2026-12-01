@@ -1,0 +1,34 @@
+# p5-questres and p5-debt, host side: a new game with two humans; the client
+# (net-questres-client.txt) takes a text quest and plays it. The host plays one day without it and
+# then stops at its orders until the quest is over, so the quest's days are more than the galaxy's
+# and the client gets a time debt. The host takes the quest's result (a command of the day the
+# quest began), sends the client a snapshot with it while the day waits, leaves out the client's
+# orders while it sits out the debt, and then waits for its orders again. Runs with:
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-questres-host.txt -ClientScript tools/coop/autotest/net-questres-client.txt -HostArgs '--coop-players=2','--coop-test-battles','--coop-test-quests' -ClientArgs '--coop-test-battles','--coop-test-quests'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+endturns net:parked >= 1 timeout=1500      # until the client is in its quest
+endturns net:parkdays >= 1 timeout=600     # one day that did not wait for it
+waitfor idle
+waitfor net:results >= 1 timeout=1200      # the quest is over: its result taken
+waitfor net:parked == 0 timeout=60
+assert net:refused == 0
+log client debt: debt 2
+endturns net:clients == 0 timeout=1500     # until the client has paid its debt and left
+assert net:refused == 0
+assert net:mismatched == 0
+waitfor idle
+shot host-last
+end

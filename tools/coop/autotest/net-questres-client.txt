@@ -1,0 +1,111 @@
+# p5-questres and p5-debt, client side (with net-questres-host.txt): as in net-park-client.txt the
+# second human takes the text quest its government offers, flies to its planet and plays it with
+# random choices; a test step adds 6 days to it. The host plays one day meanwhile and then waits. Back on the planet the client
+# keeps its screen until the host has taken the quest's result: the snapshots made before are
+# dropped, and the one that loads has the client's money and quest list as the quest left them.
+# The quest's days that the galaxy did not run become the ranger's time debt: its turns end by
+# themselves until it is paid, and then the day waits for its orders again.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+assert docked 2 == 1
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+planets
+land gov
+set p target 2
+endturns planet 2 == $p timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+answers
+govanswer quest                            # a planetary battle first (--coop-test-battles)
+wait 1500
+govanswer declineall
+wait 1500
+govanswer declineallyes
+wait 1500
+waitfor idle
+assert nobattles 2 == 1
+govanswer quest                            # a text quest (--coop-test-quests)
+wait 1500
+shot client-offer
+govanswer accept
+wait 1500
+waitfor idle
+assert quests 2 == 1
+waitfor net:actions >= 2 timeout=60
+assert net:refused == 0
+govanswer exit
+waitfor screen=planet timeout=60
+waitfor idle
+click PP_Hangar
+waitfor screen=hangar
+waitfor idle
+set n net:applied
+click ButTakeOff                           # ends the turn
+waitfor net:applied > $n timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+assert quests 2 == 1
+land quest
+set q target 2
+endturns planet 2 == $q timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+assert net:mismatched == 0
+set d day
+set n net:applied
+waitfor control=QuestInfo_Run timeout=30
+shot client-quest-prompt
+click QuestInfo_Run
+wait 3000
+questplay screen=quest timeout=60          # ENTER if the game asks first
+assert net:parked == 1
+cheat questdays 6                          # as a quest step of 6 days: more than the host plays
+waitfor net:parkedsnapshots >= 1 timeout=600   # the host played a day meanwhile
+assert net:applied == $n
+assert day == $d
+questplay screen=planet timeout=900
+set m money 2                              # what the quest left, before the host's galaxy loads
+set k quests 2
+log after the quest: money $m, quests $k
+assert net:results == 1
+waitfor net:applied > $n timeout=300       # a snapshot with the result in it
+waitfor idle
+assert net:parked == 0
+assert net:staledropped >= 1               # the day the host played was made before the result
+assert net:refused == 0
+assert net:mismatched == 0
+assert money 2 == $m
+assert quests 2 == $k
+set t debt 2
+set a day
+log time debt $t from day $a
+assert debt 2 >= 4                         # 6 days or more, the host played 1 or 2 of them
+shot client-back
+waitfor debt 2 == 0 timeout=900            # its turns end by themselves meanwhile
+waitfor idle
+assert net:debtends <= $t                  # a day the host played before the client loaded it has no End Turn
+assert net:debtends >= 1
+assert net:mismatched == 0
+set n net:applied
+set d day
+click PM_EndTurn                           # an own turn again
+waitfor net:applied > $n timeout=300
+waitfor idle
+assert day > $d
+assert net:mismatched == 0
+shot client-last
+end

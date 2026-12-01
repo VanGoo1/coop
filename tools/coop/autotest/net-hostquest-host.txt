@@ -1,0 +1,101 @@
+# p5-quest and p5-debt, host side (with net-hostquest-client.txt): the host's own ranger takes the
+# text quest its government offers (--coop-test-battles --coop-test-quests: the battles declined first, the quest on a planet of the
+# same star), flies there
+# and plays it with random choices. The quest runs no galaxy days and does not wait for the
+# client's orders; the client sees the host busy in its turn status and waits. The quest's days
+# become the host's time debt: its End Turn sits them out, each day waiting for the client's
+# orders, and the host is back at its orders on the day the quest ended. Runs with:
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-hostquest-host.txt -ClientScript tools/coop/autotest/net-hostquest-client.txt -HostArgs '--coop-players=2','--coop-test-battles','--coop-test-quests' -ClientArgs '--coop-test-battles','--coop-test-quests'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+assert docked 1 == 1
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor screen=starmap timeout=300
+waitfor idle
+planets
+land gov
+set p target 1
+endturns planet 1 == $p timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+answers
+govanswer quest                            # a planetary battle first (--coop-test-battles)
+wait 1500
+govanswer declineall
+wait 1500
+govanswer declineallyes
+wait 1500
+waitfor idle
+assert nobattles 1 == 1
+govanswer quest                            # a text quest (--coop-test-quests)
+wait 1500
+govanswer accept
+wait 1500
+waitfor idle
+assert quests 1 == 1
+govanswer exit
+waitfor screen=planet timeout=60
+waitfor idle
+click PP_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor screen=starmap timeout=300
+waitfor idle
+land quest
+set q target 1
+endturns planet 1 == $q timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+assert net:mismatched == 0
+set d day
+assert debt 1 == 0
+waitfor control=QuestInfo_Run timeout=30
+click QuestInfo_Run
+wait 3000
+questplay screen=quest timeout=60
+waitfor net:parkedmask == 1 timeout=10    # bit 0: the host's own ranger
+wait 8000                                  # the client sees it
+cheat questdays 3                          # as a quest step of 3 days
+assert debt 1 >= 3                         # the quest's first steps may have taken days too
+shot host-in-quest
+questplay screen=planet timeout=900
+waitfor idle
+assert net:parkedmask == 0
+assert day == $d                           # the quest ran no galaxy days
+set t debt 1
+log host time debt $t
+assert debt 1 >= 3
+set e day + $t
+shot host-back
+click PM_EndTurn                           # sits out the debt, each day waiting for the client
+wait 3000
+waitfor debt 1 == 0 timeout=1500
+waitfor idle timeout=600
+assert debt 1 == 0
+assert day == $e
+assert net:mismatched == 0
+endturns net:clients == 0 timeout=900      # until the client has seen it and left
+assert net:refused == 0
+waitfor idle
+shot host-last
+end

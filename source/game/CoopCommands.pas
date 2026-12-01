@@ -53,6 +53,13 @@ unit CoopCommands;
 //     got, wide string text (see the sa* constants for what each means)
 //   ckDialog (checklist p3-gov): location, then the steps of script code a screen of the client ran
 //     (a government's dialogue, the scripts started when a planet's screen opens), see CoopDialogs
+//   ckMinigameResult (checklists p5-questres, p5-debt): u8 minigame (mgTextQuest), then for a text
+//     quest: location (the planet), i32 the day the quest began on the client, i32 the quest's
+//     days, u8 what it was (qs*), u8 how it ended (qo*), u8 1 if it completes the government's
+//     quest (CompleteOnFinish), i32 the planet's relation change on success, i32 the money the
+//     ranger got (negative: lost), u16 count and per galaxy-wide script variable it set str name,
+//     i32 value, u16 count and u32 ids of the items the client's ranger got. Made on the day the
+//     quest began, so the host takes it on a later day too.
 // A location is u8 kind (1 planet, 2 station, 0 none) and u32 id. A possession is u8 kind:
 //   pkGoods (storage only): u8 good, i32 quantity, i32 cost; else u32 item id, u8 equipped,
 //   u32 assigned slot, then for pkCountable u8 item type, str config block, i32 dominator
@@ -91,6 +98,22 @@ const
   ckGovernment = 17;
   ckDialog = 18;
   ckStation = 19;
+  ckMinigameResult = 20;
+
+  // Minigames whose result is a command (ckMinigameResult).
+  mgTextQuest = 1;
+
+  // What a text quest was (ckMinigameResult).
+  qsNone = 0;
+  qsGovernment = 1;       // the government's planet quest at this planet
+  qsPrison = 2;           // the prison's quest
+  qsScript = 3;           // a quest a script queued (its script's sequel is not carried yet)
+
+  // How a text quest ended.
+  qoLeft = 0;             // the screen closed without an end (a script quest's exit button)
+  qoSuccess = 1;
+  qoFailure = 2;
+  qoDeath = 3;            // not carried yet: the client's ranger is gone there
 
   // What the government screen did (ckGovernment).
   gaBribe = 1;            // the bribe paid
@@ -260,6 +283,13 @@ procedure WriteStationAction(Buffer: TBufEC; Human: TPlayer; Action: Byte; Objec
 // script item, or an artefact's or useless item's action code).
 function ItemHasActionCode(Item: TItem): Boolean;
 
+// Human has finished a text quest at its planet (ckMinigameResult): Source qs*, Outcome qo*, Days
+// the quest took, begun on StartTurn; Money got; the galaxy-wide script variables it set; the
+// items Human got (Items).
+procedure WriteQuestResult(Buffer: TBufEC; Human: TPlayer; StartTurn, Days: Integer; Source, Outcome: Byte;
+    Completed: Boolean; RelationDelta, Money: Integer; const ExtNames: array of WideString;
+    const ExtValues: array of Integer; const Items: array of TItem);
+
 // Human has packed its tranclucator Ship into an artefact in its storage here.
 procedure WriteStoreTranclucator(Buffer: TBufEC; Human: TPlayer; Ship: TShip);
 
@@ -288,6 +318,7 @@ uses
   Classes,
   Math,
   SysUtils,
+  EC_Expression,
   GameDiagnostics,
   aMyFunction,
   Globals,
@@ -309,6 +340,7 @@ uses
   fGov,
   fHangar,
   StationServices,
+  fPlanetQuest,
   CoopDialogs;
 
 const
@@ -3883,6 +3915,154 @@ begin
   Result := True;
 end;
 
+procedure WriteQuestResult(Buffer: TBufEC; Human: TPlayer; StartTurn, Days: Integer; Source, Outcome: Byte;
+    Completed: Boolean; RelationDelta, Money: Integer; const ExtNames: array of WideString;
+    const ExtValues: array of Integer; const Items: array of TItem);
+var
+  I: Integer;
+begin
+  Buffer.AddByte(ckMinigameResult);
+  Buffer.AddDWord(Human.Id);
+  Buffer.AddByte(mgTextQuest);
+  WriteLocation(Buffer, Human);
+  Buffer.AddInt32(StartTurn);
+  Buffer.AddInt32(Days);
+  Buffer.AddByte(Source);
+  Buffer.AddByte(Outcome);
+  Buffer.AddByte(Ord(Completed));
+  Buffer.AddInt32(RelationDelta);
+  Buffer.AddInt32(Money);
+  Buffer.AddWord(Length(ExtNames));
+  for I := 0 to High(ExtNames) do
+  begin
+    Buffer.AddWideStringZ(ExtNames[I]);
+    Buffer.AddInt32(ExtValues[I]);
+  end;
+  Buffer.AddWord(Length(Items));
+  for I := 0 to High(Items) do
+    Buffer.AddDWord(Items[I].Id);
+end;
+
+function QuestSourceName(Source: Byte): UnicodeString;
+begin
+  case Source of
+    qsGovernment: Result := 'the government''s quest';
+    qsPrison: Result := 'the prison quest';
+    qsScript: Result := 'a script''s quest';
+  else
+    Result := WideFormat('quest kind %d', [Source]);
+  end;
+end;
+
+function QuestOutcomeName(Outcome: Byte): UnicodeString;
+begin
+  case Outcome of
+    qoLeft: Result := 'left';
+    qoSuccess: Result := 'success';
+    qoFailure: Result := 'failure';
+    qoDeath: Result := 'death';
+  else
+    Result := WideFormat('outcome %d', [Outcome]);
+  end;
+end;
+
+// ckMinigameResult: what the client's text quest changed, repeated for Human. A minigame result
+// always applies (DECISIONS.md, minigame conflict rules): the ranger was landed on the planet
+// all along, whoever owns it now. The days the quest took and the galaxy did not run meanwhile
+// become Human's time debt: it sits them out, and gives orders again on the day the quest ended.
+function MinigameResult(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString): Boolean;
+var
+  Minigame, Source, Outcome: Byte;
+  StartTurn, Days, RelationDelta, Money, Count, I, Debt: Integer;
+  Completed, Found: Boolean;
+  ExtNames: array of WideString;
+  ExtValues: array of Integer;
+  ClientIds, Before: TItemIds;
+  Variable: TVarEC;
+  Done: UnicodeString;
+begin
+  Result := False;
+  Minigame := Buffer.GetByte;
+  if Minigame <> mgTextQuest then
+  begin
+    Text := WideFormat('unknown minigame %d', [Minigame]);
+    Exit;
+  end;
+  Text := ReadLocation(Buffer, Human);
+  StartTurn := Buffer.GetInt32;
+  Days := Buffer.GetInt32;
+  Source := Buffer.GetByte;
+  Outcome := Buffer.GetByte;
+  Completed := Buffer.GetByte <> 0;
+  RelationDelta := Buffer.GetInt32;
+  Money := Buffer.GetInt32;
+  Count := Buffer.GetWord;
+  SetLength(ExtNames, Count);
+  SetLength(ExtValues, Count);
+  for I := 0 to Count - 1 do
+  begin
+    ExtNames[I] := Buffer.ReadWideString;
+    ExtValues[I] := Buffer.GetInt32;
+  end;
+  Count := Buffer.GetWord;
+  SetLength(ClientIds, Count);
+  for I := 0 to Count - 1 do
+    ClientIds[I] := Buffer.GetUInt32;
+  if Text <> '' then
+    Exit;
+  if (StartTurn > Galaxy.CurrentTurn) or (Days < 0) or (Days > 100000) then
+  begin
+    Text := WideFormat('a quest of %d days begun on day %d, the host is on day %d', [Days, StartTurn, Galaxy.CurrentTurn]);
+    Exit;
+  end;
+  Before := HumanItemIds(Human);
+  Human.SetMoney(Integer(Min(Int64(MaxInt), Max(Int64(0), Int64(Human.Money) + Money))));
+  for I := 0 to High(ExtNames) do
+  begin
+    Variable := SharedScriptVariables.GetVarNE(ExtNames[I]);
+    if (Variable <> nil) and (Variable.RealVType = vkInt) then
+      Variable.SetInt(ExtValues[I]);
+  end;
+  Done := '';
+  case Source of
+    qsGovernment:
+      case Outcome of
+        qoSuccess:
+          begin
+            Found := FinishPlanetQuestSuccess(Completed, RelationDelta);
+            if not Found then
+              Done := ', the ranger has no quest at this planet';
+          end;
+        qoFailure:
+          begin
+            Found := FinishPlanetQuestFailure;
+            if not Found then
+              Done := ', the ranger has no quest at this planet';
+          end;
+      end;
+    qsPrison:
+      // A served term is the government's to end (gaLeavePrison).
+      if (Outcome = qoFailure) and Human.InPrison then
+        FinishPrisonQuestFailure;
+    qsScript:
+      Done := ', its script''s sequel is not carried';
+  end;
+  if Outcome = qoDeath then
+    Done := ', the death is not carried';
+  Human.ProcessQuestTimersAndOutcomes;
+  Debt := StartTurn + Days - Galaxy.CurrentTurn;
+  if Debt > Human.TimeDebt then
+  begin
+    Human.TimeDebt := Debt;
+    Human.TimeDebtFresh := False;
+  end;
+  NoteNewItems(Human, ClientIds, NewHumanItems(Human, Before));
+  Text := WideFormat('%s at %s: %s, %d days from day %d, money %d, %d script variables, time debt %d%s',
+      [QuestSourceName(Source), LocationName(Human), QuestOutcomeName(Outcome), Days, StartTurn, Money,
+      Length(ExtNames), Human.TimeDebt, Done]);
+  Result := True;
+end;
+
 function DialogTrace(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString): Boolean; forward;
 
 // The command Kind (its ship id read) for Human, the active player.
@@ -4006,6 +4186,8 @@ begin
       Result := DialogTrace(Human, Buffer, Text);
     ckStation:
       Result := StationAction(Human, Buffer, Text);
+    ckMinigameResult:
+      Result := MinigameResult(Human, Buffer, Text);
   else
     raise Exception.CreateFmt('unknown command %d', [Kind]);
   end;

@@ -148,11 +148,21 @@ var
 
   ActiveQueuedTextQuest: PQueuedTextQuest = nil;
 
+// What a text quest's end changes in the galaxy for the active player at its planet: the
+// government's planet quest there done (Completed: the text quest completes it,
+// CompleteOnFinish; RelationDelta: the planet's thanks), or failed; a prison quest failed (the
+// ranger leaves prison against the government's will). The quest screen and, for a network
+// client's ranger, the host (checklist p5-questres) call them. False: no such quest here.
+function FinishPlanetQuestSuccess(Completed: Boolean; RelationDelta: Integer): Boolean;
+function FinishPlanetQuestFailure: Boolean;
+procedure FinishPrisonQuestFailure;
+
 implementation
 
 uses
   GameDiagnostics,
   aSaveLoad,
+  CoopCommands,
   CoopSession,
   GameInput,
   GameWindow,
@@ -192,6 +202,14 @@ uses
   ValueListClass,
   EventClass,
   aMyFunction;
+
+var
+  // Co-op network game (checklist p5-questres): how the quest on the screen ended and what it
+  // was, for the result the client sends the host when the screen closes.
+  CoopQuestSource: Byte = qsNone;
+  CoopQuestOutcome: Byte = qoLeft;
+  CoopQuestCompleted: Boolean = False;
+  CoopQuestRelationDelta: Integer = 0;
 
 type
   TQuestStatsActionGI = class(TGraphButtonGI)
@@ -1577,6 +1595,10 @@ begin
     // galaxy's days; the host does not wait for its orders meanwhile.
     if (Galaxy <> nil) and not StandaloneQuestMode then
       CoopSetParked(ParkQuest);
+    CoopQuestSource := qsNone;
+    CoopQuestOutcome := qoLeft;
+    CoopQuestCompleted := False;
+    CoopQuestRelationDelta := 0;
     ActiveQueuedTextQuest := nil;
     if Galaxy <> nil then
       EvictMainMenuShipCachesWhenAddressSpaceHigh;
@@ -1628,6 +1650,7 @@ begin
       Quest.FromStarText.Text := GetPlayer.CurrentStar.Name;
       Quest.RangerText.Text := GetPlayer.Name;
       Stage := 8;
+      CoopQuestSource := qsPrison;
       StartLoadedQuest;
       Stage := 9;
     end
@@ -1665,6 +1688,7 @@ begin
       Quest.MoneyText.Text := '';
       Quest.RangerText.Text := GetPlayer.Name;
       Stage := 12;
+      CoopQuestSource := qsScript;
       StartLoadedQuest;
       Stage := 13;
     end
@@ -1700,6 +1724,7 @@ begin
                   Break;
                 end;
               Stage := 17;
+              CoopQuestSource := qsGovernment;
               StartLoadedQuest;
               Stage := 18;
               Found := True;
@@ -1737,6 +1762,8 @@ begin
     Stage := 24;
     TGraphButtonGI(GetByName('Style' + IntToWideString(QuestStyleIndex + 1))).ExecuteOnPressCode;
     Stage := 25;
+    if (CoopQuestSource <> qsNone) and (Galaxy <> nil) and not StandaloneQuestMode then
+      CoopQuestStarted;
     if Galaxy <> nil then
       Galaxy.PrimeIntegrityChecksum(150);
   except
@@ -1752,6 +1779,11 @@ procedure TfPlanetQuest.OnClose;
 var
   Money, CappedMoney: Int64;
   Player: TPlayer;
+  ExtNames: array of WideString;
+  ExtValues: array of Integer;
+  I: Integer;
+  Name: WideString;
+  Variable: TVarEC;
 begin
   if Galaxy <> nil then
     Galaxy.CheckIntegrityChecksum(151);
@@ -1776,6 +1808,26 @@ begin
       CappedMoney := Money;
     Player.SetMoney(Integer(CappedMoney));
   end;
+  // The galaxy-wide script variables the quest's ext_ parameters went to (ExportExternalParameters);
+  // a script's own quest keeps them in that script, which the host does not have.
+  ExtNames := nil;
+  ExtValues := nil;
+  if (Quest <> nil) and (CoopQuestSource in [qsGovernment, qsPrison]) then
+    for I := 1 to Quest.GetParameterCount do
+      if FindTextPosW('ext_', Quest.GetParameter(I).NameText.Text) = 1 then
+      begin
+        Name := Quest.GetParameter(I).NameText.Text;
+        Name[1] := 'E';
+        Name := 'GQuestVar' + Name;
+        Variable := SharedScriptVariables.GetVarNE(Name);
+        if (Variable <> nil) and (Variable.RealVType = vkInt) then
+        begin
+          SetLength(ExtNames, Length(ExtNames) + 1);
+          SetLength(ExtValues, Length(ExtValues) + 1);
+          ExtNames[High(ExtNames)] := Name;
+          ExtValues[High(ExtValues)] := Variable.GetInt;
+        end;
+      end;
   if Quest <> nil then
   begin
     Quest.Free;
@@ -1785,6 +1837,12 @@ begin
     GetPlayer.ProcessQuestTimersAndOutcomes;
   if (RequestedScreenId = screenMainMenu) or (RequestedScreenId = screenLoad) then
     ClearPendingScriptRequests;
+  // Co-op network client (checklist p5-questres): the host gets what the quest changed, before
+  // the ranger is back in the galaxy's days.
+  if CoopQuestSource <> qsNone then
+    CoopSendQuestResult(CoopQuestSource, CoopQuestOutcome, PlanetQuestScreen.DaysElapsed, CoopQuestCompleted,
+        CoopQuestRelationDelta, ExtNames, ExtValues);
+  CoopQuestSource := qsNone;
   CoopSetParked(ParkNone);
 end;
 
@@ -2219,55 +2277,109 @@ begin
   Quest.ShowOutcome;
 end;
 
-procedure TfPlanetQuest.CompleteQuestSuccess(Value: Integer);
+function FinishPlanetQuestSuccess(Completed: Boolean; RelationDelta: Integer): Boolean;
 var
   News, ItemName: WideString;
   GovernmentQuest: PQuest;
   I: Integer;
   Item: TUselessItem;
 begin
+  Result := False;
+  if GetPlayer.Quests.Count > 0 then
+    for I := 0 to GetPlayer.Quests.Count - 1 do
+    begin
+      GovernmentQuest := GetPlayer.Quests[I];
+      if (GovernmentQuest.QuestType = qtPlanetQuest)
+          and (GovernmentQuest.ObjectiveTarget is TPlanet)
+          and (GetPlayer.CurrentPlanet = (GovernmentQuest.ObjectiveTarget as TPlanet)) then
+      begin
+        if Completed then
+        begin
+          GovernmentQuest.Successful := True;
+          News :=
+              PickLocalizedTextVariant(
+                  'GalaxyNews.Quest.Successful.PlanetaryQuest',
+                  (Galaxy.CurrentTurn div 10) * Integer(Galaxy.GenerationSeed)
+              );
+          ReplaceTextToken(News, '<FromPlanet>', GovernmentQuest.Planet.Name, TextHighlightColorTag);
+          ReplaceTextToken(News, '<ToPlanet>', GetPlayer.CurrentPlanet.Name, TextHighlightColorTag);
+          AddOrUpdatePlayerBubbleFor(GetPlayer, pmGalaxyNews, Galaxy.CurrentTurn, News, '');
+        end;
+        ItemName := LookupLocalizedTextByKey('PlanetQuest.ItemForPlanetQuest.' + IntToStr(GovernmentQuest.QuestNumber));
+        if ItemName <> 'none' then
+        begin
+          Item := TUselessItem.Create;
+          Item.Init(ItemName, dsBlazer, 0, False);
+          GetPlayer.Inventory.Add(Item);
+        end;
+        GetPlayer.CurrentPlanet.TextQuestId := -1;
+        if GetPlayer.CurrentPlanet.IsCoalitionOwned or (GetPlayer.CurrentPlanet.OwnerId = oiPirate) then
+        begin
+          GetPlayer.CurrentPlanet.ChangeRelationToRanger(GetPlayer, RelationDelta);
+          if GetPlayer.CurrentPlanet.RelationToShip(GetPlayer) < 20 then
+            GetPlayer.CurrentPlanet.SetRelationLevelToRanger(GetPlayer, rlBad);
+        end;
+        Result := True;
+        Break;
+      end;
+    end;
+end;
+
+function FinishPlanetQuestFailure: Boolean;
+var
+  News: WideString;
+  GovernmentQuest: PQuest;
+  I: Integer;
+begin
+  Result := False;
+  if GetPlayer.Quests.Count > 0 then
+    for I := GetPlayer.Quests.Count - 1 downto 0 do
+    begin
+      GovernmentQuest := GetPlayer.Quests[I];
+      if (GovernmentQuest.QuestType = qtPlanetQuest)
+          and (GovernmentQuest.ObjectiveTarget is TPlanet)
+          and (GetPlayer.CurrentPlanet = (GovernmentQuest.ObjectiveTarget as TPlanet)) then
+      begin
+        GovernmentQuest.Successful := False;
+        GetPlayer.PublishQuestStatus(GovernmentQuest, -1);
+        News :=
+            PickLocalizedTextVariant(
+                'GalaxyNews.Quest.Failure.PlanetaryQuest',
+                Integer(GetPlayer.Seed) * (Galaxy.CurrentTurn div 10)
+            );
+        ReplaceTextToken(News, '<ToPlanet>', GetPlayer.CurrentPlanet.Name, TextHighlightColorTag);
+        ReplaceTextToken(News, '<FromPlanet>', GovernmentQuest.Planet.Name, TextHighlightColorTag);
+        ReplaceTextToken(News, '<Relation>', GovernmentQuest.Planet.GetRelationLevelTextToShip(GetPlayer), TextHighlightColorTag);
+        AddOrUpdatePlayerBubbleFor(GetPlayer, pmGalaxyNews, Galaxy.CurrentTurn, News, '');
+        GetPlayer.CurrentPlanet.TextQuestId := -1;
+        GetPlayer.ArchiveQuest(I);
+        Result := True;
+        Break;
+      end;
+    end;
+end;
+
+procedure FinishPrisonQuestFailure;
+begin
+  GetPlayer.InPrison := False;
+  if GetPlayer.CurrentPlanet <> nil then
+    if (GetPlayer.CurrentPlanet.OwnerId = oiPirate) and (MainPiratePlanet <> nil) then
+      MainPiratePlanet.SetRelationLevelToRanger(GetPlayer, rlHostile)
+    else
+      GetPlayer.CurrentPlanet.SetRelationLevelToRanger(GetPlayer, rlHostile);
+end;
+
+procedure TfPlanetQuest.CompleteQuestSuccess(Value: Integer);
+begin
   ClearChoices;
+  CoopQuestOutcome := qoSuccess;
+  CoopQuestCompleted := Quest.CompleteOnFinish;
+  CoopQuestRelationDelta := Quest.SuccessRelationDelta;
   if ActiveQueuedTextQuest = nil then
     if GetPlayer <> nil then
       if not GetPlayer.InPrison then
-        if GetPlayer.Quests.Count > 0 then
-          for I := 0 to GetPlayer.Quests.Count - 1 do
-          begin
-            GovernmentQuest := GetPlayer.Quests[I];
-            if (GovernmentQuest.QuestType = qtPlanetQuest)
-                and (GovernmentQuest.ObjectiveTarget is TPlanet)
-                and (GetPlayer.CurrentPlanet = (GovernmentQuest.ObjectiveTarget as TPlanet)) then
-            begin
-              if Quest.CompleteOnFinish then
-              begin
-                GovernmentQuest.Successful := True;
-                News :=
-                    PickLocalizedTextVariant(
-                        'GalaxyNews.Quest.Successful.PlanetaryQuest',
-                        (Galaxy.CurrentTurn div 10) * Integer(Galaxy.GenerationSeed)
-                    );
-                ReplaceTextToken(News, '<FromPlanet>', GovernmentQuest.Planet.Name, TextHighlightColorTag);
-                ReplaceTextToken(News, '<ToPlanet>', GetPlayer.CurrentPlanet.Name, TextHighlightColorTag);
-                AddOrUpdatePlayerBubble(pmGalaxyNews, Galaxy.CurrentTurn, News, '');
-              end;
-              ItemName := LookupLocalizedTextByKey('PlanetQuest.ItemForPlanetQuest.' + IntToStr(GovernmentQuest.QuestNumber));
-              if ItemName <> 'none' then
-              begin
-                Item := TUselessItem.Create;
-                Item.Init(ItemName, dsBlazer, 0, False);
-                GetPlayer.Inventory.Add(Item);
-              end;
-              GetPlayer.CurrentPlanet.TextQuestId := -1;
-              (GetByName('QuestPanel') as TPanelGI).SetActive(False);
-              if GetPlayer.CurrentPlanet.IsCoalitionOwned or (GetPlayer.CurrentPlanet.OwnerId = oiPirate) then
-              begin
-                GetPlayer.CurrentPlanet.ChangeRelationToRanger(GetPlayer, Quest.SuccessRelationDelta);
-                if GetPlayer.CurrentPlanet.RelationToShip(GetPlayer) < 20 then
-                  GetPlayer.CurrentPlanet.SetRelationLevelToRanger(GetPlayer, rlBad);
-              end;
-              Break;
-            end;
-          end;
+        if FinishPlanetQuestSuccess(Quest.CompleteOnFinish, Quest.SuccessRelationDelta) then
+          (GetByName('QuestPanel') as TPanelGI).SetActive(False);
   if QuestId >= 0 then
     if (ActiveQueuedTextQuest = nil) or (GetPlayer = nil) or not (GetPlayer.PirateRank in [4, 6]) then
     begin
@@ -2287,53 +2399,24 @@ begin
 end;
 
 procedure TfPlanetQuest.CompleteQuestFailure(Value: Integer);
-var
-  News: WideString;
-  GovernmentQuest: PQuest;
-  I: Integer;
 begin
+  CoopQuestOutcome := qoFailure;
   if GetPlayer = nil then
     RequestedScreenId := QuestReturnScreenId
   else if GetPlayer.InPrison then
   begin
-    GetPlayer.InPrison := False;
-    if GetPlayer.CurrentPlanet <> nil then
-      if (GetPlayer.CurrentPlanet.OwnerId = oiPirate) and (MainPiratePlanet <> nil) then
-        MainPiratePlanet.SetRelationLevelToRanger(GetPlayer, rlHostile)
-      else
-        GetPlayer.CurrentPlanet.SetRelationLevelToRanger(GetPlayer, rlHostile);
+    FinishPrisonQuestFailure;
     if not HangarScreen.TryTakeOff then
       RequestedScreenId := screenHangar;
   end
   else
   begin
     if ActiveQueuedTextQuest = nil then
-      if GetPlayer <> nil then
-        if GetPlayer.Quests.Count > 0 then
-          for I := GetPlayer.Quests.Count - 1 downto 0 do
-          begin
-            GovernmentQuest := GetPlayer.Quests[I];
-            if (GovernmentQuest.QuestType = qtPlanetQuest)
-                and (GovernmentQuest.ObjectiveTarget is TPlanet)
-                and (GetPlayer.CurrentPlanet = (GovernmentQuest.ObjectiveTarget as TPlanet)) then
-            begin
-              GovernmentQuest.Successful := False;
-              GetPlayer.PublishQuestStatus(GovernmentQuest, -1);
-              News :=
-                  PickLocalizedTextVariant(
-                      'GalaxyNews.Quest.Failure.PlanetaryQuest',
-                      Integer(GetPlayer.Seed) * (Galaxy.CurrentTurn div 10)
-                  );
-              ReplaceTextToken(News, '<ToPlanet>', GetPlayer.CurrentPlanet.Name, TextHighlightColorTag);
-              ReplaceTextToken(News, '<FromPlanet>', GovernmentQuest.Planet.Name, TextHighlightColorTag);
-              ReplaceTextToken(News, '<Relation>', GovernmentQuest.Planet.GetRelationLevelTextToShip(GetPlayer), TextHighlightColorTag);
-              AddOrUpdatePlayerBubble(pmGalaxyNews, Galaxy.CurrentTurn, News, '');
-              GetPlayer.CurrentPlanet.TextQuestId := -1;
-              GetPlayer.ArchiveQuest(I);
-              Break;
-            end;
-          end;
+      FinishPlanetQuestFailure;
+    // Co-op network game: the galaxy is the host's, so the ranger goes on from the failure
+    // instead of loading the autosave.
     if (ActiveQueuedTextQuest = nil)
+        and (CoopRole = crNone)
         and SaveManagerScreen.AutoSaveExists
         and (ShowMessageBoxGI(Self, LocalizedText('Planet.NotCivil.QuestPlay.MsgLoad'), mbgOK or mbgCancel) = mbgResultOK) then
     begin
@@ -2353,6 +2436,7 @@ end;
 
 procedure TfPlanetQuest.CompleteQuestDeath(Value: Integer);
 begin
+  CoopQuestOutcome := qoDeath;
   if GetPlayer = nil then
     RequestedScreenId := QuestReturnScreenId
   else
@@ -2642,6 +2726,19 @@ begin
     // The native standalone path stops after one increment, even when Days is greater than one.
     if StandaloneQuestMode then
       Break;
+    // Co-op network game (checklist p5-quest): a quest runs no days of the galaxy, which goes
+    // on without the ranger (p5-parked). A client counts them for the quest's result
+    // (p5-questres), and the host turns them into a time debt (p5-debt) of the host's ranger
+    // itself: it sits them out after the quest while the others play on.
+    if CoopNetworkClient then
+      Continue;
+    if CoopNetworkHost and (GetPlayer <> nil) then
+    begin
+      Inc(GetPlayer.TimeDebt);
+      LogGameMessage(gllInfo, 'net', WideFormat('Quest day %d of %s becomes time debt %d on day %d',
+          [PlanetQuestScreen.DaysElapsed, GetPlayer.Name, GetPlayer.TimeDebt, Galaxy.CurrentTurn]));
+      Continue;
+    end;
     // Co-op hot-seat (checklist p1-hotseat, step D): while another human can give orders,
     // the galaxy does not run the quest's days; this human sits them out afterwards.
     if (GetPlayer <> nil) and Galaxy.HotSeatOtherCanAct then

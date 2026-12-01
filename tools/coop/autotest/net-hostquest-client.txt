@@ -1,0 +1,24 @@
+# p5-quest and p5-debt, client side (with net-hostquest-host.txt): the client ends its turns. While
+# the host's ranger is in its text quest the day does not go on, and the turn status names the host
+# as busy. Afterwards the host sits out the quest's days, and every one of them waits for the
+# client's orders.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+endturns net:parkedmask == 1 || net:connected == 0 timeout=2400   # the host is in its quest
+assert net:connected == 1
+set d day
+shot client-host-busy
+waitfor net:parkedmask == 0 timeout=1200    # the quest is over
+assert day == $d
+set e day + 3
+endturns day >= $e || net:connected == 0 timeout=1500
+assert net:connected == 1
+assert net:mismatched == 0
+assert net:refused == 0
+set e day + 2
+endturns debt 1 == 0 && day >= $e timeout=1500
+shot client-last
+end

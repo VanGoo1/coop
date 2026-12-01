@@ -477,3 +477,26 @@ Parking (`p5-parked`) is a flag on the client's connection, not ship state: the 
 during a quest or a planetary battle and out of the star in a black hole, so it is safe without
 extra invulnerability. The host only stops waiting for its orders and tells the others, who see
 it in the turn banner. The flag is not in the save; it lives as long as the minigame screen.
+
+## 2026-12-01: Network quests: no galaxy days, a result command, a debt counted from the start day
+
+In a network game a text quest runs no days of the galaxy on any copy (`p5-quest`). A client's
+quest ends with a command (`ckMinigameResult`) that carries what the quest changed for the
+galaxy: the money got, the galaxy-wide script variables, the government quest's outcome and the
+items, and the day the quest began with the days it took. The host repeats the outcome with the
+same routines the quest screen uses, so they cannot drift apart. The client drops the snapshots
+made before the host took the result and waits on its screen for the next one.
+
+The time debt is `start day + quest days - the host's day now`: the galaxy days that went by
+while the ranger was parked are paid already. The ranger gives orders again on the day the
+quest ended, as in single player (the hot-seat rule gave the turn one day later). While in debt
+a client's End Turn is pressed for it and the host leaves its orders out.
+
+The host's own quest holds the day: the clients give their orders and wait, seeing the host busy
+in the turn status, and the host sits out its debt afterwards while each of those days waits
+for the clients. Computing days on the host behind its open quest screen was left out: the day
+runs on the host's UI thread through its screens and films. Revisit if playtests find the wait
+too long.
+
+A script's own quest (one a dialogue queued) sends its money and days, but its script's sequel
+(`GQuestStatus`, the script's turn code) is not carried yet, nor a death in a quest.
