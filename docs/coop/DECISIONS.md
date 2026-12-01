@@ -531,3 +531,30 @@ The host's own arcade holds the day like its text quest: the clients give orders
 single play the days of the passage are computed after the arcade, so nothing is lost. Computing
 days for the others meanwhile is left to a separate built-in server (plan, part 9), where the host
 is one more player.
+
+## 2026-12-01: Minigame conflicts: the waiting is held, the minigame's own days count
+
+The rules of 2026-11-21 are built for a client's minigame (`p5-conflicts`). Nothing on the host
+knew a client was in its quest: the original spares only the local player with its quest screen
+open (a text quest's own deadline, its docked days, its presence in the star). So while a client
+played, its government quests burnt on their days, its docked days grew, and after two of them it
+no longer counted for its star.
+
+- Deadlines: each day the host starts without a parked ranger (not in hyperspace: the passage of
+  a black hole takes its days in single play too) moves on by one day the deadlines that would
+  fail (a letter, a kill, a text quest not done yet). A text quest's result gives back as many of
+  those days as the quest's own steps took. So the deadlines lose what they would lose in single
+  play: the quest's own days, never the galaxy's days spent waiting for the player. A battle
+  takes no days, so all its days are held. The defence quests are not held: they end well on
+  their day, and holding them would only keep the ranger at them longer. When the ranger is back
+  and has such quests, it gets news of the days held. Chosen over freezing the deadlines for the
+  whole minigame, which would make a long text quest cheaper than in single play.
+- A parked ranger is treated like the original's player in its text quest: its docked days stand
+  still and it counts for its star's control.
+- A captured planet: the result's routines already work on any owner (the relation is kept for
+  when the planet is freed), so the result always applies. But the original kills a player whose
+  planet's star the Klissans hold when its planet or government screen opens. A network client
+  now says the Dominators came and takes off instead, as the hangar's button does: the ranger
+  goes up to orbit, as the plan's rule says. This also covers a client that simply stayed
+  landed: its death would happen on its own copy only, which the host never learns about. The
+  host's own ranger still dies as in the original until death is reworked (rescue capsule).

@@ -2302,7 +2302,10 @@ begin
     Stage := 2;
     if (aGalaxy.Galaxy.CurrentTurn > LastProcessedTurn) or ((aGalaxy.Galaxy.StasisModEnabled = 1) and IsHumanPlayer(Self)) then
     begin
-      if ((CurrentPlanet <> nil) or (DockedTo <> nil)) and not ((GetPlayer = Self) and (GlobalsV.CurrentScreenId = screenPlanetQuest)) then
+      // Co-op (p5-conflicts): a human in a minigame on its own computer, as the player in its quest.
+      if ((CurrentPlanet <> nil) or (DockedTo <> nil))
+          and not ((GetPlayer = Self) and (GlobalsV.CurrentScreenId = screenPlanetQuest))
+          and not IsHumanInMinigame(Self) then
         Inc(ConsecutiveDockedDays)
       else
         ConsecutiveDockedDays := 0;

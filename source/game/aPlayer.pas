@@ -317,6 +317,16 @@ function HumanPlayerAt(Index: Integer): TPlayer;
 function IsHumanDefendTarget(Ship: TObject): Boolean;
 function IsHumanKillTarget(Ship: TObject): Boolean;
 
+// Co-op (checklist p5-conflicts): Ship is a human that its own computer reports in a minigame
+// (a text quest, a planetary battle, the arcade) for the day being computed. The host sets the
+// list before each day (CoopSession); it stays empty elsewhere. Such a human is treated as the
+// original treats the player in its text quest: its docked days do not grow and it still counts
+// for its star's control.
+function IsHumanInMinigame(Ship: TObject): Boolean;
+
+var
+  CoopMinigameHumanIds: array of Cardinal = nil;
+
 // Co-op: some human's CurrentStar is Star (the original "GetPlayer.CurrentStar = Star");
 // ...InNormalSpace also asks TShip.InNormalSpace of that human.
 function IsHumanInStar(Star: TObject): Boolean;
@@ -459,6 +469,18 @@ begin
         Exit;
       end;
   Result := False;
+end;
+
+function IsHumanInMinigame(Ship: TObject): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if (Length(CoopMinigameHumanIds) = 0) or not IsHumanPlayer(Ship) then
+    Exit;
+  for I := 0 to High(CoopMinigameHumanIds) do
+    if CoopMinigameHumanIds[I] = TPlayer(Ship).Id then
+      Exit(True);
 end;
 
 function IsHumanKillTarget(Ship: TObject): Boolean;

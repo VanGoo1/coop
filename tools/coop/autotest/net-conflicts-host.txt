@@ -1,0 +1,60 @@
+# p5-conflicts, host side: a new game with two humans; the client (net-conflicts-client.txt) takes
+# the text quest its government offers and starts it. The host then makes the quest's deadline
+# tomorrow and plays five days without the client: the deadline is held for each of them (it
+# would have burnt on the second), and the client's docked days stand still. The Klissans then
+# take the client's star (a test step), the host says so in the chat and stays at its orders, so
+# no day passes until the quest's result comes. The result is taken on the Klissans' planet and
+# finds the quest. At the next day the hold ends: the five days less the quest's own. Runs with:
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-conflicts-host.txt -ClientScript tools/coop/autotest/net-conflicts-client.txt -HostArgs '--coop-players=2','--coop-test-battles','--coop-test-quests' -ClientArgs '--coop-test-battles','--coop-test-quests'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+endturns net:parked >= 1 timeout=1500      # until the client is in its quest
+waitfor idle
+assert quests 2 == 1
+cheat deadline 2 1                         # its text quest's deadline is tomorrow
+set dl deadline 2
+set dd dockdays 2
+set p net:parkdays + 5
+log the client's deadline in $dl days, docked $dd days
+endturns net:parkdays >= $p timeout=900    # five days without the client
+waitfor idle
+assert net:parked == 1
+assert quests 2 == 1                       # not failed on its day
+assert deadline 2 == $dl                   # held for each day
+assert dockdays 2 == $dd
+cheat dominate 2                           # the Klissans take the client's star
+assert dominated 2 == 1
+shot host-dominated
+key TAB
+waitfor control=ChatInput timeout=30
+type Клисаны взяли систему
+key ENTER
+waitfor net:chats >= 1 timeout=30
+key ESC
+waitfor idle
+waitfor net:results >= 1 timeout=900       # no day passes meanwhile: the star stays theirs
+assert dominated 2 == 1                    # the result was taken on the Klissans' planet
+assert net:questgone == 0                  # and found the quest
+assert net:refused == 0
+waitfor net:parked == 0 timeout=60
+endturns net:heldmax >= 1 timeout=600      # the next day ends the hold: days beyond the quest's own
+set h net:heldmax
+log deadlines held $h days in all
+endturns net:clients == 0 timeout=1500     # until the client has checked the next day and left
+assert net:refused == 0
+assert net:mismatched == 0
+waitfor idle
+shot host-last
+end

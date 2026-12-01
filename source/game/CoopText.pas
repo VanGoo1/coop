@@ -66,6 +66,8 @@ const
     '    BattleResultSent=Итоги боя переданы ведущему. Ждём ответа…' + #13#10 +
     '    ArcadeResultSent=Итоги перелёта через чёрную дыру переданы ведущему. Ждём ответа…' + #13#10 +
     '    TimeDebt=Рейнджер ещё занят квестом, осталось дней' + #13#10 +
+    '    DeadlinesHeld=Пока вы были заняты, галактика прожила без вас лишних дней: <Days>. На столько же продлены сроки ваших заданий.' + #13#10 +
+    '    PlanetCaptured=Планета <Planet> захвачена доминаторами! Вы успеваете взлететь, пока они не добрались до космопорта.' + #13#10 +
     '    HotSeat ^{' + #13#10 +
     '        Turn=Ход рейнджера <Player>.' + #13#10 +
     '    }' + #13#10 +
@@ -115,6 +117,8 @@ const
     '    BattleResultSent=The battle''s outcome has gone to the host. Waiting for the reply…' + #13#10 +
     '    ArcadeResultSent=The black hole flight''s outcome has gone to the host. Waiting for the reply…' + #13#10 +
     '    TimeDebt=The ranger is still busy with the quest, days left' + #13#10 +
+    '    DeadlinesHeld=While you were busy, the galaxy lived <Days> extra days without you. Your missions'' deadlines are extended by as many.' + #13#10 +
+    '    PlanetCaptured=<Planet> has been taken by the Dominators! You take off before they reach the spaceport.' + #13#10 +
     '    HotSeat ^{' + #13#10 +
     '        Turn=Ranger <Player>''s turn.' + #13#10 +
     '    }' + #13#10 +

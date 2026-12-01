@@ -85,9 +85,13 @@ unit CoopAutotest;
 //   cheat seed <n>                 use the given galaxy seed for the next new game
 //   cheat relation <human> <value>   set the relation of the planet where the human is landed
 //                                  to it (0..100)
+//   cheat deadline <human> <days>  its quests that fail on their day end that many days from now
+//   cheat dominate <human>         the Klissans take its star's inhabited planets (no ships; the
+//                                  star's next day gives them back)
 //   cheat satellite <human>        a satellite into the hold
 //   cheat loot <human>             a stack of 4 protoplasm found on the planet where it is landed
 //   cheat questdays <n>            the open text quest takes n days, as its steps with days do
+//   cheat questend <success|failure>   the open text quest ends so, as its last choice would
 //   hole                           order the active human into the first black hole of its star
 //   cheat battleresult <n>         while no battle engine is loaded, planetary battles end with n
 //   cheat arcadeexit <hull>        in a black hole's arcade: the ship is left with hull points, gets
@@ -166,7 +170,9 @@ unit CoopAutotest;
 // policy (days of its medical policy left), stimulants (active), diseases (it has),
 // scriptvar:<script>.<variable> (a running script's integer variable), scriptdialogs (the scripts' dialogues at planets' governments), scriptstate
 // (CoopDialogs.ScriptsFingerprint, 31 bits), govexit (1: the open government screen offers its
-// own exit, so no script's dialogue holds it).
+// own exit, so no script's dialogue holds it), deadline (days to the deadline of its first quest
+// that fails on its day, -1000 if none), dockdays (its consecutive docked days), dominated (1: the
+// planet where it is landed is the Klissans').
 
 interface
 
@@ -1032,6 +1038,64 @@ begin
       Inc(Result);
 end;
 
+// Days to the deadline of the first quest that fails on its day (a letter, a kill, a text quest
+// not done yet); -1000 without one.
+function DeadlineDaysLeft(Human: TPlayer): Integer;
+var
+  I: Integer;
+  Quest: PQuest;
+begin
+  for I := 0 to Human.Quests.Count - 1 do
+  begin
+    Quest := Human.Quests[I];
+    if (Quest.QuestType in [qtSendLetter, qtKillShip, qtPlanetQuest]) and not Quest.Successful then
+      Exit(Quest.DeadlineTurn - Galaxy.CurrentTurn);
+  end;
+  Result := -1000;
+end;
+
+// cheat deadline: every quest of Human that fails on its day ends Days from now.
+procedure SetQuestDeadlines(Human: TPlayer; Days: Integer);
+var
+  I: Integer;
+  Quest: PQuest;
+begin
+  for I := 0 to Human.Quests.Count - 1 do
+  begin
+    Quest := Human.Quests[I];
+    if (Quest.QuestType in [qtSendLetter, qtKillShip, qtPlanetQuest]) and not Quest.Successful then
+      Quest.DeadlineTurn := Galaxy.CurrentTurn + Days;
+  end;
+end;
+
+// cheat dominate: the Klissans take Human's star as TStar's day does (no news, no ships): its
+// inhabited planets are theirs until the star's next day gives them back.
+procedure DominateHumanStar(Human: TPlayer);
+var
+  I: Integer;
+  Planet: TPlanet;
+  Star: TStar;
+begin
+  Star := Human.CurrentStar;
+  if Star = nil then
+    raise Exception.Create('the human is in no star');
+  for I := 0 to Star.Planets.Count - 1 do
+  begin
+    Planet := Star.Planets[I];
+    if Planet.OwnerId <> oiUninhabited then
+    begin
+      Planet.OwnerId := oiDominator;
+      Planet.UpdateOwnerFlags;
+    end;
+  end;
+  if Star.ControlFaction <> sfDominators then
+  begin
+    Star.PreviousControlFaction := Star.ControlFaction;
+    Star.ControlFaction := sfDominators;
+  end;
+  LogGameMessage(gllInfo, 'autotest', WideFormat('The Klissans take %s', [Star.Name]));
+end;
+
 function HumanField(const Field: string; Human: TPlayer): Int64;
 var
   Ship: TShip;
@@ -1148,6 +1212,16 @@ begin
     Result := Human.PlanetBattles
   else if Field = 'closed' then
     Result := Human.OldQuests.Count
+  else if Field = 'deadline' then
+    Result := DeadlineDaysLeft(Human)
+  else if Field = 'dockdays' then
+    Result := Human.ConsecutiveDockedDays
+  else if Field = 'dominated' then
+  begin
+    Result := 0;
+    if (Human.CurrentPlanet <> nil) and (Human.CurrentPlanet.OwnerId = oiDominator) then
+      Result := 1;
+  end
   else if Field = 'prison' then
     Result := Ord(Human.InPrison)
   else if Field = 'station' then
@@ -1196,7 +1270,8 @@ begin
       or (Field = 'satellites') or (Field = 'loot') or (Field = 'tranc') or (Field = 'trancgoods') or (Field = 'trancskills')
       or (Field = 'relation') or (Field = 'battles') or (Field = 'nobattles') or (Field = 'wins') or (Field = 'hyper') or (Field = 'closed') or (Field = 'prison')
       or (Field = 'station') or (Field = 'nodes') or (Field = 'carried') or (Field = 'loan') or (Field = 'deposit')
-      or (Field = 'policy') or (Field = 'stimulants') or (Field = 'diseases');
+      or (Field = 'policy') or (Field = 'stimulants') or (Field = 'diseases')
+      or (Field = 'deadline') or (Field = 'dockdays') or (Field = 'dominated');
 end;
 
 // Reads one value from Words starting at Index (a human field takes two words).
@@ -2554,6 +2629,10 @@ begin
         HumanAt(Words[2]).CurrentPlanet.ChangeRelationToRanger(HumanAt(Words[2]),
             StrToInt(Words[3]) - HumanAt(Words[2]).CurrentPlanet.RelationToShip(HumanAt(Words[2])));
       end
+      else if LowerCase(Words[1]) = 'deadline' then
+        SetQuestDeadlines(HumanAt(Words[2]), StrToInt(Words[3]))
+      else if LowerCase(Words[1]) = 'dominate' then
+        DominateHumanStar(HumanAt(Words[2]))
       else if LowerCase(Words[1]) = 'fuel' then
       begin
         HumanAt(Words[2]).GetFuelTanks.Fuel := StrToInt(Words[3]);
@@ -2586,6 +2665,19 @@ begin
         if (CurrentScreenId <> screenPlanetQuest) or (QuestPlayerInterface = nil) or (PlanetQuestScreen.Quest = nil) then
           raise Exception.Create('no text quest is open');
         QuestPlayerInterface.AdvanceDays(StrToInt(Words[2]));
+      end
+      else if LowerCase(Words[1]) = 'questend' then
+      begin
+        // The open text quest ends as its last choice would end it (a long quest's random walk
+        // may never get there).
+        if (CurrentScreenId <> screenPlanetQuest) or (PlanetQuestScreen.Quest = nil) then
+          raise Exception.Create('no text quest is open');
+        if LowerCase(Words[2]) = 'success' then
+          PlanetQuestScreen.CompleteQuestSuccess(0)
+        else if LowerCase(Words[2]) = 'failure' then
+          PlanetQuestScreen.CompleteQuestFailure(0)
+        else
+          raise Exception.CreateFmt('unknown quest end %s', [Words[2]]);
       end
       else
         raise Exception.CreateFmt('unknown cheat %s', [Words[1]]);

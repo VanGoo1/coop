@@ -69,6 +69,7 @@ uses
   fSaveManager,
   fShip2,
   fPlanetQuest,
+  CoopSession,
   ThreadCalc;
 
 constructor TfPlanet.Create;
@@ -142,6 +143,9 @@ begin
   (GetByName('BGCity') as TImageGI).SetImagePath(GetPlayer.CurrentPlanet.GetGovernmentBackgroundGraph);
   RefreshPlanetInfo;
   RefreshTextQuestPrompt;
+  // Co-op (p5-conflicts): a network client's ranger goes up to orbit instead.
+  if CoopLeaveCapturedPlanet(Self) then
+    Exit;
   if (GetPlayer = nil) or ((GetPlayer.CurrentPlanet <> nil) and (GetPlayer.CurrentStar.ControlFaction = sfDominators)) then
   begin
     Event := AddGalaxyEvent('PlayerDeath');

@@ -678,6 +678,62 @@ DECISIONS.md, 2026-12-01. No protocol change: `ckMinigameResult` gets minigame `
   `solo-arcade.txt`, both with `--coop-test-hole`; `cheat arcadeexit <hull>` leaves the arcade
   with less hull, a copy of the first equipment and 3 units of goods.
 
+### Minigame conflicts in a network game (2026-12-01, checklist `p5-conflicts`)
+
+DECISIONS.md, 2026-12-01. No protocol change.
+
+- The original spares the player in its text quest in three places, all keyed to the local quest
+  screen (`CurrentScreenId = screenPlanetQuest`): a text-quest mission at that planet does not fail
+  on its day (`TRanger.ProcessQuestTimersAndOutcomes`), the docked days do not grow
+  (`TShip.NextDay`, `ConsecutiveDockedDays`), and a human docked for more than 2 days still counts
+  for its star's control (`TStar` presence counts in `GetControlPresence` and `ResetControlFaction`).
+  On the host a client's quest screen is not open, so none of them held for a parked client: its
+  mission failed on its day (the result then found no quest), and after 2 park days it stopped
+  counting in its star.
+- `IsHumanInMinigame(Ship)` (`aPlayer`) reads `CoopMinigameHumanIds`, which `HoldParkedDeadlines`
+  (`CoopSession`) sets at each day's start on the host, after `ApplyRemoteCommands`: the humans of
+  peers with `Parked <> ParkNone`. The docked days and both presence counts take it like the quest
+  screen. Empty in single play, hot-seat and on clients, so they are unchanged.
+- Deadlines (`CoopCommands`): `HoldMinigameDeadlines` moves `DeadlineTurn` of each quest that fails
+  on its day (`qtSendLetter`, `qtKillShip`, `qtPlanetQuest`, not `Successful`) on by 1 and counts
+  the day, skipped while the ranger is in hyperspace (a black hole's passage). A text quest's
+  `MinigameResult` takes back `min(days held, quest days)` (`TakeBackHeldDays`) before
+  `ProcessQuestTimersAndOutcomes`. `EndMinigameDeadlines` ends the hold at the first day start
+  with the ranger back, and sends the news `Coop.DeadlinesHeld` when it still has such quests.
+  The hold ends at a day start, not in `HostPark`: `cmPark` is taken at once, while the result is
+  a queued command, so ending in `HostPark` would come before the result's give-back.
+- Order of a day: the day the ranger parks (`CurrentTurn = N` at its orders) is held too, since
+  its star's half of day N runs after the barrier with `CurrentTurn = N` (`TGalaxy.NextDay`
+  increments it at the end of the galaxy half). With G days held and a quest of Q days the
+  deadlines move by `max(0, G - Q)`: back at its orders, the ranger has as many days left as in
+  single play after the same quest.
+- A captured planet: `FinishPlanetQuestSuccess` changes the relation only of coalition or pirate
+  planets, `FinishGovernmentPlanetBattle` keeps the relation of any owner (`RangerRelations` is
+  stored for every owner and shows again when the planet is freed), the reward picks by the
+  planet's race. A landed ship stays landed when the Klissans take the planet (`TStar` changes only
+  `OwnerId`), so `ReadLocation` passes and the result applies.
+- But `TfPlanet.OnOpen` and `TfGov.OnOpen` end the game for a player landed in a star with
+  `ControlFaction = sfDominators` ("Планета ... захвачена доминаторами ... Вы погибли", event
+  `PlayerDeath`, `PlanetCaptured`), and End Turn is refused on a planet with `OwnerId = oiDominator`.
+  Seen in run `20261201-133117-net`: the client loaded the host's galaxy after its quest and went to
+  `screen gameend` on its copy only. Now `CoopLeaveCapturedPlanet` (a network client): 300 ms after
+  the screen opens, a message (`Coop.PlanetCaptured`), then `HangarScreen.TryTakeOff` (the take-off
+  order goes to the host as from the hangar's button). Autotest `net:capturedexits`.
+- Autotest: `cheat deadline <human> <days>`, `cheat dominate <human>` (the inhabited planets of its
+  star become the Klissans' until the star's next day), `cheat questend <success|failure>`, fields
+  `deadline`, `dockdays`, `dominated`, `net:questgone`, `net:heldmax`.
+- Run `net-conflicts-*.txt` (`--coop-test-battles --coop-test-quests`, Win64, one PC,
+  `20261201-133949-net`): the client started its quest at Марс on day 310; the host set its
+  deadline to day 311 and played days 310-315 without it: the deadline was held each day (still 1
+  day left, the quest not failed) and the client's docked days stayed 0. The host then gave the
+  star to the Klissans and stayed at its orders; the client's result (success, 0 days) was taken
+  on the Klissans' Марс and found the quest. The client loaded the host's galaxy, said the
+  Dominators came, took off, and was in orbit on day 317; the hold ended at that day's start (6
+  days in all). Every snapshot matched, no refusals, no warnings. Before the take-off was built, the
+  client died on its copy instead (`20261201-133117-net`, above).
+- A random walk through a long quest may never end: the first run's client made 200 choices on one
+  day without an outcome (`20261201-131943-net`), so the test ends the quest with `questend`.
+
 ### Network snapshots (2026-11-23, checklists `p3-tcp`, `p3-snapshot`)
 
 `--coop-host[=port]` (default 47100) and `--coop-join=address[:port]` start a session

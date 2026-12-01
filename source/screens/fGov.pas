@@ -595,6 +595,9 @@ begin
       BuildTemporaryShopSlotGrid;
     end;
     Stage := 3;
+    // Co-op (p5-conflicts): a network client's ranger goes up to orbit instead.
+    if CoopLeaveCapturedPlanet(Self) then
+      Exit;
     if (GetPlayer = nil) or ((GetPlayer.CurrentPlanet <> nil) and (GetPlayer.CurrentStar.ControlFaction = sfDominators)) then
     begin
       Event := AddGalaxyEvent('PlayerDeath');

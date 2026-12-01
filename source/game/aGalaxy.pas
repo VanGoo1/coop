@@ -12414,7 +12414,9 @@ begin
         and (not IsHumanPlayer(Ship)
             or ((Ship.CurrentPlanet = nil) and (Ship.DockedTo = nil))
             or (Ship.ConsecutiveDockedDays <= 2)
-            or (CurrentScreenId = screenPlanetQuest)) then
+            or (CurrentScreenId = screenPlanetQuest)
+            // Co-op (p5-conflicts): a human in a minigame on its own computer, as the player in its quest.
+            or IsHumanInMinigame(Ship)) then
     begin
       AccumulateControlPresence;
       if (GetPlayer = Ship) or (GetPlayer = Ship.PartnerShip) then
@@ -12964,7 +12966,9 @@ begin
         and (not IsHumanPlayer(Ship)
             or ((Ship.CurrentPlanet = nil) and (Ship.DockedTo = nil))
             or (Ship.ConsecutiveDockedDays <= 2)
-            or (CurrentScreenId = screenPlanetQuest)) then
+            or (CurrentScreenId = screenPlanetQuest)
+            // Co-op (p5-conflicts): a human in a minigame on its own computer, as the player in its quest.
+            or IsHumanInMinigame(Ship)) then
     begin
       CountShipStanding;
       if (Ship is TKling) and (Ship.CurrentStanding = ssDominator) then

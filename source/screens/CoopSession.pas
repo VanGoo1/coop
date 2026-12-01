@@ -216,6 +216,12 @@ procedure CoopNetworkFilmFinished;
 // Client: its flight goes on, and the star map ends the turn by itself (checklist p4-autotravel).
 procedure CoopNoteAutoTravel;
 
+// Client, the planet or government screen opens while the Klissans hold the star of the planet
+// where its ranger is landed (p5-conflicts: a minigame's result applies on a captured planet, and
+// the ranger goes up to orbit; the original kills the player there). True: a moment later the
+// screen says so and takes off, as the hangar's button does; the screen leaves the death out.
+function CoopLeaveCapturedPlanet(Screen: TObject): Boolean;
+
 // Chat between the rangers (checklist p4-chat): TAB opens the window (fCoopChat) on a game
 // screen or over the wait for orders; new lines show for a while at the top of the screen.
 const
@@ -243,7 +249,10 @@ function CoopChatLine(Index: Integer): UnicodeString;
 // sent, client; applied, host), staledropped (snapshots dropped as older than the result, client),
 // parkedmask (the slots in a minigame, as the turn status says), debt (this copy's ranger's time
 // debt), debtends (End Turn pressed for the ranger in time debt,
-// client; orders of a ranger in time debt not applied, host).
+// client; orders of a ranger in time debt not applied, host), questgone (host: a government text
+// quest's result that found no such quest of the ranger), heldmax (host: the most days a
+// ranger's deadlines were held for one minigame), capturedexits (client: take-offs from a
+// planet the Klissans hold).
 // False for an unknown name.
 function CoopSessionValue(const Name: string; out Value: Int64): Boolean;
 
@@ -251,6 +260,7 @@ implementation
 
 uses
   Classes,
+  Math,
   SysUtils,
   CrcUnit,
   EC_Struct,
@@ -270,6 +280,7 @@ uses
   ThreadCalc,
   aConst,
   aGalaxy,
+  aMyFunction,
   aPlanet,
   aPlayer,
   aRuins,
@@ -282,6 +293,7 @@ uses
   CoopNet,
   CoopOrders,
   fCoopChat,
+  fHangar,
   fPanelLoad,
   fPanelMain,
   fShip2,
@@ -336,6 +348,8 @@ var
   ParkedMask: Byte;
   LocalParked: Byte = ParkNone;
   ParkDays, ParkedSnapshots: Integer;
+  // The most days a human's deadlines were held for one minigame (autotest net:heldmax).
+  HeldDaysMax: Integer;
   // Minigame results (p5-questres): sent (client) or applied (host); client: snapshots dropped as
   // made before the host took the result, End Turn pressed for a ranger in time debt; host:
   // orders of rangers in time debt left out.
@@ -1772,6 +1786,43 @@ begin
     end;
 end;
 
+// Host, a day starts (p5-conflicts): the rangers in a minigame on their own computers are listed
+// for the day's logic (IsHumanInMinigame: their docked days stand still, they count in their
+// star), and their deadlines that would burn are held for the day. A ranger back from its
+// minigame ends the hold (EndMinigameDeadlines: news of the days held).
+procedure HoldParkedDeadlines;
+var
+  I, Held: Integer;
+  Peer: TCoopPeer;
+  Human: TPlayer;
+  Ids: array of Cardinal;
+begin
+  Ids := nil;
+  for I := 0 to Peers.Count - 1 do
+  begin
+    Peer := TCoopPeer(Peers[I]);
+    Human := PeerHuman(Peer);
+    if Human = nil then
+      Continue;
+    if not Peer.IsClosed and (Peer.Parked <> ParkNone) then
+    begin
+      Insert(Human.Id, Ids, Length(Ids));
+      HoldMinigameDeadlines(Human);
+    end
+    else
+    begin
+      Held := EndMinigameDeadlines(Human);
+      if Held > 0 then
+      begin
+        HeldDaysMax := Max(HeldDaysMax, Held);
+        LogGameMessage(gllInfo, 'net', WideFormat('%s is back: its deadlines moved on by %d days in all',
+            [Human.Name, Held]));
+      end;
+    end;
+  end;
+  CoopMinigameHumanIds := Ids;
+end;
+
 function AnyClientWelcomed: Boolean;
 var
   I: Integer;
@@ -1822,6 +1873,9 @@ begin
     // A client's commands come before its orders, so they are done before its ship moves.
     ApplyRemoteCommands;
     ApplyRemoteOrders;
+    // After the commands: a minigame's result (a command) comes before the client's way back
+    // (cmPark, taken at once), and it gives back held days of the quest's own.
+    HoldParkedDeadlines;
     RememberDayViews;
   finally
     AwaitingOrders := False;
@@ -2815,6 +2869,57 @@ end;
 
 { both }
 
+{ a captured planet (checklist p5-conflicts) }
+
+type
+  TCapturedPlanetExit = class
+    // UserData: the screen that scheduled the timer.
+    procedure Tick(Timer: PCallbackTimerGI; UserData: PtrInt);
+  end;
+
+var
+  CapturedPlanetExit: TCapturedPlanetExit = nil;
+  CapturedPlanetExits: Integer = 0;
+
+function OnCapturedPlanet: Boolean;
+begin
+  Result := (Galaxy <> nil) and (GetPlayer <> nil) and (GetPlayer.CurrentPlanet <> nil)
+      and (GetPlayer.CurrentStar <> nil) and (GetPlayer.CurrentStar.ControlFaction = sfDominators);
+end;
+
+// A moment after the screen opened (OnOpen is not the place for a modal or a day's wait).
+procedure TCapturedPlanetExit.Tick(Timer: PCallbackTimerGI; UserData: PtrInt);
+var
+  Loop: TMessageLoopGI;
+  Text: WideString;
+begin
+  Loop := TMessageLoopGI(UserData);
+  Loop.CancelCallbackTimer(Timer);
+  if ExitScreenLoop or (Loop.ExitCode <> 0) or not OnCapturedPlanet then
+    Exit;
+  Text := LocalizedText('Coop.PlanetCaptured');
+  ReplaceTextToken(Text, '<Planet>', GetPlayer.CurrentPlanet.Name, TextHighlightColorTag);
+  ShowMessageBoxGI(Loop, Text, mbgOK);
+  if ExitScreenLoop or (Loop.ExitCode <> 0) or not OnCapturedPlanet then
+    Exit;
+  Inc(CapturedPlanetExits);
+  LogGameMessage(gllInfo, 'net', WideFormat('%s takes off from %s, which the Klissans hold',
+      [GetPlayer.Name, GetPlayer.CurrentPlanet.Name]));
+  if not HangarScreen.TryTakeOff then
+    RequestedScreenId := screenHangar;
+  Loop.RequestClose(1);
+end;
+
+function CoopLeaveCapturedPlanet(Screen: TObject): Boolean;
+begin
+  Result := (CoopRole = crClient) and OnCapturedPlanet and (Screen is TMessageLoopGI);
+  if not Result then
+    Exit;
+  if CapturedPlanetExit = nil then
+    CapturedPlanetExit := TCapturedPlanetExit.Create;
+  TMessageLoopGI(Screen).ScheduleCallbackTimer(300, 300, CapturedPlanetExit.Tick, PtrInt(Screen));
+end;
+
 { parking (checklist p5-parked) }
 
 function ParkKindName(Kind: Byte): string;
@@ -3312,6 +3417,9 @@ begin
   MissingMask := 0;
   ParkedMask := 0;
   LocalParked := ParkNone;
+  CoopMinigameHumanIds := nil;
+  ForgetHeldDeadlines;
+  HeldDaysMax := 0;
   ResultWait := False;
   QuestStartTurn := -1;
   BattleStartTurn := -1;
@@ -3442,6 +3550,12 @@ begin
   end
   else if Name = 'debtends' then
     Value := DebtEnds
+  else if Name = 'questgone' then
+    Value := QuestResultsWithoutQuest
+  else if Name = 'heldmax' then
+    Value := HeldDaysMax
+  else if Name = 'capturedexits' then
+    Value := CapturedPlanetExits
   else if Name = 'chats' then
     Value := ChatsShown
   else if Name = 'chatsent' then

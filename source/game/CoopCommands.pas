@@ -346,6 +346,21 @@ procedure WriteHumanLocation(Buffer: TBufEC; Human: TPlayer);
 // The name of the planet or station where Human is.
 function LocationName(Human: TPlayer): UnicodeString;
 
+// Co-op (checklist p5-conflicts): the host holds the deadlines of a human that its own computer
+// reports in a minigame (DECISIONS.md, 2026-12-01). HoldMinigameDeadlines: a day starts without
+// Human; the quests that would fail on their day are moved on by that day, unless Human is in
+// hyperspace (the passage of a black hole takes its days in single play too). A text quest's
+// result gives back the days its own steps took (MinigameResult).
+procedure HoldMinigameDeadlines(Human: TPlayer);
+// Human is back: the days held (0 if none), with news for it when it has such quests.
+function EndMinigameDeadlines(Human: TPlayer): Integer;
+// A new session: nothing is held.
+procedure ForgetHeldDeadlines;
+
+var
+  // Test aid: a government's text quest whose result found no such quest of the ranger any more.
+  QuestResultsWithoutQuest: Integer = 0;
+
 // Repeats a command for Human. False (and nothing changed) when it cannot apply; Text says
 // what was done or why not. Later: nothing done, the command has to be tried again (ShopGridBusy).
 function ApplyHumanCommand(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString; out Later: Boolean): Boolean;
@@ -4328,6 +4343,119 @@ begin
   Result := True;
 end;
 
+{ Deadlines held during a minigame (checklist p5-conflicts) }
+
+type
+  THeldDeadlines = record
+    Id: Cardinal;   // the human's ship
+    Days: Integer;  // the days its deadlines were moved on
+  end;
+
+var
+  HeldDeadlines: array of THeldDeadlines;
+
+function HeldDeadlineIndex(Human: TPlayer; Add: Boolean): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(HeldDeadlines) do
+    if HeldDeadlines[I].Id = Human.Id then
+      Exit(I);
+  Result := -1;
+  if not Add then
+    Exit;
+  Result := Length(HeldDeadlines);
+  SetLength(HeldDeadlines, Result + 1);
+  HeldDeadlines[Result].Id := Human.Id;
+  HeldDeadlines[Result].Days := 0;
+end;
+
+// A quest that fails when its day comes (TRanger.ProcessQuestTimersAndOutcomes). The defence
+// quests end well on their day, so holding them would only keep the ranger at them longer.
+function DeadlineBurns(Quest: PQuest): Boolean;
+begin
+  Result := (Quest.QuestType in [qtSendLetter, qtKillShip, qtPlanetQuest]) and not Quest.Successful;
+end;
+
+function MoveBurningDeadlines(Human: TPlayer; Days: Integer): Integer;
+var
+  I: Integer;
+  Quest: PQuest;
+begin
+  Result := 0;
+  for I := 0 to Human.Quests.Count - 1 do
+  begin
+    Quest := Human.Quests[I];
+    if DeadlineBurns(Quest) then
+    begin
+      Inc(Quest.DeadlineTurn, Days);
+      Inc(Result);
+    end;
+  end;
+end;
+
+procedure HoldMinigameDeadlines(Human: TPlayer);
+var
+  Index, Count: Integer;
+begin
+  if Human.InHyperspace then
+    Exit;
+  Index := HeldDeadlineIndex(Human, True);
+  Count := MoveBurningDeadlines(Human, 1);
+  Inc(HeldDeadlines[Index].Days);
+  if Count > 0 then
+    LogGameMessage(gllInfo, 'net', WideFormat('%s: %d deadlines held on day %d (%d days so far)',
+        [Human.Name, Count, Galaxy.CurrentTurn, HeldDeadlines[Index].Days]));
+end;
+
+// A text quest's result: its own Days count as in single play, where its steps run the galaxy's
+// days, so as many of the days held are given back. The rest are days the galaxy went on while
+// the ranger was busy beyond the quest's own time.
+function TakeBackHeldDays(Human: TPlayer; Days: Integer): Integer;
+var
+  Index: Integer;
+begin
+  Result := 0;
+  Index := HeldDeadlineIndex(Human, False);
+  if Index < 0 then
+    Exit;
+  Result := Max(0, Min(Days, HeldDeadlines[Index].Days));
+  if Result = 0 then
+    Exit;
+  MoveBurningDeadlines(Human, -Result);
+  Dec(HeldDeadlines[Index].Days, Result);
+end;
+
+procedure ForgetHeldDeadlines;
+begin
+  HeldDeadlines := nil;
+end;
+
+function EndMinigameDeadlines(Human: TPlayer): Integer;
+var
+  Index, I: Integer;
+  Burning: Boolean;
+  Text: WideString;
+begin
+  Result := 0;
+  Index := HeldDeadlineIndex(Human, False);
+  if Index < 0 then
+    Exit;
+  Result := HeldDeadlines[Index].Days;
+  Delete(HeldDeadlines, Index, 1);
+  if Result <= 0 then
+    Exit;
+  Burning := False;
+  for I := 0 to Human.Quests.Count - 1 do
+    if DeadlineBurns(Human.Quests[I]) then
+      Burning := True;
+  if not Burning then
+    Exit;
+  Text := LocalizedText('Coop.DeadlinesHeld');
+  ReplaceTextToken(Text, '<Days>', WideString(IntToStr(Result)), TextHighlightColorTag);
+  AddOrUpdatePlayerBubbleFor(Human, pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
+end;
+
 function QuestSourceName(Source: Byte): UnicodeString;
 begin
   case Source of
@@ -4358,7 +4486,7 @@ end;
 function MinigameResult(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString): Boolean;
 var
   Minigame, Source, Outcome: Byte;
-  StartTurn, Days, RelationDelta, Money, Count, I, Debt: Integer;
+  StartTurn, Days, RelationDelta, Money, Count, I, Debt, Held: Integer;
   Completed, Found: Boolean;
   ExtNames: array of WideString;
   ExtValues: array of Integer;
@@ -4413,6 +4541,7 @@ begin
       Variable.SetInt(ExtValues[I]);
   end;
   Done := '';
+  Found := True;
   case Source of
     qsGovernment:
       case Outcome of
@@ -4438,6 +4567,12 @@ begin
   end;
   if Outcome = qoDeath then
     Done := ', the death is not carried';
+  if not Found and (Source = qsGovernment) and (Outcome in [qoSuccess, qoFailure]) then
+    Inc(QuestResultsWithoutQuest);
+  // The deadlines held while the ranger was parked, less the quest's own days (p5-conflicts).
+  Held := TakeBackHeldDays(Human, Days);
+  if Held > 0 then
+    Done := Done + WideFormat(', %d held deadline days given back for the quest''s own', [Held]);
   Human.ProcessQuestTimersAndOutcomes;
   Debt := StartTurn + Days - Galaxy.CurrentTurn;
   if Debt > Human.TimeDebt then
