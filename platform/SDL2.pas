@@ -28,6 +28,7 @@ const
   SDL_WINDOW_ALLOW_HIGHDPI = $00002000;
   SDL_WINDOW_FULLSCREEN_DESKTOP = $00001001;
   SDL_WINDOW_INPUT_FOCUS = $00000200;
+  SDL_WINDOW_MINIMIZED = $00000040;
   SDL_WINDOWPOS_CENTERED = $2FFF0000;
   SDL_RENDERER_SOFTWARE = 1;
   SDL_RENDERER_ACCELERATED = 2;
@@ -84,6 +85,15 @@ type
   end;
   TSDL_Rect = record
     X, Y, W, H: Integer;
+  end;
+  // SDL_SysWMinfo: the union starts at offset 8 on 32 and 64 bits; on Windows its first
+  // field is the HWND.
+  TSDL_SysWMinfo = record
+    Version: TSDL_Version;
+    Padding: Byte;
+    Subsystem: Integer;
+    Window: Pointer;
+    Rest: array[0..63] of Byte;
   end;
   PSDL_Rect = ^TSDL_Rect;
   TSDL_FPoint = record
@@ -240,6 +250,11 @@ function SDL_SetWindowFullscreen(Window: PSDL_Window; Flags: Cardinal): Integer;
 procedure SDL_RaiseWindow(Window: PSDL_Window); cdecl; external SDL2Library;
 procedure SDL_SetWindowGrab(Window: PSDL_Window; Grabbed: Integer); cdecl; external SDL2Library;
 procedure SDL_MinimizeWindow(Window: PSDL_Window); cdecl; external SDL2Library;
+procedure SDL_RestoreWindow(Window: PSDL_Window); cdecl; external SDL2Library;
+procedure SDL_ShowWindow(Window: PSDL_Window); cdecl; external SDL2Library;
+procedure SDL_HideWindow(Window: PSDL_Window); cdecl; external SDL2Library;
+// Info: SDL_SysWMinfo, its version filled by SDL_GetVersion (TSDL_SysWMinfo).
+function SDL_GetWindowWMInfo(Window: PSDL_Window; Info: Pointer): Integer; cdecl; external SDL2Library;
 function SDL_GetNumDisplayModes(Display: Integer): Integer; cdecl; external SDL2Library;
 function SDL_GetDisplayUsableBounds(Display: Integer; out Bounds: TSDL_Rect): Integer; cdecl; external SDL2Library;
 function SDL_GetDisplayDPI(Display: Integer; Diagonal, Horizontal, Vertical: PSingle): Integer; cdecl; external SDL2Library;

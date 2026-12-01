@@ -1,0 +1,75 @@
+# rh-port, single play: the government's planetary battle runs in the real battle engine
+# (robot_host.exe), which ends it itself with keys (cheat realbattles <plan>): surrendered
+# (result 4), then left (1, the original's way back to the main menu). The first must come back to
+# the government screen as the original's did, the second to the main menu. No key wins (the
+# engine's cheats are compiled out), so wins are left to playtests.
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/solo-battle-gov.txt -GameArgs '--coop-test-battles'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=120
+waitfor idle
+planets
+land gov
+set p target 1
+endturns planet 1 == $p timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+cheat money 1 200000
+cheat relation 1 100
+set m0 money 1
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+answers
+cheat realbattles surrender
+govanswer quest                            # a planetary battle (--coop-test-battles)
+wait 1500
+govanswer battle
+wait 1500
+govanswer battlenone
+waitfor battles 1 >= 1 timeout=300         # the battle engine has run and returned
+waitfor screen=government timeout=120
+waitfor idle timeout=120
+wait 1500
+shot gov-surrendered
+assert battles 1 == 1
+assert wins 1 == 0
+assert planet 1 == $p
+answers
+govanswer leavebattle
+wait 1500
+answers
+govanswer exit
+waitfor screen=planet timeout=60
+waitfor idle
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+answers
+cheat realbattles exit
+govanswer quest
+wait 1500
+govanswer battle
+wait 1500
+govanswer battlenone
+waitfor screen=mainmenu timeout=300        # result 1: the galaxy is freed, back to the menu
+waitfor idle
+shot gov-exit-menu
+end

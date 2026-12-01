@@ -1,0 +1,51 @@
+# rh-port, single play: a script's planetary battle (StartRobots, TryRunQueuedPlanetaryBattle).
+# The planet quest script PC_pla14 starts 'Mansion (H).cmap' when the ranger lands on its quest
+# planet. The test starts it at the ranger's government planet, sets its quest planet to an
+# uninhabited planet of the star and its start day (so the takeoff does not end it), and lands
+# there. The real battle engine (robot_host.exe) ends it itself: the ranger surrenders (result 4).
+# The script must get a lost battle (GRobotStatus 3, its PB_status 3: the quest failed, the ranger
+# taken off the planet; the script then ends).
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/solo-battle-script.txt
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=120
+waitfor idle
+planets
+land gov
+set p target 1
+endturns planet 1 == $p timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+cheat script 1 PC_pla14
+cheat scriptvar PC_pla14 quest_started day
+click PP_Hangar
+waitfor screen=hangar timeout=60
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=120
+waitfor idle
+land empty
+set q target 1
+cheat scriptvar PC_pla14 quest_planet $q
+cheat realbattles surrender
+endturns scriptvar:PC_pla14.PB_status == 3 timeout=900   # 1 while the battle is queued; 2 a win
+waitfor idle timeout=300
+wait 1500
+shot script-lost
+scripts                                    # the failed quest's script has ended
+end

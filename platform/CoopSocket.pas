@@ -42,6 +42,14 @@ procedure CoopCloseSocket(Socket: TCoopSocket);
 // Address (network byte order) of a dotted IPv4 address or "localhost"; False otherwise.
 function CoopParseIPv4(const Host: string; out Address: Cardinal): Boolean;
 
+// A socket listening on 127.0.0.1 at a port the system picks (returned in Port): for helper
+// processes on this computer (the planetary battle host, checklist rh-ipc).
+function CoopListenLoopback(out Port: Word; out Error: string): TCoopSocket;
+
+// Waits up to TimeoutMs for data (or a closed connection) on Socket: 1 ready, 0 timed out,
+// -1 failed.
+function CoopWaitReadable(Socket: TCoopSocket; TimeoutMs: Integer): Integer;
+
 implementation
 
 uses
@@ -102,6 +110,18 @@ function sock_close(S: TCoopSocket): Integer; stdcall; external 'ws2_32.dll' nam
 function sock_setsockopt(S: TCoopSocket; Level, Name: Integer; Value: Pointer; Len: Integer): Integer; stdcall; external 'ws2_32.dll' name 'setsockopt';
 function getaddrinfo(Node, Service: PAnsiChar; Hints: Pointer; Res: Pointer): Integer; stdcall; external 'ws2_32.dll' name 'getaddrinfo';
 procedure freeaddrinfo(Info: Pointer); stdcall; external 'ws2_32.dll' name 'freeaddrinfo';
+function sock_getsockname(S: TCoopSocket; Addr: Pointer; Len: PInteger): Integer; stdcall; external 'ws2_32.dll' name 'getsockname';
+
+type
+  TFDSet = record
+    fd_count: Cardinal;
+    fd_array: array[0..63] of TCoopSocket;
+  end;
+  TTimeVal = record
+    tv_sec, tv_usec: LongInt;
+  end;
+
+function sock_select(Count: Integer; ReadSet, WriteSet, ErrorSet: Pointer; Timeout: Pointer): Integer; stdcall; external 'ws2_32.dll' name 'select';
 
 var
   Started: Integer = 0;   // 0 not tried, 1 running, -1 failed
@@ -149,6 +169,15 @@ function sock_recv(S: Integer; Buf: Pointer; Len: PtrUInt; Flags: Integer): PtrI
 function sock_shutdown(S: Integer; How: Integer): Integer; cdecl; external 'c' name 'shutdown';
 function sock_close(S: Integer): Integer; cdecl; external 'c' name 'close';
 function sock_setsockopt(S: Integer; Level, Name: Integer; Value: Pointer; Len: Cardinal): Integer; cdecl; external 'c' name 'setsockopt';
+function sock_getsockname(S: Integer; Addr: Pointer; Len: PCardinal): Integer; cdecl; external 'c' name 'getsockname';
+
+type
+  TPollFD = record
+    fd: Integer;
+    events, revents: SmallInt;
+  end;
+
+function sock_poll(Fds: Pointer; Count: PtrUInt; Timeout: Integer): Integer; cdecl; external 'c' name 'poll';
 
 function CoopSocketsAvailable: Boolean;
 begin
@@ -395,6 +424,68 @@ begin
     sock_shutdown(Socket, SHUT_RDWR);
 end;
 
+function CoopListenLoopback(out Port: Word; out Error: string): TCoopSocket;
+var
+  Addr: TSockAddrIn;
+{$IFDEF MSWINDOWS}
+  Len: Integer;
+{$ELSE}
+  Len: Cardinal;
+{$ENDIF}
+begin
+  Error := '';
+  Port := 0;
+  Result := NewSocket(Error);
+  if Result = CoopNoSocket then
+    Exit;
+  FillAddress(Addr, $0100007F, 0);
+  if sock_bind(Result, @Addr, SizeOf(Addr)) <> 0 then
+  begin
+    Error := 'bind to 127.0.0.1: ' + LastErrorText;
+    sock_close(Result);
+    Exit(CoopNoSocket);
+  end;
+  Len := SizeOf(Addr);
+  if (sock_getsockname(Result, @Addr, @Len) <> 0) or (sock_listen(Result, 1) <> 0) then
+  begin
+    Error := 'listen on 127.0.0.1: ' + LastErrorText;
+    sock_close(Result);
+    Exit(CoopNoSocket);
+  end;
+  Port := SwapPort(Addr.sin_port);
+end;
+
+function CoopWaitReadable(Socket: TCoopSocket; TimeoutMs: Integer): Integer;
+var
+{$IFDEF MSWINDOWS}
+  ReadSet: TFDSet;
+  Timeout: TTimeVal;
+{$ELSE}
+  Poll: TPollFD;
+{$ENDIF}
+begin
+  if Socket = CoopNoSocket then
+    Exit(-1);
+  if TimeoutMs < 0 then
+    TimeoutMs := 0;
+{$IFDEF MSWINDOWS}
+  ReadSet.fd_count := 1;
+  ReadSet.fd_array[0] := Socket;
+  Timeout.tv_sec := TimeoutMs div 1000;
+  Timeout.tv_usec := (TimeoutMs mod 1000) * 1000;
+  Result := sock_select(0, @ReadSet, nil, nil, @Timeout);
+{$ELSE}
+  Poll.fd := Socket;
+  Poll.events := 1;   // POLLIN
+  Poll.revents := 0;
+  Result := sock_poll(@Poll, 1, TimeoutMs);
+{$ENDIF}
+  if Result > 0 then
+    Result := 1
+  else if Result < 0 then
+    Result := -1;
+end;
+
 procedure CoopCloseSocket(Socket: TCoopSocket);
 begin
   if Socket = CoopNoSocket then
@@ -440,6 +531,18 @@ end;
 
 procedure CoopShutdownSocket(Socket: TCoopSocket);
 begin
+end;
+
+function CoopListenLoopback(out Port: Word; out Error: string): TCoopSocket;
+begin
+  Port := 0;
+  Error := 'this platform has no sockets';
+  Result := CoopNoSocket;
+end;
+
+function CoopWaitReadable(Socket: TCoopSocket; TimeoutMs: Integer): Integer;
+begin
+  Result := -1;
 end;
 
 procedure CoopCloseSocket(Socket: TCoopSocket);

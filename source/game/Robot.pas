@@ -160,6 +160,12 @@ var
   // Test aid (autotest "cheat battlehold", checklist p5-lock): such a test battle lasts this many
   // ms, as a real one keeps the game in the battle engine.
   RobotTestHoldMs: Integer = 0;
+  // Co-op (checklist rh-port): battles run in robot_host.exe next to the game's exe. Autotests
+  // turn this off (their battles end at once, as above) unless a script asks for real ones.
+  RobotHostDisabled: Boolean = False;
+  // Test aid (autotest "cheat realbattles <plan>"): robot_host ends the battle itself with keys
+  // (surrender or exit), its window off screen and never active.
+  RobotTestPlay: string = '';
 
   SupportedMultiSamples: array of Integer;
 
@@ -211,6 +217,11 @@ procedure InitializeRobotRuntime;
 procedure FinalizeRobotRuntime;
 
 function CheckRobotRuntimeAvailable: Boolean;
+
+// robot_host.exe beside the game, MatrixGame.dll in the game folder, a platform that can run them.
+function RobotHostAvailable: Boolean;
+
+function RobotHostExecutable: UnicodeString;
 
 procedure RobotPlaySound(Name: PWideChar); stdcall;
 
@@ -283,6 +294,11 @@ uses
   EC_CacheFont,
   GI_MessageLoop,
   EC_HsFile,
+  GameInput,
+  RobotHostLink,
+  GI_Main,
+  GI_Image,
+  GI_GI,
   aGalaxy;
 
 function GetRobotMultiSampleIndex: Integer;
@@ -326,7 +342,30 @@ end;
 function CheckRobotRuntimeAvailable: Boolean;
 begin
   // Standalone battles require an engine; quest battles use FRun's fallback.
-  Result := (RobotInterface <> nil) and (RobotInterface.Support() = 0);
+  Result := ((RobotInterface <> nil) and (RobotInterface.Support() = 0)) or RobotHostAvailable;
+end;
+
+function RobotHostExecutable: UnicodeString;
+begin
+  Result := UnicodeString(ExtractFilePath(ParamStr(0))) + 'robot_host.exe';
+end;
+
+function RobotEngineDirectory: UnicodeString;
+begin
+  Result := UnicodeString(GetCurrentDir);
+  if (InstallConfig <> nil) and (InstallConfig.CountParams('RobotPath') > 0) then
+    Result := NativeGamePath(UnicodeString(InstallConfig.GetParam('RobotPath')));
+  Result := IncludeTrailingPathDelimiter(Result);
+end;
+
+function RobotHostAvailable: Boolean;
+begin
+  Result :=
+      not RobotHostDisabled
+          and IsInstallFeatureEnabled('Robot')
+          and RobotHostSupported
+          and FileExists(RobotHostExecutable)
+          and FileExists(RobotEngineDirectory + 'MatrixGame.dll');
 end;
 
 procedure FinalizeRobotRuntime;
@@ -710,6 +749,492 @@ begin
   ReleaseAllTextureSurfaces;
 end;
 
+type
+  // One battle in robot_host.exe (checklists rh-ipc, rh-port): the host's callbacks arrive as
+  // messages and run the game's own callback code above.
+  TRobotHostSession = class
+  private
+    Link: TRobotHostLink;
+    Sounds: array of TSoundBufferControl;
+    Watched: array of Cardinal;
+    WatchedCount: Integer;
+    WindowHidden, Released: Boolean;
+    FrameSent, PictureLogged: Boolean;
+    LastFrameTick, LastHousekeeping: QWord;
+    GotResult: Boolean;
+    TextCount, FrameCount: Integer;
+    function SoundById(Id: Cardinal): TSoundBufferControl;
+    procedure Watch(Id: Cardinal);
+    procedure Unwatch(Id: Cardinal);
+    procedure Housekeeping;
+    procedure SendTextImage(var Reader: TRobotMessageReader);
+    procedure SendProgressFrame(Fraction: Single);
+    procedure Handle(var Reader: TRobotMessageReader);
+  public
+    ResultCode: Integer;
+    Failure: UnicodeString;
+    function Run(const MapName, Language, StartText, WinText, LossText, TerronName: WideString): Boolean;
+    destructor Destroy; override;
+  end;
+
+destructor TRobotHostSession.Destroy;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Sounds) do
+    if Sounds[I] <> nil then
+      RobotFreeSound(Sounds[I]);
+  Sounds := nil;
+  Link.Free;
+  inherited Destroy;
+end;
+
+function TRobotHostSession.SoundById(Id: Cardinal): TSoundBufferControl;
+begin
+  Result := nil;
+  if Id < Cardinal(Length(Sounds)) then
+    Result := Sounds[Id];
+end;
+
+procedure TRobotHostSession.Watch(Id: Cardinal);
+var
+  I: Integer;
+begin
+  for I := 0 to WatchedCount - 1 do
+    if Watched[I] = Id then
+      Exit;
+  if WatchedCount = Length(Watched) then
+    SetLength(Watched, WatchedCount * 2 + 16);
+  Watched[WatchedCount] := Id;
+  Inc(WatchedCount);
+end;
+
+procedure TRobotHostSession.Unwatch(Id: Cardinal);
+var
+  I: Integer;
+begin
+  for I := 0 to WatchedCount - 1 do
+    if Watched[I] = Id then
+    begin
+      Watched[I] := Watched[WatchedCount - 1];
+      Dec(WatchedCount);
+      Exit;
+    end;
+end;
+
+procedure TRobotHostSession.Housekeeping;
+var
+  I: Integer;
+  Sound: TSoundBufferControl;
+  Writer: TRobotMessageWriter;
+  Message: TGameMessage;
+begin
+  // The host answers the DLL's "is it playing" itself; the game tells it when a sound ends.
+  I := 0;
+  while I < WatchedCount do
+  begin
+    Sound := SoundById(Watched[I]);
+    if (Sound = nil) or not Sound.IsPlaying then
+    begin
+      Writer.Start(rmSoundEnded);
+      Writer.Card(Watched[I]);
+      Link.Send(Writer);
+      Watched[I] := Watched[WatchedCount - 1];
+      Dec(WatchedCount);
+    end
+    else
+      Inc(I);
+  end;
+  if SoundManager <> nil then
+    SoundManager.UpdateFades;
+  // The game window is covered or hidden: its input is not for the game.
+  while PollGameMessage(Message) do
+    ;
+end;
+
+procedure TRobotHostSession.SendTextImage(var Reader: TRobotMessageReader);
+var
+  Text, Font: UnicodeString;
+  Color: Cardinal;
+  Width, Height, AlignX, AlignY, Wrap, OffsetX, OffsetY, Y: Integer;
+  Clip: TRect;
+  Image: TRobotTextImage;
+  Writer: TRobotMessageWriter;
+begin
+  Text := Reader.Text;
+  Font := Reader.Text;
+  Color := Reader.Card;
+  Width := Reader.Int;
+  Height := Reader.Int;
+  AlignX := Reader.Int;
+  AlignY := Reader.Int;
+  Wrap := Reader.Int;
+  OffsetX := Reader.Int;
+  OffsetY := Reader.Int;
+  if Reader.Int <> 0 then
+  begin
+    Clip.Left := Reader.Int;
+    Clip.Top := Reader.Int;
+    Clip.Right := Reader.Int;
+    Clip.Bottom := Reader.Int;
+  end
+  else
+    Clip := Classes.Rect(0, 0, 1 shl 20, 1 shl 20);
+  FillChar(Image, SizeOf(Image), 0);
+  Inc(TextCount);
+  try
+    RobotRenderText(PWideChar(Text), PWideChar(Font), Color, Width, Height, AlignX, AlignY, Wrap, OffsetX, OffsetY, @Clip, @Image);
+  except
+    on E: Exception do
+    begin
+      LogGameMessage(gllWarning, 'robots', 'Battle text failed (' + Font + '): ' + UnicodeString(E.Message));
+      RobotFreeText(@Image);
+    end;
+  end;
+  Writer.Start(rmTextImage);
+  if Image.Pixels = nil then
+  begin
+    Writer.Int(0);
+    Writer.Int(0);
+  end
+  else
+  begin
+    Writer.Int(Image.Width);
+    Writer.Int(Image.Height);
+    for Y := 0 to Image.Height - 1 do
+      Writer.Raw(PByte(Image.Pixels) + PtrInt(Y) * Image.Pitch, Image.Width * 4);
+  end;
+  RobotFreeText(@Image);
+  Link.Send(Writer);
+end;
+
+// Where the loading screen's background picture lies on the screen. On a screen wider than
+// the picture the rest still shows the screen the battle started from (the main menu): the
+// host gets only the picture and puts black bars around it.
+function LoadingPictureRect(ScreenWidth, ScreenHeight: Integer): TRect;
+var
+  Control: TObjectGI;
+  Gi: TgiGI;
+  Size: TPoint;
+  Bounds: TRect;
+begin
+  Result := Classes.Rect(0, 0, ScreenWidth, ScreenHeight);
+  if ActiveLoadPanel = nil then
+    Exit;
+  Control := ActiveLoadPanel.BackgroundImage;
+  if not (Control is TImageGI) or (TImageGI(Control).GiImageControl = nil) then
+    Exit;
+  Gi := TImageGI(Control).GiImageControl;
+  Size := Gi.GetContentSize;
+  Bounds := Gi.HitTestBounds;
+  if (Size.X <= 0) or (Size.Y <= 0) or (GameScreenWidth <= 0) or (GameScreenHeight <= 0) then
+    Exit;
+  case Gi.ImageKindX of
+    ikxLeft: Bounds.Right := Bounds.Left + Size.X;
+    ikxRight: Bounds.Left := Bounds.Right - Size.X;
+    ikxCenter:
+    begin
+      Bounds.Left := (Bounds.Right - Bounds.Left) div 2 + Bounds.Left - Size.X div 2;
+      Bounds.Right := Bounds.Left + Size.X;
+    end;
+  end;
+  // Only the width: the picture (2048x910 at 2560x1440) is the cockpit's window, the cockpit
+  // image below and the screen's top are part of the loading screen too.
+  Bounds.Left := Int64(Bounds.Left) * ScreenWidth div GameScreenWidth;
+  Bounds.Right := Int64(Bounds.Right) * ScreenWidth div GameScreenWidth;
+  if Bounds.Left < 0 then Bounds.Left := 0;
+  if Bounds.Right > ScreenWidth then Bounds.Right := ScreenWidth;
+  if Bounds.Right - Bounds.Left >= 16 then
+  begin
+    Result.Left := Bounds.Left;
+    Result.Right := Bounds.Right;
+  end;
+end;
+
+procedure TRobotHostSession.SendProgressFrame(Fraction: Single);
+var
+  Buffer: TGraphBufGR;
+  Writer: TRobotMessageWriter;
+  Y: Integer;
+  Now: QWord;
+  Picture: TRect;
+begin
+  // The original drew the game's loading screen on the battle's own device; here the game
+  // draws it as before and the host shows a copy until the battle starts.
+  RobotSetProgress(Fraction);
+  Writer.Start(rmProgressFrame);
+  Now := GetTickCount64;
+  Buffer := nil;
+  try
+    if (not FrameSent) or (Now - LastFrameTick >= 40) or (Fraction >= 0.999) then
+    begin
+      Buffer := TGraphBufGR.Create(False);
+      Buffer.LoadFromScreen(0, True);
+    end;
+    if (Buffer = nil) or (Buffer.GetPixels = nil) then
+    begin
+      Writer.Int(0);
+      Writer.Int(0);
+    end
+    else
+    begin
+      Picture := LoadingPictureRect(Buffer.Width, Buffer.Height);
+      if not PictureLogged then
+      begin
+        LogGameMessage(gllInfo, 'robots', Format('Loading picture %d,%d-%d,%d of the %dx%d screen',
+          [Picture.Left, Picture.Top, Picture.Right, Picture.Bottom, Buffer.Width, Buffer.Height]));
+        PictureLogged := True;
+      end;
+      Writer.Int(Picture.Right - Picture.Left);
+      Writer.Int(Picture.Bottom - Picture.Top);
+      for Y := Picture.Top to Picture.Bottom - 1 do
+        Writer.Raw(PByte(Buffer.GetPixels) + PtrInt(Y) * Buffer.PitchBytes + PtrInt(Picture.Left) * 4,
+          (Picture.Right - Picture.Left) * 4);
+      FrameSent := True;
+      LastFrameTick := Now;
+      Inc(FrameCount);
+    end;
+  finally
+    Buffer.Free;
+  end;
+  Link.Send(Writer);
+end;
+
+procedure TRobotHostSession.Handle(var Reader: TRobotMessageReader);
+var
+  Id: Cardinal;
+  Name: UnicodeString;
+  Group, Looping: Integer;
+  Value: Single;
+begin
+  case Reader.Kind of
+    rmPlaySound:
+    begin
+      Name := Reader.Text;
+      RobotPlaySound(PWideChar(Name));
+    end;
+    rmCreateSound:
+    begin
+      Id := Reader.Card;
+      Name := Reader.Text;
+      Group := Reader.Int;
+      Looping := Reader.Int;
+      if Id >= 1 shl 24 then
+        raise ERobotLinkError.Create('robot host sound id out of range');
+      if Id >= Cardinal(Length(Sounds)) then
+        SetLength(Sounds, Id * 2 + 64);
+      if Sounds[Id] <> nil then
+        RobotFreeSound(Sounds[Id]);
+      Sounds[Id] := RobotCreateSound(PWideChar(Name), Group, Looping);
+    end;
+    rmFreeSound:
+    begin
+      Id := Reader.Card;
+      Unwatch(Id);
+      if SoundById(Id) <> nil then
+      begin
+        RobotFreeSound(Sounds[Id]);
+        Sounds[Id] := nil;
+      end;
+    end;
+    rmStartSound:
+    begin
+      Id := Reader.Card;
+      RobotStartSound(SoundById(Id));
+      Watch(Id);
+    end;
+    rmSetSoundVolume:
+    begin
+      Id := Reader.Card;
+      Value := Reader.Float;
+      RobotSetSoundVolume(SoundById(Id), Value);
+    end;
+    rmSetSoundPan:
+    begin
+      Id := Reader.Card;
+      Value := Reader.Float;
+      RobotSetSoundPan(SoundById(Id), Value);
+    end;
+    rmRenderText:
+      SendTextImage(Reader);
+    rmSetProgress:
+      SendProgressFrame(Reader.Float);
+    rmPlayMusic:
+      RobotPlayMusic;
+    rmBegin:
+      LogGameMessage(gllInfo, 'robots', Format('Battle loaded (%d loading frames sent)', [FrameCount]));
+    rmSetMusicVolume:
+      RobotSetMusicVolume(Reader.Float);
+    rmShown:
+      // The battle's window covers the game's: hide it (a visible one under the battle came
+      // up on Alt+Tab with the loading screen in it).
+      if not WindowHidden then
+      begin
+        SetGameWindowVisible(False);
+        WindowHidden := True;
+      end;
+    rmResult:
+    begin
+      ResultCode := Reader.Int;
+      RobotBattleStatistics.SignedTimeMs := Reader.Int;
+      RobotBattleStatistics.RobotsBuilt := Reader.Int;
+      RobotBattleStatistics.RobotsDestroyed := Reader.Int;
+      RobotBattleStatistics.TurretsBuilt := Reader.Int;
+      RobotBattleStatistics.TurretsDestroyed := Reader.Int;
+      RobotBattleStatistics.BuildingsDestroyed := Reader.Int;
+      GotResult := True;
+    end;
+    rmLog:
+      LogGameMessage(gllInfo, 'robots', 'host: ' + Reader.Text);
+    rmReleased:
+      Released := True;
+  else
+    LogGameMessage(gllWarning, 'robots', Format('Unknown battle host message %d', [Reader.Kind]));
+  end;
+end;
+
+function TRobotHostSession.Run(const MapName, Language, StartText, WinText, LossText, TerronName: WideString): Boolean;
+var
+  Writer: TRobotMessageWriter;
+  Reader: TRobotMessageReader;
+  Error: string;
+  Received, Drained: Integer;
+  Started: QWord;
+  HostArguments: string;
+begin
+  Result := False;
+  ResultCode := 1;
+  HostArguments := '"--log=' + GameUserDirectory + 'robot_host.log"';
+  if RobotTestPlay <> '' then
+    HostArguments := HostArguments + ' --test-play=' + RobotTestPlay;
+  Link := TRobotHostLink.Create;
+  if not Link.Launch(RobotHostExecutable, RobotEngineDirectory, HostArguments, Error) then
+  begin
+    Failure := UnicodeString(Error);
+    Exit;
+  end;
+  LogGameMessage(gllInfo, 'robots', Format('Battle host started (process %d)', [Link.ProcessId]));
+  Writer.Start(rmStart);
+  Writer.Text(MapName);
+  Writer.Text(Language);
+  Writer.Text(StartText);
+  Writer.Text(WinText);
+  Writer.Text(LossText);
+  Writer.Text(TerronName);
+  Writer.Card(Cardinal(GetGameWindowNativeHandle));
+  Writer.Int(Ord(RobotSettings.ShowStencilShadows));
+  Writer.Int(Ord(RobotSettings.ShowProjShadows));
+  Writer.Int(Ord(RobotSettings.SelectEx));
+  Writer.Int(Ord(RobotSettings.LandTexturesGloss));
+  Writer.Int(Ord(RobotSettings.ObjTexturesGloss));
+  Writer.Int(Ord(RobotSettings.SoftwareCursor));
+  Writer.Int(RobotSettings.Sky);
+  Writer.Int(RobotSettings.RobotShadow);
+  Writer.Int(RobotSettings.ColorDepth);
+  Writer.Int(RobotSettings.ScreenWidth);
+  Writer.Int(RobotSettings.ScreenHeight);
+  Writer.Int(RobotSettings.RefreshRate);
+  Writer.Float(RobotSettings.Brightness);
+  Writer.Float(RobotSettings.Contrast);
+  Writer.Int(RobotSettings.FSAASamples);
+  Writer.Int(RobotSettings.Anisotropy);
+  Writer.Float(RobotSettings.MaxDistance);
+  Writer.Int(Ord(RobotSettings.VSync));
+  Writer.Float(MusicVolumeScale);
+  if not Link.Send(Writer) then
+  begin
+    Failure := 'the battle host closed the connection';
+    Link.Kill;
+    Exit;
+  end;
+  try
+    repeat
+      Received := Link.Receive(5, Reader);
+      Drained := 0;
+      while Received = 1 do
+      begin
+        Handle(Reader);
+        Inc(Drained);
+        if GotResult or (Drained >= 64) then
+          Break;
+        Received := Link.Receive(0, Reader);
+      end;
+      if GetTickCount64 - LastHousekeeping >= 10 then
+      begin
+        Housekeeping;
+        LastHousekeeping := GetTickCount64;
+      end;
+    until GotResult or (Received < 0);
+  except
+    on E: Exception do
+    begin
+      Failure := 'battle host link: ' + UnicodeString(E.Message);
+      Link.Kill;
+    end;
+  end;
+  if not GotResult then
+  begin
+    if Failure = '' then
+    begin
+      Link.WaitProcess(2000);
+      Failure := UnicodeString(Format('the battle host ended without a result (exit code %d)', [Link.ProcessExitCode]));
+    end;
+    Link.Kill;
+    if WindowHidden then
+      SetGameWindowVisible(True);
+    Exit;
+  end;
+  // The host leaves its fullscreen while its window still covers the screen (rmReleased);
+  // until then this device is lost and cannot draw. Then the game draws its screen without
+  // the loading panel, shows its window under the host's without the focus (taking it then
+  // left the game minimized) and the host hands the focus over (rmReady).
+  Writer.Start(rmClose);
+  Link.Send(Writer);
+  Started := GetTickCount64;
+  try
+    repeat
+      Received := Link.Receive(10, Reader);
+      if Received = 1 then
+        Handle(Reader);
+      Housekeeping;
+    until Released or (Received < 0) or (GetTickCount64 - Started > 10000);
+  except
+    on E: Exception do
+      LogGameMessage(gllWarning, 'robots', 'Battle host link after the battle: ' + UnicodeString(E.Message));
+  end;
+  if WindowHidden then
+  begin
+    if Released and (Direct3DDevice <> nil) and (CurrentScreenId <> screenNone)
+      and (RegisteredScreens[CurrentScreenId] <> nil) then
+      try
+        TMessageLoopGI(RegisteredScreens[CurrentScreenId]).InvalidateViewport;
+        TMessageLoopGI(RegisteredScreens[CurrentScreenId]).Present;
+      except
+        on E: Exception do
+          LogGameMessage(gllWarning, 'robots', 'Redraw after the battle failed: ' + UnicodeString(E.Message));
+      end;
+    ShowGameWindowInactive;
+  end;
+  Writer.Start(rmReady);
+  Link.Send(Writer);
+  Started := GetTickCount64;
+  while not Link.WaitProcess(10) do
+  begin
+    Housekeeping;
+    if GetTickCount64 - Started > 10000 then
+    begin
+      LogGameMessage(gllWarning, 'robots', 'The battle host did not exit after the battle');
+      Link.Kill;
+      Break;
+    end;
+  end;
+  // Once more after the host's window is gone, in case the system gave the focus elsewhere.
+  if WindowHidden then
+    SetGameWindowVisible(True);
+  LogGameMessage(gllInfo, 'robots', Format('Battle host finished: %d texts, %d loading frames, exit code %d', [TextCount, FrameCount, Link.ProcessExitCode]));
+  Result := True;
+end;
+
 function FRun(const MapName, StartText, WinText, LossText, TerronName: WideString): Integer;
 var
   SavedDirectory: AnsiString;
@@ -719,9 +1244,12 @@ var
   PendingFailure: EGameDiagnosticException;
   CursorState: TCursorStateGI;
   Memory: TMemoryStatusEx;
+  Session: TRobotHostSession;
+  Language: WideString;
 begin
-  // Until a replacement robot engine is integrated, complete battles as victories.
-  if RobotInterface = nil then
+  // Without a battle engine (no robot_host.exe, or an autotest), battles end at once as
+  // victories, or as a test result.
+  if (RobotInterface = nil) and ((RobotTestResult in [2..4]) or not RobotHostAvailable) then
   begin
     FillChar(RobotBattleStatistics, SizeOf(RobotBattleStatistics), 0);
     if RobotTestResult in [2..4] then
@@ -851,6 +1379,28 @@ begin
                     PWideChar(TerronName),
                     @RobotBattleStatistics
                 );
+        end
+        else
+        begin
+          // Co-op (checklist rh-port): MatrixGame.dll is 32-bit and owns its window and
+          // Direct3D device, so it runs in robot_host.exe; Result 1 (back to the menu) if
+          // the host fails before its battle starts.
+          if LanguageDataConfig.GetBlock('RobotsMap').CountParams('CfgOverride') > 0 then
+            Language := LanguageDataConfig.GetBlock('RobotsMap').GetParam('CfgOverride')
+          else
+            Language := LanguageInstallConfig.GetParam('Lang');
+          Session := TRobotHostSession.Create;
+          try
+            if Session.Run(MapName, Language, StartText, WinText, LossText, TerronName) then
+              Result := Session.ResultCode
+            else
+            begin
+              LogGameMessage(gllError, 'robots', 'Planetary battle host failed: ' + Session.Failure);
+              raise EGameDiagnosticException.Create('Planetary battle host failed: ' + Session.Failure);
+            end;
+          finally
+            Session.Free;
+          end;
         end;
       except
         on E: Exception do

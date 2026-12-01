@@ -93,14 +93,19 @@ unit CoopAutotest;
 //   cheat questdays <n>            the open text quest takes n days, as its steps with days do
 //   cheat questend <success|failure>   the open text quest ends so, as its last choice would
 //   hole                           order the active human into the first black hole of its star
+//   terron                         order the active human to the Terron (--coop-test-terron): a
+//                                  jump to its star, or there the docking that starts its battle
 //   cheat battleresult <n>         while no battle engine is loaded, planetary battles end with n
+//   cheat realbattles              planetary battles run in robot_host.exe (autotests skip them)
+//                                  [surrender|exit]: robot_host ends them itself with keys (window
+//                                  off screen): 4 surrendered, 1 left to the main menu
 //   cheat battlehold <ms>          such a test battle lasts that long (the game is held in it)
 //   cheat arcadeexit <hull>        in a black hole's arcade: the ship is left with hull points, gets
 //                                  a copy of its first equipment and 3 units of the first goods it
 //                                  has room for, and leaves the arcade (as its exit zone does)
 //                                  (2 lost, 3 won, 4 cancelled; 0 a plain win), with made-up
 //                                  statistics
-//   cheat scriptvar <script> <var> <n>   set a running script's variable (e.g. MS_Begin
+//   cheat scriptvar <script> <var> <value>   set a running script's variable to a number, $var or day (e.g. MS_Begin
 //                                  dFlyQuestBegin 1: its dialogue at the start planet)
 //   cheat script <human> <template>   start the script template (e.g. PC_pla01) at the human's
 //                                  star and planet, with the human as the active player
@@ -189,7 +194,7 @@ implementation
 uses
   Classes, SysUtils, Types, EC_Buf, ab_MainForm, ab_Ship, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
   GI_MessageBox, GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
-  fRuinsTalk, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, Robot;
+  fRuinsTalk, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot;
 
 type
   // The galaxy is not there: no game yet, or a co-op snapshot is being loaded. A condition
@@ -1155,6 +1160,9 @@ begin
     Result := Human.TimeDebt
   else if Field = 'inrange' then
     Result := ShipsInWeaponRange(Human)
+  else if Field = 'interron' then
+    // 1 in the Terron's star.
+    Result := Ord((TerronShip <> nil) and (Human.CurrentStar <> nil) and (TerronShip.CurrentStar = Human.CurrentStar))
   else if Field = 'traders' then
     Result := TradersNear(Human)
   else if Field = 'planet' then
@@ -1285,7 +1293,7 @@ begin
       or (Field = 'relation') or (Field = 'battles') or (Field = 'nobattles') or (Field = 'wins') or (Field = 'hyper') or (Field = 'closed') or (Field = 'prison')
       or (Field = 'station') or (Field = 'nodes') or (Field = 'carried') or (Field = 'loan') or (Field = 'deposit')
       or (Field = 'policy') or (Field = 'stimulants') or (Field = 'diseases')
-      or (Field = 'deadline') or (Field = 'dockdays') or (Field = 'dominated');
+      or (Field = 'deadline') or (Field = 'dockdays') or (Field = 'dominated') or (Field = 'interron');
 end;
 
 // Reads one value from Words starting at Index (a human field takes two words).
@@ -1700,6 +1708,12 @@ begin
     Exit;
   end;
   raise Exception.CreateFmt('unknown value "%s"', [Word]);
+end;
+
+// The value at Words[Index] (a number, $variable or value name, as in conditions).
+function ValueAt(Words: TStrings; Index: Integer): Int64;
+begin
+  Result := ReadValue(Words, Index);
 end;
 
 function Describe(Words: TStrings; From: Integer): string;
@@ -2667,10 +2681,19 @@ begin
       else if LowerCase(Words[1]) = 'script' then
         StartScriptFor(HumanAt(Words[2]), Words[3])
       else if LowerCase(Words[1]) = 'scriptvar' then
-        SetScriptVar(Words[2], Words[3], StrToInt(Words[4]))
+        SetScriptVar(Words[2], Words[3], ValueAt(Words, 4))
       else if LowerCase(Words[1]) = 'battleresult' then
         // How the next planetary battles end while no battle engine is loaded (Robot.FRun).
         RobotTestResult := StrToInt(Words[2])
+      else if LowerCase(Words[1]) = 'realbattles' then
+        // Planetary battles run in robot_host.exe (off in autotests unless asked for).
+      begin
+        RobotHostDisabled := False;
+        if Words.Count > 2 then
+          RobotTestPlay := LowerCase(Words[2])
+        else
+          RobotTestPlay := '';
+      end
       else if LowerCase(Words[1]) = 'battlehold' then
         // How long such a test battle lasts, in ms (the game stays in the battle meanwhile).
         RobotTestHoldMs := StrToInt(Words[2])
@@ -2795,6 +2818,22 @@ begin
       GetPlayer.OrderJumpHole(Hole, False);
       GetPlayer.BuildOrderMovementPath(FullPathNodeLimit);
       TestLogW(WideFormat('  into the hole %d to %s', [Hole.Id, Hole.Star2.Name]));
+    end
+    else if Command = 'terron' then
+    begin
+      // The orders clicks on the Terron's star in the galaxy map and on the Terron give.
+      if TerronShip = nil then
+        raise Exception.Create('no Terron');
+      if TerronShip.CurrentStar = GetPlayer.CurrentStar then
+      begin
+        GetPlayer.OrderLanding(TerronShip, False);
+        TestLogW('  docking at the Terron in ' + TerronShip.CurrentStar.Name);
+      end
+      else
+      begin
+        GetPlayer.OrderJump(TerronShip.CurrentStar, False);
+        TestLogW('  jump to the Terron''s star ' + TerronShip.CurrentStar.Name);
+      end;
     end
     else if Command = 'dock' then
     begin
@@ -3313,6 +3352,8 @@ begin
   if Started or not CoopAutotestRequested then
     Exit;
   Started := True;
+  // A real battle would wait for a player; scripts end theirs at once (cheat battleresult).
+  RobotHostDisabled := True;
   ScriptName := OptionValue('--coop-autotest');
   Script := TStringList.Create;
   Script.LoadFromFile(ScriptName);

@@ -581,3 +581,13 @@ A host fighting its own battle is in the battle engine and answers nothing, so a
 wait for it then: the turn status already names every parked ranger's minigame and planet. Two
 clients that start a battle on one planet while the host fights elsewhere could both get it; left
 as it is until the battles run in their own process (`rh-port`), when the host can answer.
+
+## 2026-12-01: robot_host forwards the callbacks; the game keeps its sound, fonts and loading screen
+
+The plan had `RobotHost` as a 32-bit build of the port's units that would play sound and draw
+text itself. Instead robot_host stays a small C program and forwards the DLL's 16 callbacks to
+the game over loopback TCP; the game answers with the same code the original ran in process
+(`Robot.pas`). Reasons: the callbacks already exist in the 64-bit game, the loading screen and
+music are the game's own anyway, the host needs no game data or 32-bit port build, and TCP
+(unlike a named pipe) also crosses into Wine for a later Linux/macOS answer (`rh-nonwin`). The
+cost is one round trip per rendered text and per loading frame.

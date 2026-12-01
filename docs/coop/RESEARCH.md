@@ -2491,8 +2491,13 @@ PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
 - (Network part of `p5-robots`: section 3, "Planetary battles in a network game".)
 - `source/game/Robot.pas` keeps the full interface: types, all 16 callbacks
   (`RobotPlaySound` … `RobotSetMusicVolume`, using the game's sound and font code) and
-  `FRun` (`:705`). Only the DLL loading is gone: `RobotInterface` stays `nil`, so `FRun`
-  returns 3 (victory) with zero statistics, and `CheckRobotRuntimeAvailable` is false.
+  `FRun` (`:705`). Only the DLL loading is gone: `RobotInterface` stays `nil`. Until
+  2026-12-01 `FRun` therefore returned 3 (victory) with zero statistics and
+  `CheckRobotRuntimeAvailable` was false; since then `FRun` runs the battle in
+  `robot_host.exe` (section 5, "Battles through robot_host").
+- The main menu's planetary battle button (`fMainForm`, `LoadRobot`) is only active when
+  `CheckRobotRuntimeAvailable`; inactive, it is drawn without its picture and "won/total"
+  counter. With the host available it shows them again ("0/67", 2026-12-01).
 - `FRun` callers: `screens/fStarMap.pas:775` (planet battle from the star map),
   `screens/fGov.pas:441` (government mission), `script/aScript.pas:876` (script quests).
   Before calling, they finish the turn calculation and take a memory save snapshot.
@@ -2598,6 +2603,142 @@ TurretsDestroyed, BuildingsDestroyed. All six are the **player side's** counters
   For co-op this means a player can retry a battle freely before the host sees any result.
 - Pitfalls hit: `FindWindow` by class failed, find the window by PID with `EnumWindows`;
   log only the first `PlayMusic` call (it runs every frame).
+
+### Battles through robot_host (2026-12-01, checklists `rh-ipc`, `rh-port`, in progress)
+
+The game (64-bit, SDL) cannot load the 32-bit DLL, so `FRun` starts `robot_host.exe` from
+the folder of `Rangers.exe` (`robot_host/build.ps1` copies it next to every built exe) with
+the game folder as its working directory, and forwards every callback over loopback TCP
+(`platform/RobotHostLink.pas`: framing, message list, process; `Robot.pas`:
+`TRobotHostSession`; `robot_host/robot_host.c`: link mode `--connect=<port> --token=<n>
+--parent=<pid> --log=<file>`, log in the profile as `robot_host.log`).
+
+- Sounds and music play in the game process with its own code (`RobotCreateSound` ...).
+  The host gives the DLL its own handles (ids), sends changes without waiting, and answers
+  `IsSoundPlaying` itself: the DLL polls it for every sound every frame
+  (`MatrixSoundManager.cpp:342`), so the game reports a sound's end (`rmSoundEnded`) instead.
+- Texts are rendered by the game (`RobotRenderText`, its fonts) and sent back as ARGB
+  (`rmRenderText` -> `rmTextImage`), the only call that waits besides the loading frames.
+- The DLL's init order (`MatrixGame.cpp`): `ShowWindow(SW_SHOWNORMAL)` of the window it is
+  given, loading with `m_ProgressBar` (`SetProgress`), then `m_Transition.BuildTexture()`
+  (the back buffer's picture becomes the fade into the battle), `m_Begin`
+  (`ReleaseTextures`), then `ApplyVideoParams`: if the window's client size equals the
+  adapter's display mode it switches to exclusive fullscreen (`Windowed = FALSE`), otherwise
+  it keeps a window and resizes it to the battle resolution.
+- So the loading screen must be in the host's back buffer, as the original drew it on the
+  shared device: on each `SetProgress` the game draws its loading panel as before, copies its
+  screen (`TGraphBufGR.LoadFromScreen(0, True)`, at most every 40 ms and at 100 %) and the
+  host `StretchRect`s it into the back buffer and presents. The host window (borderless,
+  over the game window's client area, physical pixels: the host is per-monitor DPI aware)
+  stays hidden until the first such frame (`WM_WINDOWPOSCHANGING` drops `SWP_SHOWWINDOW`),
+  then shows and takes the foreground (`AllowSetForegroundWindow` from the game); the game
+  then hides its own window (`rmShown`). After `Run` the host sends `rmResult`, the game shows
+  its window again and sends `rmClose`, then the host exits.
+- The game's loop during the battle answers messages, polls its sounds, updates fades and
+  discards its own window's input. A lost connection or a host that exits without a result
+  makes `FRun` raise as a DLL failure did in the original (the callers' existing handling;
+  `rh-crash` to decide better). The host exits by itself when the game's connection is gone.
+- Autotests set `RobotHostDisabled` (their battles end at once, `cheat battleresult`);
+  `cheat realbattles` turns real battles on.
+- Run 2026-12-01 (`runs\20261201-171322-ui-hotseat`, windowed 1024x768, main menu ->
+  planetary battles -> Training.cmap): the host connected in 0.1 s, showed its window, the
+  game sent 36 loading frames and 88 texts, the battle began 3.5 s later. The game was then
+  killed by the test; the host noticed (`WSA 10054`) and exited.
+- Run 2026-12-01 by the user (`runs\20261201-180505-game`, 2560x1440 desktop fullscreen,
+  Desert1_3e.cmap, played 22 min to a result of 3): sound, music and effects work, the
+  result came back (`Planetary battle finished with result 3`). Two faults seen:
+  - The game ended up minimized after the battle. The battle ran in exclusive fullscreen
+    (client size = display mode); the game showed its window while the host's fullscreen
+    device still held the screen. First fix: the host calls `Finalize` and releases its
+    device right after `Run`, then `AllowSetForegroundWindow(parent)` and only then sends
+    `rmResult`; the game restores its window if minimized and raises it. The user's run
+    (`runs\20261201-183530-game`): the game came back, but the desktop flashed in between
+    (the game's window had been hidden for the battle and was shown again). Second try:
+    the game's window not hidden, under the host's (`WS_EX_TOPMOST` when the game's is).
+    Worse (user's run): more flashing as the battle started, the battle's opening
+    transition (`CTransition`, the loading picture split into pieces that fly apart; it
+    copies the host window with `GetDC`/`BitBlt` before `ApplyVideoParams`) no longer seen,
+    the game's window came up on Alt+Tab showing the loading screen, and the loading screen
+    flashed at the end. Third: hidden again; at the end the game drew its screen and showed its
+    window without activation while the host was still fullscreen: crash
+    (`runs\20261201-185101-game`, `SDL_SetRenderTarget(window): BeginScene(): INVALIDCALL`:
+    the game's D3D9 device is lost while another device holds exclusive fullscreen). The
+    opening transition was still missing; the host window was still `WS_EX_TOPMOST` (set in
+    the second try, the only start difference left from the first version). Fourth (link
+    version 2): no topmost; the end is a handshake. Game `rmClose` -> host `Finalize`,
+    device released (its window still covers the screen) -> `rmReleased` -> game draws its
+    screen without the load panel, shows its window without activation
+    (`SDL_WINDOW_NO_ACTIVATION_WHEN_SHOWN`) -> `rmReady` -> host `SetForegroundWindow(game)`,
+    destroys its window, exits.
+    User's run (`runs\20261201-191538-game`): no crash, the game comes back fine, but
+    a second of black screen after loading and still no opening transition.
+  - The black second is the display mode switch: `ApplyVideoParams` (MatrixGame.cpp) goes
+    exclusive when the client size equals the display mode, or the refresh rate differs
+    from the desktop's, or the colour depth does. The original Rangers.exe was itself
+    exclusive fullscreen, so its reset kept the mode; the port is borderless (SDL desktop
+    fullscreen). The opening transition (`CTransition`, only at the start; there is none at
+    the end) is built right before from the window's exact client size
+    (`Transitions/<w>.<h>` in the battle data) and rendered right after the reset, so it
+    played while the monitor was blank. Fix: link mode passes refresh rate 0 and 32-bit
+    colour, and in `ReleaseTextures` (between `BuildTexture` and `ApplyVideoParams`) the host
+    makes its client area one pixel taller when it equals the monitor; the DLL then keeps a
+    window and sizes it back to the battle resolution: borderless over the whole monitor.
+    User's run (`runs\20261201-191831-game`): the log shows the borderless window, Alt+Tab
+    is quicker, no fps loss, but the black second stayed.
+  - Real cause: `robots.dat` (STRG, one ZL03 zlib stream of 65000-byte chunks, UTF-16 text)
+    has `Transitions` blocks for `1024.768` and `800.600` only (pieces named `Up,1`,
+    `Down,0.634`, `Left,0.634`, `Right,0.634`, corners as `x,y|x,y|x,y|x,y`). At any other
+    client size `BuildTexture` returns without a texture, `RenderToPrimaryScreen` presents
+    the cleared back buffer, and the screen stays black until the battle's first frame. So
+    the original at 2560x1440 had no opening transition either.
+  - Host fix: it patches four imports of MatrixGame.dll (`GetDC`, `ReleaseDC`,
+    `GetClientRect`, `BitBlt`; all four or none). Between the first loading frame and
+    `ReleaseTextures`, a `GetDC` of the battle window starts a capture: `GetClientRect`
+    answers 1024x768 (unless the size has its own transition), `BitBlt` from that DC draws
+    the host's copy of the last loading frame (black bars included) scaled to 1024x768 with
+    `StretchDIBits`; `ReleaseDC` ends it. `RenderToPrimaryScreen` scales the pieces to the
+    real screen. The pieces move at the same pixel speed, so at 2560 they take about 2.5
+    times as long to leave as at 1024.
+    Tried and removed the same day: the user found it slow, and the loading screen turned
+    coarse at its start (the DLL keeps the copy as a 1024x768 DXT1 texture). Fixing either
+    needs changes inside the DLL, so the host keeps the original behaviour: no transition
+    and a black second at sizes without `Transitions` data.
+  - The loading frames showed the main menu at the screen's sides: the load panel's
+    pictures are 2048 wide and nothing clears the rest of a 2560 screen. Its background
+    (`TfPanelLoad.BackgroundImage`) is only the cockpit's window, 2048x910 at y=107 (log of
+    the run above); the cockpit image covers the rest of the height. Cropping to that
+    rectangle cut the picture; the game now sends the full height and only the
+    background's columns, the host adds black bars at the sides.
+- Battles started outside the main menu (2026-12-01): the government (`TfGov`, after
+  `SaveGameToMemorySnapshot`, the load panel opened), the star map's Terron battle
+  (`TfStarMap.OnOpen`, `PlanetBattleState` 1 at the end of the docking film) and a script's
+  `StartRobots` (`TryRunQueuedPlanetaryBattle`, no snapshot or load panel of its own) all reach
+  `FRun` and robot_host the same way, and each caller gets the host's result.
+  - Test aid: `cheat realbattles <surrender|exit>` turns real battles on in an autotest and starts
+    robot_host with `--test-play=<plan>`. A thread there waits for the battle's first frame, then
+    posts keys to the battle window (`WM_KEYDOWN` with the scan code in lParam: 3g.cpp `lp2key`;
+    the window need not be active, `GFLAG_APPACTIVE` is set by `Run`): ENTER (briefing), ESC
+    (menu), S (surrender, result 4) or E (to the main menu, 1), then ENTER every 2 s (confirmation,
+    statistics) until `Run` returns. In test play the window is `WS_EX_NOACTIVATE |
+    WS_EX_TOOLWINDOW`, shown without activation, and off screen when the game has no window
+    (hidden autotests, SDL dummy driver); the host never takes the foreground.
+  - No key wins: the archived source's cheat words (`IAMLOOSER` -> result 3, and the rest) sit in
+    a `/* ... */` block of `CFormMatrixGame::Keyboard` (MatrixFormGame.cpp 887-1164), and the
+    shipped DLL ignores them too (typed into a running battle: nothing). A loss needs the base
+    destroyed. So wins (3) and losses (2) stay with playtests; the main menu win was played by the
+    user (run `20261201-180505-game`).
+  - Scripts with `StartRobots` in `DATA\scripts.pkg` (zlib streams of UTF-16 source): `PC_pla14`
+    (`Mansion (H).cmap`, or `(E)` with bought robots) and `PC_part5` (`Asylum.cmap`). `PC_pla14`
+    starts its battle in the turn code when the ranger is on `quest_planet`; its result comes as
+    `GRobotStatus` (FRun 3 -> 2 won, anything else -> 3 failed; 1 -> main menu).
+  - Runs (hidden autotests, Win64, Training.cmap / Mansion (H).cmap, ~19 s per battle, no
+    warnings): `solo-battle-gov.txt` (`20261201-203347`): surrender -> result 4 -> back on the
+    government screen, `PlanetBattleHistory` 1, no win; then exit -> result 1 -> galaxy freed, main
+    menu. `solo-battle-terron.txt` (`20261201-203216`): docking with the Terron, surrender ->
+    "Terron battle ... ended with state 4", history 1, landing closed, ranger took off, the Terron
+    still there. `solo-battle-script.txt` (`20261201-203405`): `PC_pla14` with `quest_planet` set
+    to an uninhabited planet, landing -> battle -> result 4 -> `PB_status` 3 (failed) in the same
+    turn, then the script ended.
 
 ### Death, groups, partners and the start (2026-11-21)
 

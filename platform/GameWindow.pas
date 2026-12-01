@@ -74,6 +74,11 @@ procedure WarpGameMouse(X, Y: Integer);
 function ShowGameCursor(Show: Boolean): Integer;
 procedure SetGameWindowTitle(const Title: UnicodeString);
 procedure MinimizeGameWindow;
+// The game window's native handle (an HWND on Windows), 0 where there is none.
+function GetGameWindowNativeHandle: PtrUInt;
+// Hides or shows the game window (planetary battles in their own process, checklist rh-port).
+procedure SetGameWindowVisible(Visible: Boolean);
+procedure ShowGameWindowInactive;
 function OpenGameURL(const URL: UnicodeString): Boolean;
 function GetGameClipboard: UnicodeString;
 procedure SetGameClipboard(const Text: UnicodeString);
@@ -1564,6 +1569,44 @@ end;
 procedure MinimizeGameWindow;
 begin
   SDL_MinimizeWindow(GameSDLWindow);
+end;
+
+function GetGameWindowNativeHandle: PtrUInt;
+var
+  Info: TSDL_SysWMinfo;
+begin
+  Result := 0;
+  if GameSDLWindow = nil then
+    Exit;
+  FillChar(Info, SizeOf(Info), 0);
+  SDL_GetVersion(Info.Version);
+  if SDL_GetWindowWMInfo(GameSDLWindow, @Info) <> 0 then
+    Result := PtrUInt(Info.Window);
+end;
+
+procedure SetGameWindowVisible(Visible: Boolean);
+begin
+  if GameSDLWindow = nil then
+    Exit;
+  if Visible then
+  begin
+    SDL_ShowWindow(GameSDLWindow);
+    if SDL_GetWindowFlags(GameSDLWindow) and SDL_WINDOW_MINIMIZED <> 0 then
+      SDL_RestoreWindow(GameSDLWindow);
+    SDL_RaiseWindow(GameSDLWindow);
+  end
+  else
+    SDL_HideWindow(GameSDLWindow);
+end;
+
+// Shows the window without taking the focus from the foreground one.
+procedure ShowGameWindowInactive;
+begin
+  if GameSDLWindow = nil then
+    Exit;
+  SDL_SetHint('SDL_WINDOW_NO_ACTIVATION_WHEN_SHOWN', '1');
+  SDL_ShowWindow(GameSDLWindow);
+  SDL_SetHint('SDL_WINDOW_NO_ACTIVATION_WHEN_SHOWN', '0');
 end;
 
 function OpenGameURL(const URL: UnicodeString): Boolean;

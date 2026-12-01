@@ -1,0 +1,43 @@
+# rh-port, single play: the Terron battle, started by the star map at the end of the film in
+# which the ranger docks with the Terron (--coop-test-terron: the Terron in the nearest star,
+# landing allowed). The real battle engine (robot_host.exe) ends it itself: the ranger surrenders
+# (result 4). The star map records the battle, closes the landing and orders the takeoff; the
+# Terron stays.
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/solo-battle-terron.txt -GameArgs '--coop-test-terron'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=120
+waitfor idle
+assert interron 1 == 0
+terron                                     # the jump to the Terron's star
+endturns interron 1 == 1 && hyper 1 == 0 timeout=900
+waitfor screen=starmap timeout=120
+waitfor idle
+assert battles 1 == 0
+cheat realbattles surrender
+terron                                     # docking: the film's end starts the battle
+endturns battles 1 >= 1 timeout=900
+waitfor screen=starmap timeout=300
+waitfor idle timeout=300
+wait 1500
+shot terron-surrendered
+assert battles 1 == 1
+assert wins 1 == 0
+assert interron 1 == 1                     # the Terron is still there
+assert docked 1 == 0
+end
