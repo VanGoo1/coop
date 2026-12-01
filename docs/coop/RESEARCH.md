@@ -2739,6 +2739,10 @@ the game folder as its working directory, and forwards every callback over loopb
     still there. `solo-battle-script.txt` (`20261201-203405`): `PC_pla14` with `quest_planet` set
     to an uninhabited planet, landing -> battle -> result 4 -> `PB_status` 3 (failed) in the same
     turn, then the script ended.
+  - Terron win played by the user (run `20261201-211659-game`, Win64, 2560x1440 borderless,
+    `Terron.cmap`, 690 s, no warnings): host exit code 3 -> "Terron battle ... won", the Terron
+    queued for destruction, the ranger took off to the star map; the game went on (menu, ship
+    screen, star map) and closed normally.
 
 ### Death, groups, partners and the start (2026-11-21)
 
