@@ -34,14 +34,19 @@ unit CoopSession;
 //   OrdersTaken host -> client  u32 day, u8 1 taken / 0 too late, str text
 //   TurnStatus host -> client  u32 day, u8 mask of slots whose order is still needed, u32 ms left
 //                             of the turn timer ($FFFFFFFF: no timer runs this day; checklist p4-timer),
-//                             u8 mask of slots in a minigame (p5-parked)
+//                             u8 mask of slots in a minigame (p5-parked); for each of them in slot
+//                             order u8 its minigame (Park*), u32 the planet's id or 0 (p5-lock)
 //   Withdraw  client -> host  u32 day: take back the orders sent for the day (checklist p4-ui)
 //   Withdrawn host -> client  u32 day, u8 1 taken back / 0 too late (the day started, time is up)
 //   Command   client -> host  u32 day, u32 sequence, the command (CoopCommands); a minigame's result
 //                             (ckMinigameResult) carries the day the minigame began
 //   CommandResult host -> client  u32 sequence, u8 1 done / 0 refused, str text
 //   Park      client -> host  u8 what the ranger does away from the galaxy's days (ParkNone,
-//                             ParkQuest, ParkBattle, ParkArcade; checklist p5-parked)
+//                             ParkQuest, ParkBattle, ParkArcade; checklist p5-parked), u32 the id of
+//                             the planet of its quest or battle (0 none), u8 1: a claim, answered
+//                             with ParkAnswer (a planetary battle, one per planet; p5-lock)
+//   ParkAnswer host -> client  u8 minigame, u8 1 granted / 0 refused, u8 the slot that holds it
+//                             ($FF none)
 //   Chat      client -> host  str text (checklist p4-chat)
 //             host -> client  u8 slot, str name, str text; every line of anyone, the sender's too,
 //                             so every copy shows the chat in the host's order
@@ -132,6 +137,16 @@ procedure CoopBattleStarted;
 procedure CoopSendBattleResult(Source: Byte; MapId, Difficulty, Mode: Integer; const Statistics: TPlanetBattleStatistics;
     Money: Integer);
 procedure CoopBattleLeft;
+
+// One planetary battle per planet at a time (checklist p5-lock). CoopPlanetBattleHolder: the name
+// of another human whose ranger fights a planetary battle on the active player's planet now, ''
+// none; the government offers no battle meanwhile (counted for the autotest). CoopClaimPlanetBattle:
+// the active player's government battle may begin. The host decides, first come first served: a
+// client asks it and waits for the answer (not while the host fights a battle of its own: its
+// game is in the battle engine then, and the turn status names its planet). False: Holder fights
+// there already.
+function CoopPlanetBattleHolder: UnicodeString;
+function CoopClaimPlanetBattle(out Holder: UnicodeString): Boolean;
 
 // The arcade of a black hole (checklist p5-arcade). CoopArcadeDue: on a client, the film is over
 // and the snapshot has the ranger in a black hole whose arcade it has not played yet (the host
@@ -347,6 +362,16 @@ var
   // Both: the slots in a minigame (TurnStatus; p5-parked); this copy's own kind.
   ParkedMask: Byte;
   LocalParked: Byte = ParkNone;
+  // Both: the planet of this copy's quest or battle; each slot's minigame and planet as the turn
+  // status has them (p5-lock). Client: the answer to a battle claim (-1 none yet, 0 refused,
+  // 1 granted) and the slot that holds the planet's battle. Battle offers the government held
+  // back and battles refused, for the autotest.
+  LocalParkPlanet: Cardinal = 0;
+  SlotParkKind: array[0..MaxHumanPlayers - 1] of Byte;
+  SlotParkPlanet: array[0..MaxHumanPlayers - 1] of Cardinal;
+  ClaimAnswer: Integer = -1;
+  ClaimHolder: Integer = -1;
+  BattleOffersHeld, BattlesRefused: Integer;
   ParkDays, ParkedSnapshots: Integer;
   // The most days a human's deadlines were held for one minigame (autotest net:heldmax).
   HeldDaysMax: Integer;
@@ -1208,20 +1233,35 @@ var
   Mask, Parked: Byte;
   Peer: TCoopPeer;
   Payload: TBufEC;
+  Kinds: array[0..MaxHumanPlayers - 1] of Byte;
+  Planets: array[0..MaxHumanPlayers - 1] of Cardinal;
 begin
   if (Galaxy = nil) or (PublishedTurn < 0) or (Galaxy.CurrentTurn <> PublishedTurn) then Exit;
   Mask := Ord(HostReadyTurn <> PublishedTurn);
+  FillChar(Kinds, SizeOf(Kinds), 0);
+  FillChar(Planets, SizeOf(Planets), 0);
+  Kinds[0] := LocalParked;
+  Planets[0] := LocalParkPlanet;
   for I := 0 to Peers.Count - 1 do
   begin
     Peer := TCoopPeer(Peers[I]);
     if PeerOwesOrders(Peer) then Mask := Mask or (1 shl Peer.Slot);
+    if Peer.Welcomed and not Peer.IsClosed and (Peer.Parked <> ParkNone)
+        and (Peer.Slot >= 0) and (Peer.Slot < MaxHumanPlayers) then
+    begin
+      Kinds[Peer.Slot] := Peer.Parked;
+      Planets[Peer.Slot] := Peer.ParkPlanet;
+    end;
   end;
   Parked := HostParkedMask;
   if not Force and (StatusTurn = PublishedTurn) and (Mask = MissingMask) and (StatusTimerTurn = TimerTurn)
-      and (Parked = ParkedMask) then Exit;
+      and (Parked = ParkedMask) and CompareMem(@Kinds, @SlotParkKind, SizeOf(Kinds))
+      and CompareMem(@Planets, @SlotParkPlanet, SizeOf(Planets)) then Exit;
   StatusTurn := PublishedTurn;
   MissingMask := Mask;
   ParkedMask := Parked;
+  Move(Kinds, SlotParkKind, SizeOf(Kinds));
+  Move(Planets, SlotParkPlanet, SizeOf(Planets));
   StatusTimerTurn := TimerTurn;
   Payload := TBufEC.Create;
   try
@@ -1232,6 +1272,12 @@ begin
     else
       Payload.AddDWord($FFFFFFFF);
     Payload.AddByte(ParkedMask);
+    for I := 0 to MaxHumanPlayers - 1 do
+      if ParkedMask and (1 shl I) <> 0 then
+      begin
+        Payload.AddByte(SlotParkKind[I]);
+        Payload.AddDWord(SlotParkPlanet[I]);
+      end;
     for I := 0 to Peers.Count - 1 do
       if TCoopPeer(Peers[I]).Welcomed then TCoopPeer(Peers[I]).Send(cmTurnStatus, Payload);
   finally
@@ -2934,27 +2980,106 @@ begin
   end;
 end;
 
+// Host: the slot of a human other than ExceptSlot that fights a planetary battle on the planet
+// PlanetId (the host's own is slot 0), -1 none (p5-lock).
+function HostBattleHolder(PlanetId: Cardinal; ExceptSlot: Integer): Integer;
+var
+  I: Integer;
+  Peer: TCoopPeer;
+begin
+  Result := -1;
+  if PlanetId = 0 then
+    Exit;
+  if (ExceptSlot <> 0) and (LocalParked = ParkBattle) and (LocalParkPlanet = PlanetId) then
+    Exit(0);
+  for I := 0 to Peers.Count - 1 do
+  begin
+    Peer := TCoopPeer(Peers[I]);
+    if Peer.Welcomed and not Peer.IsClosed and (Peer.Slot <> ExceptSlot)
+        and (Peer.Parked = ParkBattle) and (Peer.ParkPlanet = PlanetId) then
+      Exit(Peer.Slot);
+  end;
+end;
+
+// Client: the same as the last turn status has it.
+function ClientBattleHolder(PlanetId: Cardinal): Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  if PlanetId = 0 then
+    Exit;
+  for I := 0 to MaxHumanPlayers - 1 do
+    if (I <> Slot) and (ParkedMask and (1 shl I) <> 0)
+        and (SlotParkKind[I] = ParkBattle) and (SlotParkPlanet[I] = PlanetId) then
+      Exit(I);
+end;
+
+function SlotRangerName(Index: Integer): UnicodeString;
+begin
+  if (Galaxy <> nil) and (Index >= 0) and (Index < Galaxy.HumanPlayers.Count) then
+    Result := TPlayer(Galaxy.HumanPlayers[Index]).Name
+  else
+    Result := IntToStr(Index + 1);
+end;
+
 // Host: a client's ranger goes into a minigame or comes back. The day no longer waits for it
 // (PeerOwesOrders), and the others see it in the turn status.
 procedure HostPark(Peer: TCoopPeer; Payload: TBufEC);
 var
   Kind: Byte;
+  Planet: Cardinal;
+  Claim: Boolean;
+  Holder: Integer;
   Human: TPlayer;
+  Answer: TBufEC;
 begin
   Kind := Payload.GetByte;
   if Kind > ParkArcade then
     raise Exception.CreateFmt('unknown minigame %d', [Kind]);
-  if Kind = Peer.Parked then
+  Planet := Payload.GetUInt32;
+  Claim := Payload.GetByte <> 0;
+  if Claim then
+  begin
+    // p5-lock: a planetary battle is the planet's, one ranger at a time, in the order the host
+    // gets the claims.
+    Holder := -1;
+    if Kind = ParkBattle then
+      Holder := HostBattleHolder(Planet, Peer.Slot);
+    Answer := TBufEC.Create;
+    try
+      Answer.AddByte(Kind);
+      Answer.AddByte(Ord(Holder < 0));
+      if Holder < 0 then
+        Answer.AddByte($FF)
+      else
+        Answer.AddByte(Holder);
+      Peer.Send(cmParkAnswer, Answer);
+    finally
+      Answer.Free;
+    end;
+    if Holder >= 0 then
+    begin
+      Inc(BattlesRefused);
+      Human := PeerHuman(Peer);
+      if Human <> nil then
+        LogGameMessage(gllInfo, 'net', WideFormat('%s (peer %d) may not begin a planetary battle on planet %d: '
+            + '%s fights there', [Human.Name, Peer.Id, Planet, SlotRangerName(Holder)]));
+      Exit;
+    end;
+  end;
+  if (Kind = Peer.Parked) and (Planet = Peer.ParkPlanet) then
     Exit;
   Peer.Parked := Kind;
+  Peer.ParkPlanet := Planet;
   Human := PeerHuman(Peer);
   if Human <> nil then
     LogGameMessage(gllInfo, 'net', WideFormat('%s (peer %d) goes into %s', [Human.Name, Peer.Id, ParkKindName(Kind)]));
   PublishTurnStatus;
 end;
 
-// Client: tells the host where its ranger is.
-procedure SendPark;
+// Client: tells the host where its ranger is; Claim asks for the planet's battle (p5-lock).
+procedure SendPark(Claim: Boolean = False);
 var
   Payload: TBufEC;
 begin
@@ -2963,6 +3088,8 @@ begin
   Payload := TBufEC.Create;
   try
     Payload.AddByte(LocalParked);
+    Payload.AddDWord(LocalParkPlanet);
+    Payload.AddByte(Ord(Claim));
     Server.Send(cmPark, Payload);
   finally
     Payload.Free;
@@ -2974,6 +3101,9 @@ begin
   if (CoopRole = crNone) or (Kind = LocalParked) then
     Exit;
   LocalParked := Kind;
+  LocalParkPlanet := 0;
+  if (Kind in [ParkQuest, ParkBattle]) and (Galaxy <> nil) and (GetPlayer <> nil) and (GetPlayer.CurrentPlanet <> nil) then
+    LocalParkPlanet := GetPlayer.CurrentPlanet.Id;
   if GetPlayer <> nil then
     LogGameMessage(gllInfo, 'net', WideFormat('%s goes into %s', [GetPlayer.Name, ParkKindName(Kind)]));
   if CoopRole = crClient then
@@ -2989,6 +3119,7 @@ var
   Text: UnicodeString;
   Reason: Word;
   TimerLeft: Cardinal;
+  I: Integer;
 begin
   repeat
     Message := CoopTakeMessage;
@@ -3095,10 +3226,27 @@ begin
             else if GetTickCount64 + TimerLeft < ClientDeadline then
               ClientDeadline := GetTickCount64 + TimerLeft;
             ParkedMask := Message.Payload.GetByte;
+            FillChar(SlotParkKind, SizeOf(SlotParkKind), 0);
+            FillChar(SlotParkPlanet, SizeOf(SlotParkPlanet), 0);
+            for I := 0 to MaxHumanPlayers - 1 do
+              if ParkedMask and (1 shl I) <> 0 then
+              begin
+                SlotParkKind[I] := Message.Payload.GetByte;
+                SlotParkPlanet[I] := Message.Payload.GetUInt32;
+              end;
           end;
         cmPark:
           if CoopRole = crHost then
             HostPark(Peer, Message.Payload);
+        cmParkAnswer:
+          if CoopRole = crClient then
+          begin
+            Message.Payload.GetByte;
+            ClaimAnswer := Message.Payload.GetByte;
+            ClaimHolder := Message.Payload.GetByte;
+            if ClaimHolder = $FF then
+              ClaimHolder := -1;
+          end;
         cmWithdraw:
           if CoopRole = crHost then
             HostWithdraw(Peer, Message.Payload);
@@ -3253,6 +3401,93 @@ begin
   end;
   Result := True;
   TGraphButtonGI(Button).UpCallback(Button);
+end;
+
+{ one planetary battle per planet (checklist p5-lock) }
+
+function CoopPlanetBattleHolder: UnicodeString;
+var
+  Holder: Integer;
+begin
+  Result := '';
+  if (CoopRole = crNone) or (Galaxy = nil) or (GetPlayer = nil) or (GetPlayer.CurrentPlanet = nil) then
+    Exit;
+  if CoopRole = crHost then
+    Holder := HostBattleHolder(GetPlayer.CurrentPlanet.Id, 0)
+  else
+    Holder := ClientBattleHolder(GetPlayer.CurrentPlanet.Id);
+  if Holder < 0 then
+    Exit;
+  Result := SlotRangerName(Holder);
+  Inc(BattleOffersHeld);
+  LogGameMessage(gllInfo, 'net', WideFormat('No planetary battle for %s on %s: %s fights there',
+      [GetPlayer.Name, GetPlayer.CurrentPlanet.Name, Result]));
+end;
+
+const
+  // A client's battle claim waits this long for the host's answer, then the battle begins anyway
+  // (the host may be stuck; its turn status still keeps the planet's battle from being offered).
+  ClaimTimeoutMs = 5000;
+
+function CoopClaimPlanetBattle(out Holder: UnicodeString): Boolean;
+var
+  PlanetId: Cardinal;
+  Index: Integer;
+  Start: QWord;
+begin
+  Result := True;
+  Holder := '';
+  if (CoopRole = crNone) or (Galaxy = nil) or (GetPlayer = nil) or (GetPlayer.CurrentPlanet = nil) then
+    Exit;
+  PlanetId := GetPlayer.CurrentPlanet.Id;
+  if CoopRole = crHost then
+    Index := HostBattleHolder(PlanetId, 0)
+  else
+    Index := ClientBattleHolder(PlanetId);
+  if (Index < 0) and (CoopRole = crClient) and (Server <> nil) and not Server.IsClosed and (Slot >= 0)
+      and (SlotParkKind[0] <> ParkBattle) then
+  begin
+    // Ask the host. Meanwhile the messages are taken here: the screen is not drawn yet.
+    LocalParked := ParkBattle;
+    LocalParkPlanet := PlanetId;
+    ClaimAnswer := -1;
+    ClaimHolder := -1;
+    SendPark(True);
+    Start := GetTickCount64;
+    while (ClaimAnswer < 0) and (Server <> nil) and not Server.IsClosed and (GetTickCount64 - Start < ClaimTimeoutMs) do
+    begin
+      Sleep(5);
+      TakeMessages;
+      // The host began its own battle there first, or is in one elsewhere and cannot answer.
+      if (ClientBattleHolder(PlanetId) >= 0) or (SlotParkKind[0] = ParkBattle) then
+        Break;
+    end;
+    if ClaimAnswer = 0 then
+    begin
+      // Refused: the host left the ranger in the galaxy.
+      LocalParked := ParkNone;
+      LocalParkPlanet := 0;
+      Index := ClaimHolder;
+      if Index < 0 then
+        Index := 0;
+    end
+    else if ClaimAnswer < 0 then
+    begin
+      Index := ClientBattleHolder(PlanetId);
+      if Index >= 0 then
+        CoopSetParked(ParkNone)
+      else
+        LogGameMessage(gllWarning, 'net', WideFormat('The host did not answer the claim of a planetary battle on %s in %d ms; '
+            + 'it begins', [GetPlayer.CurrentPlanet.Name, GetTickCount64 - Start]));
+    end;
+  end;
+  if Index < 0 then
+    Exit;
+  Result := False;
+  Holder := SlotRangerName(Index);
+  Inc(BattlesRefused);
+  LogGameMessage(gllInfo, 'net', WideFormat('%s may not begin a planetary battle on %s: %s fights there',
+      [GetPlayer.Name, GetPlayer.CurrentPlanet.Name, Holder]));
 end;
 
 procedure Tick;
@@ -3417,6 +3652,13 @@ begin
   MissingMask := 0;
   ParkedMask := 0;
   LocalParked := ParkNone;
+  LocalParkPlanet := 0;
+  FillChar(SlotParkKind, SizeOf(SlotParkKind), 0);
+  FillChar(SlotParkPlanet, SizeOf(SlotParkPlanet), 0);
+  ClaimAnswer := -1;
+  ClaimHolder := -1;
+  BattleOffersHeld := 0;
+  BattlesRefused := 0;
   CoopMinigameHumanIds := nil;
   ForgetHeldDeadlines;
   HeldDaysMax := 0;
@@ -3539,6 +3781,10 @@ begin
     Value := ResultsSent + ResultsApplied
   else if Name = 'parkedmask' then
     Value := ParkedMask
+  else if Name = 'battleoffersheld' then
+    Value := BattleOffersHeld
+  else if Name = 'battlesrefused' then
+    Value := BattlesRefused
   else if Name = 'staledropped' then
     Value := StaleDropped
   else if Name = 'debt' then

@@ -734,6 +734,48 @@ DECISIONS.md, 2026-12-01. No protocol change.
 - A random walk through a long quest may never end: the first run's client made 200 choices on one
   day without an outcome (`20261201-131943-net`), so the test ends the quest with `questend`.
 
+### One quest or battle per planet (2026-12-01, checklist `p5-lock`)
+
+DECISIONS.md, 2026-12-01. Protocol 22.
+
+- Text quests: `TRanger.GenerateQuestOffer` skips a planet whose `TextQuestId` is the
+  `QuestNumber` of another human's `qtPlanetQuest` aimed at it (`PlanetQuestHeldByAnotherHuman`,
+  aRanger); so does the test aid's planet swap of `--coop-test-quests`. Before, two humans could
+  hold one planet's quest: the first to finish it sets `TextQuestId := -1` (`fPlanetQuest`), and
+  the second could never finish its own. The host's check of a client's accepted quest
+  (`CoopCommands`, `GenerateQuestOffer` again) now refuses the second of two that took it on the
+  same day. AI rangers never call it (only `fGov`, `CoopCommands`, `CoopSaveProbe`).
+- Planetary battles are each ranger's own (`PlanetBattleHistory`, `LastPlanetBattleTurn`); nothing
+  of the planet's records them, so two humans on one planet were both offered one and both could
+  fight it at once. Now `Park` carries the planet's id (quest or battle), and `TurnStatus` the
+  minigame and planet of every parked slot (`SlotParkKind`, `SlotParkPlanet`).
+  `CoopPlanetBattleHolder` (`TfGov.RequestQuest`) names another human in a battle on this planet:
+  no battle offer then, the government goes on to its quest offer. `CoopClaimPlanetBattle`
+  (`TfGov.OnOpen`, `PendingTransition = 1`, before `CoopBattleStarted`): the host checks its peers
+  and itself; a client sends `Park` with the claim flag and waits for `ParkAnswer` (26), taking
+  messages itself (the screen is not drawn yet), at most `ClaimTimeoutMs` 5 s, then begins anyway.
+  It does not ask while the turn status shows the host in a battle: the host's game is inside the
+  battle engine (`FRun` is in-process until `rh-port`) and its main thread answers nothing. Refused:
+  `Coop.BattleTaken` ("Наши войска уже ведут бой за планету <Planet> вместе с рейнджером
+  <Ranger>...") with the government's choices, `PendingTransition := 5` (no greeting over it).
+- Script battles and the Terron battle do not claim.
+- Autotest: `cheat battlehold <ms>` (`Robot.RobotTestHoldMs`: a test battle sleeps that long, as a
+  real one holds the game), field `questplanet`, `net:battlesrefused`, `net:battleoffersheld`.
+- Run `net-lock-*.txt` (`--coop-test-battles --coop-test-quests`, Win64, one PC,
+  `20261201-155353-net`): both humans landed on Венера. The host was offered the battle, the
+  client began its own (granted), the host's start was refused with the text above, and asked again
+  the host got a text quest offer. Then the host fought (30 s) and the client's government offered
+  the client no battle but a text quest. The host took the planet's text quest (Земля, swapped in
+  by the test aid); the next day the client was offered another planet's quest and the host took
+  it, no refusals, every snapshot matching. Before the run passed, one attempt hung in the host's
+  calculation of day 305 while both ships were still flying to Венера (`20261201-153802-net`, no
+  log line after "Orders ... for day 305", nothing of this change running); not seen again.
+- Regressions after the change (protocol 22): `net-battle` (`20261201-155741-net`), `net-gov`
+  (`20261201-155921-net`) and `net-park` (`20261201-161630-net`) passed. An earlier `net-park`
+  (`20261201-160057-net`) failed with nothing of this change involved: on day 304 the host's day
+  turned the client's order "land on Венера" into "follow ship 852" (then none), so it never
+  landed and the test timed out. Not investigated yet.
+
 ### Network snapshots (2026-11-23, checklists `p3-tcp`, `p3-snapshot`)
 
 `--coop-host[=port]` (default 47100) and `--coop-join=address[:port]` start a session

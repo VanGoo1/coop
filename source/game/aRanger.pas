@@ -4913,6 +4913,34 @@ begin
   end;
 end;
 
+// Co-op (checklist p5-lock): the planet's text quest is held by another human ranger. One quest
+// is played by one ranger: its success clears the planet's quest, so a second holder could never
+// finish it. A government offers the next planet instead, on the host too, so a client that took
+// the quest a moment after another is refused there (first come, first served).
+function PlanetQuestHeldByAnotherHuman(Planet: TPlanet; Ranger: TRanger): Boolean;
+var
+  I, J: Integer;
+  Human: TRanger;
+  Quest: PQuest;
+begin
+  Result := False;
+  if (Galaxy = nil) or (Galaxy.HumanPlayers = nil) or (Planet.TextQuestId < 0) then
+    Exit;
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+  begin
+    Human := TRanger(Galaxy.HumanPlayers[I]);
+    if Human = Ranger then
+      Continue;
+    for J := 0 to Human.Quests.Count - 1 do
+    begin
+      Quest := Human.Quests[J];
+      if (Quest.QuestType = qtPlanetQuest) and (Quest.ObjectiveTarget = Planet)
+          and (Quest.QuestNumber = Planet.TextQuestId) then
+        Exit(True);
+    end;
+  end;
+end;
+
 function TRanger.GenerateQuestOffer(var Quest: TQuest; var ResponseText: WideString): Boolean;
 var
   I, J, K, Attempts, Interval, QuestNumber, MaximumQuest, FirstStar: Integer;
@@ -5232,7 +5260,8 @@ begin
             for J := 0 to Star.Planets.Count - 1 do
             begin
               Planet := Star.Planets[J];
-              if not Planet.NoLanding and (Planet.OwnerId <> oiDominator) and (Planet.TextQuestId <> -1) then
+              if not Planet.NoLanding and (Planet.OwnerId <> oiDominator) and (Planet.TextQuestId <> -1)
+                  and not PlanetQuestHeldByAnotherHuman(Planet, Self) then
                 if Planet.GetRelationLevelToShip(Self) > rlHostile then
                   if (LanguageDataConfig.GetBlockByPath('PlanetQuest.PlanetQuest').CountParams(IntToStr(Planet.TextQuestId)) > 0)
                       and ((ForcedPlanetQuestId < 0) or (Planet.TextQuestId = ForcedPlanetQuestId)) then
@@ -5325,6 +5354,7 @@ begin
                           if (Candidate <> CurrentPlanet)
                               and not Candidate.NoLanding
                               and (Candidate.OwnerId in [oiMaloc..oiGaal])
+                              and not PlanetQuestHeldByAnotherHuman(Candidate, Self)
                               and ((QuestPlanet = nil)
                                   or (PointDistance(Candidate.GetPosition, CurrentPlanet.GetPosition)
                                       < PointDistance(QuestPlanet.GetPosition, CurrentPlanet.GetPosition))) then

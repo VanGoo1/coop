@@ -558,3 +558,26 @@ no longer counted for its star.
   goes up to orbit, as the plan's rule says. This also covers a client that simply stayed
   landed: its death would happen on its own copy only, which the host never learns about. The
   host's own ranger still dies as in the original until death is reworked (rescue capsule).
+
+## 2026-12-01: One planet's quest or battle: the quest goes to its holder, the battle to the first claim
+
+The rule of 2026-11-21 (one quest or battle, one player at a time, first come first served) is
+built (`p5-lock`) as two different locks, since the two are different resources.
+
+- A planet's text quest is the planet's (`TextQuestId`): the ranger who finishes it clears it, so
+  a second holder could never finish its own. So it is held from the offer on, not only while it
+  is played: a government never offers a planet's text quest that another human holds, and offers
+  the next planet's instead. The offer is made the same way on the host when it checks a client's
+  accepted quest, so of two rangers who took the same quest on the same day the second is refused
+  there and the next snapshot undoes it. Hot-seat gets the same rule.
+- A planetary battle is the government's battle for its planet: while one human fights it,
+  another one landed there is offered no battle (its government goes on to the quests), and a
+  battle that starts anyway (both were offered it before either began) asks the host first: the
+  host grants it to the first claim and the second gets the government's "our forces are already
+  fighting alongside <ranger>". After the battle the planet's next battle is open to anyone, as
+  each ranger's own pause between battles still applies.
+
+A host fighting its own battle is in the battle engine and answers nothing, so a client does not
+wait for it then: the turn status already names every parked ranger's minigame and planet. Two
+clients that start a battle on one planet while the host fights elsewhere could both get it; left
+as it is until the battles run in their own process (`rh-port`), when the host can answer.

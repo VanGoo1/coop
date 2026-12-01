@@ -24,7 +24,7 @@ uses
   CoopSocket;
 
 const
-  CoopProtocolVersion = 21;
+  CoopProtocolVersion = 22;
   CoopDefaultPort = 47100;
   CoopFrameMagic = $50435253;   // "SRCP"
   CoopFrameHeaderSize = 12;
@@ -44,6 +44,7 @@ const
   cmWithdraw = 23;
   cmWithdrawn = 24;
   cmPark = 25;
+  cmParkAnswer = 26;
   cmCommand = 30;
   cmCommandResult = 31;
   cmChat = 40;
@@ -86,6 +87,7 @@ type
     Orders: TBufEC;       // the client's last orders (CoopOrders), owned
     Commands: TList;      // the client's commands not applied yet (CoopSession), TBufEC, owned
     Parked: Byte;         // the client's ranger is in a minigame (CoopSession, cmPark), 0 none
+    ParkPlanet: Cardinal; // the planet of its quest or battle (p5-lock), 0 none
     ResultTurn: Integer;  // the day a minigame of the client's began, whose result the host took
                           // (CoopSession, p5-questres); -1 none. Its commands of that day are
                           // taken until it loads a snapshot again.

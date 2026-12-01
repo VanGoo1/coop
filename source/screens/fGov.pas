@@ -562,6 +562,7 @@ var
   Owner: TOwnerId;
   MapIndex, Money, ExperienceAwarded: Integer;
   Text, WinText, LossText, TerronName: WideString;
+  Holder: UnicodeString;
   Event: TGalaxyEvent;
   Stage: Integer;
   Failed: Boolean;
@@ -682,6 +683,16 @@ begin
     end;
     UpdatePortraitAnimation(True);
     Stage := 7;
+    // Co-op (checklist p5-lock): one battle per planet at a time; the host decides who was first.
+    if (PendingTransition = 1) and not CoopClaimPlanetBattle(Holder) then
+    begin
+      DialogText := LocalizedText('Coop.BattleTaken');
+      ReplaceTextToken(DialogText, '<Planet>', GetPlayer.CurrentPlanet.Name, TextHighlightColorTag);
+      ReplaceTextToken(DialogText, '<Ranger>', Holder, TextHighlightColorTag);
+      BuildGovernmentChoices(True);
+      PendingTransition := 5;  // keeps this text: no greeting below
+
+    end;
     if PendingTransition = 1 then
     begin
       Stage := 8;
@@ -1707,6 +1718,10 @@ begin
       MapId := -1
     else
       MapId := GetPlayer.SelectPlanetBattleMap;
+    // Co-op (checklist p5-lock): another human fights the planet's battle now; the government
+    // offers a quest instead, as when no battle is due.
+    if (MapId >= 0) and (ForcedPlanetQuestId < 0) and (CoopPlanetBattleHolder <> '') then
+      MapId := -1;
     if (MapId >= 0) and (ForcedPlanetQuestId < 0) then
     begin
       MapIndex := FindRobotMapById(MapId);

@@ -157,6 +157,9 @@ var
   // loaded, FRun ends every battle this way (2 lost, 3 won, 4 cancelled) with made-up statistics;
   // 0 is the plain victory with none.
   RobotTestResult: Integer = 0;
+  // Test aid (autotest "cheat battlehold", checklist p5-lock): such a test battle lasts this many
+  // ms, as a real one keeps the game in the battle engine.
+  RobotTestHoldMs: Integer = 0;
 
   SupportedMultiSamples: array of Integer;
 
@@ -731,6 +734,8 @@ begin
       RobotBattleStatistics.RobotsDestroyed := 5;
       RobotBattleStatistics.TurretsBuilt := 2;
       RobotBattleStatistics.TurretsDestroyed := 3;
+      if RobotTestHoldMs > 0 then
+        Sleep(RobotTestHoldMs);
       LogGameMessage(gllInfo, 'robots', Format('Test battle on %s ends with %d', [AnsiString(MapName), RobotTestResult]));
       Exit(RobotTestResult);
     end;

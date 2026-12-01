@@ -94,6 +94,7 @@ unit CoopAutotest;
 //   cheat questend <success|failure>   the open text quest ends so, as its last choice would
 //   hole                           order the active human into the first black hole of its star
 //   cheat battleresult <n>         while no battle engine is loaded, planetary battles end with n
+//   cheat battlehold <ms>          such a test battle lasts that long (the game is held in it)
 //   cheat arcadeexit <hull>        in a black hole's arcade: the ship is left with hull points, gets
 //                                  a copy of its first equipment and 3 units of the first goods it
 //                                  has room for, and leaves the arcade (as its exit zone does)
@@ -172,7 +173,8 @@ unit CoopAutotest;
 // (CoopDialogs.ScriptsFingerprint, 31 bits), govexit (1: the open government screen offers its
 // own exit, so no script's dialogue holds it), deadline (days to the deadline of its first quest
 // that fails on its day, -1000 if none), dockdays (its consecutive docked days), dominated (1: the
-// planet where it is landed is the Klissans').
+// planet where it is landed is the Klissans'), questplanet (the id of the planet of its first text
+// quest, 0 if none).
 
 interface
 
@@ -1100,6 +1102,7 @@ function HumanField(const Field: string; Human: TPlayer): Int64;
 var
   Ship: TShip;
   Good: TGoodsIndex;
+  I: Integer;
 begin
   if Field = 'money' then
     Result := Human.Money
@@ -1123,6 +1126,17 @@ begin
     Result := EventsAbout(Human)
   else if Field = 'quests' then
     Result := Human.Quests.Count
+  else if Field = 'questplanet' then
+  begin
+    // The id of the planet of its first text quest, 0 if none.
+    Result := 0;
+    for I := 0 to Human.Quests.Count - 1 do
+      if (PQuest(Human.Quests[I]).QuestType = qtPlanetQuest) and (PQuest(Human.Quests[I]).ObjectiveTarget is TPlanet) then
+      begin
+        Result := TPlanet(PQuest(Human.Quests[I]).ObjectiveTarget).Id;
+        Break;
+      end;
+  end
   else if Field = 'journal' then
     Result := Human.JournalRecords.Count
   else if Field = 'news' then
@@ -1261,7 +1275,7 @@ end;
 function IsHumanField(const Field: string): Boolean;
 begin
   Result := (Field = 'money') or (Field = 'race') or (Field = 'career') or (Field = 'cargo') or (Field = 'items') or (Field = 'exp') or (Field = 'rank')
-      or (Field = 'place') or (Field = 'messages') or (Field = 'events') or (Field = 'quests')
+      or (Field = 'place') or (Field = 'messages') or (Field = 'events') or (Field = 'quests') or (Field = 'questplanet')
       or (Field = 'journal') or (Field = 'news') or (Field = 'star') or (Field = 'docked') or (Field = 'debt')
       or (Field = 'planet') or (Field = 'target') or (Field = 'inrange') or (Field = 'traders') or (Field = 'hull') or (Field = 'fuel')
       or (Field = 'equipped') or (Field = 'artefacts') or (Field = 'shop')
@@ -2657,6 +2671,9 @@ begin
       else if LowerCase(Words[1]) = 'battleresult' then
         // How the next planetary battles end while no battle engine is loaded (Robot.FRun).
         RobotTestResult := StrToInt(Words[2])
+      else if LowerCase(Words[1]) = 'battlehold' then
+        // How long such a test battle lasts, in ms (the game stays in the battle meanwhile).
+        RobotTestHoldMs := StrToInt(Words[2])
       else if LowerCase(Words[1]) = 'arcadeexit' then
         ExitArcade(StrToInt(Words[2]))
       else if LowerCase(Words[1]) = 'questdays' then
