@@ -41,7 +41,7 @@ if ($Interactive) {
 $log = Join-Path $UserDir 'rangers-fpc.log'
 if (Test-Path $log) {
     Copy-Item $log (Join-Path $run 'rangers-fpc.log')
-    $lines = Get-Content $log
+    $lines = Get-Content $log -Encoding UTF8
     $lines | Select-String 'warn|error|exception|fail|mismatch' | Select-Object -First 15 | ForEach-Object { '  ' + $_.Line }
     '--- last lines:'; $lines | Select-Object -Last 5 | ForEach-Object { '  ' + $_ }
 } else { 'no rangers-fpc.log' }

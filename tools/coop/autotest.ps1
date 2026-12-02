@@ -58,7 +58,7 @@ if (Test-Path $shots) { Move-Item $shots (Join-Path $run 'shots') }
 $log = Join-Path $profileDir 'rangers-fpc.log'
 if (Test-Path $log) {
     Copy-Item $log (Join-Path $run 'rangers-fpc.log')
-    $lines = Get-Content $log
+    $lines = Get-Content $log -Encoding UTF8
     $lines | Select-String '\[autotest\]' | ForEach-Object { $_.Line -replace '^\S+ ', '' } | Select-Object -Last 40
     $lines | Select-String '\[(WARN|ERROR)' | Where-Object { $_.Line -notmatch '\[autotest\]' } |
         Select-Object -First 10 | ForEach-Object { '  ' + $_.Line }

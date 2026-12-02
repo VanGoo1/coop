@@ -121,7 +121,7 @@ foreach ($name in $procs.Keys) {
     $log = Join-Path $dir 'rangers-fpc.log'
     "--- ${name} (exit $($codes[$name])):"
     if (-not (Test-Path $log)) { '  no rangers-fpc.log'; continue }
-    $lines = Get-Content $log
+    $lines = Get-Content $log -Encoding UTF8
     $lines | Select-String '\[net\]|\[autotest\]' | ForEach-Object { '  ' + ($_.Line -replace '^\S+ ', '') } | Select-Object -Last 40
     $lines | Select-String '\[(WARN|ERROR)' | Where-Object { $_.Line -notmatch '\[autotest\]|\[net\]' } |
         Select-Object -First 8 | ForEach-Object { '  ' + $_.Line }

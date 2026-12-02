@@ -103,7 +103,7 @@ if ($Interactive) {
 foreach ($name in $profiles.Keys) {
     $log = Join-Path $profiles[$name] 'rangers-fpc.log'
     if (-not (Test-Path $log)) { "${name}: no rangers-fpc.log"; continue }
-    $lines = Get-Content $log
+    $lines = Get-Content $log -Encoding UTF8
     "--- ${name}:"
     $lines | Select-String 'warn|error|exception|fail|Screen=|Session ended' | Select-Object -Last 8 | ForEach-Object { '  ' + $_.Line }
 }

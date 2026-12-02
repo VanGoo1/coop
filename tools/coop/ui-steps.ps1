@@ -88,8 +88,8 @@ try {
     if (-not $p.HasExited) { Close-ProcessWindow $p $null | Out-Null; "exit code: $(Wait-OrKill $p)" }
     $log = Join-Path $profileDir 'rangers-fpc.log'
     if (Test-Path $log) {
-        Get-Content $log | Select-String 'hotseat|Screen=|WARN|ERROR|exception' | Select-Object -First 40 | ForEach-Object { '  ' + ($_.Line -replace '^\S+ ', '') }
-        Get-Content $log | Select-Object -Last 2 | ForEach-Object { '  ' + $_ }
+        Get-Content $log -Encoding UTF8 | Select-String 'hotseat|Screen=|WARN|ERROR|exception' | Select-Object -First 40 | ForEach-Object { '  ' + ($_.Line -replace '^\S+ ', '') }
+        Get-Content $log -Encoding UTF8 | Select-Object -Last 2 | ForEach-Object { '  ' + $_ }
     }
     Remove-TestUserDir $userBefore
     "run folder: $run"
