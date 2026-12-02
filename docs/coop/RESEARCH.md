@@ -710,6 +710,11 @@ DECISIONS.md, 2026-12-02. Protocol version 23.
   government screen, the main menu's "won" 0 -> 1.
   `manual-win-script.txt` (`20261202-154015`) PASSED: PC_pla14's `Mansion (H).cmap` won (about
   20 minutes), the script got `GRobotStatus` 2, the main menu's "won" unchanged.
+  `net-manual-gov-*.txt` (`20261202-160909-net`) PASSED: the client's government battle
+  (Training.cmap) won in 328 s; meanwhile the scripted host played days 311-422 alone and the
+  client took 113 snapshots in the battle, keeping only the newest; the host repeated the win
+  (money 31240, robots 13/12), the client's main menu "won" 0 -> 1, the host's 0, every
+  fingerprint matching, no refusals. The client's quest deadlines moved on by 113 days.
 - Test aid `cheat battlemap <file>` (`Robot.RobotTestMap`): `FRun` plays every real battle on
   that map instead (the playtest scripts use `Training.cmap`, the easiest); the result goes where
   the battle's own would. Dry run `20261202-160325-net`: the client's Terron battle played on
