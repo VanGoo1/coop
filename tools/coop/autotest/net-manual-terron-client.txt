@@ -29,7 +29,7 @@ cheat battlemap Training.cmap              # the easiest map instead of the batt
 log >>> docking: the battle opens at the end of the docking day; play it and win <<<
 terron                                     # the docking: the film's end starts the battle
 endturns net:results >= 1 timeout=7200
-assert battles 2 == 1                      # recorded on the client's copy too
+waitfor battles 2 == 1 timeout=120         # recorded on the client's copy too (a snapshot may be loading)
 assert wins 2 == 1
 set n net:applied
 waitfor net:applied > $n timeout=300       # the host's galaxy with the result: docked, taking off

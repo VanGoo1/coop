@@ -715,6 +715,14 @@ DECISIONS.md, 2026-12-02. Protocol version 23.
   client took 113 snapshots in the battle, keeping only the newest; the host repeated the win
   (money 31240, robots 13/12), the client's main menu "won" 0 -> 1, the host's 0, every
   fingerprint matching, no refusals. The client's quest deadlines moved on by 113 days.
+- The client's Terron WIN, automated instead of a playtest: `net-terronwin-*.txt`
+  (`20261202-162156-net`, a test battle: `cheat battleresult 3`, held 8 s). The client records
+  the win (its main menu's "won" 0 -> 1: Terron.cmap is in the menu's list), the host repeats it
+  ("won ... the ranger takes off"), the Terron is gone on both copies (autotest value `terron`:
+  0 none, 1 there, 2 doomed) and every later snapshot matches; the host's menu stays 0. The
+  real engine's win itself was played in `manual-win-gov` and `net-manual-gov`.
+  The Terron client scripts first asserted `battles` right after `net:results`, which raced the
+  load of the host's snapshot ("no galaxy"); they wait for it now.
 - Test aid `cheat battlemap <file>` (`Robot.RobotTestMap`): `FRun` plays every real battle on
   that map instead (the playtest scripts use `Training.cmap`, the easiest); the result goes where
   the battle's own would. Dry run `20261202-160325-net`: the client's Terron battle played on

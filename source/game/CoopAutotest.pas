@@ -183,7 +183,8 @@ unit CoopAutotest;
 // planet where it is landed is the Klissans'), questplanet (the id of the planet of its first text
 // quest, 0 if none), scriptbattle (the GRobotStatus the last script battle gave its script: 2 won,
 // 3 failed, 0 none yet), menuwins (the main menu's planetary battles won so far: the "won" of
-// its "won/total", from robotcomplate.dat in the profile).
+// its "won/total", from robotcomplate.dat in the profile), terron (0: no Terron in the galaxy, 1: it is
+// there, 2: beaten, destroyed at the day's end).
 
 interface
 
@@ -1671,7 +1672,7 @@ begin
   if (Word <> '') and (Word[1] in ['-', '0'..'9']) then
     Exit(StrToInt64(Word));
   if ((Word = 'day') or (Word = 'human') or (Word = 'humans') or (Word = 'maps') or (Word = 'scriptdialogs')
-      or (Word = 'scriptstate') or (Word = 'govexit')) and ((Galaxy = nil) or CoopSnapshotLoadPending) then
+      or (Word = 'scriptstate') or (Word = 'govexit') or (Word = 'terron')) and ((Galaxy = nil) or CoopSnapshotLoadPending) then
     raise ENoGalaxy.Create('no galaxy');
   if Word = 'scriptdialogs' then
     Exit(ScriptDialogueCount(nil));
@@ -1685,6 +1686,12 @@ begin
     Exit(ScriptsFingerprint and $7FFFFFFF);
   if Word = 'scriptbattle' then
     Exit(LastScriptBattleStatus);
+  if Word = 'terron' then
+  begin
+    if TerronShip = nil then
+      Exit(0);
+    Exit(1 + Ord(TerronShip.DestroyQueued));
+  end;
   if Word = 'menuwins' then
   begin
     if LoadRobotScreen = nil then
