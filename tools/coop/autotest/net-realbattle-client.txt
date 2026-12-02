@@ -1,0 +1,68 @@
+# p5-robots, client side (with net-realbattle-host.txt): the government battle of
+# net-battle-client.txt, but in the real battle engine (robot_host.exe, about 20 s; the ranger
+# surrenders, so it ends as cancelled). The host plays days meanwhile; the client takes its
+# messages during the battle and keeps only the newest snapshot, then drops it as older than the
+# result and loads the host's galaxy with the battle in it.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+assert docked 2 == 1
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+planets
+land gov
+set p target 2
+endturns planet 2 == $p && money 2 == 200000 timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+assert net:mismatched == 0
+set m0 money 2
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+answers
+cheat realbattles surrender
+govanswer quest                            # a planetary battle (--coop-test-battles)
+wait 1500
+govanswer battle
+wait 1500
+govanswer battlenone                       # the battle runs in robot_host until the surrender
+waitfor net:results >= 1 timeout=300
+waitfor screen=government timeout=120
+waitfor idle timeout=300                   # until the host's snapshot with the result has come
+wait 1500
+shot client-surrendered
+assert net:battlesnapshots >= 1            # the host played days during the battle
+assert battles 2 == 1
+assert wins 2 == 0
+assert net:parked == 0
+assert net:refused == 0
+answers
+govanswer leavebattle                      # the excuse for the cancelled battle
+wait 1500
+set n net:applied
+govanswer exit
+waitfor screen=planet timeout=60
+waitfor net:applied > $n timeout=300       # the snapshot with the result loads at the planet
+waitfor idle
+assert net:mismatched == 0
+assert battles 2 == 1
+set n net:applied
+click PM_EndTurn
+waitfor net:applied > $n timeout=300
+waitfor idle
+assert net:mismatched == 0
+assert net:refused == 0
+assert battles 2 == 1
+assert wins 2 == 0
+shot client-last
+end

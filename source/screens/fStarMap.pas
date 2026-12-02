@@ -25,6 +25,7 @@ uses
   aAsteroid,
   aEFilm,
   aGalaxy,
+  aGalaxyStruct,
   aItem,
   aShip,
   fPanelLoad,
@@ -295,6 +296,7 @@ type
     procedure ShowFilmObjectInfo(Obj: TObjectSE; ObjectId: Cardinal);
     procedure PrepareTalkDisplay;
     procedure WaitForTurnOrTalk;
+    function FinishClientTerronBattle(Mode: Integer): Boolean;
     procedure UpdateTerronTransformation;
     procedure TerronTransformationStarted(Sender: TObjectGI);
     procedure TerronTransformationFrame(Sender: TObjectGI);
@@ -309,6 +311,14 @@ var
   FilmCameraLookAheadSteps: Integer = 30;
 
 function GetTurnFilmFrameInterval(Activity: Cardinal): Integer;
+
+// The active player's Terron battle on BattleMapId has ended (the star map; the host repeats a
+// client's, checklist p5-robots): Mode 2 lost, 3 won, 4 cancelled, Robot.RobotBattleFailed: the
+// battle engine failed and the ranger declined another try (checklist rh-crash). Records the
+// battle (not one that did not take place), queues the Terron's destruction after a win or
+// closes the landing otherwise, and orders the takeoff. The completion data and the achievement
+// are the star map's.
+procedure FinishTerronPlanetBattle(BattleMapId, Mode: Integer; const BattleStatistics: TPlanetBattleStatistics);
 
 implementation
 
@@ -340,7 +350,6 @@ uses
   fFilmFile,
   GameInput,
   GI_MultiImage,
-  aGalaxyStruct,
   aScript,
   fShip2,
   SysUtils,
@@ -738,6 +747,70 @@ begin
   UpdateSpaceZoom;
 end;
 
+procedure FinishTerronPlanetBattle(BattleMapId, Mode: Integer; const BattleStatistics: TPlanetBattleStatistics);
+begin
+  if Mode <> RobotBattleFailed then
+  begin
+    SetLength(GetPlayer.PlanetBattleHistory, High(GetPlayer.PlanetBattleHistory) + 1 + 1);
+    with GetPlayer.PlanetBattleHistory[High(GetPlayer.PlanetBattleHistory)] do
+    begin
+      MapId := BattleMapId;
+      Statistics.SignedTimeMs := BattleStatistics.SignedTimeMs;
+      Statistics.RobotsBuilt := BattleStatistics.RobotsBuilt;
+      Statistics.RobotsDestroyed := BattleStatistics.RobotsDestroyed;
+      Statistics.TurretsBuilt := BattleStatistics.TurretsBuilt;
+      Statistics.TurretsDestroyed := BattleStatistics.TurretsDestroyed;
+      Statistics.BuildingsDestroyed := BattleStatistics.BuildingsDestroyed;
+      ResultCode := 1;
+      CompletionMode := Mode;
+      DateTurn := Galaxy.CurrentTurn;
+    end;
+  end;
+  if Mode = 3 then
+  begin
+    LogGameMessage(gllInfo, 'robots', WideFormat('Terron battle of %s won on day %d',
+        [GetPlayer.Name, Galaxy.CurrentTurn]));
+    Inc(GetPlayer.PlanetBattles);
+    if TerronShip <> nil then
+      TerronShip.DestroyQueued := True;
+  end
+  else
+  begin
+    LogGameMessage(gllInfo, 'robots', WideFormat('Terron battle of %s ended with state %d on day %d',
+        [GetPlayer.Name, Mode, Galaxy.CurrentTurn]));
+    Galaxy.TerronLandingLockTurn := 0;
+  end;
+  GetPlayer.OrderTakeoff;
+end;
+
+function TerronBattleMapId: Integer;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(RobotMapDefinitions) do
+    if RobotMapDefinitions[Index].Terron then
+      Exit(RobotMapDefinitions[Index].Id);
+  RaiseWideMessage('terron map');
+  Result := -1;
+end;
+
+// A network client's Terron battle has ended (FinishTerronPlanetBattle made it on its copy): the
+// result goes to the host, and the star map waits for the host's galaxy with it, where the
+// ranger is ordered to take off (CoopSession: the turn then ends by itself). False elsewhere.
+function TfStarMap.FinishClientTerronBattle(Mode: Integer): Boolean;
+begin
+  Result := CoopIsNetworkClient;
+  if not Result then
+    Exit;
+  CoopSendTerronBattleResult(PlanetBattleMapId, Mode, RobotBattleStatistics);
+  ResumeMode := smrNormal;
+  ScreenLoadMode := 2;
+  PostLoadScreenId := screenStarMap;
+  RequestedScreenId := screenLoad;
+  ReleaseAllTextureSurfaces;
+  RequestClose(1);
+end;
+
 procedure TfStarMap.OnOpen;
 var
   Entry: PEFilmEndEntry;
@@ -745,6 +818,7 @@ var
   StartText, WinText, LossText, TerronName: WideString;
   BattleFailed: Boolean;
   BattleFailure: TGameExceptionReport;
+  BattleMode: Integer;
 begin
   if (GetPlayer <> nil) and (Byte(GetPlayer.RuinsMode) > 0) then
     GetPlayer.ExitRuinsMode;
@@ -758,6 +832,13 @@ begin
   LoadPanel.OnOpen;
   BreakOnNextFilm := False;
   AnimateSpacePanelOnResume := False;
+  // Co-op network client (checklist p5-robots): the host's day has docked its ranger with the
+  // Terron. Its battle is played here, parked, as at the end of the docking film in single play.
+  if (PlanetBattleState = 0) and CoopTerronBattleDue then
+  begin
+    PlanetBattleMapId := TerronBattleMapId;
+    PlanetBattleState := 1;
+  end;
   if PlanetBattleState = 1 then
   begin
     MapIndex := FindRobotMapById(PlanetBattleMapId);
@@ -780,6 +861,10 @@ begin
       TerronName := TerronShip.GetFullName(' ');
     if IsTurnCalculationRunning and (WaitGameEvent(ScriptUiRequestEvent, 0) <> WAIT_OBJECT_0) then
       WaitForTurnCalculation;
+    // Co-op (p5-robots): the battle parks the ranger, before the memory snapshot takes the galaxy
+    // away. A client's stays parked until the star map, opened again with the result, has sent it
+    // to the host (FinishClientTerronBattle).
+    CoopBattleStarted;
     if not MemorySnapshotActive then
       SaveGameToMemorySnapshot;
     LoadPanel.OnOpen;
@@ -789,12 +874,11 @@ begin
     try
       try
         BattleFailed := False;
-        // Co-op (p5-robots): the host's own Terron battle parks it; a client's never starts.
-        CoopBattleStarted;
         try
           PlanetBattleState := FRun(RobotMapDefinitions[MapIndex].Map, StartText, WinText, LossText, TerronName);
         finally
-          CoopBattleLeft;
+          if not CoopIsNetworkClient then
+            CoopBattleLeft;
         end;
       except
         on E: Exception do
@@ -837,6 +921,8 @@ begin
     begin
       if PlanetBattleState = 1 then
       begin
+        // Left for the main menu: no result, the galaxy is gone.
+        CoopBattleLeft;
         PlanetBattleState := 0;
         if MemorySnapshotBuffer <> nil then
           MemorySnapshotBuffer.Free;
@@ -861,28 +947,14 @@ begin
   else if PlanetBattleState in [2, 4, 5] then
   begin
     // 5: robot_host failed and the ranger declined another try (rh-crash): no record.
-    if PlanetBattleState <> 5 then
-    begin
-      SetLength(GetPlayer.PlanetBattleHistory, High(GetPlayer.PlanetBattleHistory) + 1 + 1);
-      with GetPlayer.PlanetBattleHistory[High(GetPlayer.PlanetBattleHistory)] do
-      begin
-        MapId := PlanetBattleMapId;
-        Statistics.SignedTimeMs := RobotBattleStatistics.SignedTimeMs;
-        Statistics.RobotsBuilt := RobotBattleStatistics.RobotsBuilt;
-        Statistics.RobotsDestroyed := RobotBattleStatistics.RobotsDestroyed;
-        Statistics.TurretsBuilt := RobotBattleStatistics.TurretsBuilt;
-        Statistics.TurretsDestroyed := RobotBattleStatistics.TurretsDestroyed;
-        Statistics.BuildingsDestroyed := RobotBattleStatistics.BuildingsDestroyed;
-        ResultCode := 1;
-        CompletionMode := PlanetBattleState;
-        DateTurn := Galaxy.CurrentTurn;
-      end;
-    end;
-    LogGameMessage(gllInfo, 'robots', WideFormat('Terron battle of %s ended with state %d on day %d',
-        [GetPlayer.Name, PlanetBattleState, Galaxy.CurrentTurn]));
-    Galaxy.TerronLandingLockTurn := 0;
+    if PlanetBattleState = 5 then
+      BattleMode := RobotBattleFailed
+    else
+      BattleMode := PlanetBattleState;
     PlanetBattleState := 0;
-    GetPlayer.OrderTakeoff;
+    FinishTerronPlanetBattle(PlanetBattleMapId, BattleMode, RobotBattleStatistics);
+    if FinishClientTerronBattle(BattleMode) then
+      Exit;
     // Co-op hot-seat (checklist p1-hotseat, step D): the battle took the turn of the human
     // who starts the new round; the takeoff is its order, and the next human gives its own.
     if HotSeatTurnPasses then
@@ -921,31 +993,14 @@ begin
   end
   else if PlanetBattleState = 3 then
   begin
-    SetLength(GetPlayer.PlanetBattleHistory, High(GetPlayer.PlanetBattleHistory) + 1 + 1);
-    with GetPlayer.PlanetBattleHistory[High(GetPlayer.PlanetBattleHistory)] do
-    begin
-      MapId := PlanetBattleMapId;
-      Statistics.SignedTimeMs := RobotBattleStatistics.SignedTimeMs;
-      Statistics.RobotsBuilt := RobotBattleStatistics.RobotsBuilt;
-      Statistics.RobotsDestroyed := RobotBattleStatistics.RobotsDestroyed;
-      Statistics.TurretsBuilt := RobotBattleStatistics.TurretsBuilt;
-      Statistics.TurretsDestroyed := RobotBattleStatistics.TurretsDestroyed;
-      Statistics.BuildingsDestroyed := RobotBattleStatistics.BuildingsDestroyed;
-      ResultCode := 1;
-      CompletionMode := PlanetBattleState;
-      DateTurn := Galaxy.CurrentTurn;
-    end;
-    LogGameMessage(gllInfo, 'robots', WideFormat('Terron battle of %s won on day %d',
-        [GetPlayer.Name, Galaxy.CurrentTurn]));
-    Inc(GetPlayer.PlanetBattles);
     PlanetBattleState := 0;
+    FinishTerronPlanetBattle(PlanetBattleMapId, 3, RobotBattleStatistics);
     LoadRobotScreen.LoadCompletionData;
     LoadRobotScreen.RecordCompletion(PlanetBattleMapId, -RobotBattleStatistics.SignedTimeMs div 1000, 2);
     LoadRobotScreen.SaveCompletionData;
     TryAddAchievementProgress('IRONMAN', 1);
-    if TerronShip <> nil then
-      TerronShip.DestroyQueued := True;
-    GetPlayer.OrderTakeoff;
+    if FinishClientTerronBattle(3) then
+      Exit;
     // Co-op hot-seat (checklist p1-hotseat, step D): the battle took the turn of the human
     // who starts the new round; the takeoff is its order, and the next human gives its own.
     if HotSeatTurnPasses then
@@ -3050,6 +3105,15 @@ begin
   begin
     LogGameMessage(gllInfo, 'hotseat', WideFormat('%s cannot act on the star map (time debt %d), ends the turn by itself',
         [GetPlayer.Name, GetPlayer.TimeDebt]));
+    DeferredEndTurnTimer := ScheduleCallbackTimer(200, 200, DeferredEndTurn);
+  end;
+  // Co-op network client (checklist p5-robots): back from its Terron battle, the host's galaxy
+  // has the ranger docked with the Terron and ordered to take off, as the original computes the
+  // day right after the battle; the turn ends by itself.
+  if CoopTerronTakeoffDue and (DeferredEndTurnTimer = nil) then
+  begin
+    LogGameMessage(gllInfo, 'net', WideFormat('%s takes off from the Terron: the turn of day %d ends by itself',
+        [GetPlayer.Name, Galaxy.CurrentTurn]));
     DeferredEndTurnTimer := ScheduleCallbackTimer(200, 200, DeferredEndTurn);
   end;
   if GameEndReason = gerTerronConversion then
@@ -7177,6 +7241,17 @@ begin
           LoadPanel.RefreshBackgroundImages;
           LoadPanel.StartClosingShutters;
           ReleaseAllTextureSurfaces;
+        end
+        else if CoopTerronBattleDue then
+        begin
+          // The day docked the ranger with the Terron (p5-robots): the star map opens again into
+          // its battle, as at the end of the docking film in single play.
+          PlanetBattleMapId := TerronBattleMapId;
+          PlanetBattleState := 1;
+          RequestedScreenId := screenStarMap;
+          LoadPanel.SelectBackgroundStyle(3);
+          LoadPanel.RefreshBackgroundImages;
+          LoadPanel.StartClosingShutters;
         end
         else if (NetworkTarget = screenStarMap) and not NetworkDeparture then
         begin

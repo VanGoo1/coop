@@ -645,6 +645,59 @@ DECISIONS.md, 2026-12-01. No protocol change: `ckMinigameResult` gets minigame `
   script and Terron battles built in: `20261201-115253-net` passed; `net-questres` and `net-gov` (the
   changed `ResultTurn` rule) pass too (`20261201-115433-net`, `20261201-120038-net`).
 
+### Real battles on a client, the client's Terron battle (2026-12-02, checklist `p5-robots`)
+
+DECISIONS.md, 2026-12-02. Protocol version 23.
+
+- While a battle runs, the game's thread stays in `TRobotHostSession.Run` (or `FRun`'s test hold)
+  and the galaxy is in the memory snapshot (`SaveGameToMemorySnapshot` sets `Galaxy := nil`).
+  The network's reader thread keeps reading, but nothing took the messages until the battle
+  ended: with the host playing days (the client parked), a 20-minute battle would pile up a
+  snapshot of 0.5-0.9 MB per day. Now `Robot.RobotBattleIdleHook` is called about every 50 ms
+  from the session's housekeeping and from the test hold (`RobotBattleWait`); `CoopSession`'s
+  `BattleIdle` takes a client's messages there. None of a client's handlers needs the galaxy
+  (a snapshot replaces the pending one, a film the pending film, turn status, chat, command
+  answers). The host takes nothing during its own battle: its handlers need the galaxy, and its
+  clients wait for it anyway. Autotest value `net:battlesnapshots` (client).
+- `CoopBattleStarted` returns when `Galaxy = nil`. The star map called it after
+  `SaveGameToMemorySnapshot`, so a Terron battle never parked anyone (the host's own included,
+  since 2026-12-01): first run of `net-terron` (`20261202-113300-net`) fought the battle, sent
+  no result, and the client took off by itself. It is now called before the snapshot, as in
+  `fGov`. The script battle (`TryRunQueuedPlanetaryBattle`) takes no snapshot, so its call works.
+- Client's Terron battle: when a day docks its ranger with the Terron, the host does nothing
+  (the end of the docking film starts the battle only for the local ranger). On the client,
+  `CoopTerronBattleDue` (docked with `TerronShip`, not taking off, not doomed, not parked or
+  waiting for a result) makes the star map start it: at the end of the network film
+  (`TfStarMap` network branch, `PlanetBattleState := 1`) or in `OnOpen` for a snapshot loaded
+  without a film. `PlayerScreen` (`CoopHotSeat`) now gives the star map for a ranger docked with
+  the Terron (it gave `screenRuinsTalk`).
+- The record, the Terron's destruction (win) or the closed landing (otherwise) and the takeoff
+  are `FinishTerronPlanetBattle(MapId, Mode, Statistics)` in `fStarMap`, shared by the star map
+  and the host; the completion data and the `IRONMAN` achievement stay with the star map. Mode
+  `RobotBattleFailed` is the former state 5 (engine failed, another try declined: no record).
+- The result is `ckMinigameResult`/`mgPlanetBattle` with `pbTerron` (2), difficulty 1 and the new
+  location kind `LocationShip` (4: docked with a ship that is no station; `WriteLocation` used
+  to write the star's space for it, which `ReadLocation` refused). The host checks that the
+  human is docked with the Terron and the map is the Terron's; if another human's win has
+  already doomed the Terron, it only orders the takeoff.
+- After the result the client's star map reopens and waits as after the arcade
+  (`ResultWait`). The host's snapshot has the ranger docked with `soTakeoff` (the host orders it,
+  as the original computes the day right after the battle); `CoopTerronTakeoffDue` then makes
+  `StartOrderMode` end the turn by itself, and the takeoff day follows.
+- Loading a snapshot with the ranger docked with the Terron crashed the client
+  (`TfGameLoad.OnClose`, the music choice read `CurrentPlanet` of a non-station docking, nil at
+  the Terron; single play never loads there). It plays space music now.
+- Runs (Win64, one PC, hidden, real engine, surrendered):
+  `net-realbattle-*.txt` (`20261202-111914-net`, `--coop-test-battles`): the client's government
+  battle (Training.cmap, 19 s): 7 snapshots taken during it, the host on later days took the
+  result, the client loaded the host's galaxy with 1 battle and 0 wins, fingerprints matching, no
+  refusals. `net-terron-*.txt` (`20261202-115313-net`, `--coop-test-terron` on the host): the
+  client docked on day 325, fought Terron.cmap for 18 s, the host recorded it on day 331, the
+  client's turn ended by itself, the ranger took off, the Terron stayed, every snapshot matching.
+- Not done: in hot-seat a human docked with the Terron during another human's day gets no battle
+  at its turn (the star map now, the station talk before); the host's own battle still holds
+  the clients (DECISIONS.md, 2026-12-01); a script battle's result on a client is not carried.
+
 ### The black hole's arcade in a network game (2026-12-01, checklist `p5-arcade`)
 
 - In single play the arcade opens at the end of the day's film, when the player's ship went into

@@ -60,10 +60,11 @@ unit CoopCommands;
 //     ranger got (negative: lost), u16 count and per galaxy-wide script variable it set str name,
 //     i32 value, u16 count and u32 ids of the items the client's ranger got. Made on the day the
 //     quest began, so the host takes it on a later day too.
-//     For a planetary battle (mgPlanetBattle, checklist p5-robots): location (the planet), u8 whose
-//     battle (pb*), i32 map id, i32 difficulty (the government's support: 1 none, 2 reinforcements,
-//     3 bombardment), i32 how it ended (2 lost, 3 won, 4 cancelled; -1 it did not take place:
-//     the client's battle engine failed, checklist rh-crash, nothing applies), six i32 statistics (signed
+//     For a planetary battle (mgPlanetBattle, checklist p5-robots): location (the planet; the
+//     Terron for pbTerron), u8 whose battle (pb*), i32 map id, i32 difficulty (the government's
+//     support: 1 none, 2 reinforcements, 3 bombardment; 1 for the Terron), i32 how it ended (2 lost,
+//     3 won, 4 cancelled; -1 it did not take place: the client's battle engine failed, checklist
+//     rh-crash; nothing applies at a government, the ranger takes off from the Terron), six i32 statistics (signed
 //     time ms, robots built, robots destroyed, turrets built, turrets destroyed, buildings
 //     destroyed), i32 the money the client's ranger got, u16 count and u32 ids of the items it got.
 //     A battle passes no day: it is made on the day it was fought.
@@ -73,7 +74,8 @@ unit CoopCommands;
 //     artefacts), u32 the client's id, u8 item type, u32 size and the item as the save writes it
 //     (TItem.SaveToBuffer), u8 count and per good whose cargo changed u8 good, i32 units, i32 cost
 //     (both added). Made on the day the ranger went into the hole.
-// A location is u8 kind (1 planet, 2 station, 0 none) and u32 id. A possession is u8 kind:
+// A location is u8 kind (1 planet, 2 station, 3 a star's space, 4 docked with a ship that is no
+// station: the Terron, 0 none) and u32 id. A possession is u8 kind:
 //   pkGoods (storage only): u8 good, i32 quantity, i32 cost; else u32 item id, u8 equipped,
 //   u32 assigned slot, then for pkCountable u8 item type, str config block, i32 dominator
 //   series, i32 units, for pkFuel (tanks, cistern) i32 fuel, for pkSatellite u32 target planet
@@ -121,6 +123,7 @@ const
 
   // Whose planetary battle it was (ckMinigameResult, mgPlanetBattle).
   pbGovernment = 1;       // the government's, offered at this planet (fGov)
+  pbTerron = 2;           // the Terron's, the ranger docked with it (fStarMap); difficulty 1
 
   // What a text quest was (ckMinigameResult).
   qsNone = 0;
@@ -392,9 +395,11 @@ uses
   fGoodsShop2,
   fGov,
   fHangar,
+  fStarMap,
   StationServices,
   fPlanetQuest,
   CoopDialogs,
+  aKling,
   Robot;
 
 const
@@ -402,6 +407,8 @@ const
   LocationStation = 2;
   // In a star's space (a talk with a ship, trading with it): the star's id.
   LocationSpace = 3;
+  // Docked with a ship that is no station (the Terron): the ship's id.
+  LocationShip = 4;
 
 type
   ECommandLater = class(Exception);
@@ -430,6 +437,11 @@ begin
   else if Human.DockedTo is TRuins then
   begin
     Buffer.AddByte(LocationStation);
+    Buffer.AddDWord(Human.DockedTo.Id);
+  end
+  else if Human.DockedTo <> nil then
+  begin
+    Buffer.AddByte(LocationShip);
     Buffer.AddDWord(Human.DockedTo.Id);
   end
   else if Human.CurrentStar <> nil then
@@ -463,6 +475,9 @@ begin
     LocationSpace:
       if Human.IsOnPlanet or (Human.DockedTo <> nil) or (Human.CurrentStar = nil) or (Human.CurrentStar.Id <> Id) then
         Result := 'the ranger is not in that star''s space';
+    LocationShip:
+      if (Human.DockedTo = nil) or (Human.DockedTo is TRuins) or (Human.DockedTo.Id <> Id) then
+        Result := 'the ranger is not docked with that ship';
   else
     Result := WideFormat('unknown location kind %d', [Kind]);
   end;
@@ -4034,6 +4049,43 @@ begin
   end;
 end;
 
+// ckMinigameResult, mgPlanetBattle, pbTerron: the client's Terron battle, repeated for Human with
+// the star map's routine: the record, the Terron's destruction after a win or the landing closed
+// otherwise, and the takeoff, which the client's next orders confirm. Not while another human's
+// win has already doomed the Terron.
+function TerronBattleResult(Human: TPlayer; MapId, Mode: Integer; const Statistics: TPlanetBattleStatistics;
+    out Text: UnicodeString): Boolean;
+begin
+  Result := False;
+  if (TerronShip = nil) or (Human.DockedTo <> TerronShip) then
+  begin
+    Text := 'the ranger is not docked with the Terron';
+    Exit;
+  end;
+  if (FindRobotMapById(MapId) < 0) or not RobotMapDefinitions[FindRobotMapById(MapId)].Terron then
+  begin
+    Text := WideFormat('no Terron battle map %d', [MapId]);
+    Exit;
+  end;
+  if not ((Mode in [2..4]) or (Mode = RobotBattleFailed)) then
+  begin
+    Text := WideFormat('a Terron battle %s', [BattleModeName(Mode)]);
+    Exit;
+  end;
+  if TerronShip.DestroyQueued then
+  begin
+    // Another human won it meanwhile: nothing to record, the ranger still has to leave.
+    Human.OrderTakeoff;
+    Text := 'the Terron has been beaten already; the ranger takes off';
+    Exit(True);
+  end;
+  FinishTerronPlanetBattle(MapId, Mode, Statistics);
+  Text := WideFormat('the Terron battle on map %d: %s, %d s, robots %d/%d, turrets %d/%d, buildings %d; the ranger takes off',
+      [MapId, BattleModeName(Mode), Abs(Statistics.SignedTimeMs) div 1000, Statistics.RobotsBuilt,
+      Statistics.RobotsDestroyed, Statistics.TurretsBuilt, Statistics.TurretsDestroyed, Statistics.BuildingsDestroyed]);
+  Result := True;
+end;
+
 // ckMinigameResult, mgPlanetBattle: the client's planetary battle, repeated for Human with the
 // routine the government screen uses. Like a quest's, the result always applies; the money and
 // the reward are the host's (the reward comes from the global random).
@@ -4064,6 +4116,8 @@ begin
     ClientIds[I] := Buffer.GetUInt32;
   if Text <> '' then
     Exit;
+  if Source = pbTerron then
+    Exit(TerronBattleResult(Human, MapId, Mode, Statistics, Text));
   if not Human.IsOnPlanet then
   begin
     Text := 'the ranger is not on a planet';

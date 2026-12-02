@@ -25,12 +25,14 @@ uses
 function HotSeatTurnPasses: Boolean;
 procedure HotSeatPassTurn(CloseScreen: Boolean = True);
 
-// The screen where Player goes on: the station or planet it is at, or space.
+// The screen where Player goes on: the station or planet it is at, or space (also when docked with
+// the Terron: its battle starts from the star map).
 function PlayerScreen(Player: TPlayer): TGameScreenId;
 
 implementation
 
 uses
+  aKling,
   GI_MessageBox,
   GI_MessageLoop,
   GR_DX,
@@ -58,7 +60,9 @@ end;
 
 function PlayerScreen(Player: TPlayer): TGameScreenId;
 begin
-  if Player.IsDockedToShip then
+  if Player.IsDockedToShip and (Player.DockedTo = TerronShip) then
+    Result := screenStarMap
+  else if Player.IsDockedToShip then
     Result := screenRuinsTalk
   else if Player.IsOnPlanet then
   begin

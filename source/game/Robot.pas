@@ -166,6 +166,10 @@ var
   // Test aid (autotest "cheat realbattles <plan>"): robot_host ends the battle itself with keys
   // (surrender or exit), its window off screen and never active.
   RobotTestPlay: string = '';
+  // Co-op: called about every 50 ms while a battle keeps the game away from its screens (the
+  // galaxy is in the memory snapshot then, Galaxy = nil). A network client takes its messages
+  // there, so a long battle does not pile up the host's snapshots.
+  RobotBattleIdleHook: procedure = nil;
 
 const
   // Co-op (checklist rh-crash): FRun's result when robot_host failed (would not start, crashed,
@@ -832,6 +836,30 @@ begin
     end;
 end;
 
+var
+  LastBattleIdle: QWord = 0;
+
+procedure CallBattleIdleHook;
+begin
+  if not Assigned(RobotBattleIdleHook) or (GetTickCount64 - LastBattleIdle < 50) then
+    Exit;
+  LastBattleIdle := GetTickCount64;
+  RobotBattleIdleHook();
+end;
+
+// A test battle's hold (cheat battlehold): the game stays in the battle, as with a real one.
+procedure RobotBattleWait(Ms: Integer);
+var
+  Deadline: QWord;
+begin
+  Deadline := GetTickCount64 + QWord(Ms);
+  while GetTickCount64 < Deadline do
+  begin
+    Sleep(10);
+    CallBattleIdleHook;
+  end;
+end;
+
 procedure TRobotHostSession.Housekeeping;
 var
   I: Integer;
@@ -860,6 +888,7 @@ begin
   // The game window is covered or hidden: its input is not for the game.
   while PollGameMessage(Message) do
     ;
+  CallBattleIdleHook;
 end;
 
 procedure TRobotHostSession.SendTextImage(var Reader: TRobotMessageReader);
@@ -1273,7 +1302,7 @@ begin
       RobotBattleStatistics.TurretsBuilt := 2;
       RobotBattleStatistics.TurretsDestroyed := 3;
       if RobotTestHoldMs > 0 then
-        Sleep(RobotTestHoldMs);
+        RobotBattleWait(RobotTestHoldMs);
       LogGameMessage(gllInfo, 'robots', Format('Test battle on %s ends with %d', [AnsiString(MapName), RobotTestResult]));
       Exit(RobotTestResult);
     end;

@@ -1,0 +1,50 @@
+# p5-robots, client side (with net-terron-host.txt): the client's ranger flies to the Terron
+# (--coop-test-terron on the host: in the star nearest to the start, landing allowed) and docks.
+# At the end of the docking day's film the star map starts the Terron battle on the client, in
+# the real battle engine (robot_host.exe; the ranger surrenders). The ranger is parked meanwhile;
+# the result goes to the host, which records it and orders the takeoff; the client's turn then
+# ends by itself and the ranger leaves the Terron, which stays.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+terron                                     # the jump to the Terron's star (or the docking there)
+endturns interron 2 == 1 && hyper 2 == 0 timeout=900
+waitfor screen=starmap timeout=120
+waitfor idle
+assert battles 2 == 0
+cheat realbattles surrender
+terron                                     # the docking: the film's end starts the battle
+endturns net:results >= 1 timeout=900
+assert battles 2 == 1                      # recorded on the client's copy too
+assert wins 2 == 0
+set n net:applied
+waitfor net:applied > $n timeout=300       # the host's galaxy with the result: docked, taking off
+waitfor docked 2 == 0 timeout=300          # the turn ended by itself, the takeoff day came
+waitfor screen=starmap timeout=120
+waitfor idle
+shot client-took-off
+assert net:battlesnapshots >= 1            # the host played days during the battle
+assert net:mismatched == 0
+assert net:refused == 0
+assert net:parked == 0
+assert battles 2 == 1
+assert wins 2 == 0
+assert interron 2 == 1                     # the Terron is still there
+set n net:applied
+click PM_EndTurn
+waitfor net:applied > $n timeout=300
+waitfor idle
+assert net:mismatched == 0
+assert docked 2 == 0
+shot client-last
+end

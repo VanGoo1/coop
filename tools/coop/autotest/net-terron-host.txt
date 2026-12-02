@@ -1,0 +1,36 @@
+# p5-robots, host side (with net-terron-client.txt): the client's ranger docks with the Terron
+# and fights its battle on the client's copy (real battle engine, surrendered) while the host
+# plays days. The host repeats the result with the star map's routine: the battle recorded, the
+# landing closed, the takeoff ordered; the Terron stays. Runs with:
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-terron-host.txt -ClientScript tools/coop/autotest/net-terron-client.txt -HostArgs '--coop-players=2','--coop-test-terron'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+assert battles 2 == 0
+endturns net:parked >= 1 timeout=1500      # the client's Terron battle has begun
+set d day
+endturns net:results >= 1 timeout=900
+assert net:refused == 0
+assert battles 2 == 1
+assert wins 2 == 0
+assert day > $d                            # days went by during the battle
+endturns docked 2 == 0 timeout=600         # the client's takeoff
+assert interron 2 == 1                     # the Terron stays
+assert battles 2 == 1
+endturns net:clients == 0 timeout=900      # until the client has checked the next day and left
+assert net:refused == 0
+assert net:mismatched == 0
+waitfor idle
+shot host-last
+end

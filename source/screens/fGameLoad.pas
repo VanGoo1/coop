@@ -169,6 +169,13 @@ begin
         else
           MusicManager.PlayCategory(GetPlayer.DockedTo.GetTypeNameKey);
       end
+      else if GetPlayer.CurrentPlanet = nil then
+      begin
+        // Co-op network client (p5-robots): a snapshot loads with the ranger docked with the
+        // Terron, which has no planet (single play never loads there); space music.
+        StarMapScreen.BattleMusicSelected := False;
+        MusicManager.PlayCategory('StarMap');
+      end
       else
       begin
         // Retain the native CurrentPlanet lookup in this non-station docking branch.

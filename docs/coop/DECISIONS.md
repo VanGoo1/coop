@@ -613,3 +613,21 @@ the game's data, and ending the game would also end a network session. So (check
 - A network client sends the host a result that changes nothing (mode -1). The host played days
   while the ranger was parked, and takes the screen's following steps of the battle's day only
   after a result, as after any minigame.
+
+## 2026-12-02: A client's Terron battle is fought on the client; the host orders the takeoff
+
+The Terron battle starts at the end of the film in which the ranger docks, and only the copy
+that shows that ranger's film can start it. For a client's ranger the host computes the docking
+but never starts the battle, so the client does (checklist `p5-robots`): its star map sees the
+snapshot's ranger docked with the Terron and opens into the battle, parked, as the government's
+battle is. The result goes to the host like a government battle's (`pbTerron`), and the host
+repeats it with the star map's own routine, so the record, the Terron's destruction after a win
+and the closed landing otherwise are made the same way on every copy. The takeoff the original
+orders after the battle is ordered by the host too; the client then ends its turn by itself, as
+the original computes that day at once. If another human has beaten the Terron meanwhile, the
+late result records nothing and the ranger just takes off.
+
+A client takes its network messages during any planetary battle, keeping only the newest
+snapshot, so a long battle costs no memory. The host does not: its galaxy is in the memory
+snapshot during its own battle, and its clients wait for it, as for its text quests. Revisit if
+playtests find the host's battles hold the others too long.

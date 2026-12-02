@@ -138,6 +138,16 @@ procedure CoopSendBattleResult(Source: Byte; MapId, Difficulty, Mode: Integer; c
     Money: Integer);
 procedure CoopBattleLeft;
 
+// A network client's Terron battle (checklist p5-robots). CoopTerronBattleDue: the host's day has
+// docked its ranger with the Terron, and its battle is to be played here (the star map starts it,
+// as at the end of the docking film in single play). CoopSendTerronBattleResult: how it ended
+// (Mode 2 lost, 3 won, 4 cancelled, RobotBattleFailed: the engine failed and the ranger declined
+// another try); the client waits for a snapshot with it. CoopTerronTakeoffDue: that snapshot has
+// come, the ranger docked and ordered to take off; the star map ends the turn by itself.
+function CoopTerronBattleDue: Boolean;
+procedure CoopSendTerronBattleResult(MapId, Mode: Integer; const Statistics: TPlanetBattleStatistics);
+function CoopTerronTakeoffDue: Boolean;
+
 // One planetary battle per planet at a time (checklist p5-lock). CoopPlanetBattleHolder: the name
 // of another human whose ranger fights a planetary battle on the active player's planet now, ''
 // none; the government offers no battle meanwhile (counted for the autotest). CoopClaimPlanetBattle:
@@ -260,7 +270,8 @@ function CoopChatLine(Index: Integer): UnicodeString;
 // Turn pressed when the time was up), withdrawn (orders taken back), cut (days that did not
 // wait for a late client, host); parked (clients in a minigame now, host; this copy's kind,
 // client), parkdays (days started while a client was in a minigame, host), parkedsnapshots
-// (snapshots that came while this ranger was in a minigame, client); results (minigame results
+// (snapshots that came while this ranger was in a minigame, client), battlesnapshots (those taken
+// while its planetary battle ran, client); results (minigame results
 // sent, client; applied, host), staledropped (snapshots dropped as older than the result, client),
 // parkedmask (the slots in a minigame, as the turn status says), debt (this copy's ranger's time
 // debt), debtends (End Turn pressed for the ranger in time debt,
@@ -313,7 +324,9 @@ uses
   fPanelMain,
   fShip2,
   aEFilm,
-  fStarMap;
+  aKling,
+  fStarMap,
+  Robot;
 
 const
   RejectVersion = 1;
@@ -373,6 +386,9 @@ var
   ClaimHolder: Integer = -1;
   BattleOffersHeld, BattlesRefused: Integer;
   ParkDays, ParkedSnapshots: Integer;
+  // Client: snapshots taken while its planetary battle ran (BattleIdle).
+  BattleSnapshots: Integer;
+  InBattleIdle: Boolean = False;
   // The most days a human's deadlines were held for one minigame (autotest net:heldmax).
   HeldDaysMax: Integer;
   // Minigame results (p5-questres): sent (client) or applied (host); client: snapshots dropped as
@@ -1994,6 +2010,8 @@ begin
   Pending.SetPosition(0);
   if LocalParked <> ParkNone then
     Inc(ParkedSnapshots);
+  if InBattleIdle then
+    Inc(BattleSnapshots);
   if ResultWait and ResultAnswered then
     ResultWait := False;
   LogGameMessage(gllInfo, 'net', Format('Snapshot %d of day %d received: %d bytes', [PendingSequence, PendingTurn, Size]));
@@ -2556,6 +2574,32 @@ begin
   BattleStartTurn := -1;
   BattleItemsBefore := nil;
   CoopSetParked(ParkNone);
+end;
+
+function DockedWithTerron: Boolean;
+begin
+  Result := (CoopRole = crClient) and (Galaxy <> nil) and (GetPlayer <> nil) and (TerronShip <> nil)
+      and GetPlayer.IsDockedToShip and (GetPlayer.DockedTo = TerronShip);
+end;
+
+function CoopTerronBattleDue: Boolean;
+begin
+  Result := DockedWithTerron and not ResultWait and (LocalParked = ParkNone) and (GetPlayer.Order <> soTakeoff)
+      and not TerronShip.DestroyQueued;
+  if Result then
+    LogGameMessage(gllInfo, 'net', WideFormat('%s is docked with the Terron on day %d: its battle begins',
+        [GetPlayer.Name, Galaxy.CurrentTurn]));
+end;
+
+procedure CoopSendTerronBattleResult(MapId, Mode: Integer; const Statistics: TPlanetBattleStatistics);
+begin
+  CoopSendBattleResult(pbTerron, MapId, 1, Mode, Statistics, 0);
+end;
+
+function CoopTerronTakeoffDue: Boolean;
+begin
+  Result := DockedWithTerron and not ResultWait and (LocalParked = ParkNone) and (GetPlayer.Order = soTakeoff)
+      and (Pending = nil) and (Loading = nil);
 end;
 
 function CoopArcadeDue: Boolean;
@@ -3580,6 +3624,29 @@ begin
     SetChatOverlay(Screen, RecentChatText(ChatShowMs));
 end;
 
+// Robot.RobotBattleIdleHook: a client's planetary battle (robot_host) can last half an hour, and
+// the host plays days meanwhile. Its messages are taken during the battle, so only the newest
+// snapshot is kept (ClientSnapshot); none of a client's messages needs the galaxy, which is in the
+// memory snapshot. The host takes nothing: its commands need the galaxy, and its clients wait.
+procedure BattleIdle;
+begin
+  if (CoopRole <> crClient) or InTick then
+    Exit;
+  InTick := True;
+  InBattleIdle := True;
+  try
+    try
+      TakeMessages;
+    except
+      on E: Exception do
+        LogCurrentGameException('net', 'Co-op messages during a planetary battle');
+    end;
+  finally
+    InBattleIdle := False;
+    InTick := False;
+  end;
+end;
+
 procedure StartCoopSession;
 var
   Error: string;
@@ -3611,6 +3678,7 @@ begin
   end;
   GameNetworkTick := Tick;
   GameKeyPreview := ChatKey;
+  RobotBattleIdleHook := BattleIdle;
 end;
 
 procedure StopCoopSession;
@@ -3621,6 +3689,7 @@ begin
     Exit;
   GameNetworkTick := nil;
   GameKeyPreview := nil;
+  RobotBattleIdleHook := nil;
   for Id := Low(RegisteredScreens) to High(RegisteredScreens) do
     if RegisteredScreens[Id] is TMessageLoopGI then
     begin
@@ -3777,6 +3846,8 @@ begin
     Value := ParkDays
   else if Name = 'parkedsnapshots' then
     Value := ParkedSnapshots
+  else if Name = 'battlesnapshots' then
+    Value := BattleSnapshots
   else if Name = 'results' then
     Value := ResultsSent + ResultsApplied
   else if Name = 'parkedmask' then

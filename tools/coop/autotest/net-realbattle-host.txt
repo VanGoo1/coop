@@ -1,0 +1,38 @@
+# p5-robots, host side (with net-realbattle-client.txt): the client lands at a government planet
+# with the host's money and relation and fights its planetary battle in the real battle engine
+# (robot_host.exe, surrendered). The host plays days meanwhile (the battle parks the client) and
+# then repeats the result. Runs with:
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-realbattle-host.txt -ClientScript tools/coop/autotest/net-realbattle-client.txt -HostArgs '--coop-players=2','--coop-test-battles' -ClientArgs '--coop-test-battles'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+endturns planet 2 != 0 timeout=900
+# Only here: the next snapshot brings them to the client.
+cheat money 2 200000
+cheat relation 2 100
+assert battles 2 == 0
+endturns net:parked >= 1 timeout=900       # the client's battle has begun
+set d day
+endturns net:results >= 1 timeout=900
+assert net:refused == 0
+assert battles 2 == 1
+assert wins 2 == 0
+assert day > $d                            # days went by during the battle
+endturns net:clients == 0 timeout=900      # until the client has checked the next day and left
+assert net:refused == 0
+assert net:mismatched == 0
+assert battles 2 == 1
+waitfor idle
+shot host-last
+end
