@@ -108,7 +108,8 @@ unit CoopAutotest;
 //                                  (2 lost, 3 won, 4 cancelled; 0 a plain win), with made-up
 //                                  statistics
 //   cheat scriptvar <script> <var> <value>   set a running script's variable to a number, $var or day (e.g. MS_Begin
-//                                  dFlyQuestBegin 1: its dialogue at the start planet)
+//                                  dFlyQuestBegin 1: its dialogue at the start planet), or a variable
+//                                  it shares with other scripts (PC_pla03 request_dialog 1)
 //   cheat script <human> <template>   start the script template (e.g. PC_pla01) at the human's
 //                                  star and planet, with the human as the active player
 //   hangarclick tranc              right click on the active human's tranclucator in the hangar
@@ -183,7 +184,7 @@ unit CoopAutotest;
 // planet where it is landed is the Klissans'), questplanet (the id of the planet of its first text
 // quest, 0 if none), scriptbattle (the GRobotStatus the last script battle gave its script: 2 won,
 // 3 failed, 0 none yet), scriptbattles (the scripts' planetary battles waiting in this copy's queue,
-// another human's too), scriptowner:<script> (the number of the human a running script belongs to,
+// another human's too), scriptquests (the same for the scripts' text quests), scriptowner:<script> (the number of the human a running script belongs to,
 // 0 the whole galaxy's, -1 no such script running; checklist p6-owner), menuwins (the main menu's planetary battles won so far: the "won" of
 // its "won/total", from robotcomplate.dat in the profile), terron (0: no Terron in the galaxy, 1: it is
 // there, 2: beaten, destroyed at the day's end).
@@ -1504,6 +1505,8 @@ begin
       Continue;
     Cell := Script.InitCode.LocalVar.GetVarNE(WideString(Copy(Which, Dot + 1, MaxInt)));
     if Cell = nil then
+      Cell := SharedScriptVariables.GetVarNE(WideString(Copy(Which, Dot + 1, MaxInt)));
+    if Cell = nil then
       raise Exception.CreateFmt('script has no variable %s', [Which]);
     Exit(Cell.AsInteger);
   end;
@@ -1522,6 +1525,9 @@ begin
     if Pos(LowerCase(ScriptName), LowerCase(string(Script.ScriptFileName))) = 0 then
       Continue;
     Cell := Script.InitCode.LocalVar.GetVarNE(WideString(VarName));
+    // A variable the script shares with others (another script declares it, e.g. request_dialog).
+    if Cell = nil then
+      Cell := SharedScriptVariables.GetVarNE(WideString(VarName));
     if Cell = nil then
       raise Exception.CreateFmt('script %s has no variable %s', [ScriptName, VarName]);
     Cell.AsInteger := Value;
@@ -1707,6 +1713,8 @@ begin
     Exit(LastScriptBattleStatus);
   if Word = 'scriptbattles' then
     Exit(QueuedPlanetaryBattles.Count);
+  if Word = 'scriptquests' then
+    Exit(QueuedTextQuests.Count);
   if Copy(Word, 1, 12) = 'scriptowner:' then
   begin
     if (Galaxy = nil) or CoopSnapshotLoadPending then

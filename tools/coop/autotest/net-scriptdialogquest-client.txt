@@ -1,0 +1,73 @@
+# Script quests from a client's dialogue, client side (with net-scriptdialogquest-host.txt): the
+# client's ranger lands at its government's planet, where the host starts PC_pla03 for it. In the
+# government the script's dialogue offers its quest; the client takes it, and the quest screen
+# opens on its copy (parked). It wins the quest (a test step), drops its request and sends the
+# result with GQuestStatus 2; the script's sequel is the host's, which kept the request when it
+# repeated the dialogue. The sequel sends the ranger to the government (GotoGov): the script's last
+# dialogue there ends it.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+land gov
+set p target 2
+endturns planet 2 == $p timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+endturns scriptowner:PC_pla03 == 2 timeout=600   # the host started it for this ranger
+assert scriptvar:PC_pla03.request_dialog == 1   # and asked for its dialogue (a variable the scripts share)
+waitfor screen=planet timeout=120
+waitfor idle
+set r net:refused
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+answers
+shot client-dialogue
+assert govexit == 0                        # the script's dialogue holds the government
+set n net:applied
+answer 1                                   # planet~: takes the quest
+waitfor screen=quest timeout=60
+waitfor idle
+wait 2000
+shot client-scriptquest
+assert scriptvar:PC_pla03.quest_status == 1
+assert net:parked == 1
+cheat questend success
+waitfor screen=planet timeout=120
+assert net:results == 1                    # the sequel is the host's: the snapshot after it may already load
+waitfor net:applied > $n timeout=300       # the host's galaxy with the result
+# The host's sequel (quest_status 2) asked for the government (GotoGov), which opens by itself:
+# the script's last dialogue there (the planet's thanks, quest_status 4, the ranger out of it).
+waitfor screen=government timeout=120
+waitfor idle
+wait 1500
+answers
+shot client-after-quest
+assert net:parked == 0
+assert scriptquests == 0
+assert scriptvar:PC_pla03.quest_status == 4
+answer 1                                   # its only answer leads back to the planet
+waitfor screen=planet timeout=60
+waitfor idle
+wait 1500
+assert net:mismatched == 0
+assert net:refused == $r
+set n net:applied
+click PM_EndTurn
+waitfor net:applied > $n timeout=300
+waitfor idle
+assert net:mismatched == 0
+assert scriptowner:PC_pla03 == -1          # the script ended with its last dialogue
+shot client-last
+end

@@ -58,8 +58,11 @@ unit CoopCommands;
 //     days, u8 what it was (qs*), u8 how it ended (qo*), u8 1 if it completes the government's
 //     quest (CompleteOnFinish), i32 the planet's relation change on success, i32 the money the
 //     ranger got (negative: lost), u16 count and per galaxy-wide script variable it set str name,
-//     i32 value, u16 count and u32 ids of the items the client's ranger got. Made on the day the
-//     quest began, so the host takes it on a later day too.
+//     i32 value (for qsScript the variables of the quest's script, or galaxy-wide ones where it has
+//     none), u16 count and u32 ids of the items the client's ranger got; for qsScript then i32 the
+//     script's index in Galaxy.Scripts (-1 none) and u8 the GQuestStatus the quest gave it (2
+//     success, 3 failure; 0 the quest was left and waits). Made on the day the quest began, so the
+//     host takes it on a later day too.
 //     For a planetary battle (mgPlanetBattle, checklist p5-robots): location (the planet; the
 //     Terron for pbTerron), u8 whose battle (pb*), i32 map id, i32 difficulty (the government's
 //     support: 1 none, 2 reinforcements, 3 bombardment; 1 for the Terron), i32 how it ended (2 lost,
@@ -134,7 +137,7 @@ const
   qsNone = 0;
   qsGovernment = 1;       // the government's planet quest at this planet
   qsPrison = 2;           // the prison's quest
-  qsScript = 3;           // a quest a script queued (its script's sequel is not carried yet)
+  qsScript = 3;           // a quest a script queued; the host resumes the script (GQuestStatus)
 
   // How a text quest ended.
   qoLeft = 0;             // the screen closed without an end (a script quest's exit button)
@@ -315,7 +318,7 @@ function ItemHasActionCode(Item: TItem): Boolean;
 // items Human got (Items).
 procedure WriteQuestResult(Buffer: TBufEC; Human: TPlayer; StartTurn, Days: Integer; Source, Outcome: Byte;
     Completed: Boolean; RelationDelta, Money: Integer; const ExtNames: array of WideString;
-    const ExtValues: array of Integer; const Items: array of TItem);
+    const ExtValues: array of Integer; const Items: array of TItem; ScriptIndex: Integer; ScriptStatus: Byte);
 
 // Human has fought the planetary battle MapId of Source (pb*) at its planet (ckMinigameResult):
 // Difficulty, Mode (2 lost, 3 won, 4 cancelled), the battle's Statistics, the Money Human got and
@@ -3991,7 +3994,7 @@ end;
 
 procedure WriteQuestResult(Buffer: TBufEC; Human: TPlayer; StartTurn, Days: Integer; Source, Outcome: Byte;
     Completed: Boolean; RelationDelta, Money: Integer; const ExtNames: array of WideString;
-    const ExtValues: array of Integer; const Items: array of TItem);
+    const ExtValues: array of Integer; const Items: array of TItem; ScriptIndex: Integer; ScriptStatus: Byte);
 var
   I: Integer;
 begin
@@ -4015,6 +4018,11 @@ begin
   Buffer.AddWord(Length(Items));
   for I := 0 to High(Items) do
     Buffer.AddDWord(Items[I].Id);
+  if Source = qsScript then
+  begin
+    Buffer.AddInt32(ScriptIndex);
+    Buffer.AddByte(ScriptStatus);
+  end;
 end;
 
 procedure WriteBattleResult(Buffer: TBufEC; Human: TPlayer; Source: Byte; MapId, Difficulty, Mode: Integer;
@@ -4112,20 +4120,19 @@ begin
   end;
   Script := Galaxy.Scripts[ScriptIndex];
   Request := nil;
+  // The battle waits for Human: the request's human (a script's owner, or the client whose
+  // dialogue asked for it), or, from a save without them, the script's owner.
   for I := 0 to QueuedPlanetaryBattles.Count - 1 do
-    if PScriptPBRequest(QueuedPlanetaryBattles[I]).Script = Script then
+    if (PScriptPBRequest(QueuedPlanetaryBattles[I]).Script = Script)
+        and ((PScriptPBRequest(QueuedPlanetaryBattles[I]).CoopHuman = Human)
+            or ((PScriptPBRequest(QueuedPlanetaryBattles[I]).CoopHuman = nil) and (Script.CoopOwner = Human))) then
     begin
       Request := QueuedPlanetaryBattles[I];
       Break;
     end;
   if Request = nil then
   begin
-    Text := WideFormat('script %d (%s) has no planetary battle waiting', [ScriptIndex, Script.ScriptFileName]);
-    Exit;
-  end;
-  if Script.CoopOwner <> Human then
-  begin
-    Text := WideFormat('the planetary battle of script %d (%s) is not the ranger''s', [ScriptIndex, Script.ScriptFileName]);
+    Text := WideFormat('script %d (%s) has no planetary battle waiting for the ranger', [ScriptIndex, Script.ScriptFileName]);
     Exit;
   end;
   if (MapId >= 0) and (RobotMapIdByFile(Request.MapName) <> MapId) then
@@ -4160,9 +4167,12 @@ begin
   CompleteScriptPlanetaryBattle(Request, Status);
   // The host's own screens do not resume another human's script.
   ResumingScript := nil;
-  if (QueuedTextQuests.Count > Quests) or (QueuedArcadeBattles.Count > Arcades) or (QueuedVideos.Count > Videos) then
-    Text := Text + WideFormat('; not carried to the client: %d text quests, %d arcade battles, %d videos',
-        [QueuedTextQuests.Count - Quests, QueuedArcadeBattles.Count - Arcades, QueuedVideos.Count - Videos]);
+  // A text quest the sequel asks for waits for the ranger and goes with the next snapshot.
+  if QueuedTextQuests.Count > Quests then
+    Text := Text + WideFormat('; it asks for %d text quests', [QueuedTextQuests.Count - Quests]);
+  if (QueuedArcadeBattles.Count > Arcades) or (QueuedVideos.Count > Videos) then
+    Text := Text + WideFormat('; not carried to the client: %d arcade battles, %d videos',
+        [QueuedArcadeBattles.Count - Arcades, QueuedVideos.Count - Videos]);
   Result := True;
 end;
 
@@ -4639,6 +4649,10 @@ var
   ClientIds, Before: TItemIds;
   Variable: TVarEC;
   Done: UnicodeString;
+  ScriptIndex, Quests, Arcades, Battles: Integer;
+  ScriptStatus: Byte;
+  Script: TScript;
+  Request: PQueuedTextQuest;
 begin
   Result := False;
   Minigame := Buffer.GetByte;
@@ -4671,8 +4685,43 @@ begin
   SetLength(ClientIds, Count);
   for I := 0 to Count - 1 do
     ClientIds[I] := Buffer.GetUInt32;
+  ScriptIndex := -1;
+  ScriptStatus := 0;
+  if Source = qsScript then
+  begin
+    ScriptIndex := Buffer.GetInt32;
+    ScriptStatus := Buffer.GetByte;
+  end;
   if Text <> '' then
     Exit;
+  // A script's quest: the request of Human's that waits in the host's queue for that script (the
+  // host's day or its repeat of the client's dialogue queued it).
+  Script := nil;
+  Request := nil;
+  if Source = qsScript then
+  begin
+    if (ScriptIndex < -1) or (ScriptIndex >= Galaxy.Scripts.Count) then
+    begin
+      Text := WideFormat('a script''s quest for script %d, the host has %d scripts', [ScriptIndex, Galaxy.Scripts.Count]);
+      Exit;
+    end;
+    if not (ScriptStatus in [Ord(sqsNone), Ord(sqsSuccess), Ord(sqsFailure)]) then
+    begin
+      Text := WideFormat('a script''s quest ended with GQuestStatus %d', [ScriptStatus]);
+      Exit;
+    end;
+    if ScriptIndex >= 0 then
+      Script := Galaxy.Scripts[ScriptIndex];
+    for I := 0 to QueuedTextQuests.Count - 1 do
+      if (PQueuedTextQuest(QueuedTextQuests[I]).Script = Script)
+          and ((PQueuedTextQuest(QueuedTextQuests[I]).CoopHuman = Human)
+              or ((PQueuedTextQuest(QueuedTextQuests[I]).CoopHuman = nil) and (Script <> nil)
+                  and (Script.CoopOwner = Human))) then
+      begin
+        Request := QueuedTextQuests[I];
+        Break;
+      end;
+  end;
   if (StartTurn > Galaxy.CurrentTurn) or (Days < 0) or (Days > 100000) then
   begin
     Text := WideFormat('a quest of %d days begun on day %d, the host is on day %d', [Days, StartTurn, Galaxy.CurrentTurn]);
@@ -4682,7 +4731,12 @@ begin
   Human.SetMoney(Integer(Min(Int64(MaxInt), Max(Int64(0), Int64(Human.Money) + Money))));
   for I := 0 to High(ExtNames) do
   begin
-    Variable := SharedScriptVariables.GetVarNE(ExtNames[I]);
+    // As the quest screen's ExportExternalParameters: the quest's script's own variable first.
+    Variable := nil;
+    if Script <> nil then
+      Variable := Script.InitCode.LocalVar.GetVarNE(ExtNames[I]);
+    if Variable = nil then
+      Variable := SharedScriptVariables.GetVarNE(ExtNames[I]);
     if (Variable <> nil) and (Variable.RealVType = vkInt) then
       Variable.SetInt(ExtValues[I]);
   end;
@@ -4709,7 +4763,30 @@ begin
       if (Outcome = qoFailure) and Human.InPrison then
         FinishPrisonQuestFailure;
     qsScript:
-      Done := ', its script''s sequel is not carried';
+      if Request = nil then
+        Done := WideFormat(', no quest of script %d waits for the ranger', [ScriptIndex])
+      else if ScriptStatus = Ord(sqsNone) then
+        Done := ', the quest waits for the ranger again'
+      else
+      begin
+        Quests := QueuedTextQuests.Count;
+        Arcades := QueuedArcadeBattles.Count;
+        Battles := QueuedPlanetaryBattles.Count;
+        CompleteScriptTextQuest(Request, TScriptQuestStatus(ScriptStatus));
+        // The host's own screens do not resume another human's script.
+        ResumingScript := nil;
+        if Script <> nil then
+          Done := WideFormat(', script %d (%s) resumed with GQuestStatus %d', [ScriptIndex,
+              Script.ScriptFileName, ScriptStatus])
+        else
+          Done := ', the quest was no script''s';
+        // What the sequel asks for waits for the ranger and goes with the next snapshot.
+        if (QueuedTextQuests.Count > Quests - 1) or (QueuedPlanetaryBattles.Count > Battles) then
+          Done := Done + WideFormat('; it asks for %d text quests and %d planetary battles more',
+              [QueuedTextQuests.Count - Quests + 1, QueuedPlanetaryBattles.Count - Battles]);
+        if QueuedArcadeBattles.Count > Arcades then
+          Done := Done + WideFormat('; not carried to the client: %d arcade battles', [QueuedArcadeBattles.Count - Arcades]);
+      end;
   end;
   if Outcome = qoDeath then
     Done := ', the death is not carried';

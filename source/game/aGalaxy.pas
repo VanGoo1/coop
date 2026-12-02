@@ -366,6 +366,8 @@ type
     procedure SaveHumanPlayers(Buffer: TBufEC);
     procedure SaveScriptOwners(Buffer: TBufEC);
     procedure LoadScriptOwners(Buffer: TBufEC);
+    function CoopHumanId(Human: TObject): Cardinal;
+    function CoopHumanById(Id: Cardinal): TObject;
     function HasOtherHuman(Star: TObject): Boolean;
     function HasOtherHumanInSpace(Star: TObject): Boolean;
     procedure RunDeferredHumanStars(SkipStar: TObject);
@@ -3667,11 +3669,31 @@ end;
 // of the whole galaxy), then the scripts' planetary battles that wait (StartRobots): another
 // human's in hot-seat, a network client's on the host, which the snapshot carries to it. Each is
 // its script's index (-1 none), the map and the four texts.
+function TGalaxy.CoopHumanId(Human: TObject): Cardinal;
+begin
+  if (Human <> nil) and (HumanPlayers.IndexOf(Human) >= 0) then
+    Result := TPlayer(Human).Id
+  else
+    Result := 0;
+end;
+
+function TGalaxy.CoopHumanById(Id: Cardinal): TObject;
+var
+  I: Integer;
+begin
+  Result := nil;
+  if Id <> 0 then
+    for I := 0 to HumanPlayers.Count - 1 do
+      if TPlayer(HumanPlayers[I]).Id = Id then
+        Exit(HumanPlayers[I]);
+end;
+
 procedure TGalaxy.SaveScriptOwners(Buffer: TBufEC);
 var
   I: Integer;
   Script: TScript;
   Request: PScriptPBRequest;
+  Quest: PQueuedTextQuest;
 begin
   Buffer.AddWideChar(WideChar(Scripts.Count));
   for I := 0 to Scripts.Count - 1 do
@@ -3693,6 +3715,21 @@ begin
     Buffer.AddWideStringZ(Request.FailureText);
     Buffer.AddWideStringZ(Request.PlaceText);
   end;
+  // Then the human each request is for (0 none, CoopHuman): the battles' in the same order, and the
+  // scripts' text quests that wait (StartTextQuest), each its script's index, its human and its
+  // name and captions. A loader of 2026-12-02 stops before this part.
+  for I := 0 to QueuedPlanetaryBattles.Count - 1 do
+    Buffer.AddDWord(CoopHumanId(PScriptPBRequest(QueuedPlanetaryBattles[I]).CoopHuman));
+  Buffer.AddWideChar(WideChar(QueuedTextQuests.Count));
+  for I := 0 to QueuedTextQuests.Count - 1 do
+  begin
+    Quest := QueuedTextQuests[I];
+    Buffer.AddIntegerValue(Scripts.IndexOf(Quest.Script));
+    Buffer.AddDWord(CoopHumanId(Quest.CoopHuman));
+    Buffer.AddWideStringZ(Quest.Name);
+    Buffer.AddWideStringZ(Quest.SuccessCaption);
+    Buffer.AddWideStringZ(Quest.FailureCaption);
+  end;
 end;
 
 procedure TGalaxy.LoadScriptOwners(Buffer: TBufEC);
@@ -3701,6 +3738,7 @@ var
   Id: Cardinal;
   Script: TScript;
   Request: PScriptPBRequest;
+  Quest: PQueuedTextQuest;
 begin
   Count := Buffer.GetWord;
   if Count <> Scripts.Count then
@@ -3738,7 +3776,36 @@ begin
     Request.SuccessText := Buffer.ReadWideString;
     Request.FailureText := Buffer.ReadWideString;
     Request.PlaceText := Buffer.ReadWideString;
+    Request.CoopHuman := nil;
     QueuedPlanetaryBattles.Add(Request);
+  end;
+  while QueuedTextQuests.Count > 0 do
+  begin
+    Dispose(PQueuedTextQuest(QueuedTextQuests[0]));
+    QueuedTextQuests.Delete(0);
+  end;
+  if Buffer.IsAtEnd then
+    Exit;
+  for I := 0 to QueuedPlanetaryBattles.Count - 1 do
+    PScriptPBRequest(QueuedPlanetaryBattles[I]).CoopHuman := CoopHumanById(Buffer.GetUInt32);
+  Count := Buffer.GetWord;
+  if Count > MaxSavedListCount then
+    raise EAbort.Create('Err in human players load: script text quests');
+  for I := 0 to Count - 1 do
+  begin
+    Index := Buffer.GetInt32;
+    if (Index < -1) or (Index >= Scripts.Count) then
+      raise EAbort.Create('Err in human players load: a script text quest');
+    New(Quest);
+    if Index >= 0 then
+      Quest.Script := Scripts[Index]
+    else
+      Quest.Script := nil;
+    Quest.CoopHuman := CoopHumanById(Buffer.GetUInt32);
+    Quest.Name := Buffer.ReadWideString;
+    Quest.SuccessCaption := Buffer.ReadWideString;
+    Quest.FailureCaption := Buffer.ReadWideString;
+    QueuedTextQuests.Add(Quest);
   end;
 end;
 

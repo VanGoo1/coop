@@ -1,0 +1,43 @@
+# Script quests from a client's dialogue, host side (with net-scriptdialogquest-client.txt). When
+# the client has landed at its government's planet, the host starts the planet quest script
+# PC_pla03 there for it (owner: human 2) and asks for its dialogue (request_dialog). In the
+# government the client answers that it takes the quest: the dialogue asks for text quest 61
+# (StartTextQuest). The host repeats the client's dialogue and keeps that request in its queue, for
+# the client's ranger; the client plays the quest on its copy, wins it and sends GQuestStatus 2,
+# and the host resumes the script with it as the client's ranger (quest_status 2). Its sequel sends
+# the client to the government (GotoGov), whose last dialogue the host repeats: the script ends.
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-scriptdialogquest-host.txt -ClientScript tools/coop/autotest/net-scriptdialogquest-client.txt -HostArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+assert scriptowner:PC_pla03 == -1
+endturns planet 2 > 0 timeout=900          # the client's ranger is at its government's planet
+cheat script 2 PC_pla03
+assert scriptowner:PC_pla03 == 2           # the client's script
+cheat scriptvar PC_pla03 request_dialog 1  # its dialogue at the planet's government
+assert scriptvar:PC_pla03.quest_status == 0
+endturns scriptquests >= 1 timeout=900     # the client's dialogue asked for the quest; the host keeps it
+assert scriptvar:PC_pla03.quest_status == 1
+set r net:refused
+endturns net:results >= 1 timeout=900      # the client's result
+assert net:refused == $r
+assert scriptquests == 0
+# The script resumed with GQuestStatus 2 (its log line); the client's last dialogue may follow at once.
+endturns net:clients == 0 timeout=900      # until the client has checked the next day and left
+assert net:refused == $r
+assert scriptowner:PC_pla03 == -1          # its last dialogue at the client's government ended it
+assert net:mismatched == 0
+waitfor idle
+shot host-last
+end

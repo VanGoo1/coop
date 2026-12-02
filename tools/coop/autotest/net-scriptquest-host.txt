@@ -1,0 +1,47 @@
+# Script quests, host side (with net-scriptquest-client.txt): a script's text quest for the client's
+# ranger. When the client has landed at its government's planet, the host starts the planet quest
+# script PC_pla13 for it (owner: human 2), sets its start day and makes that planet the quest's.
+# The script's turn code runs in the host's days as the client's ranger: the ranger is on the quest
+# planet, so it asks for text quest 60 (StartTextQuest). The host does not play it: the request
+# waits in its queue for the client and the snapshot carries it there. The client wins the quest
+# and sends GQuestStatus 2 with its result; the host resumes the script as the client's ranger
+# (quest_status 2: the data disk into the client's hold).
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-scriptquest-host.txt -ClientScript tools/coop/autotest/net-scriptquest-client.txt -HostArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+assert scriptowner:PC_pla13 == -1
+endturns planet 2 > 0 timeout=900          # the client's ranger is at its government's planet
+cheat script 2 PC_pla13
+assert scriptowner:PC_pla13 == 2           # the client's script
+cheat scriptvar PC_pla13 quest_started day
+set q planet 2
+cheat scriptvar PC_pla13 quest_planet $q
+# The cheat started the script on the host only: the client's planet screen may send its scripts'
+# steps with one script fewer before the next snapshot (refused, as in net-scriptbattle).
+endturns scriptquests >= 1 timeout=900     # its turn code asked for the quest, as the client's ranger
+assert scriptvar:PC_pla13.quest_status == 1
+assert planet 2 == $q
+set r net:refused
+endturns net:results >= 1 timeout=900      # the client's result
+assert net:refused == $r
+assert scriptquests == 0
+assert scriptvar:PC_pla13.quest_status == 2   # the script got the won quest, as the client's ranger
+assert scriptowner:PC_pla13 == 2
+endturns net:clients == 0 timeout=900      # until the client has checked the next day and left
+assert net:refused == $r
+assert net:mismatched == 0
+waitfor idle
+shot host-last
+end

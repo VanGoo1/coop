@@ -126,7 +126,7 @@ procedure CoopSetParked(Kind: Byte);
 // and the client waits on its screen for the next one. Nothing on the host or in single player.
 procedure CoopQuestStarted;
 procedure CoopSendQuestResult(Source, Outcome: Byte; Days: Integer; Completed: Boolean; RelationDelta: Integer;
-    const ExtNames: array of WideString; const ExtValues: array of Integer);
+    const ExtNames: array of WideString; const ExtValues: array of Integer; ScriptIndex: Integer; ScriptStatus: Byte);
 
 // The active player's planetary battle (checklist p5-robots): it begins (the ranger is parked; a
 // client notes its items), and it ends: a client sends the host what the battle changed (Source
@@ -2512,7 +2512,7 @@ begin
 end;
 
 procedure CoopSendQuestResult(Source, Outcome: Byte; Days: Integer; Completed: Boolean; RelationDelta: Integer;
-    const ExtNames: array of WideString; const ExtValues: array of Integer);
+    const ExtNames: array of WideString; const ExtValues: array of Integer; ScriptIndex: Integer; ScriptStatus: Byte);
 var
   Command: TBufEC;
   Money: Integer;
@@ -2523,9 +2523,9 @@ begin
   Command := TBufEC.Create;
   try
     WriteQuestResult(Command, GetPlayer, QuestStartTurn, Days, Source, Outcome, Completed, RelationDelta, Money,
-        ExtNames, ExtValues, NewHumanItems(GetPlayer, QuestItemsBefore));
-    SendCommand(Command, WideFormat('text quest result: kind %d, outcome %d, %d days from day %d, money %d',
-        [Source, Outcome, Days, QuestStartTurn, Money]));
+        ExtNames, ExtValues, NewHumanItems(GetPlayer, QuestItemsBefore), ScriptIndex, ScriptStatus);
+    SendCommand(Command, WideFormat('text quest result: kind %d, outcome %d, %d days from day %d, money %d, script %d, GQuestStatus %d',
+        [Source, Outcome, Days, QuestStartTurn, Money, ScriptIndex, ScriptStatus]));
   finally
     Command.Free;
   end;

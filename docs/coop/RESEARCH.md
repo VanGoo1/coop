@@ -5,7 +5,7 @@ rediscovered. Each item says how it was established. The plan, phases and checkl
 live on [the local plan](PLAN.md); decisions and
 their reasons are in [DECISIONS.md](DECISIONS.md).
 
-Last updated: 2026-12-02 (script owners, a client's script battle).
+Last updated: 2026-12-03 (a client's script quests).
 
 ## 1. Workspace
 
@@ -809,12 +809,73 @@ DECISIONS.md, 2026-12-02. Protocol version 24.
   `net-gov`, `net-questres`, `net-battle`, `net-terronwin`, `net-arcade`, `separate`,
   `solo-battle-gov`, `solo-battle-script` passed. `net-soak` (4 players) was stopped at day 348 by
   the machine running out of memory; up to then all 144 snapshots of the 3 clients matched.
-- Not done: text quests, arcade battles and videos a client's script asks for in the host's day
+- Not done: text quests (done 2026-12-03, next section), arcade battles and videos a client's script asks for in the host's day
   (they wait unshown on the host); the UI functions of a client's script in the host's day are
   muted, so the client does not see them either; a client's own take-off does not run the
   scripts' turn code on the host (as before); one instance per human of the galaxy's scripts
   (the tutorial) and the review of which scripts are shared (`p6-review`); a hot-seat run with a
   battle waiting for the other human.
+
+### A client's script quests (2026-12-03, after `p6-owner`)
+
+DECISIONS.md, 2026-12-03. Protocol version 25.
+
+- Which scripts ask for minigames (`DATA\scripts.pkg`, zlib streams; the bytes without their zero
+  bytes read as ASCII): text quests `PC_pla13` (quest 60, turn code: the ranger on `quest_planet`,
+  relation >= 10), `PC_part4` (`STQ_Headhunter`, turn code), `PC_part5` (`STQ_Ataman1/2`),
+  `PC_part7` (pirate quests), `PC_pla03` (quest 61, from an answer of its dialogue `DialogPlanet`);
+  arcades `PC_fem_rangers` (`ABMap.map_2`, turn code, the ranger in hyperspace towards the quest
+  hole, ships made by `ConvertToABShip`/`CreateABShip`) and `PC_part5` (`ABMap.map_sky`); planetary
+  battles `PC_pla14`, `PC_part5` and two more (`Core.cmap`, `Sanatory.cmap`); video only `PC_final`
+  (`data/outro.vdo`, the ending). `StartVideo` is a UI function (`ScriptUiMuted`), so a client's
+  script in the host's day queues none.
+- Every request record (`TScriptTQRequest`, `AB`, `PB`, `VD`) has `CoopHuman`, set by `SF_StartTextQuest`,
+  `SF_StartAB`, `SF_StartRobots`, `SF_StartVideo` to `CoopRequestHuman` (`GetPlayer`: the owner while
+  its code runs as the owner, the client's human while the host repeats its dialogue, the active
+  player for a script of the whole galaxy). `RequestIsLocal` goes by it (by the script's owner when
+  nil: an older save), so `BringLocalRequestToFront` and `HasLocalRequest` show a request only on its
+  human's copy or turn.
+- Co-op save block, after the planetary battles (read only when the buffer goes on, so the saves of
+  2026-12-02 load): u32 human id per planetary battle (0 none), u16 count of waiting script text
+  quests, each i32 script index (-1 none), u32 human id, wide strings name, success and failure
+  captions. Loading replaces `QueuedTextQuests` (cleared also from a save without them).
+- Client: `TfPlanetQuest` notes the quest's script (`CoopQuestScript`); `FinishQueuedTextQuest`
+  replaces `CompleteQueuedTextQuest` there: on a network client the request leaves the queue
+  (`DropScriptTextQuest`) without the turn code, and the status goes with the result. The ext_
+  variables sent are the script's own where it has them, else galaxy-wide (as
+  `ExportExternalParameters`). `ckMinigameResult`/`mgTextQuest` with `qsScript` adds i32 script
+  index and u8 GQuestStatus (2 success, 3 failure, 0 left: the request waits).
+- Host (`MinigameResult`): the request for that script whose `CoopHuman` is the sender (or, nil,
+  whose script it owns); the ext variables go to the script first; then
+  `CompleteScriptTextQuest(Request, Status)` as the client's human (active), `ResumingScript` cleared.
+  Text quests and planetary battles the sequel asks for wait for the client and go with the next
+  snapshot; arcades are logged as not carried.
+- A client's dialogue (`CoopDialogs.DialogTrace`): the text quests and planetary battles the host's
+  repeat queues are moved into the host's queues (logged "waiting for the client's ranger"), no
+  longer dropped. `ScriptBattleResult` now matches a battle by its `CoopHuman` too, so a battle a
+  client's dialogue asks for (also of a script of the whole galaxy) is taken.
+- `GotoGov` sets `PendingDockDialogue` of the ranger the script runs as; it is in the snapshot, so a
+  sequel the host runs sends the client to its government (seen in `net-scriptdialogquest`).
+- Autotest: `scriptquests` (`QueuedTextQuests.Count`); `cheat scriptvar` and `scriptvar:` reach a
+  variable the script shares with others (`SharedScriptVariables`, e.g. `request_dialog`, declared
+  by another script).
+- Runs (Win64, one PC): `net-scriptquest-*.txt` (`20261203-002833-net`): PC_pla13 started by the
+  host for the client on its government's planet, made the quest's; the host's day queued quest 60
+  for the client (owner 2), the snapshot carried it, the quest screen opened on the client (parked),
+  the test step won it, the client sent script 16 / GQuestStatus 2; the host resumed the script as
+  the client's ranger (quest_status 2, the data disk in the client's hold, `items` up). One refusal,
+  expected: the cheat starts the script on the host only. `net-scriptdialogquest-*.txt`
+  (`20261203-002732-net`): PC_pla03 for the client with `request_dialog` 1; the client's answer in
+  its government queued quest 61 on both copies, the client won it, the host resumed the script
+  (quest_status 2, `GotoGov`); the snapshot sent the client to its government, whose last dialogue
+  (quest_status 4, `ShipOut`) the host repeated; the script ended on both, no refusal, no mismatch.
+- Regressions after the change: `net-scriptbattle`, `net-questres`, `net-dialog`, `net-station`,
+  `net-gov`, `net-conflicts`, `separate`, `solo-battle-script` (`20261203-004611`) passed. A first
+  `solo-battle-script` run (`20261203-003052`) stopped logging on the star map of day 302, before any
+  script, right after "screen starmap with a dialog" (the autotest timed out); not seen again.
+- Not done: the arcades scripts ask for (their ships are made on the host), Keller's reward, a death
+  in a quest (`qoDeath`: single play frees the player), videos (the ending, `p6-ending`); the UI
+  functions of a client's script in the host's day are still muted (`ScriptUiMuted`).
 
 ### The black hole's arcade in a network game (2026-12-01, checklist `p5-arcade`)
 

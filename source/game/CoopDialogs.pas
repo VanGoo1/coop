@@ -901,9 +901,27 @@ begin
       on E: Exception do
         Problem := WideFormat('step %d of %d (%s) failed: %s', [Done + 1, Count, StepName(Trace[Done].Kind), UnicodeString(E.Message)]);
     end;
-    // What the scripts asked the screens to show next is the client's to show.
+    // What the scripts asked the screens to show next is the client's to show. Its text quests and
+    // planetary battles wait in the host's queues as well, for Human (the active player now): the
+    // result the client sends resumes the script here, and the snapshots carry them meanwhile.
+    if Problem = '' then
+    begin
+      if (QueuedTextQuests.Count > 0) or (QueuedPlanetaryBattles.Count > 0) then
+        Dropped := WideFormat('; waiting for the client''s ranger: %d text quests, %d planetary battles',
+            [QueuedTextQuests.Count, QueuedPlanetaryBattles.Count]);
+      while QueuedTextQuests.Count > 0 do
+      begin
+        SavedQuests.Add(QueuedTextQuests[0]);
+        QueuedTextQuests.Delete(0);
+      end;
+      while QueuedPlanetaryBattles.Count > 0 do
+      begin
+        SavedBattles.Add(QueuedPlanetaryBattles[0]);
+        QueuedPlanetaryBattles.Delete(0);
+      end;
+    end;
     if HasPendingScriptRequests then
-      Dropped := WideFormat('; left to the client: %d text quests, %d arcade battles, %d planetary battles, %d videos%s',
+      Dropped := Dropped + WideFormat('; left to the client: %d text quests, %d arcade battles, %d planetary battles, %d videos%s',
           [QueuedTextQuests.Count, QueuedArcadeBattles.Count, QueuedPlanetaryBattles.Count, QueuedVideos.Count,
           BoolToStr(ScriptTakeoffRequested, ', a take-off', '')]);
   finally

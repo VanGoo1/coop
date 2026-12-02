@@ -1,0 +1,51 @@
+# Script quests, client side (with net-scriptquest-host.txt): the client's ranger lands at its
+# government's planet, where the host starts PC_pla13 for it and makes that planet the quest's. The
+# host's day asks for the script's text quest there; the snapshot brings the request, and the quest
+# screen opens on the client, parked. The client wins it (a test step), drops its request and sends
+# the result with GQuestStatus 2: the script's sequel is the host's, and the snapshot after it has
+# the quest's data disk in the client's hold.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+land gov
+set p target 2
+endturns planet 2 == $p timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+set h items 2
+endturns screen=quest timeout=900          # the host's day asked for the script's quest for this ranger
+waitfor idle
+wait 2000
+shot client-scriptquest
+assert scriptowner:PC_pla13 == 2
+assert net:parked == 1
+set n net:applied
+cheat questend success
+waitfor screen=planet timeout=120
+assert net:results == 1                    # the sequel is the host's: the snapshot after it may already load
+waitfor net:applied > $n timeout=300       # the host's galaxy with the result
+waitfor idle
+assert net:parked == 0
+assert scriptvar:PC_pla13.quest_status == 2
+assert scriptquests == 0
+assert items 2 > $h                         # the quest's data disk
+shot client-after-quest
+assert net:mismatched == 0
+assert net:refused <= 1                    # the cheat started the script on the host only (see the host)
+set n net:applied
+click PM_EndTurn
+waitfor net:applied > $n timeout=300
+waitfor idle
+assert net:mismatched == 0
+shot client-last
+end

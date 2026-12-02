@@ -659,3 +659,22 @@ of them is reviewed (`p6-review`) or gets one instance per human (the tutorial).
 Chosen over making scripts shared by everyone (the original's one player per script would then
 have been whichever human was active), which gave the host's ranger a client's quest battle.
 
+## 2026-12-03: A script's request belongs to the human it was made for; the host keeps a client's
+
+Every request a script makes (a text quest, an arcade or planetary battle, a video) notes the human
+it is for: the one the script runs as when it asks (its owner in the host's day, the client whose
+dialogue the host repeats, the active player for a script of the whole galaxy). Only that human's
+copy (or turn, in hot-seat) shows it. The host keeps every request of a client's in its own queues,
+the ones a client's dialogue made too, and the snapshot carries the text quests and planetary
+battles to the client. The client plays them, drops its request and sends how they ended; the host
+resumes the script as the client's ranger, so a script's sequel is computed once, on the host.
+
+- A script's text quest: the client sends GQuestStatus and the quest's ext_ variables (the script's
+  own first) with the quest's result; a left quest (status 0) waits for the client again.
+- A client's dialogue no longer drops what it asks for on the host: that request is how the host
+  knows the client's result is due.
+
+Chosen over going by the script's owner alone (p6-owner): the scripts of the whole galaxy have none,
+and on the host their requests from a client's dialogue would have looked like the host's own. The
+arcades scripts ask for are not carried yet: their ships are arcade objects made on the host.
+

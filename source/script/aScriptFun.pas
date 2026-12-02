@@ -8642,6 +8642,7 @@ begin
   else
     Request.FailureCaption := '';
   Request.Script := CurrentScript;
+  Request.CoopHuman := CoopRequestHuman;
   QueuedTextQuests.Add(Request);
   if CurrentScript <> nil then
     CurrentScript.InitCode.LocalVar.NamedItems['GQuestStatus'].AsInteger := Ord(sqsQueued);
@@ -8825,6 +8826,7 @@ begin
   Request.BackgroundId := 0;
   Request.BackgroundMapName := '';
   Request.Script := CurrentScript;
+  Request.CoopHuman := CoopRequestHuman;
   Request.Ships := TObjectList.Create;
   while StagedArcadeShips.Count > 0 do
   begin
@@ -8867,6 +8869,7 @@ begin
   else
     Request.StartText := '621' + Request.StartText;
   Request.Script := CurrentScript;
+  Request.CoopHuman := CoopRequestHuman;
   QueuedPlanetaryBattles.Add(Request);
   if CurrentScript <> nil then
     CurrentScript.InitCode.LocalVar.NamedItems['GRobotStatus'].AsInteger := 1;
@@ -12835,6 +12838,7 @@ begin
     Request.Video := av[1].AsString;
     Request.Soundtrack := av[2].AsString;
     Request.Script := CurrentScript;
+    Request.CoopHuman := CoopRequestHuman;
     QueuedVideos.Add(Request);
     if CurrentScript <> nil then
       CurrentScript.InitCode.LocalVar.NamedItems['GVideoStatus'].AsInteger := 1;

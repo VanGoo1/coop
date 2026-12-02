@@ -210,6 +210,10 @@ var
   CoopQuestOutcome: Byte = qoLeft;
   CoopQuestCompleted: Boolean = False;
   CoopQuestRelationDelta: Integer = 0;
+  // A script's quest (qsScript): its script (a TScript) and the GQuestStatus the quest gave it,
+  // which a network client sends the host instead of running the script's sequel itself.
+  CoopQuestScript: TObject = nil;
+  CoopQuestScriptStatus: Byte = 0;
 
 type
   TQuestStatsActionGI = class(TGraphButtonGI)
@@ -1599,6 +1603,8 @@ begin
     CoopQuestOutcome := qoLeft;
     CoopQuestCompleted := False;
     CoopQuestRelationDelta := 0;
+    CoopQuestScript := nil;
+    CoopQuestScriptStatus := Ord(sqsNone);
     ActiveQueuedTextQuest := nil;
     if Galaxy <> nil then
       EvictMainMenuShipCachesWhenAddressSpaceHigh;
@@ -1689,6 +1695,7 @@ begin
       Quest.RangerText.Text := GetPlayer.Name;
       Stage := 12;
       CoopQuestSource := qsScript;
+      CoopQuestScript := ActiveQueuedTextQuest.Script;
       StartLoadedQuest;
       Stage := 13;
     end
@@ -1775,6 +1782,15 @@ begin
   end;
 end;
 
+// The index of the quest's script in the galaxy (CoopQuestScript), -1 none.
+function CoopQuestScriptIndex: Integer;
+begin
+  if (Galaxy = nil) or (CoopQuestScript = nil) then
+    Result := -1
+  else
+    Result := Galaxy.Scripts.IndexOf(CoopQuestScript);
+end;
+
 procedure TfPlanetQuest.OnClose;
 var
   Money, CappedMoney: Int64;
@@ -1808,18 +1824,24 @@ begin
       CappedMoney := Money;
     Player.SetMoney(Integer(CappedMoney));
   end;
-  // The galaxy-wide script variables the quest's ext_ parameters went to (ExportExternalParameters);
-  // a script's own quest keeps them in that script, which the host does not have.
+  // The script variables the quest's ext_ parameters went to (ExportExternalParameters): a script's
+  // own quest's go to that script's where it has them (a network client's: its sequel is the
+  // host's), the rest galaxy-wide.
   ExtNames := nil;
   ExtValues := nil;
-  if (Quest <> nil) and (CoopQuestSource in [qsGovernment, qsPrison]) then
+  if (Quest <> nil) and ((CoopQuestSource in [qsGovernment, qsPrison])
+      or ((CoopQuestSource = qsScript) and CoopIsNetworkClient)) then
     for I := 1 to Quest.GetParameterCount do
       if FindTextPosW('ext_', Quest.GetParameter(I).NameText.Text) = 1 then
       begin
         Name := Quest.GetParameter(I).NameText.Text;
         Name[1] := 'E';
         Name := 'GQuestVar' + Name;
-        Variable := SharedScriptVariables.GetVarNE(Name);
+        Variable := nil;
+        if (CoopQuestSource = qsScript) and (CoopQuestScript <> nil) then
+          Variable := TScript(CoopQuestScript).InitCode.LocalVar.GetVarNE(Name);
+        if Variable = nil then
+          Variable := SharedScriptVariables.GetVarNE(Name);
         if (Variable <> nil) and (Variable.RealVType = vkInt) then
         begin
           SetLength(ExtNames, Length(ExtNames) + 1);
@@ -1841,7 +1863,8 @@ begin
   // the ranger is back in the galaxy's days.
   if CoopQuestSource <> qsNone then
     CoopSendQuestResult(CoopQuestSource, CoopQuestOutcome, PlanetQuestScreen.DaysElapsed, CoopQuestCompleted,
-        CoopQuestRelationDelta, ExtNames, ExtValues);
+        CoopQuestRelationDelta, ExtNames, ExtValues, CoopQuestScriptIndex, CoopQuestScriptStatus);
+  CoopQuestScript := nil;
   CoopQuestSource := qsNone;
   CoopSetParked(ParkNone);
 end;
@@ -2369,6 +2392,24 @@ begin
       GetPlayer.CurrentPlanet.SetRelationLevelToRanger(GetPlayer, rlHostile);
 end;
 
+// The script's quest on the screen ended with Status: its script resumes (CompleteQueuedTextQuest),
+// but on a network client, whose galaxy is the host's: the request leaves the queue and the status
+// goes to the host with the quest's result (OnClose), where the script resumes as this ranger.
+procedure FinishQueuedTextQuest(Status: TScriptQuestStatus);
+var
+  Request: PQueuedTextQuest;
+begin
+  Request := ActiveQueuedTextQuest;
+  ActiveQueuedTextQuest := nil;
+  if CoopIsNetworkClient then
+  begin
+    CoopQuestScriptStatus := Ord(Status);
+    DropScriptTextQuest(Request);
+  end
+  else
+    CompleteScriptTextQuest(Request, Status);
+end;
+
 procedure TfPlanetQuest.CompleteQuestSuccess(Value: Integer);
 begin
   ClearChoices;
@@ -2392,10 +2433,7 @@ begin
   RequestedScreenId := QuestReturnScreenId;
   RequestClose(1);
   if ActiveQueuedTextQuest <> nil then
-  begin
-    ActiveQueuedTextQuest := nil;
-    CompleteQueuedTextQuest(sqsSuccess);
-  end;
+    FinishQueuedTextQuest(sqsSuccess);
 end;
 
 procedure TfPlanetQuest.CompleteQuestFailure(Value: Integer);
@@ -2428,10 +2466,7 @@ begin
   end;
   RequestClose(1);
   if ActiveQueuedTextQuest <> nil then
-  begin
-    ActiveQueuedTextQuest := nil;
-    CompleteQueuedTextQuest(sqsFailure);
-  end;
+    FinishQueuedTextQuest(sqsFailure);
 end;
 
 procedure TfPlanetQuest.CompleteQuestDeath(Value: Integer);

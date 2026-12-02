@@ -499,6 +499,8 @@ type
     SuccessCaption: WideString;
     FailureCaption: WideString;
     Script: TScript;
+    // Co-op: the human the request is for (QueuedRequestHuman); last in each of the four records.
+    CoopHuman: TObject;
   end;
 
   PQueuedTextQuest = PointerToTScriptTQRequest;
@@ -509,6 +511,7 @@ type
     BackgroundId: Integer;
     BackgroundMapName: WideString;
     Script: TScript;
+    CoopHuman: TObject;
   end;
 
   PScriptDialogOverride = PointerToTDialogOverride;
@@ -520,6 +523,7 @@ type
     FailureText: WideString;
     PlaceText: WideString;
     Script: TScript;
+    CoopHuman: TObject;
   end;
 
   PScriptDialogInjection = PointerToTDialogInject;
@@ -528,6 +532,7 @@ type
     Video: WideString;
     Soundtrack: WideString;
     Script: TScript;
+    CoopHuman: TObject;
   end;
 
   PScriptDialogBlock = PointerToTDialogBlock;
@@ -661,6 +666,18 @@ procedure StopScriptRequestThread;
 procedure CompleteQueuedArcadeBattle(Status: Integer);
 
 procedure CompleteQueuedTextQuest(Status: TScriptQuestStatus);
+
+// Co-op: CompleteQueuedTextQuest for one request of the queue: the host completes a network
+// client's script quest with the status it sent (CoopCommands). The script resumes as its owner.
+procedure CompleteScriptTextQuest(Request: PQueuedTextQuest; Status: TScriptQuestStatus);
+
+// Co-op: a network client's script quest is over on the client: the request leaves its queue
+// without the script's sequel, which is the host's (the result goes there, CoopSession).
+procedure DropScriptTextQuest(Request: PQueuedTextQuest);
+
+// Co-op: the human a request queued now is for (GetPlayer: a script's owner while its code runs
+// as that human, the client whose dialogue the host repeats); nil without a galaxy.
+function CoopRequestHuman: TObject;
 
 procedure CompleteQueuedPlanetaryBattle(Status: Integer);
 
@@ -942,8 +959,44 @@ begin
     Result := PScriptVDRequest(Queue[Index]).Script;
 end;
 
+function QueuedRequestHuman(Queue: TList; Index: Integer): TObject;
+begin
+  if Queue = QueuedTextQuests then
+    Result := PQueuedTextQuest(Queue[Index]).CoopHuman
+  else if Queue = QueuedArcadeBattles then
+    Result := PScriptABRequest(Queue[Index]).CoopHuman
+  else if Queue = QueuedPlanetaryBattles then
+    Result := PScriptPBRequest(Queue[Index]).CoopHuman
+  else
+    Result := PScriptVDRequest(Queue[Index]).CoopHuman;
+end;
+
+function CoopRequestHuman: TObject;
+begin
+  if Galaxy = nil then
+    Result := nil
+  else
+    Result := GetPlayer;
+end;
+
+function ScriptHumanIsLocal(Human: TObject): Boolean; forward;
+
+// Co-op: request Index of Queue is shown on this copy now. Its human decides (the one the script
+// ran as when it asked: its owner, a client whose dialogue the host repeats, or the active player
+// for a script of the whole galaxy); a request without one (an older save) goes by its script.
+function RequestIsLocal(Queue: TList; Index: Integer): Boolean;
+var
+  Human: TObject;
+begin
+  Human := QueuedRequestHuman(Queue, Index);
+  if Human <> nil then
+    Result := ScriptHumanIsLocal(Human)
+  else
+    Result := ScriptRequestIsLocal(QueuedRequestScript(Queue, Index));
+end;
+
 // Co-op (checklist p6-owner): the first request of Queue that is shown on this copy now
-// (ScriptRequestIsLocal) is moved to the front, where the screens read it. False if there is none:
+// (RequestIsLocal) is moved to the front, where the screens read it. False if there is none:
 // another human's requests wait for it. With one human the front one is always local.
 function BringLocalRequestToFront(Queue: TList): Boolean;
 var
@@ -951,7 +1004,7 @@ var
   Request: Pointer;
 begin
   for I := 0 to Queue.Count - 1 do
-    if ScriptRequestIsLocal(QueuedRequestScript(Queue, I)) then
+    if RequestIsLocal(Queue, I) then
     begin
       if I > 0 then
       begin
@@ -969,7 +1022,7 @@ var
   I: Integer;
 begin
   for I := 0 to Queue.Count - 1 do
-    if ScriptRequestIsLocal(QueuedRequestScript(Queue, I)) then
+    if RequestIsLocal(Queue, I) then
       Exit(True);
   Result := False;
 end;
@@ -1419,11 +1472,30 @@ begin
 end;
 
 procedure CompleteQueuedTextQuest(Status: TScriptQuestStatus);
-var
-  Request: PQueuedTextQuest;
 begin
-  Request := QueuedTextQuests[0];
-  QueuedTextQuests.Delete(0);
+  CompleteScriptTextQuest(QueuedTextQuests[0], Status);
+end;
+
+procedure DropScriptTextQuest(Request: PQueuedTextQuest);
+var
+  Index: Integer;
+begin
+  Index := QueuedTextQuests.IndexOf(Request);
+  if Index < 0 then
+    Exit;
+  QueuedTextQuests.Delete(Index);
+  Dispose(Request);
+  if not HasPendingScriptRequests then
+    ResumingScript := nil;
+end;
+
+procedure CompleteScriptTextQuest(Request: PQueuedTextQuest; Status: TScriptQuestStatus);
+var
+  Index: Integer;
+begin
+  Index := QueuedTextQuests.IndexOf(Request);
+  if Index >= 0 then
+    QueuedTextQuests.Delete(Index);
   ResumingScript := Request.Script;
   if Request.Script <> nil then
   begin
