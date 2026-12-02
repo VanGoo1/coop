@@ -1,0 +1,43 @@
+# A client's script arcade at a planet, host side (with net-scriptarcade-client.txt). When the
+# client has landed, the host starts PC_pla03 for it (owner: human 2), and the script asks for an
+# arcade for its ranger as PC_part5 does at a planet (cheat scriptarcade: ConvertToABShip of a ship
+# of its star, CreateABShip of a liner with a reward item and of a warrior, StartAB). The request
+# waits in the host's queue (GABStatus 1); the snapshot carries it with its ships, and the arcade
+# opens on the client's copy (parked). The client's result takes its loot to the host, which
+# resumes the script with GABStatus 2 as the client's ranger.
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-scriptarcade-host.txt -ClientScript tools/coop/autotest/net-scriptarcade-client.txt -HostArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+assert scriptowner:PC_pla03 == -1
+endturns planet 2 == 0 timeout=900         # the client has taken off
+endturns planet 2 > 0 timeout=900          # and landed at its government's planet
+cheat script 2 PC_pla03
+assert scriptowner:PC_pla03 == 2           # the client's script
+cheat scriptarcade 2 PC_pla03
+assert scriptarcades == 1
+assert scriptvar:PC_pla03.GABStatus == 1
+set i0 items 2
+set r net:refused + 1                      # the cheat started the script on the host only: once
+endturns net:results >= 1 timeout=900      # the client's result
+assert net:refused <= $r
+assert scriptarcades == 0
+assert scriptvar:PC_pla03.GABStatus == 0   # the script resumed with 2 (its log line), then it went back to 0
+assert items 2 > $i0                       # the loot, made again with the host's ids
+endturns net:clients == 0 timeout=900      # until the client has checked the next day and left
+assert net:refused <= $r
+assert net:mismatched == 0
+waitfor idle
+shot host-last
+end

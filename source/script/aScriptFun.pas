@@ -8717,6 +8717,9 @@ begin
     else
       Ship.CreateShipVisual(Source.Graphic.GraphKey, Source.Graphic.Size.X);
     Ship.ConvertedFromGameShip := True;
+    // Co-op: its look, for the snapshot (WriteArcadeShipRecipes); the arcade reads SpawnGraphKey
+    // only for ships it makes itself.
+    Ship.SpawnGraphKey := Source.Graphic.GraphKey;
     Ship.MaxHealth := Source.GetHull.Weight;
     Ship.Health := Source.GetHull.HullPoints;
     Ship.WeaponCount := 0;
@@ -8827,6 +8830,7 @@ begin
   Request.BackgroundMapName := '';
   Request.Script := CurrentScript;
   Request.CoopHuman := CoopRequestHuman;
+  Request.CoopShips := nil;
   Request.Ships := TObjectList.Create;
   while StagedArcadeShips.Count > 0 do
   begin

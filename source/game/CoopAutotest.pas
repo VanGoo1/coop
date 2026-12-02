@@ -102,7 +102,13 @@ unit CoopAutotest;
 //   cheat battlemap <file>         every real battle (realbattles) is played on that map instead,
 //                                  e.g. Training.cmap (easy, for playtests); results go as usual
 //   cheat battlehold <ms>          such a test battle lasts that long (the game is held in it)
-//   cheat arcadeexit <hull>        in a black hole's arcade: the ship is left with hull points, gets
+//   cheat scriptarcade <human> <script> [hole]   the running script (owned by the human) asks for
+//                                  an arcade for it as PC_part5 does, now or (hole) when its ranger
+//                                  next goes into a black hole (the host runs its scripts then):
+//                                  ConvertToABShip of a ship of its star (label source),
+//                                  CreateABShip of a liner (label liner, its reward a copy of the
+//                                  human's first equipment) and of a warrior, StartAB on map_sky
+//   cheat arcadeexit <hull>        in an arcade (a black hole's or a script's): the ship is left with hull points, gets
 //                                  a copy of its first equipment and 3 units of the first goods it
 //                                  has room for, and leaves the arcade (as its exit zone does)
 //                                  (2 lost, 3 won, 4 cancelled; 0 a plain win), with made-up
@@ -184,7 +190,8 @@ unit CoopAutotest;
 // planet where it is landed is the Klissans'), questplanet (the id of the planet of its first text
 // quest, 0 if none), scriptbattle (the GRobotStatus the last script battle gave its script: 2 won,
 // 3 failed, 0 none yet), scriptbattles (the scripts' planetary battles waiting in this copy's queue,
-// another human's too), scriptquests (the same for the scripts' text quests), scriptowner:<script> (the number of the human a running script belongs to,
+// another human's too), scriptquests (the same for the scripts' text quests), scriptarcades (and for
+// their arcades), scriptowner:<script> (the number of the human a running script belongs to,
 // 0 the whole galaxy's, -1 no such script running; checklist p6-owner), menuwins (the main menu's planetary battles won so far: the "won" of
 // its "won/total", from robotcomplate.dat in the profile), terron (0: no Terron in the galaxy, 1: it is
 // there, 2: beaten, destroyed at the day's end).
@@ -202,7 +209,7 @@ implementation
 uses
   Classes, SysUtils, Types, EC_Buf, ab_MainForm, ab_Ship, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
   GI_MessageBox, GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
-  fRuinsTalk, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot;
+  fRuinsTalk, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot, aScriptFun;
 
 type
   // The galaxy is not there: no game yet, or a co-op snapshot is being loaded. A condition
@@ -1554,6 +1561,114 @@ begin
   Result := -1;
 end;
 
+// cheat scriptarcade: the arcade a script of Human's asks for with the script functions themselves.
+procedure AskScriptArcade(Human: TPlayer; const Name: string);
+var
+  I: Integer;
+  Script, SavedScript: TScript;
+  Active: TPlayer;
+  Source: TShip;
+  Reward: TItem;
+  Args: array[0..6] of TVarEC;
+
+  procedure SetArgs(const Kinds: array of TVarKind);
+  var
+    J: Integer;
+  begin
+    for J := 0 to High(Args) do
+      FreeAndNil(Args[J]);
+    for J := 0 to High(Kinds) do
+      Args[J] := TVarEC.Create(Kinds[J]);
+  end;
+
+begin
+  Script := nil;
+  for I := 0 to Galaxy.Scripts.Count - 1 do
+    if Pos(LowerCase(Name), LowerCase(string(TScript(Galaxy.Scripts[I]).ScriptFileName))) > 0 then
+    begin
+      Script := Galaxy.Scripts[I];
+      Break;
+    end;
+  if Script = nil then
+    raise Exception.CreateFmt('no running script %s', [Name]);
+  Source := nil;
+  for I := 0 to Human.CurrentStar.Ships.Count - 1 do
+    if not (TObject(Human.CurrentStar.Ships[I]) is TPlayer) and (TShip(Human.CurrentStar.Ships[I]).GetHull <> nil)
+        and (TShip(Human.CurrentStar.Ships[I]).Graphic <> nil) then
+    begin
+      Source := Human.CurrentStar.Ships[I];
+      Break;
+    end;
+  Reward := nil;
+  for I := 0 to Human.Inventory.Count - 1 do
+    if (TObject(Human.Inventory[I]) is TEquipment) and not (TObject(Human.Inventory[I]) is THull) then
+    begin
+      Reward := TEquipment(Human.Inventory[I]).Clone;
+      TEquipment(Reward).EquippedFlag := 0;
+      Break;
+    end;
+  FillChar(Args, SizeOf(Args), 0);
+  Active := GetPlayer;
+  SavedScript := CurrentScript;
+  SetActivePlayer(Human);
+  CurrentScript := Script;
+  try
+    if Source <> nil then
+    begin
+      SetArgs([vkInt, vkDword, vkInt, vkInt, vkInt, vkString]);
+      Args[1].AsDword := PtrUInt(Source);
+      Args[2].AsInteger := 0;
+      Args[3].AsInteger := 100;
+      Args[4].AsInteger := 150;
+      Args[5].AsString := 'source';
+      SF_ConvertToABShip(Args[0..5], nil);
+    end;
+    SetArgs([vkInt, vkString, vkInt, vkInt, vkInt, vkString, vkDword]);
+    Args[1].AsString := 'Ship.People.Liner';
+    Args[2].AsInteger := 0;
+    Args[3].AsInteger := 300;
+    Args[4].AsInteger := 50;
+    Args[5].AsString := 'liner';
+    Args[6].AsDword := PtrUInt(Reward);
+    SF_CreateABShip(Args, nil);
+    SetArgs([vkInt, vkString, vkInt, vkInt, vkInt]);
+    Args[1].AsString := 'Ship.People.Warrior';
+    Args[2].AsInteger := 0;
+    Args[3].AsInteger := 150;
+    Args[4].AsInteger := 150;
+    SF_CreateABShip(Args[0..4], nil);
+    SetArgs([vkInt, vkString, vkInt]);
+    Args[1].AsString := 'ABMap.map_sky';
+    Args[2].AsInteger := 4;
+    SF_StartAB(Args[0..2], nil);
+  finally
+    CurrentScript := SavedScript;
+    SetActivePlayer(Active);
+    for I := 0 to High(Args) do
+      Args[I].Free;
+  end;
+  if Source <> nil then
+    TestLogW(WideFormat('  %s asks for an arcade for %s: ship %d converted, reward item %d; %d arcades queued',
+        [Script.ScriptFileName, Human.Name, Source.Id, Reward.Id, QueuedArcadeBattles.Count]))
+  else
+    TestLogW(WideFormat('  %s asks for an arcade for %s: no ship to convert, reward item %d; %d arcades queued',
+        [Script.ScriptFileName, Human.Name, Reward.Id, QueuedArcadeBattles.Count]));
+end;
+
+var
+  HoleArcadeHuman: TPlayer = nil;
+  HoleArcadeScript: string = '';
+
+// cheat scriptarcade ... hole: the host's scripts run for a client's ranger that went into a hole.
+procedure AskHoleArcade(Human: TObject);
+begin
+  if Human <> HoleArcadeHuman then
+    Exit;
+  HoleArcadeHuman := nil;
+  HoleEntryHook := nil;
+  AskScriptArcade(TPlayer(Human), HoleArcadeScript);
+end;
+
 procedure StartScriptFor(Human: TPlayer; const Name: string);
 var
   Active: TPlayer;
@@ -1715,6 +1830,8 @@ begin
     Exit(QueuedPlanetaryBattles.Count);
   if Word = 'scriptquests' then
     Exit(QueuedTextQuests.Count);
+  if Word = 'scriptarcades' then
+    Exit(QueuedArcadeBattles.Count);
   if Copy(Word, 1, 12) = 'scriptowner:' then
   begin
     if (Galaxy = nil) or CoopSnapshotLoadPending then
@@ -2734,6 +2851,18 @@ begin
         AddPlanetLoot(HumanAt(Words[2]))
       else if LowerCase(Words[1]) = 'script' then
         StartScriptFor(HumanAt(Words[2]), Words[3])
+      else if LowerCase(Words[1]) = 'scriptarcade' then
+      begin
+        if (Words.Count > 4) and (LowerCase(Words[4]) = 'hole') then
+        begin
+          HoleArcadeHuman := HumanAt(Words[2]);
+          HoleArcadeScript := Words[3];
+          HoleEntryHook := AskHoleArcade;
+          TestLog('  the arcade waits for its black hole');
+        end
+        else
+          AskScriptArcade(HumanAt(Words[2]), Words[3]);
+      end
       else if LowerCase(Words[1]) = 'scriptvar' then
         SetScriptVar(Words[2], Words[3], ValueAt(Words, 4))
       else if LowerCase(Words[1]) = 'battleresult' then

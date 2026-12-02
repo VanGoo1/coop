@@ -5,6 +5,8 @@ unit ab_ShipAI;
 interface
 
 uses
+  Classes,
+  EC_Buf,
   GI_Tail,
   ab_Global,
   ab_Object,
@@ -92,10 +94,25 @@ type
     procedure FollowDestinationRoute;
   end;
 
+// Co-op (after checklist p6-owner): the ships a script staged for its arcade (CreateABShip,
+// ConvertToABShip), as a snapshot carries a network client's arcade request to it: u16 count, and
+// per ship u8 converted from a galaxy ship, str its graphic, u8 a ruins' look, i32 its diameter,
+// i32 health, i32 max health, i32 weapon count, per weapon slot (5) u8 item type (0 none) and u32
+// slot data (these for a converted ship), u8 team, i32 health and damage percents, str label,
+// u8 random rewards disabled, u8 reward (0 none, 1 an item: u8 item type, then the item as the
+// save writes it, length-prefixed).
+procedure WriteArcadeShipRecipes(Buffer: TBufEC; Ships: TList);
+// The ships of Recipes, made again into Ships (the arcade opens on the client).
+procedure BuildArcadeShips(Recipes: TBufEC; Ships: TList);
+
 implementation
 
 uses
   Math,
+  SysUtils,
+  GameDiagnostics,
+  SE_Ruins,
+  ab_W,
   aMyFunction,
   ab_StopLine,
   GlobalsV,
@@ -1090,6 +1107,133 @@ begin
       else if RouteBearing > 0 then
         SetTurnInput(100);
     end;
+  end;
+end;
+
+// Co-op: see the interface.
+procedure WriteArcadeShipRecipes(Buffer: TBufEC; Ships: TList);
+var
+  I, J: Integer;
+  Ship: TabShipAI;
+  Saved: TBufEC;
+begin
+  Buffer.AddWord(Ships.Count);
+  Saved := TBufEC.Create;
+  try
+    for I := 0 to Ships.Count - 1 do
+    begin
+      Ship := TabShipAI(Ships[I]);
+      Buffer.AddByte(Ord(Ship.ConvertedFromGameShip));
+      Buffer.AddWideStringZ(Ship.SpawnGraphKey);
+      Buffer.AddByte(Ord(Ship.Visual is TRuinsSE));
+      Buffer.AddInt32(Ship.VisualDiameter);
+      Buffer.AddInt32(Ship.Health);
+      Buffer.AddInt32(Ship.MaxHealth);
+      Buffer.AddInt32(Ship.WeaponCount);
+      for J := 0 to 4 do
+      begin
+        Buffer.AddByte(Ship.Weapons[J].ItemType);
+        Buffer.AddDWord(Ship.Weapons[J].SlotData);
+      end;
+      Buffer.AddByte(Ship.Team);
+      Buffer.AddInt32(Ship.HealthScalePercent);
+      Buffer.AddInt32(Ship.DamageScalePercent);
+      Buffer.AddWideStringZ(Ship.ScriptLabel);
+      Buffer.AddByte(Ord(Ship.RandomRewardsDisabled));
+      if Ship.RewardObject is TItem then
+      begin
+        Buffer.AddByte(1);
+        Buffer.AddByte(Ord(TItem(Ship.RewardObject).ItemType));
+        Saved.Clear;
+        TItem(Ship.RewardObject).SaveToBuffer(Saved);
+        Buffer.AddBuffer(Saved);
+      end
+      else
+      begin
+        if Ship.RewardObject <> nil then
+          LogGameMessage(gllWarning, 'net', WideFormat('The reward of arcade ship %d (%s) is no item: not carried',
+              [I, UnicodeString(Ship.RewardObject.ClassName)]));
+        Buffer.AddByte(0);
+      end;
+    end;
+  finally
+    Saved.Free;
+  end;
+end;
+
+procedure BuildArcadeShips(Recipes: TBufEC; Ships: TList);
+var
+  Count, I, J, Diameter: Integer;
+  Ship: TabShipAI;
+  Converted, Ruins: Boolean;
+  Key: WideString;
+  ItemType: Byte;
+  Saved: TBufEC;
+  Item: TItem;
+begin
+  Recipes.SetPosition(0);
+  Count := Recipes.GetWord;
+  Saved := TBufEC.Create;
+  try
+    for I := 0 to Count - 1 do
+    begin
+      Ship := TabShipAI.Create;
+      Ships.Add(Ship);
+      Converted := Recipes.GetByte <> 0;
+      Key := Recipes.ReadWideString;
+      Ruins := Recipes.GetByte <> 0;
+      Diameter := Recipes.GetInt32;
+      // As SF_CreateABShip and SF_ConvertToABShip make them.
+      Ship.SpawnGraphKey := Key;
+      Ship.ConvertedFromGameShip := Converted;
+      if Converted then
+      begin
+        if Ruins then
+          Ship.CreateRuinsVisual(Key, Diameter)
+        else
+          Ship.CreateShipVisual(Key, Diameter);
+      end;
+      Ship.Health := Recipes.GetInt32;
+      Ship.MaxHealth := Recipes.GetInt32;
+      Ship.WeaponCount := Recipes.GetInt32;
+      for J := 0 to 4 do
+      begin
+        ItemType := Recipes.GetByte;
+        if Converted and (ItemType <> 0) then
+          ab_Weapon_Initialize(@Ship.Weapons[J], ItemType);
+        Ship.Weapons[J].SlotData := Recipes.GetUInt32;
+      end;
+      if not Converted then
+        Ship.WeaponCount := 0;
+      Ship.PrimaryWeapon := 0;
+      Ship.Team := Recipes.GetByte;
+      Ship.HealthScalePercent := Recipes.GetInt32;
+      Ship.DamageScalePercent := Recipes.GetInt32;
+      Ship.ScriptLabel := Recipes.ReadWideString;
+      Ship.RandomRewardsDisabled := Recipes.GetByte <> 0;
+      Ship.RewardObject := nil;
+      if Recipes.GetByte = 1 then
+      begin
+        ItemType := Recipes.GetByte;
+        Recipes.ReadLengthPrefixedBuffer(Saved);
+        Saved.SetPosition(0);
+        Item := CreateItemByType(MigrateSavedItemType(ItemType));
+        LoadedSaveVersion := CurrentSaveVersion;
+        Item.LoadFromBuffer(Saved, Galaxy);
+        Item.ResolveLoadedReferences(Galaxy);
+        Ship.RewardObject := Item;
+      end;
+      if Ship.RewardObject <> nil then
+        LogGameMessage(gllInfo, 'net', WideFormat('Arcade ship %d of the script: %s, converted %s, team %d, health %d/%d (%d%%), %d weapons, label "%s", reward item %d',
+            [I, UnicodeString(Key), BoolToStr(Converted, True), Ship.Team, Ship.Health, Ship.MaxHealth, Ship.HealthScalePercent,
+            Ship.WeaponCount, UnicodeString(Ship.ScriptLabel), TItem(Ship.RewardObject).Id]))
+      else
+        LogGameMessage(gllInfo, 'net', WideFormat('Arcade ship %d of the script: %s, converted %s, team %d, health %d/%d (%d%%), %d weapons, label "%s"',
+            [I, UnicodeString(Key), BoolToStr(Converted, True), Ship.Team, Ship.Health, Ship.MaxHealth, Ship.HealthScalePercent,
+            Ship.WeaponCount, UnicodeString(Ship.ScriptLabel)]));
+    end;
+  finally
+    Saved.Free;
   end;
 end;
 

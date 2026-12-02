@@ -849,7 +849,7 @@ DECISIONS.md, 2026-12-03. Protocol version 25.
   whose script it owns); the ext variables go to the script first; then
   `CompleteScriptTextQuest(Request, Status)` as the client's human (active), `ResumingScript` cleared.
   Text quests and planetary battles the sequel asks for wait for the client and go with the next
-  snapshot; arcades are logged as not carried.
+  snapshot; so do arcades (next section).
 - A client's dialogue (`CoopDialogs.DialogTrace`): the text quests and planetary battles the host's
   repeat queues are moved into the host's queues (logged "waiting for the client's ranger"), no
   longer dropped. `ScriptBattleResult` now matches a battle by its `CoopHuman` too, so a battle a
@@ -873,9 +873,63 @@ DECISIONS.md, 2026-12-03. Protocol version 25.
   `net-gov`, `net-conflicts`, `separate`, `solo-battle-script` (`20261203-004611`) passed. A first
   `solo-battle-script` run (`20261203-003052`) stopped logging on the star map of day 302, before any
   script, right after "screen starmap with a dialog" (the autotest timed out); not seen again.
-- Not done: the arcades scripts ask for (their ships are made on the host), Keller's reward, a death
-  in a quest (`qoDeath`: single play frees the player), videos (the ending, `p6-ending`); the UI
-  functions of a client's script in the host's day are still muted (`ScriptUiMuted`).
+- Not done: Keller's reward, a death in a quest (`qoDeath`: single play frees the player), videos
+  (the ending, `p6-ending`); the UI functions of a client's script in the host's day are still muted
+  (`ScriptUiMuted`). Arcades: next section.
+
+### A client's script arcades (2026-12-03, after `p6-owner`)
+
+DECISIONS.md, 2026-12-03 (the same decision as the quests). Protocol version 26.
+
+- The two original scripts that ask for arcades read only `GABStatus > 1` after it (no labels, no
+  rewards, no `ABShipModifiers`): `PC_fem_rangers` converts its quest ship and makes 3 pirate clan
+  ships (`ABMap.map_2`) when `ShipInHyperSpace(Player())` towards its quest hole; `PC_part5`
+  (`quest_state` 18, at a planet) makes a liner and 3 warriors of the planet's race on
+  `ABMap.map_sky`, background 4, then `ExtremalTakeOff`. A script's arcade always ends with
+  `GABStatus` 2 (`TfAB.BeginBattleExit`); its defeat ends the game (a death, not done).
+- The staged ships (`TabShipAI`) are made on the host when the script runs. A converted one gets
+  its look, health and weapons from the galaxy ship then (`SF_ConvertToABShip`, which now keeps its
+  graphic key in `SpawnGraphKey`; the arcade reads that field only for ships it makes itself), the
+  others only a graphic key and percents (the arcade sizes them when it opens, `ab_Space`).
+  `WriteArcadeShipRecipes` (`ab_ShipAI`) writes all of it, and a reward item in its saved form;
+  `BuildArcadeShips` makes them again.
+- Co-op save block, after the text quests (read only when the buffer goes on): u16 count of waiting
+  script arcades, each i32 script index, u32 human id, map, i32 background id, background map, and
+  the ship recipes length-prefixed. The loader keeps the recipes (`TScriptABRequest.CoopShips`); the
+  arcade makes the ships when it opens, not in the loader's thread.
+- Client: `TfAB.OnOpen` takes the local request only (`LocalArcadeRequest`), so the host's own hole
+  arcade no longer takes a client's request at the front of the queue; `RequestHyperspaceScreen`
+  likewise. A script's arcade parks the ranger (`ParkArcade`) like a hole's; at its exit
+  `CoopArcadeFinished(Script, 2)` sends the arcade result (hull, items, goods, as `p5-arcade`) with
+  i32 script index and u8 GABStatus, and the client drops the request (`DropScriptArcadeBattle`)
+  instead of completing it. A request in a hole marks the hole played (`ArcadeHoleId`), and a
+  `SkipAB` hole opens the arcade when a script asked for one.
+- Host (`ArcadeResult`): the loot as before, then `ScriptArcadeResult`: the request for that script
+  whose `CoopHuman` is the sender (or, nil, whose script it owns), `CompleteScriptArcadeBattle` as
+  the client's human, `ResumingScript` cleared. A client's dialogue's arcades go to the host's queue.
+- The black hole: in single play the star map runs every script when the hole's film ends
+  (`RequestHyperspaceScreen`) and a script's arcade takes the hole's place. On the host a client's
+  star half runs after the galaxy half with the scripts, so they would see the entry only the next
+  day, after the client has played the hole's arcade. `TGalaxy.NoteHyperspaceEntries` now runs the
+  turn code of the scripts a network client owns when its ranger goes into a hole
+  (`RunHoleEntryScripts`), so the request is in the snapshot of that day.
+- Not carried: the galaxy events of labelled ships (`LabeledShipKilledInAB`,
+  `LabeledShipSurvivedInAB`; no original script reads them), a reward that is no item.
+- Autotest: `scriptarcades`, `cheat scriptarcade <human> <script> [hole]` (the script functions
+  themselves for a script of the human's: a converted ship of its star, a liner with a reward, a
+  warrior, `StartAB`; `hole`: at its next hole entry, `HoleEntryHook`); `cheat arcadeexit` leaves
+  a script's arcade too.
+- Runs (Win64, one PC): `net-scriptarcade-*.txt` (`20261203-012052-net`): PC_pla03 of the landed
+  client asked for the arcade; the client made the ships again (the converted `Ruins.RC` with 1370
+  health and 1 weapon, the liner with the reward item, the warrior), played it parked, sent hull 40,
+  1 new item, 3 goods, script 16 / GABStatus 2; the host resumed the script, no mismatch.
+  `net-scriptarcadehole-*.txt` (`--coop-test-hole`, `20261203-012222-net`): the client's ranger went
+  into the test hole on day 314; the host ran its scripts in that day's turn thread ("its scripts
+  ran; 1 arcades asked for"), the snapshot carried the request, the client played the script's
+  arcade instead of the hole's (`scriptarcades` 1 in it), sent its result, and no second arcade
+  followed; the host flew it out of the hole, `net:results` 1, no mismatch.
+- Regressions after the change: `net-arcade` (`20261203-012427-net`), `net-scriptquest`,
+  `net-scriptdialogquest`, `net-scriptbattle`, `net-dialog`, `solo-arcade` passed.
 
 ### The black hole's arcade in a network game (2026-12-01, checklist `p5-arcade`)
 

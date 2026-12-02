@@ -78,7 +78,9 @@ unit CoopCommands;
 //     u32 id and i32 units, u16 count and per new item u8 list (0 hold and equipment, 1
 //     artefacts), u32 the client's id, u8 item type, u32 size and the item as the save writes it
 //     (TItem.SaveToBuffer), u8 count and per good whose cargo changed u8 good, i32 units, i32 cost
-//     (both added). Made on the day the ranger went into the hole.
+//     (both added), i32 the script's index in Galaxy.Scripts for a script's arcade (StartAB; -1 a
+//     black hole's) and u8 the GABStatus it gives (2: over; the host resumes the script as the
+//     client's ranger). Made on the day the ranger went into the hole or the script asked.
 // A location is u8 kind (1 planet, 2 station, 3 a star's space, 4 docked with a ship that is no
 // station: the Terron, 0 none) and u32 id. A possession is u8 kind:
 //   pkGoods (storage only): u8 good, i32 quantity, i32 cost; else u32 item id, u8 equipped,
@@ -338,7 +340,10 @@ type
 function NoteArcadeStart(Human: TPlayer): TArcadeStart;
 // Human is out of the arcade (ckMinigameResult, mgArcade): its hull and what it picked up and
 // threw out there since Start.
-procedure WriteArcadeResult(Buffer: TBufEC; Human: TPlayer; const Start: TArcadeStart);
+// ScriptIndex: a script's arcade (its index in Galaxy.Scripts, Status the GABStatus it gives), -1
+// a black hole's.
+procedure WriteArcadeResult(Buffer: TBufEC; Human: TPlayer; const Start: TArcadeStart; ScriptIndex: Integer;
+    Status: Integer);
 
 // Human has packed its tranclucator Ship into an artefact in its storage here.
 procedure WriteStoreTranclucator(Buffer: TBufEC; Human: TPlayer; Ship: TShip);
@@ -4104,7 +4109,7 @@ end;
 // queue meanwhile (the snapshots carry it to the client); the script resumes here with
 // GRobotStatus (2 won, 3 failed) as Human, the active player while a command applies. What its
 // sequel asks for: a take-off is ordered for Human (SF_ExtremalTakeOff), a further planetary battle
-// waits in the queue for the client; text quests, arcade battles and videos are not carried yet.
+// waits in the queue for the client, and so do text quests and arcades; videos are not carried yet.
 function ScriptBattleResult(Human: TPlayer; MapId, ScriptIndex, Mode: Integer; const Statistics: TPlanetBattleStatistics;
     out Text: UnicodeString): Boolean;
 var
@@ -4170,9 +4175,10 @@ begin
   // A text quest the sequel asks for waits for the ranger and goes with the next snapshot.
   if QueuedTextQuests.Count > Quests then
     Text := Text + WideFormat('; it asks for %d text quests', [QueuedTextQuests.Count - Quests]);
-  if (QueuedArcadeBattles.Count > Arcades) or (QueuedVideos.Count > Videos) then
-    Text := Text + WideFormat('; not carried to the client: %d arcade battles, %d videos',
-        [QueuedArcadeBattles.Count - Arcades, QueuedVideos.Count - Videos]);
+  if QueuedArcadeBattles.Count > Arcades then
+    Text := Text + WideFormat('; it asks for %d arcades', [QueuedArcadeBattles.Count - Arcades]);
+  if QueuedVideos.Count > Videos then
+    Text := Text + WideFormat('; not carried to the client: %d videos', [QueuedVideos.Count - Videos]);
   Result := True;
 end;
 
@@ -4290,7 +4296,8 @@ begin
     Result.Goods[Good] := Human.CargoGoods[Good];
 end;
 
-procedure WriteArcadeResult(Buffer: TBufEC; Human: TPlayer; const Start: TArcadeStart);
+procedure WriteArcadeResult(Buffer: TBufEC; Human: TPlayer; const Start: TArcadeStart; ScriptIndex: Integer;
+    Status: Integer);
 var
   I, J: Integer;
   Now, Gone, Changed: TItemIds;
@@ -4371,6 +4378,45 @@ begin
     Buffer.AddInt32(Integer(Human.CargoGoods[Goods[I]].Count) - Integer(Start.Goods[Goods[I]].Count));
     Buffer.AddInt32(Integer(Human.CargoGoods[Goods[I]].TotalCost) - Integer(Start.Goods[Goods[I]].TotalCost));
   end;
+  Buffer.AddInt32(ScriptIndex);
+  Buffer.AddByte(Status);
+end;
+
+// The arcade of script ScriptIndex that waits for Human is over with Status: the script resumes
+// as Human's (a script's owner, or the client whose dialogue asked for it), as the arcade screen
+// resumes it in single play.
+function ScriptArcadeResult(Human: TPlayer; ScriptIndex, Status: Integer): UnicodeString;
+var
+  I, Quests, Arcades, Battles: Integer;
+  Script: TScript;
+  Request: PScriptABRequest;
+begin
+  if (ScriptIndex < 0) or (ScriptIndex >= Galaxy.Scripts.Count) then
+    Exit(WideFormat('; no script %d', [ScriptIndex]));
+  Script := Galaxy.Scripts[ScriptIndex];
+  Request := nil;
+  for I := 0 to QueuedArcadeBattles.Count - 1 do
+    if (PScriptABRequest(QueuedArcadeBattles[I]).Script = Script)
+        and ((PScriptABRequest(QueuedArcadeBattles[I]).CoopHuman = Human)
+            or ((PScriptABRequest(QueuedArcadeBattles[I]).CoopHuman = nil) and (Script.CoopOwner = Human))) then
+    begin
+      Request := QueuedArcadeBattles[I];
+      Break;
+    end;
+  if Request = nil then
+    Exit(WideFormat('; script %d (%s) has no arcade waiting for the ranger', [ScriptIndex, Script.ScriptFileName]));
+  Result := WideFormat('; the arcade of script %d (%s) on %s, its GABStatus %d', [ScriptIndex, Script.ScriptFileName,
+      Request.MapName, Status]);
+  Quests := QueuedTextQuests.Count;
+  Arcades := QueuedArcadeBattles.Count;
+  Battles := QueuedPlanetaryBattles.Count;
+  CompleteScriptArcadeBattle(Request, Status);
+  // The host's own screens do not resume another human's script.
+  ResumingScript := nil;
+  // What the sequel asks for waits for the ranger and goes with the next snapshot.
+  if (QueuedTextQuests.Count > Quests) or (QueuedArcadeBattles.Count > Arcades - 1) or (QueuedPlanetaryBattles.Count > Battles) then
+    Result := Result + WideFormat('; it asks for %d text quests, %d arcades and %d planetary battles more',
+        [QueuedTextQuests.Count - Quests, QueuedArcadeBattles.Count - Arcades + 1, QueuedPlanetaryBattles.Count - Battles]);
 end;
 
 // ckMinigameResult, mgArcade: what the client's arcade changed on Human's ship. The loot is the
@@ -4388,7 +4434,7 @@ var
   HostItems: TItemArray;
   Good: Byte;
   GoodsText: UnicodeString;
-  DeltaCount, DeltaCost: Integer;
+  DeltaCount, DeltaCost, ScriptIndex, Status: Integer;
 begin
   Result := False;
   Hull := Buffer.GetInt32;
@@ -4496,6 +4542,10 @@ begin
     Text := Text + WideFormat(', %d not found', [Missing]);
   if GoodsText <> '' then
     Text := Text + ', goods' + GoodsText;
+  ScriptIndex := Buffer.GetInt32;
+  Status := Buffer.GetByte;
+  if ScriptIndex >= 0 then
+    Text := Text + ScriptArcadeResult(Human, ScriptIndex, Status);
   Result := True;
 end;
 
@@ -4785,7 +4835,7 @@ begin
           Done := Done + WideFormat('; it asks for %d text quests and %d planetary battles more',
               [QueuedTextQuests.Count - Quests + 1, QueuedPlanetaryBattles.Count - Battles]);
         if QueuedArcadeBattles.Count > Arcades then
-          Done := Done + WideFormat('; not carried to the client: %d arcade battles', [QueuedArcadeBattles.Count - Arcades]);
+          Done := Done + WideFormat('; it asks for %d arcades', [QueuedArcadeBattles.Count - Arcades]);
       end;
   end;
   if Outcome = qoDeath then

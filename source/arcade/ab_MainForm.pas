@@ -562,16 +562,23 @@ begin
   if not MusicInHyperEnabled then
     MusicManager.RequestFadeOut;
   LoadPanel.OnOpen;
-  if QueuedArcadeBattles.Count > 0 then
-    ActiveArcadeRequest := QueuedArcadeBattles[0]
-  else
-    ActiveArcadeRequest := nil;
+  // Co-op: only a request for this copy's human (another human's waits for it).
+  ActiveArcadeRequest := LocalArcadeRequest;
   if ActiveArcadeRequest <> nil then
-    ActiveArcadeRequestShips := ActiveArcadeRequest.Ships
+  begin
+    // A network client's request came with the snapshot: its ships are made now.
+    if (ActiveArcadeRequest.CoopShips <> nil) and (ActiveArcadeRequest.Ships.Count = 0) then
+    begin
+      BuildArcadeShips(ActiveArcadeRequest.CoopShips, ActiveArcadeRequest.Ships);
+      FreeAndNil(ActiveArcadeRequest.CoopShips);
+    end;
+    ActiveArcadeRequestShips := ActiveArcadeRequest.Ships;
+  end
   else
     ActiveArcadeRequestShips := nil;
-  // Co-op (p5-arcade): the ranger in a black hole is parked while it plays.
-  if (Galaxy <> nil) and (GetPlayer <> nil) and (ActiveArcadeRequest = nil) and (GetPlayer.Order = soJumpHole) then
+  // Co-op (p5-arcade): the ranger in a black hole is parked while it plays, and so is one in a
+  // script's arcade.
+  if (Galaxy <> nil) and (GetPlayer <> nil) and ((ActiveArcadeRequest <> nil) or (GetPlayer.Order = soJumpHole)) then
     CoopArcadeStarted;
   if (Galaxy <> nil) and (GetPlayer <> nil) and (ActiveArcadeRequest = nil) and not Galaxy.IsChaoticRandomEnabled then
   begin
@@ -4628,17 +4635,25 @@ begin
       GetPlayer.GetHull.HullPoints := PlayerArcadeShip.Health;
       if not (GetPlayer.Order in [soJump, soJumpHole]) then
         GetPlayer.InHyperspace := False;
-      // Co-op (p5-arcade): a client sends what the arcade changed; every copy unparks.
-      if ActiveArcadeRequest = nil then
-        CoopArcadeFinished;
     end;
     if ActiveArcadeRequest <> nil then
     begin
       ReportSurvivingShips;
+      // Co-op: a network client sends the result with its script's GABStatus and drops the
+      // request; the script's sequel is the host's. Every copy unparks.
+      if CoopArcadeFinished(ActiveArcadeRequest.Script, 2) then
+        DropScriptArcadeBattle(ActiveArcadeRequest)
+      else
+        CompleteQueuedArcadeBattle(2);
       ActiveArcadeRequest := nil;
       ActiveArcadeRequestShips := nil;
-      CompleteQueuedArcadeBattle(2);
       RequestedScreenId := TGameScreenId(ScriptArcadeReturnScreenId);
+    end
+    else if GetPlayer <> nil then
+    begin
+      // Co-op (p5-arcade): a client sends what the arcade changed; every copy unparks.
+      CoopArcadeFinished(nil, 0);
+      RequestedScreenId := screenStarMap;
     end
     else
       RequestedScreenId := screenStarMap;

@@ -1,0 +1,54 @@
+# A client's script arcade at a planet, client side (with net-scriptarcade-host.txt): the client's
+# ranger lands at its government's planet, where the host's PC_pla03 asks for an arcade for it.
+# The snapshot brings the request with its ships, and the arcade opens on this copy (parked). A
+# cheat leaves it with less hull, a copied piece of equipment and 3 units of goods; the result goes
+# with GABStatus 2, the request is dropped here, and the script's sequel is the host's.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+land gov
+set p target 2
+endturns planet 2 == $p timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+endturns screen=arcade timeout=900         # the host's script asked for an arcade for this ranger
+waitfor idle timeout=300
+wait 2000
+shot client-scriptarcade
+assert scriptowner:PC_pla03 == 2
+assert scriptarcades == 1
+assert scriptvar:PC_pla03.GABStatus == 1
+assert net:parked == 3                     # the arcade
+set i1 items 2 + 1
+set n net:applied
+cheat arcadeexit 40
+waitfor screen=planet timeout=300          # back where the arcade was asked for
+assert net:results == 1
+waitfor net:applied > $n timeout=300       # the host's galaxy with the result
+waitfor idle
+assert net:parked == 0
+assert scriptarcades == 0
+assert scriptvar:PC_pla03.GABStatus == 0
+assert items 2 == $i1
+assert hull 2 <= 40
+shot client-after-arcade
+assert net:mismatched == 0
+assert net:refused <= 1                    # the cheat started the script on the host only
+set n net:applied
+click PM_EndTurn
+waitfor net:applied > $n timeout=300
+waitfor idle
+assert net:results == 1
+assert net:mismatched == 0
+shot client-last
+end

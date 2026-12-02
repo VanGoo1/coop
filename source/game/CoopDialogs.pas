@@ -901,18 +901,24 @@ begin
       on E: Exception do
         Problem := WideFormat('step %d of %d (%s) failed: %s', [Done + 1, Count, StepName(Trace[Done].Kind), UnicodeString(E.Message)]);
     end;
-    // What the scripts asked the screens to show next is the client's to show. Its text quests and
-    // planetary battles wait in the host's queues as well, for Human (the active player now): the
-    // result the client sends resumes the script here, and the snapshots carry them meanwhile.
+    // What the scripts asked the screens to show next is the client's to show. Its text quests,
+    // arcades and planetary battles wait in the host's queues as well, for Human (the active player
+    // now): the result the client sends resumes the script here, and the snapshots carry them
+    // meanwhile.
     if Problem = '' then
     begin
-      if (QueuedTextQuests.Count > 0) or (QueuedPlanetaryBattles.Count > 0) then
-        Dropped := WideFormat('; waiting for the client''s ranger: %d text quests, %d planetary battles',
-            [QueuedTextQuests.Count, QueuedPlanetaryBattles.Count]);
+      if (QueuedTextQuests.Count > 0) or (QueuedArcadeBattles.Count > 0) or (QueuedPlanetaryBattles.Count > 0) then
+        Dropped := WideFormat('; waiting for the client''s ranger: %d text quests, %d arcades, %d planetary battles',
+            [QueuedTextQuests.Count, QueuedArcadeBattles.Count, QueuedPlanetaryBattles.Count]);
       while QueuedTextQuests.Count > 0 do
       begin
         SavedQuests.Add(QueuedTextQuests[0]);
         QueuedTextQuests.Delete(0);
+      end;
+      while QueuedArcadeBattles.Count > 0 do
+      begin
+        SavedArcade.Add(QueuedArcadeBattles[0]);
+        QueuedArcadeBattles.Delete(0);
       end;
       while QueuedPlanetaryBattles.Count > 0 do
       begin

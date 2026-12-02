@@ -512,6 +512,10 @@ type
     BackgroundMapName: WideString;
     Script: TScript;
     CoopHuman: TObject;
+    // Co-op: on a network client, the ships the host's script staged, as the snapshot carries them
+    // (WriteArcadeShipRecipes); the arcade makes them when it opens (TakeArcadeShipRecipes). nil
+    // elsewhere: Ships holds them.
+    CoopShips: TBufEC;
   end;
 
   PScriptDialogOverride = PointerToTDialogOverride;
@@ -664,6 +668,21 @@ procedure StartScriptRequestThread;
 procedure StopScriptRequestThread;
 
 procedure CompleteQueuedArcadeBattle(Status: Integer);
+
+// Co-op: CompleteQueuedArcadeBattle for one request of the queue: the host completes a network
+// client's script arcade with the status it sent (CoopCommands). The script resumes as its owner.
+procedure CompleteScriptArcadeBattle(Request: PScriptABRequest; Status: Integer);
+
+// Co-op: a network client's script arcade is over on the client: the request leaves its queue
+// without the script's sequel, which is the host's (the result goes there, CoopSession).
+procedure DropScriptArcadeBattle(Request: PScriptABRequest);
+
+// Co-op: the arcade request this copy shows now (moved to the front of the queue), or nil: another
+// human's requests wait for it.
+function LocalArcadeRequest: PScriptABRequest;
+
+// Frees an arcade request with its ships.
+procedure DisposeArcadeRequest(Request: PScriptABRequest);
 
 procedure CompleteQueuedTextQuest(Status: TScriptQuestStatus);
 
@@ -924,8 +943,7 @@ begin
   end;
   while QueuedArcadeBattles.Count > 0 do
   begin
-    PScriptABRequest(QueuedArcadeBattles[0]).Ships.Free;
-    Dispose(PScriptABRequest(QueuedArcadeBattles[0]));
+    DisposeArcadeRequest(QueuedArcadeBattles[0]);
     QueuedArcadeBattles.Delete(0);
   end;
   while QueuedPlanetaryBattles.Count > 0 do
@@ -1450,12 +1468,40 @@ begin
   end;
 end;
 
-procedure CompleteQueuedArcadeBattle(Status: Integer);
-var
-  Request: PScriptABRequest;
+procedure DisposeArcadeRequest(Request: PScriptABRequest);
 begin
-  Request := QueuedArcadeBattles[0];
-  QueuedArcadeBattles.Delete(0);
+  Request.Ships.Clear;
+  Request.Ships.Free;
+  Request.CoopShips.Free;
+  Dispose(Request);
+end;
+
+function LocalArcadeRequest: PScriptABRequest;
+begin
+  if BringLocalRequestToFront(QueuedArcadeBattles) then
+    Result := QueuedArcadeBattles[0]
+  else
+    Result := nil;
+end;
+
+procedure DropScriptArcadeBattle(Request: PScriptABRequest);
+begin
+  if QueuedArcadeBattles.IndexOf(Request) < 0 then
+    Exit;
+  QueuedArcadeBattles.Remove(Request);
+  DisposeArcadeRequest(Request);
+  if not HasPendingScriptRequests then
+    ResumingScript := nil;
+end;
+
+procedure CompleteQueuedArcadeBattle(Status: Integer);
+begin
+  CompleteScriptArcadeBattle(QueuedArcadeBattles[0], Status);
+end;
+
+procedure CompleteScriptArcadeBattle(Request: PScriptABRequest; Status: Integer);
+begin
+  QueuedArcadeBattles.Remove(Request);
   ResumingScript := Request.Script;
   if Request.Script <> nil then
   begin
@@ -1464,9 +1510,7 @@ begin
     if Request.Script.InitCode.LocalVar.NamedItems['GABStatus'].AsInteger = Status then
       Request.Script.InitCode.LocalVar.NamedItems['GABStatus'].AsInteger := 0;
   end;
-  Request.Ships.Clear;
-  Request.Ships.Free;
-  Dispose(Request);
+  DisposeArcadeRequest(Request);
   if not HasPendingScriptRequests then
     ResumingScript := nil;
 end;

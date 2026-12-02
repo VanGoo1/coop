@@ -375,6 +375,9 @@ type
     procedure RecordStarDayFilm(Star, Viewer: TObject);
     function TakePendingStarFilm(Star, Viewer: TObject; out View: TPointF): Boolean;
     procedure NoteHyperspaceEntries(DayStart: Boolean);
+    // Co-op: the scripts Human owns run their turn code (a network client's ranger went into a
+    // black hole: NoteHyperspaceEntries).
+    procedure RunHoleEntryScripts(Human: TObject);
     function HasHuman(Star: TObject): Boolean;
     function IsHumanBusy(Human: TObject): Boolean;
     function IsRemoteHuman(Human: TObject): Boolean;
@@ -829,6 +832,10 @@ var
 
   ModuleSizeIntegrityStatus: Integer = 0;
 
+  // Co-op autotests: called after a network client's scripts ran for its ranger's black hole
+  // (TGalaxy.RunHoleEntryScripts).
+  HoleEntryHook: procedure(Human: TObject) = nil;
+
   ModuleCrcIntegrityStatus: TModuleCrcStatus = mcsUnchecked;
 
   ModuleCrcFailureValue: Integer = 0;
@@ -950,6 +957,7 @@ uses
   fGoodsShop2,
   EC_Expression,
   ab_Ship,
+  ab_ShipAI,
   SE_Planet,
   ThreadCalc,
   aCalc,
@@ -3694,6 +3702,8 @@ var
   Script: TScript;
   Request: PScriptPBRequest;
   Quest: PQueuedTextQuest;
+  Arcade: PScriptABRequest;
+  Recipes: TBufEC;
 begin
   Buffer.AddWideChar(WideChar(Scripts.Count));
   for I := 0 to Scripts.Count - 1 do
@@ -3730,6 +3740,32 @@ begin
     Buffer.AddWideStringZ(Quest.SuccessCaption);
     Buffer.AddWideStringZ(Quest.FailureCaption);
   end;
+  // Then the scripts' arcades that wait (StartAB), each its script's index, its human, its map,
+  // background id and background map, and its ships (WriteArcadeShipRecipes, length-prefixed). A
+  // loader of 2026-12-03 (morning) stops before this part.
+  Buffer.AddWideChar(WideChar(QueuedArcadeBattles.Count));
+  Recipes := TBufEC.Create;
+  try
+    for I := 0 to QueuedArcadeBattles.Count - 1 do
+    begin
+      Arcade := QueuedArcadeBattles[I];
+      Buffer.AddIntegerValue(Scripts.IndexOf(Arcade.Script));
+      Buffer.AddDWord(CoopHumanId(Arcade.CoopHuman));
+      Buffer.AddWideStringZ(Arcade.MapName);
+      Buffer.AddInt32(Arcade.BackgroundId);
+      Buffer.AddWideStringZ(Arcade.BackgroundMapName);
+      if Arcade.CoopShips <> nil then
+        Buffer.AddBuffer(Arcade.CoopShips)
+      else
+      begin
+        Recipes.Clear;
+        WriteArcadeShipRecipes(Recipes, Arcade.Ships);
+        Buffer.AddBuffer(Recipes);
+      end;
+    end;
+  finally
+    Recipes.Free;
+  end;
 end;
 
 procedure TGalaxy.LoadScriptOwners(Buffer: TBufEC);
@@ -3739,6 +3775,7 @@ var
   Script: TScript;
   Request: PScriptPBRequest;
   Quest: PQueuedTextQuest;
+  Arcade: PScriptABRequest;
 begin
   Count := Buffer.GetWord;
   if Count <> Scripts.Count then
@@ -3784,6 +3821,11 @@ begin
     Dispose(PQueuedTextQuest(QueuedTextQuests[0]));
     QueuedTextQuests.Delete(0);
   end;
+  while QueuedArcadeBattles.Count > 0 do
+  begin
+    DisposeArcadeRequest(QueuedArcadeBattles[0]);
+    QueuedArcadeBattles.Delete(0);
+  end;
   if Buffer.IsAtEnd then
     Exit;
   for I := 0 to QueuedPlanetaryBattles.Count - 1 do
@@ -3806,6 +3848,31 @@ begin
     Quest.SuccessCaption := Buffer.ReadWideString;
     Quest.FailureCaption := Buffer.ReadWideString;
     QueuedTextQuests.Add(Quest);
+  end;
+  if Buffer.IsAtEnd then
+    Exit;
+  Count := Buffer.GetWord;
+  if Count > MaxSavedListCount then
+    raise EAbort.Create('Err in human players load: script arcades');
+  for I := 0 to Count - 1 do
+  begin
+    Index := Buffer.GetInt32;
+    if (Index < -1) or (Index >= Scripts.Count) then
+      raise EAbort.Create('Err in human players load: a script arcade');
+    New(Arcade);
+    if Index >= 0 then
+      Arcade.Script := Scripts[Index]
+    else
+      Arcade.Script := nil;
+    Arcade.CoopHuman := CoopHumanById(Buffer.GetUInt32);
+    Arcade.MapName := Buffer.ReadWideString;
+    Arcade.BackgroundId := Buffer.GetInt32;
+    Arcade.BackgroundMapName := Buffer.ReadWideString;
+    // Its ships are made when the arcade opens (BuildArcadeShips): not in the loader's thread.
+    Arcade.Ships := TObjectList.Create;
+    Arcade.CoopShips := TBufEC.Create;
+    Buffer.ReadLengthPrefixedBuffer(Arcade.CoopShips);
+    QueuedArcadeBattles.Add(Arcade);
   end;
 end;
 
@@ -4033,6 +4100,11 @@ begin
     else if Human.InHyperspace and not Human.CoopInHyperspaceAtDayStart then
     begin
       Human.CoopArrivalScriptsDue := True;
+      // A network client's ranger went into a black hole: its scripts see it now, as the star map
+      // runs every script when the film of a hole ends in single play (RequestHyperspaceScreen),
+      // so an arcade they ask for (StartAB) takes the hole's in the snapshot of this day.
+      if IsRemoteHuman(Human) and (Human.Order = soJumpHole) then
+        RunHoleEntryScripts(Human);
       // A client plays its own departure; the host has no turn to give.
       if (Human <> GetPlayer) and not IsRemoteHuman(Human) then
       begin
@@ -4042,6 +4114,20 @@ begin
       end;
     end;
   end;
+end;
+
+procedure TGalaxy.RunHoleEntryScripts(Human: TObject);
+var
+  I, Arcades: Integer;
+begin
+  Arcades := QueuedArcadeBattles.Count;
+  for I := 0 to Scripts.Count - 1 do
+    if TScript(Scripts[I]).CoopOwner = Human then
+      TScript(Scripts[I]).RunTurnCode;
+  if Assigned(HoleEntryHook) then
+    HoleEntryHook(Human);
+  LogGameMessage(gllInfo, 'net', WideFormat('%s went into a black hole on day %d: its scripts ran; %d arcades asked for',
+      [TPlayer(Human).Name, CurrentTurn, QueuedArcadeBattles.Count - Arcades]));
 end;
 
 // Another human could give orders (this round or later): days must not pass over it.

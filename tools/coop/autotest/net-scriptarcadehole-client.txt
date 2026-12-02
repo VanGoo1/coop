@@ -1,0 +1,45 @@
+# A client's script arcade in a black hole, client side (with net-scriptarcadehole-host.txt): the
+# second human takes off and flies into the test black hole of its star (--coop-test-hole). The
+# snapshot of the day it went in has the arcade its script asked for at the entry; that arcade opens
+# instead of the hole's (parked), a cheat leaves it, and the result goes with GABStatus 2. No other
+# arcade follows; the host flies the ship out of the hole.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+set s0 star 2
+hole
+endturns screen=arcade timeout=900
+waitfor idle timeout=300
+wait 2000
+shot client-scriptarcade
+assert hyper 2 == 1
+assert scriptarcades == 1                  # the script's arcade, not the hole's
+assert net:parked == 3
+set i1 items 2 + 1
+set n net:applied
+cheat arcadeexit 40
+waitfor screen=starmap timeout=300
+assert net:results == 1
+waitfor net:applied > $n timeout=300
+waitfor idle
+assert scriptarcades == 0
+assert scriptvar:PC_pla03.GABStatus == 0
+assert items 2 == $i1
+shot client-after-arcade
+endturns hyper 2 == 0 timeout=900
+waitfor idle
+assert star 2 != $s0
+assert items 2 == $i1
+assert net:results == 1                    # no second arcade
+assert net:mismatched == 0
+shot client-out
+end

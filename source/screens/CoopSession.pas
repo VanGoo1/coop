@@ -162,10 +162,12 @@ function CoopClaimPlanetBattle(out Holder: UnicodeString): Boolean;
 // and the snapshot has the ranger in a black hole whose arcade it has not played yet (the host
 // flies it through like any ship meanwhile). CoopArcadeStarted: the ranger is parked; a client
 // notes its ship. CoopArcadeFinished: a client sends the host what the arcade changed and waits
-// for a snapshot with it; every copy comes back from the park.
+// for a snapshot with it; every copy comes back from the park. A script's arcade (StartAB, Script a
+// TScript, Status its GABStatus; nil and 0 for a hole's) is parked the same way; True: the result
+// went to the host, which resumes the script (a network client), else the caller completes it.
 function CoopArcadeDue: Boolean;
 procedure CoopArcadeStarted;
-procedure CoopArcadeFinished;
+function CoopArcadeFinished(Script: TObject; Status: Integer): Boolean;
 
 // Submit once and wait on the current screen until the host supplies the new day.
 function CoopWaitForNextSnapshot: Boolean;
@@ -2616,7 +2618,10 @@ begin
     Exit;
   end;
   Hole := THole(GetPlayer.OrderTarget).Id;
-  if (Hole = ArcadeHoleId) or (Pos('SkipAB', THole(GetPlayer.OrderTarget).ArcadeMapName) = 1) then
+  // A hole without an arcade of its own still has a script's that the host's day asked for at its
+  // entry (as RequestHyperspaceScreen in single play).
+  if (Hole = ArcadeHoleId)
+      or ((Pos('SkipAB', THole(GetPlayer.OrderTarget).ArcadeMapName) = 1) and (LocalArcadeRequest = nil)) then
     Exit;
   ArcadeHoleId := Hole;
   LogGameMessage(gllInfo, 'net', WideFormat('%s is in the black hole %d on day %d: its arcade opens',
@@ -2630,24 +2635,39 @@ begin
     Exit;
   CoopSetParked(ParkArcade);
   ArcadeActive := CoopRole = crClient;
+  // A script's arcade in a hole is that hole's (the script's took its place in single play too),
+  // however it opened.
+  if ArcadeActive and GetPlayer.InHyperspace and (GetPlayer.Order = soJumpHole) and (GetPlayer.OrderTarget is THole) then
+    ArcadeHoleId := THole(GetPlayer.OrderTarget).Id;
   if ArcadeActive then
     ArcadeStart := NoteArcadeStart(GetPlayer);
 end;
 
-procedure CoopArcadeFinished;
+function CoopArcadeFinished(Script: TObject; Status: Integer): Boolean;
 var
   Command: TBufEC;
+  ScriptIndex: Integer;
 begin
+  Result := False;
   if ArcadeActive and (Galaxy <> nil) and (GetPlayer <> nil) then
   begin
+    if Script <> nil then
+      ScriptIndex := Galaxy.Scripts.IndexOf(Script)
+    else
+      ScriptIndex := -1;
     Command := TBufEC.Create;
     try
-      WriteArcadeResult(Command, GetPlayer, ArcadeStart);
-      SendCommand(Command, WideFormat('arcade result: hull %d', [GetPlayer.GetHull.HullPoints]));
+      WriteArcadeResult(Command, GetPlayer, ArcadeStart, ScriptIndex, Status);
+      if Script <> nil then
+        SendCommand(Command, WideFormat('arcade result: hull %d, script %d, GABStatus %d',
+            [GetPlayer.GetHull.HullPoints, ScriptIndex, Status]))
+      else
+        SendCommand(Command, WideFormat('arcade result: hull %d', [GetPlayer.GetHull.HullPoints]));
     finally
       Command.Free;
     end;
     NoteResultSent(rkArcade);
+    Result := Script <> nil;
   end;
   ArcadeActive := False;
   CoopSetParked(ParkNone);

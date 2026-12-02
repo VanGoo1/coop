@@ -675,6 +675,12 @@ resumes the script as the client's ranger, so a script's sequel is computed once
   knows the client's result is due.
 
 Chosen over going by the script's owner alone (p6-owner): the scripts of the whole galaxy have none,
-and on the host their requests from a client's dialogue would have looked like the host's own. The
-arcades scripts ask for are not carried yet: their ships are arcade objects made on the host.
+and on the host their requests from a client's dialogue would have looked like the host's own.
+
+- A script's arcade (later the same day): the snapshot carries its ships as recipes, the client makes
+  them again when the arcade opens and sends the arcade's usual result with GABStatus. Chosen over
+  making the ships again on the client from the script's calls, which ran on the host only.
+- A client's ranger that goes into a black hole has its own scripts run on the host at once, as the
+  star map runs them at the end of a hole's film in single play: a script's arcade there takes the
+  hole's place, as in single play, instead of following it a day late.
 

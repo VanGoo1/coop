@@ -1,0 +1,45 @@
+# A client's script arcade in a black hole, host side (with net-scriptarcadehole-client.txt), as
+# PC_fem_rangers asks for one when the player's ship goes into the hole it waits for. The host
+# starts PC_pla03 for the client's ranger once it has taken off, and the cheat makes that script
+# ask for its arcade (scriptarcade ... hole) when the host runs the client's scripts for its entry
+# into the test black hole (TGalaxy.RunHoleEntryScripts, as the star map runs every script at the
+# end of a hole's film in single play). The snapshot of that day carries the request; the client
+# plays it instead of the hole's own arcade, the host takes the result, resumes the script and
+# flies the ship out of the hole.
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-scriptarcadehole-host.txt -ClientScript tools/coop/autotest/net-scriptarcadehole-client.txt -HostArgs '--coop-players=2','--coop-test-hole'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+endturns planet 2 == 0 timeout=900         # the client has taken off
+cheat script 2 PC_pla03
+assert scriptowner:PC_pla03 == 2           # the client's script
+cheat scriptarcade 2 PC_pla03 hole
+assert scriptarcades == 0
+set i0 items 2
+set r net:refused + 1                      # the cheat started the script on the host only: once
+endturns hyper 2 == 1 timeout=900          # the client's ranger went into the hole
+assert scriptarcades == 1                  # its script asked for the arcade on that day
+assert scriptvar:PC_pla03.GABStatus == 1
+endturns net:results >= 1 timeout=900      # the client's result
+assert net:refused <= $r
+assert scriptarcades == 0
+assert scriptvar:PC_pla03.GABStatus == 0
+assert items 2 > $i0
+endturns hyper 2 == 0 timeout=900          # out of the hole
+endturns net:clients == 0 timeout=900
+assert net:results == 1                    # one arcade only: the script's took the hole's place
+assert net:refused <= $r
+assert net:mismatched == 0
+shot host-last
+end

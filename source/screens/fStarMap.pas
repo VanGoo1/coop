@@ -7079,9 +7079,10 @@ begin
     end;
     for Index := 0 to Galaxy.Scripts.Count - 1 do
       TScript(Galaxy.Scripts[Index]).RunTurnCode;
-    if QueuedArcadeBattles.Count > 0 then
+    // Co-op: only an arcade for this human (another one's waits for it).
+    Request := LocalArcadeRequest;
+    if Request <> nil then
     begin
-      Request := PScriptABRequest(QueuedArcadeBattles[0]);
       RequestedScreenId := screenArcadeBattle;
       ArcadeBattleScreen.SelectedMapName := Request.MapName;
       ScriptArcadeReturnScreenId := ReturnScreen;
@@ -7234,8 +7235,11 @@ begin
         if CoopArcadeDue then
         begin
           // The ranger went into a black hole during the day (p5-arcade): its arcade is played
-          // here, as after the film of a hole in single play; the host flies it through.
+          // here, as after the film of a hole in single play; the host flies it through. A script's
+          // arcade the host's day asked for at its entry takes its place (TfAB.OnOpen), and returns
+          // here.
           ArcadeBattleScreen.SelectedMapName := (GetPlayer.OrderTarget as THole).ArcadeMapName;
+          ScriptArcadeReturnScreenId := Ord(screenStarMap);
           RequestedScreenId := screenArcadeBattle;
           LoadPanel.SelectBackgroundStyle(2);
           LoadPanel.RefreshBackgroundImages;
