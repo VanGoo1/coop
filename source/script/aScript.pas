@@ -391,6 +391,12 @@ type
     GroupRelations: array of TScriptGroupRelation;
     AnchorPlanet: TPlanet;
     EtherIds: TStringsEC;
+    // Co-op (checklist p6-owner): the human (a TPlayer) the script was started for, nil for a
+    // script of the whole galaxy (the ones a new galaxy starts, or loaded from a save without
+    // owners). Its turn and ship-state code run as this human (EnterScriptOwner); its dialogues
+    // are this human's only (ScriptOwnedByOther), and so are its requests (ScriptRequestIsLocal).
+    // Saved in the co-op block (TGalaxy.SaveHumanPlayers).
+    CoopOwner: TShip;
     constructor Create;
     destructor Destroy; override;
     procedure Clear;
@@ -556,6 +562,15 @@ var
 
   ScriptTakeoffRequested: Boolean = False;
 
+  // Co-op (checklist p6-owner): the human the script that asked for the take-off or the end of the
+  // turn ran as (GetPlayer then); the request is that human's.
+  ScriptTakeoffHuman: TObject = nil;
+  ScriptEndTurnHuman: TObject = nil;
+
+  // Co-op (checklist p6-owner): set while a new galaxy starts its scripts (TfGameSettings): they are
+  // the whole galaxy's, not the first human's.
+  ScriptsStartUnowned: Boolean = False;
+
   StagedArcadeShips: TObjectList;
 
   ScriptEndTurnRequested: Boolean = False;
@@ -604,6 +619,22 @@ procedure ScriptDialogEmit(const Key: WideString; Value: Integer);
 
 procedure AddScriptCallHistory(E: Exception);
 
+// Co-op (checklist p6-owner): the script code that follows on this thread runs as Script's owner
+// when that human is not the active player (GetPlayer and the active player's messages mean the
+// owner; ScriptUiMuted shows nothing). Returns what LeaveScriptOwner must be given back.
+function EnterScriptOwner(Script: TScript): TObject;
+procedure LeaveScriptOwner(Saved: TObject);
+
+// Co-op (checklist p6-owner): Script belongs to a human other than the active one. Its dialogues
+// are not offered (CoopDialogs) and its requests wait for its owner (ScriptRequestIsLocal).
+function ScriptOwnedByOther(Script: TScript): Boolean;
+
+// Co-op (checklist p6-owner): a request (a text quest, an arcade or planetary battle, a video) that
+// Script queued is shown on this copy now: the script has no owner, or its owner is the active
+// player. Another human's waits for that human's turn (hot-seat) or goes to its copy (a network
+// client: CoopSession).
+function ScriptRequestIsLocal(Script: TScript): Boolean;
+
 procedure ClearPendingScriptRequests;
 
 function HasPendingScriptRequests: Boolean;
@@ -632,6 +663,11 @@ procedure CompleteQueuedArcadeBattle(Status: Integer);
 procedure CompleteQueuedTextQuest(Status: TScriptQuestStatus);
 
 procedure CompleteQueuedPlanetaryBattle(Status: Integer);
+
+// Co-op (checklist p6-owner): CompleteQueuedPlanetaryBattle for one request of the queue, not only
+// the first: the host completes a network client's script battle with the result it sent
+// (CoopCommands). The script resumes as its owner (TScript.RunTurnCode).
+procedure CompleteScriptPlanetaryBattle(Request: PScriptPBRequest; Status: Integer);
 
 procedure CompleteQueuedVideo(Status: Integer);
 
@@ -752,6 +788,7 @@ uses
   aScriptFun,
   aTranclucator,
   aWarrior,
+  CoopCommands,
   CoopSession;
 
 procedure AddScriptCallHistory(E: Exception);
@@ -808,7 +845,50 @@ function ScriptUiMuted(const Name: string): Boolean;
 begin
   Result := ScriptReplayActive;
   if Result then
+  begin
     LogGameMessage(gllInfo, 'script', Name + ' left out: the host repeats a client''s dialogue');
+    Exit;
+  end;
+  // Co-op (checklist p6-owner): the code of another human's script; that human is not looking.
+  Result := (CoopScriptPlayerUsers > 0) and (CoopScriptPlayer <> nil);
+  if Result then
+    LogGameMessage(gllInfo, 'script', Name + ' left out: the script runs for ' + TPlayer(CoopScriptPlayer).Name
+        + ', who is not the active player');
+end;
+
+function EnterScriptOwner(Script: TScript): TObject;
+begin
+  Result := nil;
+  if (CoopScriptPlayerUsers > 0) then
+    Result := CoopScriptPlayer;
+  if (Script = nil) or (Script.CoopOwner = nil) or (Script.CoopOwner = GetPlayer)
+      or not IsHumanPlayer(Script.CoopOwner) then
+    Exit;
+  if Result = nil then
+    InterlockedIncrement(CoopScriptPlayerUsers);
+  CoopScriptPlayer := Script.CoopOwner;
+end;
+
+procedure LeaveScriptOwner(Saved: TObject);
+begin
+  if (CoopScriptPlayerUsers > 0) and (CoopScriptPlayer <> nil) and (Saved = nil) then
+  begin
+    CoopScriptPlayer := nil;
+    InterlockedDecrement(CoopScriptPlayerUsers);
+  end
+  else if Saved <> nil then
+    CoopScriptPlayer := Saved;
+end;
+
+function ScriptOwnedByOther(Script: TScript): Boolean;
+begin
+  Result := (Script <> nil) and (Script.CoopOwner <> nil) and (Script.CoopOwner <> GetPlayer)
+      and IsHumanPlayer(Script.CoopOwner);
+end;
+
+function ScriptRequestIsLocal(Script: TScript): Boolean;
+begin
+  Result := not ScriptOwnedByOther(Script);
 end;
 
 procedure ScriptDialogEmit(const Key: WideString; Value: Integer);
@@ -843,19 +923,74 @@ begin
   end;
   ScriptTakeoffRequested := False;
   ScriptEndTurnRequested := False;
+  ScriptTakeoffHuman := nil;
+  ScriptEndTurnHuman := nil;
   StagedArcadeShips.Clear;
   StagedArcadeShipScript := nil;
 end;
 
+// Co-op (checklist p6-owner): the script of request Index of Queue (each queue has its own record).
+function QueuedRequestScript(Queue: TList; Index: Integer): TScript;
+begin
+  if Queue = QueuedTextQuests then
+    Result := PQueuedTextQuest(Queue[Index]).Script
+  else if Queue = QueuedArcadeBattles then
+    Result := PScriptABRequest(Queue[Index]).Script
+  else if Queue = QueuedPlanetaryBattles then
+    Result := PScriptPBRequest(Queue[Index]).Script
+  else
+    Result := PScriptVDRequest(Queue[Index]).Script;
+end;
+
+// Co-op (checklist p6-owner): the first request of Queue that is shown on this copy now
+// (ScriptRequestIsLocal) is moved to the front, where the screens read it. False if there is none:
+// another human's requests wait for it. With one human the front one is always local.
+function BringLocalRequestToFront(Queue: TList): Boolean;
+var
+  I: Integer;
+  Request: Pointer;
+begin
+  for I := 0 to Queue.Count - 1 do
+    if ScriptRequestIsLocal(QueuedRequestScript(Queue, I)) then
+    begin
+      if I > 0 then
+      begin
+        Request := Queue[I];
+        Queue.Delete(I);
+        Queue.Insert(0, Request);
+      end;
+      Exit(True);
+    end;
+  Result := False;
+end;
+
+function HasLocalRequest(Queue: TList): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to Queue.Count - 1 do
+    if ScriptRequestIsLocal(QueuedRequestScript(Queue, I)) then
+      Exit(True);
+  Result := False;
+end;
+
+// The take-off or end of turn a script asked for is the active player's (or nobody's in
+// particular: the request came before co-op knew whose it was).
+function ScriptHumanIsLocal(Human: TObject): Boolean;
+begin
+  Result := (Human = nil) or (Human = GetPlayer) or not IsHumanPlayer(Human);
+end;
+
 function HasPendingScriptRequests: Boolean;
 begin
+  // Co-op (checklist p6-owner): only the requests shown on this copy now.
   Result :=
-      (QueuedArcadeBattles.Count > 0)
-          or (QueuedTextQuests.Count > 0)
-          or (QueuedPlanetaryBattles.Count > 0)
-          or (QueuedVideos.Count > 0)
-          or ScriptTakeoffRequested
-          or ScriptEndTurnRequested;
+      HasLocalRequest(QueuedArcadeBattles)
+          or HasLocalRequest(QueuedTextQuests)
+          or HasLocalRequest(QueuedPlanetaryBattles)
+          or HasLocalRequest(QueuedVideos)
+          or (ScriptTakeoffRequested and ScriptHumanIsLocal(ScriptTakeoffHuman))
+          or (ScriptEndTurnRequested and ScriptHumanIsLocal(ScriptEndTurnHuman));
 end;
 
 function TryShowQueuedArcadeBattle: Boolean;
@@ -863,7 +998,7 @@ var
   Request: PScriptABRequest;
 begin
   Result := False;
-  if QueuedArcadeBattles.Count > 0 then
+  if BringLocalRequestToFront(QueuedArcadeBattles) then
   begin
     Request := QueuedArcadeBattles[0];
     ArcadeBattleScreen.SelectedMapName := Request.MapName;
@@ -885,7 +1020,7 @@ end;
 function TryShowQueuedTextQuest: Boolean;
 begin
   Result := False;
-  if QueuedTextQuests.Count > 0 then
+  if BringLocalRequestToFront(QueuedTextQuests) then
   begin
     StandaloneQuestMode := False;
     case CurrentScreenId of
@@ -906,12 +1041,12 @@ end;
 function TryRunQueuedPlanetaryBattle: Boolean;
 var
   Request: PScriptPBRequest;
-  Status: Integer;
+  Status, ScriptIndex: Integer;
   Failed: Boolean;
   BattleFailure: TGameExceptionReport;
 begin
   Result := False;
-  if QueuedPlanetaryBattles.Count > 0 then
+  if BringLocalRequestToFront(QueuedPlanetaryBattles) then
   begin
     Status := 0;
     Request := QueuedPlanetaryBattles[0];
@@ -919,17 +1054,20 @@ begin
     try
       try
         Failed := False;
-        // Co-op (p5-robots): the ranger is parked meanwhile; the result of a script's battle is
-        // not carried yet (the script's sequel runs on this copy only).
+        // Co-op (p5-robots): the ranger is parked meanwhile. A network client's result goes to the
+        // host below (checklist p6-owner), so the client leaves the park with it.
         CoopBattleStarted;
         try
           Status := FRun(Request.MapName, Request.StartText, Request.SuccessText, Request.FailureText, Request.PlaceText);
         finally
-          CoopBattleLeft;
+          if not CoopIsNetworkClient then
+            CoopBattleLeft;
         end;
       except
         on E: Exception do
         begin
+          if CoopIsNetworkClient then
+            CoopBattleLeft;
           BattleFailure := CaptureGameException('running planetary battle ' + Request.MapName);
           LogGameException(BattleFailure, 'robots', gllWarning);
           Failed := True;
@@ -949,6 +1087,36 @@ begin
     finally
       BattleFailure.Free;
     end;
+    // Co-op (checklist p6-owner): on a network client the script's sequel is the host's: the
+    // client sends how the battle ended and drops its request; the host's snapshot brings the rest
+    // (the request again, if the battle did not take place).
+    if CoopIsNetworkClient and (Status <> 0) and (Status <> 1) then
+    begin
+      ScriptIndex := Galaxy.Scripts.IndexOf(Request.Script);
+      if (Status = RobotBattleFailed) and (ShowMessageBoxGI(
+              TMessageLoopGI(RegisteredScreens[CurrentScreenId]),
+              LocalizedColorText('Coop.BattleHostFailedScript'),
+              mbgOK or mbgCancel or mbgQuestion)
+          <> mbgResultOK) then
+        Status := 2;
+      LogGameMessage(gllInfo, 'robots', Format('Script planetary battle on %s (script %d): %d, the result goes to the host',
+          [AnsiString(Request.MapName), ScriptIndex, Status]));
+      CoopSendBattleResult(pbScript, RobotMapIdByFile(Request.MapName), ScriptIndex, Status, RobotBattleStatistics, 0);
+      if Status = 3 then
+        LastScriptBattleStatus := 2
+      else if Status <> RobotBattleFailed then
+        LastScriptBattleStatus := 3;
+      QueuedPlanetaryBattles.Delete(0);
+      Dispose(Request);
+      if not HasPendingScriptRequests then
+        ResumingScript := nil;
+      RequestedScreenId := CurrentScreenId;
+      TMessageLoopGI(RegisteredScreens[CurrentScreenId]).RequestClose(1);
+      Result := True;
+      Exit;
+    end;
+    if CoopIsNetworkClient then
+      CoopBattleLeft;
     // Co-op (checklist rh-crash): robot_host failed, the battle did not take place. Again (the
     // request stays queued and the screen reopens into it), or the script gets a lost battle:
     // it waits for a result, and a crash should not leave its quest hanging.
@@ -996,7 +1164,7 @@ var
   Video: TxvidGI;
 begin
   Result := False;
-  if QueuedVideos.Count > 0 then
+  if BringLocalRequestToFront(QueuedVideos) then
   begin
     Request := QueuedVideos[0];
     if not SkipVideo and (RegisteredScreens[CurrentScreenId] = RuinsTalkScreen) then
@@ -1037,9 +1205,10 @@ end;
 function TryDispatchScriptTakeoff: Boolean;
 begin
   Result := False;
-  if ScriptTakeoffRequested then
+  if ScriptTakeoffRequested and ScriptHumanIsLocal(ScriptTakeoffHuman) then
   begin
     ScriptTakeoffRequested := False;
+    ScriptTakeoffHuman := nil;
     if (GetPlayer.CurrentPlanet <> nil) or (GetPlayer.DockedTo <> nil) then
     begin
       GetPlayer.OrderTakeoff;
@@ -1058,9 +1227,10 @@ end;
 function TryDispatchScriptEndTurn: Boolean;
 begin
   Result := False;
-  if ScriptEndTurnRequested then
+  if ScriptEndTurnRequested and ScriptHumanIsLocal(ScriptEndTurnHuman) then
   begin
     ScriptEndTurnRequested := False;
+    ScriptEndTurnHuman := nil;
     if CurrentScreenId = screenRuinsTalk then
       TMessageLoopGIWithMainPanel(RegisteredScreens[CurrentScreenId]).MainPanel.EndTurnClicked(nil)
     else if CurrentScreenId = screenPlanet then
@@ -1079,7 +1249,8 @@ var
   Quest, Arcade, Planetary, Video: PQueuedTextQuest;
 begin
   Result := False;
-  if ResumingScript = nil then
+  // Co-op (checklist p6-owner): another human's script resumes on that human's turn or copy.
+  if (ResumingScript = nil) or ((Galaxy.Scripts.IndexOf(ResumingScript) >= 0) and not ScriptRequestIsLocal(ResumingScript)) then
     Exit;
   // Native code uses the text-quest record view for all four queues. The
   // $0C comparison is therefore not the Script field of the other records;
@@ -1267,11 +1438,17 @@ begin
 end;
 
 procedure CompleteQueuedPlanetaryBattle(Status: Integer);
-var
-  Request: PScriptPBRequest;
 begin
-  Request := QueuedPlanetaryBattles[0];
-  QueuedPlanetaryBattles.Delete(0);
+  CompleteScriptPlanetaryBattle(QueuedPlanetaryBattles[0], Status);
+end;
+
+procedure CompleteScriptPlanetaryBattle(Request: PScriptPBRequest; Status: Integer);
+var
+  Index: Integer;
+begin
+  Index := QueuedPlanetaryBattles.IndexOf(Request);
+  if Index >= 0 then
+    QueuedPlanetaryBattles.Delete(Index);
   ResumingScript := Request.Script;
   if Request.Script <> nil then
   begin
@@ -1390,11 +1567,19 @@ begin
   Galaxy.Scripts.Add(Script);
   Template.ActiveScriptIndex := Galaxy.Scripts.Count - 1;
   Script.ClassId := Template.ClassId;
+  // Co-op (checklist p6-owner): the human it starts for (a government's quest given, a star
+  // entered); a new galaxy's own scripts belong to nobody.
+  if not ScriptsStartUnowned then
+    Script.CoopOwner := GetPlayer;
   if Script.LoadFromFile(Template.FileName, AnchorStar, AnchorPlanet, True) then
   begin
     Template.LastTurn := Galaxy.CurrentTurn;
     Inc(Template.UseCount);
     Result := True;
+    if Script.CoopOwner = nil then
+      LogGameMessage(gllInfo, 'script', 'Script ' + Template.Name + ' started for the whole galaxy')
+    else
+      LogGameMessage(gllInfo, 'script', 'Script ' + Template.Name + ' started for ' + TPlayer(Script.CoopOwner).Name);
   end
   else
   begin
@@ -1427,6 +1612,7 @@ begin
   NewScript := TScript.Create;
   Galaxy.Scripts[I] := NewScript;
   NewScript.ClassId := Template.ClassId;
+  NewScript.CoopOwner := Script.CoopOwner;
   if NewScript.LoadFromFile(Template.FileName, AnchorStar, AnchorPlanet, True) then
   begin
     Template.LastTurn := Galaxy.CurrentTurn;
@@ -2528,6 +2714,7 @@ procedure TScript.RunShipState(Binding: TScriptShip);
 var
   SavedScript: TScript;
   SavedState, State: TScriptState;
+  SavedOwner: TObject;
 begin
   State := Binding.State;
   try
@@ -2538,7 +2725,12 @@ begin
       PublishShipContext(Binding);
       SavedState := CurrentScriptState;
       CurrentScriptState := State;
-      State.StateCode.Run(ScriptProcess);
+      SavedOwner := EnterScriptOwner(Self);
+      try
+        State.StateCode.Run(ScriptProcess);
+      finally
+        LeaveScriptOwner(SavedOwner);
+      end;
       CurrentScriptState := SavedState;
       CurrentScript := SavedScript;
     end;
@@ -2558,19 +2750,26 @@ begin
 end;
 
 procedure TScript.RunTurnCode;
+var
+  SavedOwner: TObject;
 begin
+  SavedOwner := EnterScriptOwner(Self);
   try
-    CurrentScript := Self;
-    TurnCode.Run(ScriptProcess);
-  except
-    on E: EBreakMessageGI do
-      ;
-    on E: Exception do
-    begin
-      AddScriptCallHistory(E);
-      AddGameExceptionContext(E, 'turn code of script ' + ScriptFileName);
-      raise;
+    try
+      CurrentScript := Self;
+      TurnCode.Run(ScriptProcess);
+    except
+      on E: EBreakMessageGI do
+        ;
+      on E: Exception do
+      begin
+        AddScriptCallHistory(E);
+        AddGameExceptionContext(E, 'turn code of script ' + ScriptFileName);
+        raise;
+      end;
     end;
+  finally
+    LeaveScriptOwner(SavedOwner);
   end;
 end;
 

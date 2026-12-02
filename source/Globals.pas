@@ -648,6 +648,21 @@ type
 
   PPlanetAdvertDefinition = PointerToTPlanetAdvtGroup;
 
+threadvar
+
+  // Co-op (checklist p6-owner): the human whose script runs its code on this thread while that
+  // human is not the active player (TScript.RunTurnCode, RunShipState: aScript's
+  // EnterScriptOwner). GetPlayer and the active player's message routines mean it then; nil
+  // otherwise. Per thread, as the host computes the galaxy's day on its turn thread while its
+  // screens go on reading the active player.
+  CoopScriptPlayer: TObject;
+
+var
+
+  // Co-op (checklist p6-owner): how many threads have CoopScriptPlayer set (interlocked). GetPlayer
+  // reads the thread variable only while it is above 0, so the original's hot paths pay nothing.
+  CoopScriptPlayerUsers: Integer = 0;
+
 var
 
   ShipGreetingDefinitions: array of TShipGreetingsInfo;
@@ -712,6 +727,11 @@ procedure PruneExpiredPersistentPlayerMessages;
 // While no player is active it is the unassigned box, which the next active player adopts.
 function PlayerMessageBox(Player: TObject): TPlayerMessageBox;
 
+// Co-op (checklist p6-owner): the box the routines without a player argument use: the active
+// player's (PlayerMessages), or, while a script owned by another human runs its code on this
+// thread (CoopScriptPlayer), that human's.
+function ActivePlayerMessages: TPlayerMessageBox;
+
 // Co-op: makes Player's box the active one (nil: the unassigned box). Messages waiting in
 // the unassigned box move to the player's box, so a loaded save keeps its messages.
 procedure SelectPlayerMessages(Player: TObject);
@@ -768,6 +788,10 @@ function ParseRobotMapRaceMask(Text: WideString): TOwnerMask;
 procedure InitializeRobotMapDefinitions;
 
 function FindRobotMapById(MapId: Integer): Integer;
+
+// Co-op (checklist p6-owner): the id of the planetary battle map whose file is FileName (a
+// script's StartRobots names its map so), -1 if none.
+function RobotMapIdByFile(const FileName: WideString): Integer;
 
 function FindPlanetSpaceTemplateIndex(Style: Integer; StyleVariant: Integer): Integer;
 
@@ -2513,7 +2537,7 @@ end;
 
 procedure ClearPersistentPlayerMessages;
 begin
-  ClearPersistentPlayerMessagesIn(PlayerMessages);
+  ClearPersistentPlayerMessagesIn(ActivePlayerMessages);
 end;
 
 procedure ClearPersistentPlayerMessagesFor(Player: TObject);
@@ -2523,7 +2547,7 @@ end;
 
 function CountPersistentPlayerMessages: Integer;
 begin
-  Result := CountPersistentPlayerMessagesIn(PlayerMessages);
+  Result := CountPersistentPlayerMessagesIn(ActivePlayerMessages);
 end;
 
 function CountPersistentPlayerMessagesFor(Player: TObject): Integer;
@@ -2533,7 +2557,7 @@ end;
 
 function IsPersistentPlayerMessageQueued(MessageEntry: TMessagePlayer; SkipLock: Boolean): Boolean;
 begin
-  Result := IsPersistentPlayerMessageQueuedIn(PlayerMessages, MessageEntry, SkipLock);
+  Result := IsPersistentPlayerMessageQueuedIn(ActivePlayerMessages, MessageEntry, SkipLock);
 end;
 
 function IsPersistentPlayerMessageQueuedFor(Player: TObject; MessageEntry: TMessagePlayer; SkipLock: Boolean): Boolean;
@@ -2543,7 +2567,7 @@ end;
 
 procedure RemovePersistentPlayerMessage(MessageEntry: TMessagePlayer; SkipLock: Boolean);
 begin
-  RemovePersistentPlayerMessageIn(PlayerMessages, MessageEntry, SkipLock);
+  RemovePersistentPlayerMessageIn(ActivePlayerMessages, MessageEntry, SkipLock);
 end;
 
 procedure RemovePersistentPlayerMessageFor(Player: TObject; MessageEntry: TMessagePlayer; SkipLock: Boolean);
@@ -2553,7 +2577,7 @@ end;
 
 function RemovePlayerMessagesExceptKinds(Key: WideString; ExcludedKinds: TPlayerMessageKindSet; SkipLock: Boolean): Boolean;
 begin
-  Result := RemovePlayerMessagesExceptKindsIn(PlayerMessages, Key, ExcludedKinds, SkipLock);
+  Result := RemovePlayerMessagesExceptKindsIn(ActivePlayerMessages, Key, ExcludedKinds, SkipLock);
 end;
 
 function RemovePlayerMessagesExceptKindsFor(Player: TObject; Key: WideString; ExcludedKinds: TPlayerMessageKindSet; SkipLock: Boolean): Boolean;
@@ -2563,7 +2587,7 @@ end;
 
 function FindPlayerBubbleByText(const Text: WideString; SkipLock: Boolean): TMessagePlayer;
 begin
-  Result := FindPlayerBubbleByTextIn(PlayerMessages, Text, SkipLock);
+  Result := FindPlayerBubbleByTextIn(ActivePlayerMessages, Text, SkipLock);
 end;
 
 function FindPlayerBubbleByTextFor(Player: TObject; const Text: WideString; SkipLock: Boolean): TMessagePlayer;
@@ -2573,7 +2597,7 @@ end;
 
 function FindPlayerBubbleByKey(const Key: WideString; SkipLock: Boolean): TMessagePlayer;
 begin
-  Result := FindPlayerBubbleByKeyIn(PlayerMessages, Key, SkipLock);
+  Result := FindPlayerBubbleByKeyIn(ActivePlayerMessages, Key, SkipLock);
 end;
 
 function FindPlayerBubbleByKeyFor(Player: TObject; const Key: WideString; SkipLock: Boolean): TMessagePlayer;
@@ -2583,7 +2607,7 @@ end;
 
 procedure RemovePlayerBubbleByKey(const Key: WideString);
 begin
-  RemovePlayerBubbleByKeyIn(PlayerMessages, Key);
+  RemovePlayerBubbleByKeyIn(ActivePlayerMessages, Key);
 end;
 
 procedure RemovePlayerBubbleByKeyFor(Player: TObject; const Key: WideString);
@@ -2593,7 +2617,7 @@ end;
 
 procedure RemovePlayerBubblePages(const Prefix: WideString; FirstPage: Integer);
 begin
-  RemovePlayerBubblePagesIn(PlayerMessages, Prefix, FirstPage);
+  RemovePlayerBubblePagesIn(ActivePlayerMessages, Prefix, FirstPage);
 end;
 
 procedure RemovePlayerBubblePagesFor(Player: TObject; const Prefix: WideString; FirstPage: Integer);
@@ -2603,7 +2627,7 @@ end;
 
 function FindPlayerMessageExceptKinds(const Key: WideString; ExcludedKinds: TPlayerMessageKindSet; SkipLock: Boolean): TMessagePlayer;
 begin
-  Result := FindPlayerMessageExceptKindsIn(PlayerMessages, Key, ExcludedKinds, SkipLock);
+  Result := FindPlayerMessageExceptKindsIn(ActivePlayerMessages, Key, ExcludedKinds, SkipLock);
 end;
 
 function FindPlayerMessageExceptKindsFor(Player: TObject; const Key: WideString; ExcludedKinds: TPlayerMessageKindSet; SkipLock: Boolean): TMessagePlayer;
@@ -2613,7 +2637,7 @@ end;
 
 function CreatePersistentPlayerMessage: TMessagePlayer;
 begin
-  Result := CreatePersistentPlayerMessageIn(PlayerMessages);
+  Result := CreatePersistentPlayerMessageIn(ActivePlayerMessages);
 end;
 
 function CreatePersistentPlayerMessageFor(Player: TObject): TMessagePlayer;
@@ -2623,7 +2647,7 @@ end;
 
 function AddOrUpdatePlayerBubble(Kind: TPlayerMessageKind; Turn: Integer; const Text: WideString; const Key: WideString): TMessagePlayer;
 begin
-  Result := AddOrUpdatePlayerBubbleIn(PlayerMessages, Kind, Turn, Text, Key);
+  Result := AddOrUpdatePlayerBubbleIn(ActivePlayerMessages, Kind, Turn, Text, Key);
 end;
 
 function AddOrUpdatePlayerBubbleFor(Player: TObject; Kind: TPlayerMessageKind; Turn: Integer; const Text: WideString; const Key: WideString): TMessagePlayer;
@@ -2633,7 +2657,7 @@ end;
 
 procedure PruneExpiredPersistentPlayerMessages;
 begin
-  PruneExpiredPersistentPlayerMessagesIn(PlayerMessages);
+  PruneExpiredPersistentPlayerMessagesIn(ActivePlayerMessages);
 end;
 
 procedure PruneExpiredPersistentPlayerMessagesFor(Player: TObject);
@@ -2664,6 +2688,14 @@ begin
     Result.Owner := Player;
     PlayerMessageBoxes.Add(Result);
   end;
+end;
+
+function ActivePlayerMessages: TPlayerMessageBox;
+begin
+  if (CoopScriptPlayerUsers > 0) and (CoopScriptPlayer <> nil) then
+    Result := PlayerMessageBox(CoopScriptPlayer)
+  else
+    Result := PlayerMessages;
 end;
 
 function PlayerMessageBox(Player: TObject): TPlayerMessageBox;
@@ -2965,6 +2997,16 @@ begin
     RobotMapDefinitions[Index].RobotsLoss := ReadMapText('RobotsLoss');
     RobotMapDefinitions[Index].FromAuthor := ReadMapText('FromAuthor');
   end;
+end;
+
+function RobotMapIdByFile(const FileName: WideString): Integer;
+var
+  Index: Integer;
+begin
+  for Index := 0 to High(RobotMapDefinitions) do
+    if WideCompareText(RobotMapDefinitions[Index].Map, FileName) = 0 then
+      Exit(RobotMapDefinitions[Index].Id);
+  Result := -1;
 end;
 
 function FindRobotMapById(MapId: Integer): Integer;

@@ -268,6 +268,12 @@ var
 begin
   Stage := 0;
   StartedAt := GetTickCount64;
+  // Co-op (checklist p6-owner): the scripts a new galaxy starts are the whole galaxy's, not the
+  // first human's: the start scripts MS_* (started by ScriptRun from script code early in the
+  // generation) and the global ones of the new game's context (PC_part*, PC_final, ...). One
+  // instance per human, such as the start script's, is not done yet.
+  ScriptsStartUnowned := True;
+  try
   try
     if IsStopRequested then
       Exit;
@@ -1036,6 +1042,9 @@ begin
       AddGameExceptionContext(E, FailureContext);
       raise;
     end;
+  end;
+  finally
+    ScriptsStartUnowned := False;
   end;
 end;
 

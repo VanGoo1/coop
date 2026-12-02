@@ -182,7 +182,9 @@ unit CoopAutotest;
 // that fails on its day, -1000 if none), dockdays (its consecutive docked days), dominated (1: the
 // planet where it is landed is the Klissans'), questplanet (the id of the planet of its first text
 // quest, 0 if none), scriptbattle (the GRobotStatus the last script battle gave its script: 2 won,
-// 3 failed, 0 none yet), menuwins (the main menu's planetary battles won so far: the "won" of
+// 3 failed, 0 none yet), scriptbattles (the scripts' planetary battles waiting in this copy's queue,
+// another human's too), scriptowner:<script> (the number of the human a running script belongs to,
+// 0 the whole galaxy's, -1 no such script running; checklist p6-owner), menuwins (the main menu's planetary battles won so far: the "won" of
 // its "won/total", from robotcomplate.dat in the profile), terron (0: no Terron in the galaxy, 1: it is
 // there, 2: beaten, destroyed at the day's end).
 
@@ -1529,6 +1531,23 @@ begin
   raise Exception.CreateFmt('no running script %s', [ScriptName]);
 end;
 
+// The number (1..) of the human the running script Name belongs to, 0 if it is the galaxy's, -1 if
+// no such script runs.
+function ScriptOwnerNumber(const Name: string): Integer;
+var
+  I: Integer;
+  Script: TScript;
+begin
+  for I := 0 to Galaxy.Scripts.Count - 1 do
+  begin
+    Script := Galaxy.Scripts[I];
+    if Pos(LowerCase(Name), LowerCase(string(Script.ScriptFileName))) = 0 then
+      Continue;
+    Exit(Galaxy.HumanPlayers.IndexOf(Script.CoopOwner) + 1);
+  end;
+  Result := -1;
+end;
+
 procedure StartScriptFor(Human: TPlayer; const Name: string);
 var
   Active: TPlayer;
@@ -1686,6 +1705,14 @@ begin
     Exit(ScriptsFingerprint and $7FFFFFFF);
   if Word = 'scriptbattle' then
     Exit(LastScriptBattleStatus);
+  if Word = 'scriptbattles' then
+    Exit(QueuedPlanetaryBattles.Count);
+  if Copy(Word, 1, 12) = 'scriptowner:' then
+  begin
+    if (Galaxy = nil) or CoopSnapshotLoadPending then
+      raise ENoGalaxy.Create('no galaxy');
+    Exit(ScriptOwnerNumber(Copy(Words[Index - 1], 13, MaxInt)));
+  end;
   if Word = 'terron' then
   begin
     if TerronShip = nil then

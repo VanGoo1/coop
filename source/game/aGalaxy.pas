@@ -364,6 +364,8 @@ type
     procedure SaveOldQuests(Buffer: TBufEC; Player: TObject);
     procedure LoadOldQuests(Buffer: TBufEC; Player: TObject);
     procedure SaveHumanPlayers(Buffer: TBufEC);
+    procedure SaveScriptOwners(Buffer: TBufEC);
+    procedure LoadScriptOwners(Buffer: TBufEC);
     function HasOtherHuman(Star: TObject): Boolean;
     function HasOtherHumanInSpace(Star: TObject): Boolean;
     procedure RunDeferredHumanStars(SkipStar: TObject);
@@ -2864,6 +2866,7 @@ var
   Text: WideString;
   Stage: Integer;
   Human: TPlayer;
+  SavedOwner: TObject;
 begin
   Stage := 0;
   if GetPlayer <> nil then
@@ -2946,15 +2949,21 @@ begin
         Stage := 4;
         if Script.Ships.Count < 1 then
         begin
-          for J := 0 to Script.EtherIds.GetCount - 1 do
-          begin
-            Stage := 5;
-            Bubble := FindPlayerBubbleByKey(Script.EtherIds.GetTextAt(J), False);
-            if (Bubble <> nil) and (Bubble.Kind = pmQuestActive) then
+          // Checklist p6-owner: the bubbles are in its owner's messages.
+          SavedOwner := EnterScriptOwner(Script);
+          try
+            for J := 0 to Script.EtherIds.GetCount - 1 do
             begin
-              Bubble.Kind := pmQuestCancelled;
-              Bubble.WasRead := False;
+              Stage := 5;
+              Bubble := FindPlayerBubbleByKey(Script.EtherIds.GetTextAt(J), False);
+              if (Bubble <> nil) and (Bubble.Kind = pmQuestActive) then
+              begin
+                Bubble.Kind := pmQuestCancelled;
+                Bubble.WasRead := False;
+              end;
             end;
+          finally
+            LeaveScriptOwner(SavedOwner);
           end;
           Stage := 6;
           Scripts.Delete(I);
@@ -3525,9 +3534,16 @@ begin
 end;
 
 procedure TGalaxy.RemoveHuman(Ship: TObject);
+var
+  I: Integer;
 begin
   if HumanPlayers <> nil then
     HumanPlayers.Remove(Ship);
+  // Checklist p6-owner: the scripts of a human who is gone belong to the whole galaxy.
+  if Scripts <> nil then
+    for I := 0 to Scripts.Count - 1 do
+      if TScript(Scripts[I]).CoopOwner = Ship then
+        TScript(Scripts[I]).CoopOwner := nil;
 end;
 
 procedure TGalaxy.SaveOldQuests(Buffer: TBufEC; Player: TObject);
@@ -3643,6 +3659,86 @@ begin
     Player := TPlayer(HumanPlayers[I]);
     Buffer.AddBoolean(Player.CoopEnteredHyperspace);
     Buffer.AddBoolean(Player.CoopArrivalScriptsDue);
+  end;
+  SaveScriptOwners(Buffer);
+end;
+
+// Checklist p6-owner: each script's owner in Scripts order (the human's ship id, 0 for a script
+// of the whole galaxy), then the scripts' planetary battles that wait (StartRobots): another
+// human's in hot-seat, a network client's on the host, which the snapshot carries to it. Each is
+// its script's index (-1 none), the map and the four texts.
+procedure TGalaxy.SaveScriptOwners(Buffer: TBufEC);
+var
+  I: Integer;
+  Script: TScript;
+  Request: PScriptPBRequest;
+begin
+  Buffer.AddWideChar(WideChar(Scripts.Count));
+  for I := 0 to Scripts.Count - 1 do
+  begin
+    Script := Scripts[I];
+    if Script.CoopOwner = nil then
+      Buffer.AddDWord(0)
+    else
+      Buffer.AddDWord(Script.CoopOwner.Id);
+  end;
+  Buffer.AddWideChar(WideChar(QueuedPlanetaryBattles.Count));
+  for I := 0 to QueuedPlanetaryBattles.Count - 1 do
+  begin
+    Request := QueuedPlanetaryBattles[I];
+    Buffer.AddIntegerValue(Scripts.IndexOf(Request.Script));
+    Buffer.AddWideStringZ(Request.MapName);
+    Buffer.AddWideStringZ(Request.StartText);
+    Buffer.AddWideStringZ(Request.SuccessText);
+    Buffer.AddWideStringZ(Request.FailureText);
+    Buffer.AddWideStringZ(Request.PlaceText);
+  end;
+end;
+
+procedure TGalaxy.LoadScriptOwners(Buffer: TBufEC);
+var
+  I, J, Count, Index: Integer;
+  Id: Cardinal;
+  Script: TScript;
+  Request: PScriptPBRequest;
+begin
+  Count := Buffer.GetWord;
+  if Count <> Scripts.Count then
+    raise EAbort.Create('Err in human players load: script owners');
+  for I := 0 to Count - 1 do
+  begin
+    Script := Scripts[I];
+    Script.CoopOwner := nil;
+    Id := Buffer.GetUInt32;
+    if Id <> 0 then
+      for J := 0 to HumanPlayers.Count - 1 do
+        if TPlayer(HumanPlayers[J]).Id = Id then
+          Script.CoopOwner := TPlayer(HumanPlayers[J]);
+  end;
+  Count := Buffer.GetWord;
+  if Count > MaxSavedListCount then
+    raise EAbort.Create('Err in human players load: script planetary battles');
+  while QueuedPlanetaryBattles.Count > 0 do
+  begin
+    Dispose(PScriptPBRequest(QueuedPlanetaryBattles[0]));
+    QueuedPlanetaryBattles.Delete(0);
+  end;
+  for I := 0 to Count - 1 do
+  begin
+    Index := Buffer.GetInt32;
+    if (Index < -1) or (Index >= Scripts.Count) then
+      raise EAbort.Create('Err in human players load: a script planetary battle');
+    New(Request);
+    if Index >= 0 then
+      Request.Script := Scripts[Index]
+    else
+      Request.Script := nil;
+    Request.MapName := Buffer.ReadWideString;
+    Request.StartText := Buffer.ReadWideString;
+    Request.SuccessText := Buffer.ReadWideString;
+    Request.FailureText := Buffer.ReadWideString;
+    Request.PlaceText := Buffer.ReadWideString;
+    QueuedPlanetaryBattles.Add(Request);
   end;
 end;
 
@@ -4111,6 +4207,8 @@ begin
       Player.CoopEnteredHyperspace := Buffer.GetBoolean;
       Player.CoopArrivalScriptsDue := Buffer.GetBoolean;
     end;
+  if not Buffer.IsAtEnd then
+    LoadScriptOwners(Buffer);
   // Stage 48 refreshed only the active player's star (the global Galaxy is not set during
   // the load, so TStar.RefreshMovementStepParameters cannot see the other humans).
   for I := 0 to HumanPlayers.Count - 1 do

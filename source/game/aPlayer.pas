@@ -286,7 +286,9 @@ var
 
   StorageItemColumns: TStorageItemColumnTable = ((Heading: 190; Size: 300; Cost: 380), (Heading: 250; Size: 400; Cost: 490));
 
-// The local/active human player (the original's only player).
+// The local/active human player (the original's only player). Co-op (checklist p6-owner): while a
+// script owned by another human runs its code on this thread, that human (Globals'
+// CoopScriptPlayer).
 function GetPlayer: TPlayer;
 
 // Co-op (checklist p2-film): the human the star being simulated is filmed for: its camera,
@@ -398,7 +400,11 @@ end;
 
 function GetPlayer: TPlayer;
 begin
-  Result := CurrentPlayer;
+  // Co-op (checklist p6-owner): a script owned by another human runs its code as that human.
+  if (CoopScriptPlayerUsers > 0) and (CoopScriptPlayer <> nil) then
+    Result := TPlayer(CoopScriptPlayer)
+  else
+    Result := CurrentPlayer;
 end;
 
 function FilmHuman: TPlayer;

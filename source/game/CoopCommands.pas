@@ -67,7 +67,9 @@ unit CoopCommands;
 //     rh-crash; nothing applies at a government, the ranger takes off from the Terron), six i32 statistics (signed
 //     time ms, robots built, robots destroyed, turrets built, turrets destroyed, buildings
 //     destroyed), i32 the money the client's ranger got, u16 count and u32 ids of the items it got.
-//     A battle passes no day: it is made on the day it was fought.
+//     A battle passes no day: it is made on the day it was fought. For pbScript the location is
+//     wherever the ranger is, the difficulty the script's index, and the host resumes the script
+//     (GRobotStatus) as the client's ranger; -1 leaves the battle waiting for another try.
 //     For the arcade of a black hole (mgArcade, checklist p5-arcade): i32 the hull's points, u16
 //     count and per item gone (thrown out) u32 id, u16 count and per stack whose units changed
 //     u32 id and i32 units, u16 count and per new item u8 list (0 hold and equipment, 1
@@ -124,6 +126,9 @@ const
   // Whose planetary battle it was (ckMinigameResult, mgPlanetBattle).
   pbGovernment = 1;       // the government's, offered at this planet (fGov)
   pbTerron = 2;           // the Terron's, the ranger docked with it (fStarMap); difficulty 1
+  pbScript = 3;           // a script's (StartRobots) whose owner is the ranger (checklist p6-owner);
+                          // difficulty is the script's index in Galaxy.Scripts, the map id -1 if
+                          // the script's map file is not in the list
 
   // What a text quest was (ckMinigameResult).
   qsNone = 0;
@@ -4086,6 +4091,81 @@ begin
   Result := True;
 end;
 
+// ckMinigameResult, mgPlanetBattle, pbScript (checklist p6-owner): the battle a script of Human's
+// asked for (StartRobots) in the host's day, played on the client. Its request waits in the host's
+// queue meanwhile (the snapshots carry it to the client); the script resumes here with
+// GRobotStatus (2 won, 3 failed) as Human, the active player while a command applies. What its
+// sequel asks for: a take-off is ordered for Human (SF_ExtremalTakeOff), a further planetary battle
+// waits in the queue for the client; text quests, arcade battles and videos are not carried yet.
+function ScriptBattleResult(Human: TPlayer; MapId, ScriptIndex, Mode: Integer; const Statistics: TPlanetBattleStatistics;
+    out Text: UnicodeString): Boolean;
+var
+  Script: TScript;
+  Request: PScriptPBRequest;
+  I, Status, Quests, Arcades, Videos: Integer;
+begin
+  Result := False;
+  if (ScriptIndex < 0) or (ScriptIndex >= Galaxy.Scripts.Count) then
+  begin
+    Text := WideFormat('no script %d', [ScriptIndex]);
+    Exit;
+  end;
+  Script := Galaxy.Scripts[ScriptIndex];
+  Request := nil;
+  for I := 0 to QueuedPlanetaryBattles.Count - 1 do
+    if PScriptPBRequest(QueuedPlanetaryBattles[I]).Script = Script then
+    begin
+      Request := QueuedPlanetaryBattles[I];
+      Break;
+    end;
+  if Request = nil then
+  begin
+    Text := WideFormat('script %d (%s) has no planetary battle waiting', [ScriptIndex, Script.ScriptFileName]);
+    Exit;
+  end;
+  if Script.CoopOwner <> Human then
+  begin
+    Text := WideFormat('the planetary battle of script %d (%s) is not the ranger''s', [ScriptIndex, Script.ScriptFileName]);
+    Exit;
+  end;
+  if (MapId >= 0) and (RobotMapIdByFile(Request.MapName) <> MapId) then
+  begin
+    Text := WideFormat('script %d (%s) waits for a battle on %s, not on map %d',
+        [ScriptIndex, Script.ScriptFileName, Request.MapName, MapId]);
+    Exit;
+  end;
+  if not ((Mode in [2..4]) or (Mode = RobotBattleFailed)) then
+  begin
+    Text := WideFormat('a script''s battle %s', [BattleModeName(Mode)]);
+    Exit;
+  end;
+  if Mode = RobotBattleFailed then
+  begin
+    Text := WideFormat('the planetary battle of script %d (%s) on %s %s; it waits for the ranger again',
+        [ScriptIndex, Script.ScriptFileName, Request.MapName, BattleModeName(Mode)]);
+    Exit(True);
+  end;
+  if Mode = 3 then
+    Status := 2
+  else
+    Status := 3;
+  Text := WideFormat('the planetary battle of script %d (%s) on %s: %s, %d s, robots %d/%d, turrets %d/%d, buildings %d; GRobotStatus %d',
+      [ScriptIndex, Script.ScriptFileName, Request.MapName, BattleModeName(Mode), Abs(Statistics.SignedTimeMs) div 1000,
+      Statistics.RobotsBuilt, Statistics.RobotsDestroyed, Statistics.TurretsBuilt, Statistics.TurretsDestroyed,
+      Statistics.BuildingsDestroyed, Status]);
+  Quests := QueuedTextQuests.Count;
+  Arcades := QueuedArcadeBattles.Count;
+  Videos := QueuedVideos.Count;
+  LastScriptBattleStatus := Status;
+  CompleteScriptPlanetaryBattle(Request, Status);
+  // The host's own screens do not resume another human's script.
+  ResumingScript := nil;
+  if (QueuedTextQuests.Count > Quests) or (QueuedArcadeBattles.Count > Arcades) or (QueuedVideos.Count > Videos) then
+    Text := Text + WideFormat('; not carried to the client: %d text quests, %d arcade battles, %d videos',
+        [QueuedTextQuests.Count - Quests, QueuedArcadeBattles.Count - Arcades, QueuedVideos.Count - Videos]);
+  Result := True;
+end;
+
 // ckMinigameResult, mgPlanetBattle: the client's planetary battle, repeated for Human with the
 // routine the government screen uses. Like a quest's, the result always applies; the money and
 // the reward are the host's (the reward comes from the global random).
@@ -4118,6 +4198,8 @@ begin
     Exit;
   if Source = pbTerron then
     Exit(TerronBattleResult(Human, MapId, Mode, Statistics, Text));
+  if Source = pbScript then
+    Exit(ScriptBattleResult(Human, MapId, Difficulty, Mode, Statistics, Text));
   if not Human.IsOnPlanet then
   begin
     Text := 'the ranger is not on a planet';

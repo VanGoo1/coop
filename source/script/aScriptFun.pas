@@ -12589,12 +12589,31 @@ end;
 
 procedure SF_ExtremalTakeOff(av: array of TVarEC; code: TCodeEC);
 begin
+  // Co-op (checklist p6-owner): a network client's script on the host (its battle's sequel, its
+  // turn code). The host orders its ranger's take-off; the client's next orders go on from there.
+  if (Galaxy <> nil) and Galaxy.IsRemoteHuman(GetPlayer) then
+  begin
+    if (GetPlayer.CurrentPlanet <> nil) or (GetPlayer.DockedTo <> nil) then
+      GetPlayer.OrderTakeoff;
+    LogGameMessage(gllInfo, 'script', WideFormat('ExtremalTakeOff for %s, a network client''s ranger: take-off ordered (%s)',
+        [GetPlayer.Name, BoolToStr(GetPlayer.Order = soTakeoff, 'taking off', 'not landed or docked')]));
+    Exit;
+  end;
   ScriptTakeoffRequested := True;
+  ScriptTakeoffHuman := GetPlayer;
 end;
 
 procedure SF_ForceNextDay(av: array of TVarEC; code: TCodeEC);
 begin
+  // Co-op (checklist p6-owner): a network client ends its turns itself.
+  if (Galaxy <> nil) and Galaxy.IsRemoteHuman(GetPlayer) then
+  begin
+    LogGameMessage(gllInfo, 'script', WideFormat('ForceNextDay for %s, a network client''s ranger: left out',
+        [GetPlayer.Name]));
+    Exit;
+  end;
   ScriptEndTurnRequested := True;
+  ScriptEndTurnHuman := GetPlayer;
 end;
 
 procedure SF_ScriptActionsRun(av: array of TVarEC; code: TCodeEC);

@@ -631,3 +631,31 @@ A client takes its network messages during any planetary battle, keeping only th
 snapshot, so a long battle costs no memory. The host does not: its galaxy is in the memory
 snapshot during its own battle, and its clients wait for it, as for its text quests. Revisit if
 playtests find the host's battles hold the others too long.
+
+## 2026-12-02: Scripts belong to the human they started for; a client's script battle is fought on the client
+
+A script now has an owner (`p6-owner`): the human it was started for, the active player when it
+starts (a government's quest given, a star entered). The scripts a new galaxy starts (the start
+script, the story scripts) belong to nobody, as before: they are the whole galaxy's until each
+of them is reviewed (`p6-review`) or gets one instance per human (the tutorial).
+
+- The owner's script runs as its owner: its turn code and its ships' state code see the owner as
+  the player (`Player()`, its messages), on the host's turn thread too, while the host's screens
+  keep showing the host. A thread variable rather than switching the active player, because the
+  galaxy half of a day runs on the turn thread while the screens read the active player.
+- Its dialogues are its owner's only: another human gets no dialogue from it. So a quest given to
+  one ranger is not offered to another at the same planet in a state that ranger never reached.
+- What it asks the screens for (a text quest, a battle, a video, a take-off) is shown on the copy
+  where its owner is the active player: in hot-seat at that human's turn, in a network game on
+  the owner's computer. A planetary battle is carried there: the host keeps the request, the
+  snapshot carries it to the client, the client fights it parked and sends how it ended, and the
+  host resumes the script with it as the client's ranger, so the script's sequel (its variables,
+  the next request, the quest's end) is computed once, on the host. A take-off the sequel asks for
+  is ordered for the client's ranger by the host; an end of turn is left to the client.
+- Text quests, arcade battles and videos that a client's script asks for in the host's day are not
+  carried yet. They wait on the host, unshown; before, the host played them itself for its own
+  ranger, which was wrong in a different way.
+
+Chosen over making scripts shared by everyone (the original's one player per script would then
+have been whichever human was active), which gave the host's ranger a client's quest battle.
+

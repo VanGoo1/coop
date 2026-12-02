@@ -1,0 +1,61 @@
+# p6-owner, client side (with net-scriptbattle-host.txt): the client's ranger lands at its
+# government's planet, where the host starts PC_pla14 for it, then flies to an uninhabited planet
+# of its star, which the host makes the quest's planet. The host's day asks for the script's
+# battle there; the snapshot brings the request, and the client fights it on its copy (a test
+# battle, lost, held 3 s), parked. The result goes to the host, which resumes the script: the
+# quest fails and the ranger is ordered to take off.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+land gov
+set p target 2
+endturns planet 2 == $p timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+endturns scriptowner:PC_pla14 == 2 timeout=600   # the host started the quest script for this ranger
+waitfor screen=planet timeout=120
+waitfor idle
+click PP_Hangar
+waitfor screen=hangar timeout=60
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor screen=starmap timeout=300
+waitfor idle
+land empty
+set q target 2
+set r net:refused                          # the planet screen's steps before the host's script (see the host)
+cheat battleresult 2                       # the battle ends lost, without the engine
+cheat battlehold 3000
+endturns net:results >= 1 timeout=900      # landed there; the battle came with a snapshot and was fought
+assert planet 2 == $q
+assert scriptbattle == 3                   # what the client sent
+assert scriptbattles == 0                  # its request is gone from the client's queue
+set n net:applied
+waitfor net:applied > $n timeout=300       # the host's galaxy with the result
+endturns planet 2 == 0 timeout=600         # ordered to take off: the ranger leaves the planet
+waitfor screen=starmap timeout=120
+waitfor idle
+shot client-after-battle
+assert net:battlesnapshots >= 0
+assert net:mismatched == 0
+assert net:refused == $r
+assert net:parked == 0
+assert scriptowner:PC_pla14 == -1
+assert scriptbattles == 0
+set n net:applied
+click PM_EndTurn
+waitfor net:applied > $n timeout=300
+waitfor idle
+assert net:mismatched == 0
+shot client-last
+end

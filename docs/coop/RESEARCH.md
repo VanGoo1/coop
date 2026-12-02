@@ -5,7 +5,7 @@ rediscovered. Each item says how it was established. The plan, phases and checkl
 live on [the local plan](PLAN.md); decisions and
 their reasons are in [DECISIONS.md](DECISIONS.md).
 
-Last updated: 2026-11-26 (LAN take-off, turn readiness and host disconnect).
+Last updated: 2026-12-02 (script owners, a client's script battle).
 
 ## 1. Workspace
 
@@ -729,7 +729,92 @@ DECISIONS.md, 2026-12-02. Protocol version 23.
   Training.cmap, the host took it as the Terron's ("map 17").
 - Not done: in hot-seat a human docked with the Terron during another human's day gets no battle
   at its turn (the star map now, the station talk before); the host's own battle still holds
-  the clients (DECISIONS.md, 2026-12-01); a script battle's result on a client is not carried.
+  the clients (DECISIONS.md, 2026-12-01); a script battle's result on a client: next section
+  (`p6-owner`).
+
+### Script owners and a client's script battle (2026-12-02, checklist `p6-owner`)
+
+DECISIONS.md, 2026-12-02. Protocol version 24.
+
+- Where scripts start: `TryStartScriptInstanceFromTemplate` (from `RunGlobalScriptsForContext`
+  0 new game, 1 take-off, 2 jump, 3 arrival; `TryStartScriptByName` from dialogues and cheats) and
+  `TryRestartScript`. A template has one instance per galaxy (`ActiveScriptIndex`), and the
+  original's script code reads "the player" everywhere (`Player()` = `GetPlayer`, 314 uses in
+  `aScriptFun`). Turn code runs in `TGalaxy.NextDay` (the galaxy half of the day, on the turn
+  thread during the film), at the take-off (`fHangar`, `fPlanetNO`, `fPanelRuins`: not on a
+  network client, whose end of turn passes), at a hole's jump (`fStarMap`) and after a request
+  (`CompleteQueued*`). Before this a client's quest script ran in the host's days with the host's
+  ranger as its player: PC_pla14 given to a client would have asked for its battle when the
+  HOST landed on the quest planet, and the host would have played it.
+- `TScript.CoopOwner` (a `TPlayer`, nil: the galaxy's): `GetPlayer` at the start, kept by a
+  restart, nil for every script a new galaxy starts (`ScriptsStartUnowned`, set for the whole
+  generation routine of `fGameSettings`): MS_Begin, MS_SB1, MS_Blazer, MS_Keller and MS_Terron are
+  started by `ScriptRun` from script code about 1.5 s into the generation (log "Script MS_Begin
+  started for ..."), the global scripts of context 0 (PC_part0..7, PC_final, PC_fem_rangers,
+  PC_destroyer) at its end. Cleared when its human leaves `HumanPlayers` (`TGalaxy.RemoveHuman`).
+  A first try that set the flag only around the context-0 run left MS_Begin to the first human,
+  and the client got none of the start script's dialogues (`net-dialog`, `net-station` failed).
+  Every start is logged ("Script X started for <human>" or "for the whole galaxy").
+- Running as the owner: `Globals.CoopScriptPlayer` (a thread variable) with the interlocked
+  counter `CoopScriptPlayerUsers`; `GetPlayer` and the message routines without a player argument
+  (`ActivePlayerMessages`: `AddOrUpdatePlayerBubble`, `FindPlayerBubbleByKey`, ...) honour it, and
+  only read the thread variable while the counter is above 0. `EnterScriptOwner`/
+  `LeaveScriptOwner` around `TScript.RunTurnCode`, `RunShipState` and the cancellation of an ended
+  script's bubbles in `NextDay`; nothing when the owner is the active player (one human: never).
+  `ScriptUiMuted` also mutes the UI functions then (logged "the script runs for X, who is not the
+  active player").
+- Dialogues: `CoopCallDialog` (no dialogue, `ScriptDialogIndex` -1) and `CoopRunDialogCode`
+  (nothing: no overrides, injections) for a script owned by another human (`ScriptOwnedByOther`).
+  A network client's traces and the host's replay (the client's human active) agree on it.
+- Requests: `ScriptRequestIsLocal(Script)` (no owner, or the owner is the active player).
+  `HasPendingScriptRequests` counts only such requests, and `TryShowQueuedArcadeBattle`,
+  `TryShowQueuedTextQuest`, `TryRunQueuedPlanetaryBattle`, `TryShowQueuedVideo` move the first such
+  one to the front of its queue (each queue has its own record: `QueuedRequestScript`).
+  `TryDispatchResumingScriptRequest` skips another human's resuming script. `ExtremalTakeOff` and
+  `ForceNextDay` note the human (`ScriptTakeoffHuman`, `ScriptEndTurnHuman`) and are dispatched at
+  that human's turn; for a network client's ranger on the host `ExtremalTakeOff` orders its
+  take-off at once (`Galaxy.IsRemoteHuman`) and `ForceNextDay` is left out (logged).
+- Co-op save block, after the hyperspace flags (`SaveScriptOwners`/`LoadScriptOwners`, read only
+  when the buffer goes on): u16 script count, u32 owner ship id per script (0 none), u16 count of
+  waiting script planetary battles, each i32 script index (-1 none), wide strings map, start,
+  success, failure and place texts. Loading replaces `QueuedPlanetaryBattles`. So a snapshot
+  carries a client's battle to it, and a hot-seat save keeps a battle that waits for its human.
+- Client (`TryRunQueuedPlanetaryBattle`): parked as before; after `FRun` it sends
+  `ckMinigameResult`/`mgPlanetBattle` with `pbScript` (3): the difficulty field is the script's
+  index in `Galaxy.Scripts`, the map id `RobotMapIdByFile(MapName)` (`Mansion (H).cmap` is 72; -1 if
+  not in the list), the mode as `FRun` gave it (2, 3, 4; -1 when the engine failed and the player
+  declined another try is sent as 2, as single play counts it lost; -1 with "again" is sent as -1
+  and the next snapshot brings the request back). It drops its own request and waits for the
+  host's snapshot (`NoteResultSent`). `LastScriptBattleStatus` is what it sent (autotest).
+- Host (`ScriptBattleResult`, `CoopCommands`): the script index must name a script with a
+  planetary battle waiting, owned by the sender, on the same map; mode -1 changes nothing.
+  Otherwise `CompleteScriptPlanetaryBattle(Request, Status)` (the request out of the queue,
+  `GRobotStatus` 2 won / 3 failed, the turn code) runs while the client's human is the active
+  player (as every command), then `ResumingScript` is cleared. Text quests, arcade battles and
+  videos the sequel queues are logged as not carried.
+- Autotest values `scriptowner:<script>` (the owner's number, 0 the galaxy's, -1 not running),
+  `scriptbattles` (`QueuedPlanetaryBattles.Count`).
+- Run `net-scriptbattle-*.txt` (Win64, one PC, `20261202-173428-net`): the client landed at its
+  government's planet, the host started PC_pla14 for it on day 306 (owner 2), set its start day
+  and, after the client's orders to land at uninhabited planet 13, its quest planet. The host's
+  day ran the turn code as the client's ranger, landed there, and queued `Mansion (H).cmap`; the
+  host did not play it. The snapshot carried it, the client fought it on day 311 (test battle,
+  lost, 3 s, parked), sent kind 3 / map 72 / script 16 / mode 2; the host resumed the script (GRobotStatus 3:
+  "ExtremalTakeOff for <client>: take-off ordered"), the script ended, the client's ranger took
+  off with its next orders, every fingerprint matching. One refusal is expected: the cheat starts
+  the script on the host only, and the client's planet screen sent its scripts' steps with one
+  script fewer before the next snapshot. `solo-battle-script.txt` still passes
+  (`20261202-172528-autotest-solo-battle-script`).
+- Regressions after the change (one PC, Win64): `net-dialog`, `net-station` (after the MS_* fix),
+  `net-gov`, `net-questres`, `net-battle`, `net-terronwin`, `net-arcade`, `separate`,
+  `solo-battle-gov`, `solo-battle-script` passed. `net-soak` (4 players) was stopped at day 348 by
+  the machine running out of memory; up to then all 144 snapshots of the 3 clients matched.
+- Not done: text quests, arcade battles and videos a client's script asks for in the host's day
+  (they wait unshown on the host); the UI functions of a client's script in the host's day are
+  muted, so the client does not see them either; a client's own take-off does not run the
+  scripts' turn code on the host (as before); one instance per human of the galaxy's scripts
+  (the tutorial) and the review of which scripts are shared (`p6-review`); a hot-seat run with a
+  battle waiting for the other human.
 
 ### The black hole's arcade in a network game (2026-12-01, checklist `p5-arcade`)
 

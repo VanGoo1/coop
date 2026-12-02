@@ -1,0 +1,52 @@
+# p6-owner, host side (with net-scriptbattle-client.txt): a script's planetary battle for the
+# client's ranger. When the client has landed at its government's planet, the host starts the
+# planet quest script PC_pla14 for it (owner: human 2), sets its start day and, once the client
+# has ordered a landing at an uninhabited planet, makes that planet the quest's. The script's
+# turn code runs in the host's days as the client's ranger: when that ranger is on the quest
+# planet it asks for its battle (StartRobots). The host does not play it: the request waits in
+# its queue and the snapshot carries it to the client, which fights it (a test battle, lost) and
+# sends the result. The host resumes the script with it (GRobotStatus 3: the quest failed, the
+# ranger ordered to take off), and the client's ranger leaves the planet.
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-scriptbattle-host.txt -ClientScript tools/coop/autotest/net-scriptbattle-client.txt -HostArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+assert scriptowner:PC_pla14 == -1
+endturns planet 2 > 0 timeout=900          # the client's ranger is at its government's planet
+cheat script 2 PC_pla14
+assert scriptowner:PC_pla14 == 2           # the client's script
+cheat scriptvar PC_pla14 quest_started day
+endturns planet 2 == 0 && target 2 > 0 timeout=900   # took off, ordered to land at an uninhabited planet
+set q target 2
+cheat scriptvar PC_pla14 quest_planet $q
+# The cheat started the script on the host only: the client's planet screen, opened before the
+# next snapshot, sent its scripts' steps with one script fewer, and the host refused them (the
+# snapshot then brought the script). Later commands must all be taken.
+set r net:refused
+endturns scriptbattles >= 1 timeout=900    # its turn code asked for the battle, as the client's ranger
+assert planet 2 == $q
+assert scriptbattle == 0                   # the host did not play it
+set d day
+endturns net:results >= 1 timeout=900      # the client's result
+assert net:refused == $r
+assert scriptbattle == 3                   # the script got a lost battle
+assert scriptbattles == 0
+endturns planet 2 == 0 timeout=600         # the client's ranger took off from the quest planet
+assert scriptowner:PC_pla14 == -1          # the failed quest's script has ended
+endturns net:clients == 0 timeout=900      # until the client has checked the next day and left
+assert net:refused == $r
+assert net:mismatched == 0
+waitfor idle
+shot host-last
+end
