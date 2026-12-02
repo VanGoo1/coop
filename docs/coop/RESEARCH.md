@@ -708,6 +708,12 @@ DECISIONS.md, 2026-12-02. Protocol version 23.
   Played by the user: `manual-win-gov.txt` (`20261202-130554`, Win64, single play) PASSED: the
   government battle won in robot_host, one battle and one win in the history, back at the
   government screen, the main menu's "won" 0 -> 1.
+  `manual-win-script.txt` (`20261202-154015`) PASSED: PC_pla14's `Mansion (H).cmap` won (about
+  20 minutes), the script got `GRobotStatus` 2, the main menu's "won" unchanged.
+- Test aid `cheat battlemap <file>` (`Robot.RobotTestMap`): `FRun` plays every real battle on
+  that map instead (the playtest scripts use `Training.cmap`, the easiest); the result goes where
+  the battle's own would. Dry run `20261202-160325-net`: the client's Terron battle played on
+  Training.cmap, the host took it as the Terron's ("map 17").
 - Not done: in hot-seat a human docked with the Terron during another human's day gets no battle
   at its turn (the star map now, the station talk before); the host's own battle still holds
   the clients (DECISIONS.md, 2026-12-01); a script battle's result on a client is not carried.

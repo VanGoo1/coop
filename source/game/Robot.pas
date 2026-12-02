@@ -166,6 +166,10 @@ var
   // Test aid (autotest "cheat realbattles <plan>"): robot_host ends the battle itself with keys
   // (surrender or exit), its window off screen and never active.
   RobotTestPlay: string = '';
+  // Test aid (autotest "cheat battlemap <file>"): every battle robot_host runs is played on this
+  // map instead of its own (an easy one for playtests); what it changes goes where the battle's
+  // own result would.
+  RobotTestMap: WideString = '';
   // Co-op: called about every 50 ms while a battle keeps the game away from its screens (the
   // galaxy is in the memory snapshot then, Galaxy = nil). A network client takes its messages
   // there, so a long battle does not pile up the host's snapshots.
@@ -1274,7 +1278,7 @@ begin
   Result := True;
 end;
 
-function FRun(const MapName, StartText, WinText, LossText, TerronName: WideString): Integer;
+function FRunMap(const MapName, StartText, WinText, LossText, TerronName: WideString): Integer;
 var
   SavedDirectory: AnsiString;
   SavedSoundVolume, SavedMusicVolume: Single;
@@ -1501,6 +1505,17 @@ begin
   finally
     FailureReport.Free;
   end;
+end;
+
+function FRun(const MapName, StartText, WinText, LossText, TerronName: WideString): Integer;
+begin
+  if (RobotTestMap <> '') and (RobotTestMap <> MapName) then
+  begin
+    LogGameMessage(gllInfo, 'robots', 'Test aid: ' + MapName + ' played on ' + RobotTestMap);
+    Result := FRunMap(RobotTestMap, StartText, WinText, LossText, TerronName);
+  end
+  else
+    Result := FRunMap(MapName, StartText, WinText, LossText, TerronName);
 end;
 
 end.

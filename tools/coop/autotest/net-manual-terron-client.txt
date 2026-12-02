@@ -25,6 +25,7 @@ waitfor idle
 assert battles 2 == 0
 set w0 menuwins
 cheat realbattles                          # the real engine, played by you
+cheat battlemap Training.cmap              # the easiest map instead of the battle's own (remove for the real one)
 log >>> docking: the battle opens at the end of the docking day; play it and win <<<
 terron                                     # the docking: the film's end starts the battle
 endturns net:results >= 1 timeout=7200

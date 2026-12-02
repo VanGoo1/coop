@@ -42,6 +42,7 @@ set q target 1
 cheat scriptvar PC_pla14 quest_planet $q
 set w0 menuwins
 cheat realbattles                          # the real engine, played by you
+cheat battlemap Training.cmap              # the easiest map instead of the battle's own (remove for the real one)
 log >>> landing: the battle opens when the ranger lands; play it and win <<<
 endturns scriptbattle >= 2 timeout=7200    # the battle's result to the script: 2 a win, 3 a failure
 waitfor idle timeout=300

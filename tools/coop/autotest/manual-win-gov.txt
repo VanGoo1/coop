@@ -39,6 +39,7 @@ wait 1500
 answers
 set w0 menuwins                            # the main menu's "won" (a new profile: 0)
 cheat realbattles                          # the real engine, played by you
+cheat battlemap Training.cmap              # the easiest map instead of the battle's own (remove for the real one)
 govanswer quest                            # a planetary battle (--coop-test-battles)
 wait 1500
 govanswer battle

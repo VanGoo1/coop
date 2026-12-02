@@ -99,6 +99,8 @@ unit CoopAutotest;
 //   cheat realbattles              planetary battles run in robot_host.exe (autotests skip them)
 //                                  [surrender|exit]: robot_host ends them itself with keys (window
 //                                  off screen): 4 surrendered, 1 left to the main menu
+//   cheat battlemap <file>         every real battle (realbattles) is played on that map instead,
+//                                  e.g. Training.cmap (easy, for playtests); results go as usual
 //   cheat battlehold <ms>          such a test battle lasts that long (the game is held in it)
 //   cheat arcadeexit <hull>        in a black hole's arcade: the ship is left with hull points, gets
 //                                  a copy of its first equipment and 3 units of the first goods it
@@ -2704,6 +2706,9 @@ begin
         else
           RobotTestPlay := '';
       end
+      else if LowerCase(Words[1]) = 'battlemap' then
+        // Every real battle is played on this map (the rest of the line, e.g. Training.cmap).
+        RobotTestMap := WideString(Trim(Copy(Text, Pos('battlemap', Text) + Length('battlemap'), MaxInt)))
       else if LowerCase(Words[1]) = 'battlehold' then
         // How long such a test battle lasts, in ms (the game stays in the battle meanwhile).
         RobotTestHoldMs := StrToInt(Words[2])
