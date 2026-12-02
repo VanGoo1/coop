@@ -1,0 +1,53 @@
+# Playtest with a script (rh-port): single play, a script's planetary battle WON by you. As
+# solo-battle-script.txt, the planet quest script PC_pla14 is started at the ranger's government
+# planet, its quest planet set to an uninhabited planet of the star; landing there starts its
+# battle ('Mansion (H).cmap') in robot_host.exe over the game window, and you play it. After your
+# win the script must get a won battle (GRobotStatus 2) and go on with its quest. Do not touch the game window itself; only play the battle.
+# ./tools/coop/autotest.ps1 -Visible -TimeoutSeconds 7200 -Script tools/coop/autotest/manual-win-script.txt
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=120
+waitfor idle
+planets
+land gov
+set p target 1
+endturns planet 1 == $p timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+cheat script 1 PC_pla14
+cheat scriptvar PC_pla14 quest_started day
+click PP_Hangar
+waitfor screen=hangar timeout=60
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=120
+waitfor idle
+land empty
+set q target 1
+cheat scriptvar PC_pla14 quest_planet $q
+set w0 menuwins
+cheat realbattles                          # the real engine, played by you
+log >>> landing: the battle opens when the ranger lands; play it and win <<<
+endturns scriptbattle >= 2 timeout=7200    # the battle's result to the script: 2 a win, 3 a failure
+waitfor idle timeout=300
+wait 1500
+shot script-after-battle
+scripts
+assert scriptbattle == 2                   # a win (a loss or a surrender gives 3)
+assert menuwins == $w0                     # a script's battle is not counted in the main menu (as in the original)
+end

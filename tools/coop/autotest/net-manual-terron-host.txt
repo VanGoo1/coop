@@ -1,0 +1,36 @@
+# Playtest with a script (p5-robots), host side (with net-manual-terron-client.txt): the client's
+# Terron battle, played and won by you; the host records the win, orders the takeoff, and the
+# Terron is destroyed.
+# ./tools/coop/run-net.ps1 -Visible -ClientSound -TimeoutSeconds 7200 -HostScript tools/coop/autotest/net-manual-terron-host.txt -ClientScript tools/coop/autotest/net-manual-terron-client.txt -HostArgs '--coop-players=2','--coop-test-terron'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+assert battles 2 == 0
+endturns net:parked >= 1 timeout=1500      # the client's Terron battle has begun
+set d day
+endturns net:results >= 1 timeout=7200
+assert net:refused == 0
+assert battles 2 == 1
+assert wins 2 == 1
+assert day > $d                            # days went by during the battle
+endturns docked 2 == 0 && interron 2 == 0 timeout=600   # the client's takeoff, the Terron destroyed
+assert interron 2 == 0                     # the Terron is gone
+assert battles 2 == 1
+endturns net:clients == 0 timeout=900      # until the client has checked the next day and left
+assert net:refused == 0
+assert net:mismatched == 0
+waitfor idle
+assert menuwins == 0                       # the host repeated the battle, it did not play it
+shot host-last
+end

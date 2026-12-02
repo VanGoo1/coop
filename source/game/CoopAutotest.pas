@@ -180,7 +180,8 @@ unit CoopAutotest;
 // that fails on its day, -1000 if none), dockdays (its consecutive docked days), dominated (1: the
 // planet where it is landed is the Klissans'), questplanet (the id of the planet of its first text
 // quest, 0 if none), scriptbattle (the GRobotStatus the last script battle gave its script: 2 won,
-// 3 failed, 0 none yet).
+// 3 failed, 0 none yet), menuwins (the main menu's planetary battles won so far: the "won" of
+// its "won/total", from robotcomplate.dat in the profile).
 
 interface
 
@@ -195,7 +196,7 @@ implementation
 uses
   Classes, SysUtils, Types, EC_Buf, ab_MainForm, ab_Ship, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
   GI_MessageBox, GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
-  fRuinsTalk, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot;
+  fRuinsTalk, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot;
 
 type
   // The galaxy is not there: no game yet, or a co-op snapshot is being loaded. A condition
@@ -1682,6 +1683,12 @@ begin
     Exit(ScriptsFingerprint and $7FFFFFFF);
   if Word = 'scriptbattle' then
     Exit(LastScriptBattleStatus);
+  if Word = 'menuwins' then
+  begin
+    if LoadRobotScreen = nil then
+      raise Exception.Create('menuwins: no battle list screen');
+    Exit(LoadRobotScreen.GetCompletionCounts.X);
+  end;
   if Word = 'govexit' then
     Exit(Ord((CurrentScreenId = screenGovernment) and (GovernmentAnswer('exit') <> nil)));
   if Word = 'day' then

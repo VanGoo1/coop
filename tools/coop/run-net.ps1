@@ -18,13 +18,15 @@ check that snapshots of a 64-bit host load in a 32-bit client.
 uses port 47100 and the scripts (or players with -Interactive) create and join the room.
 -Clients 2..3 starts that many clients (profiles client, client2, client3), all with
 -ClientScript and -ClientArgs, for 3-4 players (checklist p4-soak).
+-ClientSound gives the (first) client the sound and mutes the host instead: for playtests in which
+you play the client's planetary battle (net-manual-*.txt, with -Visible).
 .EXAMPLE
 ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-host.txt -ClientScript tools/coop/autotest/net-client.txt -HostArgs '--coop-players=2'
 .EXAMPLE
 ./tools/coop/run-net.ps1 -Interactive -HostArgs '--coop-players=2'   # play the host, watch the client
 #>
 param([string]$HostScript = '', [string]$ClientScript = '', [string[]]$HostArgs = @(), [string[]]$ClientArgs = @(),
-      [string]$Load = '', [int]$Port = 47100, [switch]$Visible, [switch]$Interactive, [switch]$Client32, [switch]$Lobby, [int]$Clients = 1,
+      [string]$Load = '', [int]$Port = 47100, [switch]$Visible, [switch]$Interactive, [switch]$Client32, [switch]$Lobby, [int]$Clients = 1, [switch]$ClientSound,
       [int]$TimeoutSeconds = 900, [string]$Language = 'russian', [int]$Width = 1024, [int]$Height = 768)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
@@ -81,8 +83,8 @@ function Start-Copy([string]$Exe, [string]$Profile, [string[]]$Extra, [string]$S
     }
 }
 
-$hostDir = New-Profile 'host' $xHost $false
-$clientDir = New-Profile 'client' $xClient $true
+$hostDir = New-Profile 'host' $xHost ([bool]$ClientSound)
+$clientDir = New-Profile 'client' $xClient (-not $ClientSound)
 $hostExtra = @("--coop-host=$Port") + $HostArgs
 $clientExtra = @("--coop-join=127.0.0.1:$Port") + $ClientArgs
 if ($Lobby) { $hostExtra = $HostArgs; $clientExtra = $ClientArgs }

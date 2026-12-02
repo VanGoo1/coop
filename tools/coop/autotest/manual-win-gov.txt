@@ -1,0 +1,59 @@
+# Playtest with a script (p5-robots, rh-port): single play, the government's planetary battle WON
+# by you. The script starts a new game, lands at the government planet, gives money and relation
+# and takes the battle without support; robot_host.exe then opens its battle over the game window
+# and you play it (any map the government offers; --coop-test-battles). After your win the
+# script checks the government's side: one battle in the history, one win, the government
+# screen back, the main menu's "won/total" one higher (robotcomplate.dat). Do not touch the game window itself; only play the battle.
+# ./tools/coop/autotest.ps1 -Visible -TimeoutSeconds 7200 -Script tools/coop/autotest/manual-win-gov.txt -GameArgs '--coop-test-battles'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=120
+waitfor idle
+planets
+land gov
+set p target 1
+endturns planet 1 == $p timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+cheat money 1 200000
+cheat relation 1 100
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+answers
+set w0 menuwins                            # the main menu's "won" (a new profile: 0)
+cheat realbattles                          # the real engine, played by you
+govanswer quest                            # a planetary battle (--coop-test-battles)
+wait 1500
+govanswer battle
+wait 1500
+log >>> the battle opens now: play it and win <<<
+govanswer battlenone
+waitfor battles 1 >= 1 timeout=7200        # the battle engine has run and returned
+waitfor screen=government timeout=300
+waitfor idle timeout=300
+wait 1500
+shot gov-after-battle
+answers
+assert battles 1 == 1
+assert wins 1 == 1                         # a win (a loss or a surrender fails here)
+assert planet 1 == $p
+set w1 $w0 + 1
+assert menuwins == $w1                     # the main menu counts the won map (step 6)
+end

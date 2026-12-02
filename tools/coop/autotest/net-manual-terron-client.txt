@@ -1,0 +1,54 @@
+# Playtest with a script (p5-robots), client side (with net-manual-terron-host.txt): the client's
+# Terron battle WON by you in the real battle engine. Both windows show side by side; the scripts
+# fly the client (right window) to the Terron and dock. robot_host.exe then opens the battle over
+# the client's window: play it and win. The host plays days meanwhile, records the win and
+# orders the takeoff; the Terron is destroyed on both copies. Do not touch the game windows
+# themselves; only play the battle.
+# ./tools/coop/run-net.ps1 -Visible -ClientSound -TimeoutSeconds 7200 -HostScript tools/coop/autotest/net-manual-terron-host.txt -ClientScript tools/coop/autotest/net-manual-terron-client.txt -HostArgs '--coop-players=2','--coop-test-terron'
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+terron                                     # the jump to the Terron's star (or the docking there)
+endturns interron 2 == 1 && hyper 2 == 0 timeout=900
+waitfor screen=starmap timeout=120
+waitfor idle
+assert battles 2 == 0
+set w0 menuwins
+cheat realbattles                          # the real engine, played by you
+log >>> docking: the battle opens at the end of the docking day; play it and win <<<
+terron                                     # the docking: the film's end starts the battle
+endturns net:results >= 1 timeout=7200
+assert battles 2 == 1                      # recorded on the client's copy too
+assert wins 2 == 1
+set n net:applied
+waitfor net:applied > $n timeout=300       # the host's galaxy with the result: docked, taking off
+waitfor docked 2 == 0 timeout=300          # the turn ended by itself, the takeoff day came
+waitfor screen=starmap timeout=120
+waitfor idle
+shot client-after-win
+assert net:battlesnapshots >= 1            # the host played days during the battle
+assert net:mismatched == 0
+assert net:refused == 0
+assert net:parked == 0
+assert battles 2 == 1
+assert wins 2 == 1
+set n net:applied
+click PM_EndTurn
+waitfor net:applied > $n timeout=300
+waitfor idle
+assert net:mismatched == 0
+assert docked 2 == 0
+assert interron 2 == 0                     # the Terron is gone (destroyed by the takeoff day at the latest)
+set w1 menuwins                            # the client's main menu after the win (logged; Terron.cmap may not be in its list)
+shot client-last
+end

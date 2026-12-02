@@ -694,6 +694,17 @@ DECISIONS.md, 2026-12-02. Protocol version 23.
   refusals. `net-terron-*.txt` (`20261202-115313-net`, `--coop-test-terron` on the host): the
   client docked on day 325, fought Terron.cmap for 18 s, the host recorded it on day 331, the
   client's turn ended by itself, the ranger took off, the Terron stayed, every snapshot matching.
+- The main menu's "won/total" (`TfLoadRobot.GetCompletionSummary`) counts the maps with a
+  record in `robotcomplate.dat` of the profile (CRC32, then pairs score/level per map id; only
+  maps with `Group > -1`). A win writes it where the battle was played: the government screen
+  (level 2 at difficulty 1, else 1), the Terron's star map (level 2) and the menu's own list;
+  a script's battle (`StartRobots`) writes nothing, as in the original. In a network game the
+  client that played the battle records it in its own profile; the host repeating the result
+  (`CoopCommands`) writes nothing. Autotest value `menuwins` (the "won").
+- Playtest scripts (the user plays the battle, the script plays the rest and checks it):
+  `manual-win-gov.txt`, `manual-win-script.txt` (single play, `autotest.ps1 -Visible`),
+  `net-manual-gov-*.txt`, `net-manual-terron-*.txt` (`run-net.ps1 -Visible -ClientSound`: the
+  client's battle opens over the right window, with the sound on the client).
 - Not done: in hot-seat a human docked with the Terron during another human's day gets no battle
   at its turn (the star map now, the station talk before); the host's own battle still holds
   the clients (DECISIONS.md, 2026-12-01); a script battle's result on a client is not carried.
