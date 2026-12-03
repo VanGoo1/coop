@@ -684,3 +684,17 @@ and on the host their requests from a client's dialogue would have looked like t
   star map runs them at the end of a hole's film in single play: a script's arcade there takes the
   hole's place, as in single play, instead of following it a day late.
 
+
+## 2026-12-03: No planetary battles on Linux and macOS for now: they count as won
+
+Windows is the priority; Linux and macOS are not. Where robot_host cannot run
+(`RobotHostAvailable` false: not Windows, no `robot_host.exe` or `MatrixGame.dll`), `FRun` already
+returns 3 at once with zeroed statistics, so the battle counts as won. Kept as it is (checklist
+`rh-nonwin`).
+
+- Running robot_host under Wine stays possible later: the link to the game is loopback TCP.
+- The longer-term idea is a rewrite of the battle engine (MatrixGame source is GPL-2.0):
+  cross-platform, longer view distance, a map editor, network battles. Not planned yet; it would
+  replace robot_host and this fallback.
+- Brightness and contrast of battles do nothing while the host keeps a window (gamma ramp works in
+  exclusive fullscreen only, RESEARCH.md); accepted as minor.

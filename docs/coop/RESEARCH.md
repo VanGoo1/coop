@@ -2860,8 +2860,16 @@ TurretsDestroyed, BuildingsDestroyed. All six are the **player side's** counters
 - Maps are `*.cmap` inside `robots.pkg` (for example `Atoll.cmap`, `Asylum.cmap`,
   `Bunker.cmap`). A name without `\` gets the prefix `Matrix\Map\`. A NULL map means the
   default `desert1_3e.cmap`.
-- The start text format is `"6" + difficulty tier (1..4) + "1" + text`. In the experiment
-  the briefing box stayed empty, so this format is not yet right (checklist `rh-brief`).
+- The start text is three digits and the text: race (1..5, `6` for the Terron), difficulty
+  tier (1..4), battle difficulty, then the text with the game's markup already expanded
+  (`ExpandLocalizedTextMarkupAndPrefixLines`). The port builds it as the original does in each
+  caller: `fGov` (planet race + 1, tier, `GovernmentBattleDifficulty`), `fStarMap` (Terron:
+  `6`, tier, `1`), `fLoadRobot` (main menu: `3`, `2`, the chosen difficulty), scripts
+  (`SF_StartRobots`: their own prefix, or `621`). The 2026-11-21 experiment passed its own
+  `621` + plain text without the game's markup (`robot_host.c`, standalone mode) and its box
+  stayed empty; why exactly was not pursued. Since `rh-port` the
+  game's text goes to the DLL unchanged; the user saw the briefing in real battles from the
+  menu, the government and the Terron (2026-12-03, checklist `rh-brief`).
 - Map cache is written to `Documents\SpaceRangersHD\Cache`.
 - Licence: the archive is GPL-2.0. Running the unmodified DLL from the game in a separate
   process is fine; modifying or redistributing the DLL falls under the GPL.
@@ -2905,6 +2913,14 @@ the game folder as its working directory, and forwards every callback over loopb
   (`MatrixSoundManager.cpp:342`), so the game reports a sound's end (`rmSoundEnded`) instead.
 - Texts are rendered by the game (`RobotRenderText`, its fonts) and sent back as ARGB
   (`rmRenderText` -> `rmTextImage`), the only call that waits besides the loading frames.
+- Battle settings (checklist `rh-settings`): the game's battle options (`RobotSky`,
+  `RobotRobotShadow`, shadows, gloss, `RobotBrightness`/`Contrast`, distance, anisotropy, sound
+  and music volume) go to the host in `rmStart`. User's check 2026-12-03 (main menu,
+  Training.cmap): music volume 0 and shadows off took effect, the briefing in the game's font.
+  Brightness showed no change: the DLL applies brightness and contrast only as a gamma ramp
+  (`CMatrixConfig::ApplyGammaRamp`, `IDirect3DDevice9::SetGammaRamp`), which D3D9 honours only in
+  exclusive fullscreen, and the host always keeps a window (see the black second below). Left
+  as it is.
 - The DLL's init order (`MatrixGame.cpp`): `ShowWindow(SW_SHOWNORMAL)` of the window it is
   given, loading with `m_ProgressBar` (`SetProgress`), then `m_Transition.BuildTexture()`
   (the back buffer's picture becomes the fade into the battle), `m_Begin`
@@ -3094,7 +3110,6 @@ the game folder as its working directory, and forwards every callback over loopb
 
 ## 6. Open questions
 
-- Correct briefing text format (`rh-brief`).
 - Whether a 32-bit host's snapshot loads in a 64-bit client (the other way works,
   section 3, "Network snapshots").
 - Two processes with separate profiles work on one PC (section 3). Two visible,
