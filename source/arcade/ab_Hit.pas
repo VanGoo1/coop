@@ -48,6 +48,8 @@ var
   KellerFinishRequested: Boolean;
 
   KellerDeathPending: Boolean;
+  // Co-op: Keller's talk after his defeat ran in this arcade (CoopCommands.WriteArcadeResult).
+  ArcadeKellerTalked: Boolean;
 
 implementation
 

@@ -243,6 +243,7 @@ implementation
 uses
   GameDiagnostics,
   CoopSession,
+  CoopDialogs,
   EC_Thread,
   GameWindow,
   GI_GI,
@@ -595,6 +596,7 @@ begin
     RandomSeed := InitialRandomSeed;
   end;
   ArcadeKellerEncounter := False;
+  ArcadeKellerTalked := False;
   ArcadeMapViewPosition := Classes.Point(0, 0);
   DefeatCountdownTicks := 150;
   if GetPlayer <> nil then
@@ -3335,19 +3337,29 @@ begin
         end;
         Stage := 29;
         ScriptDialogIndex := -1;
-        TScriptShip(KellerShip.ScriptShip).Script.PublishShipContext(KellerShip.ScriptShip as TScriptShip);
-        CurrentScript.CallDialogByVariable(TScriptShip(KellerShip.ScriptShip).State.DialogTextOrVariable);
-        if ScriptDialogIndex < 0 then
-          RaiseWideMessage('Not found dialog');
-        TalkShip := KellerShip;
-        TalkPlanet := nil;
-        TalkScripted := True;
-        SetCursorActive(False);
-        Present;
-        CaptureScreenBackground(True, 0);
-        SetCursorActive(True);
-        TalkReturnScreenId := FormToId(Self);
-        RunTalk(Self);
+        // Co-op: on a network client Keller's talk is one batch of dialogue steps (CoopDialogs),
+        // sent when it ends; the host repeats it and then does what KellerKill asked for
+        // (CoopCommands.DialogTrace).
+        SetDialogScreen(dscTalk);
+        TalkSessionOpen := True;
+        try
+          CoopPublishShip(TScriptShip(KellerShip.ScriptShip).Script, KellerShip, True);
+          CoopCallDialog(CurrentScript, TScriptShip(KellerShip.ScriptShip).State.DialogTextOrVariable);
+          if ScriptDialogIndex < 0 then
+            RaiseWideMessage('Not found dialog');
+          TalkShip := KellerShip;
+          TalkPlanet := nil;
+          TalkScripted := True;
+          SetCursorActive(False);
+          Present;
+          CaptureScreenBackground(True, 0);
+          SetCursorActive(True);
+          TalkReturnScreenId := FormToId(Self);
+          ArcadeKellerTalked := True;
+          RunTalk(Self);
+        finally
+          TalkSessionOpen := False;
+        end;
         ArcadeViewMode := 0;
         KellerDeathPending := False;
         if Galaxy.KellerLeaveTurn <> 0 then

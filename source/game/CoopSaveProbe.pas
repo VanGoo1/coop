@@ -11,7 +11,7 @@ implementation
 
 uses
   Classes, SysUtils, Math, GameSystem, GameDiagnostics, GR_Main, Globals, GlobalsV,
-  CrcUnit, EC_Buf, aCalc, aConst, aGalaxy, aGalaxyEvent, aGalaxyStruct, aPlanet, aPlayer, aRanger, aSaveLoad, aShip, aNormalShip, aKling, aMyFunction, EC_Struct, ThreadCalc, fGameSettings, fIntroduction, aEFilm;
+  CrcUnit, EC_Buf, aCalc, aConst, aGalaxy, aGalaxyEvent, aGalaxyStruct, aPlanet, aPlayer, aRanger, aSaveLoad, aShip, aNormalShip, aKling, aMyFunction, EC_Struct, ThreadCalc, fGameSettings, fIntroduction, aEFilm, CoopFilms;
 
 function CoopSaveProbeRequested: Boolean;
 var
@@ -763,7 +763,7 @@ begin
       Continue;
     if (Human = GetPlayer) or not Human.InHyperspace then
       raise Exception.CreateFmt('Day %d: human %d is owed a departure turn out of hyperspace', [Sequence, Human.Id]);
-    Star := Human.TransitOriginStar;
+    Star := DepartureStar(Human);
     if (Star = nil) or (Star = PlayerStar) then
     begin
       LogGameMessage(gllInfo, 'probe', Format('Day %d: human %d went into hyperspace in the active player''s star', [Sequence, Human.Id]));

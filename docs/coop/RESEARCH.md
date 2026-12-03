@@ -873,9 +873,69 @@ DECISIONS.md, 2026-12-03. Protocol version 25.
   `net-gov`, `net-conflicts`, `separate`, `solo-battle-script` (`20261203-004611`) passed. A first
   `solo-battle-script` run (`20261203-003052`) stopped logging on the star map of day 302, before any
   script, right after "screen starmap with a dialog" (the autotest timed out); not seen again.
-- Not done: Keller's reward, a death in a quest (`qoDeath`: single play frees the player), videos
+- Not done: a death in a quest (`qoDeath`: single play frees the player), videos
   (the ending, `p6-ending`); the UI functions of a client's script in the host's day are still muted
   (`ScriptUiMuted`). Arcades: next section.
+
+### Keller in a client's arcade (2026-12-03, checklist stage 6)
+
+Protocol version 27.
+- Single play:
+  - The arcade of a ranger that goes into Keller's black hole has the boss when
+    `ArcadeKellerEncounter` holds:
+    - the hole is type 4 (from a star to the same star, `TKling.OpenKellerMissionHole`);
+    - `KellerMissionState` is 4 or 5;
+    - `KellerLeaveTurn` is 0;
+    - Keller is in hyperspace. Without it, `ab_MainForm` gives the end space no danger 100, and
+      `PopulateKellerEncounter` makes no `KellerArcadeShip`.
+  - When the boss breaks up, `ab_ShipAI` keeps the reward (`ArcadeKellerReward`, random: it may
+    be none).
+  - Stage 28 puts the reward into the hold or the artefacts. Stage 29 calls Keller's binding
+    dialogue (MS_Keller `dKeller`) and opens the talk.
+  - `dKeller` reads `ShipInNormalSpace(Keller)`: in hyperspace it is message 19.
+    - With `progDematerial`, its first answer is `KellerKill`.
+    - Without it, the first answer each time, the last one at message 11, then the first ones lead
+      to message 18 and `KellerLeave`.
+  - `SF_KellerKill` only sets `KellerFinishRequested`; the arcade then frees Keller (`ab_Hit`:
+    `DominatorKillsByType[ktBoss]`, `satOnDeath`, `Free`).
+  - `SF_KellerLeave` sets `KellerLeaveTurn`.
+- A same-star hole changes no star on the way in (`TShip.TransferToStar` is not called), so
+  `TransitOriginStar` is not that star. Before this, the host found no film of the entry day for a
+  client (`FindHumanDayFilm`), the client's `CoopArcadeDue` (at a film's end) never ran, and it
+  played no arcade. Now `CoopFilms.DepartureStar` is used everywhere `TransitOriginStar` was.
+- Client:
+  - Stage 29 now goes through `CoopPublishShip` and `CoopCallDialog` with `TalkSessionOpen`, so
+    the talk is one batch of dialogue steps.
+  - While the arcade is open the batch is held (`FlushDialogTrace`, `ArcadeActive`). It goes right
+    after the arcade's result: the host takes a command of the result's day after the result
+    (`Peer.ResultTurn`), and refuses one made before it ("made on day 307, the host is on day 312").
+- The arcade's result now also carries:
+  - the kill counters' changes (`BlackHoleKillCount` and `HyperspaceKillCount`, which make Keller's
+    hits weaker) and the rank points;
+  - a byte "Keller's talk follows" (`ArcadeKellerTalked`).
+- Host (`CoopCommands.DialogTrace`):
+  - It refuses for later while its own arcade has Keller.
+  - It repeats the talk with Keller in hyperspace when it was a Keller talk (`KellerTalkHuman`):
+    meanwhile the host has played days, and Keller may be out (seen: message 1 instead of 19).
+  - After the repetition, `KellerFinishRequested` does what the arcade does: the boss kill, Keller's
+    `satOnDeath`, `Free`.
+- The talk screen's repetition (`ReplayTalkStep`, `stTalkChoice`): under `ScriptReplayActive` the
+  scripts put no answer rows on the screen (`SF_DAnswer` exits), so a script's answer
+  (`RunScriptAnswer`, `RunScriptAnswerKeepingScroll`, `RunScriptExitAnswer`; the step's key is its
+  index) runs by its index. Before this, no talk with script answers could be repeated ("no choice 1").
+- Not done: two humans meeting Keller in the same days both fight him; the second talk is refused
+  (Keller gone, or `KellerLeaveTurn` set) and its snapshot corrects that copy.
+- Autotest:
+  - `cheat keller <human>`: Keller in hyperspace in the human's star with his hole there, state 5;
+    the hole lasts 30 days more.
+  - `cheat kellerdefeat`, `cheat dematerial <human>`, `hole keller`.
+  - Values `keller`, `kellerstate`; human fields `bosskills`, `holekills`.
+- Runs (Win64, one PC):
+  - `solo-keller.txt` (`20261203-122746-autotest-solo-keller`).
+  - `net-keller-*.txt` (`20261203-125124-net`): finished, reward and copy carried, Keller gone on
+    both copies, no mismatch.
+  - `net-kellerleave-*.txt` (`20261203-125922-net`): 23 steps repeated, `KellerLeaveTurn` set on
+    the host.
 
 ### A client's script arcades (2026-12-03, after `p6-owner`)
 
@@ -956,8 +1016,8 @@ DECISIONS.md, 2026-12-03 (the same decision as the quests). Protocol version 26.
   not carried (it is a ship as well).
 - The host has flown the ship meanwhile; the result is made on the day the ranger went in and is
   taken like the other minigames' results (`Turn <= Galaxy.CurrentTurn`).
-- Not carried yet: Keller's reward (`ArcadeKellerReward`) and the arcades that scripts start
-  (`ActiveArcadeRequest`). The host's own arcade parks the host; no day passes until it ends, so
+- Not carried yet then: Keller's reward (since 2026-12-03, section "Keller in a client's arcade")
+  and the arcades that scripts start (`ActiveArcadeRequest`). The host's own arcade parks the host; no day passes until it ends, so
   the clients wait.
 - Tests: `net-arcade-*.txt` (run `20261201-124316-net`: the client in hole 5 on day 311 took
   its result to the host; no mismatch) and the single-play regression

@@ -1,0 +1,83 @@
+# p6-keller, client side, Keller let go (with net-kellerleave-host.txt): as net-keller-client.txt,
+# but with no dematerializer Keller's talk is answered the long way (the first answer each time, the
+# last one at his 11th message) until KellerLeave ends it; the host repeats it.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+wait 5000                                  # the host has made its changes by now
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+assert keller == 1
+assert kellerstate == 151
+hole keller
+endturns screen=arcade timeout=900
+waitfor idle timeout=300
+shot client-arcade
+assert kellerstate == 151
+cheat kellerdefeat
+waitfor dialog timeout=180
+waitfor idle
+wait 1500
+answers
+shot client-keller-talk
+set d net:dialogues
+answer first
+wait 1500
+answer first
+wait 1500
+answer first
+wait 1500
+answer first
+wait 1500
+answer first
+wait 1500
+answer first
+wait 1500
+answer first
+wait 1500
+answer first
+wait 1500
+answer first
+wait 1500
+answer first
+wait 1500
+answer last
+wait 1500
+answer first
+wait 1500
+answer first
+wait 1500
+answer first
+wait 1500
+answer first
+wait 1500
+answer first
+wait 1500
+answer first
+wait 1500
+waitfor nodialog timeout=60
+wait 8000                                  # the arcade breaks him up
+set i1 items 2 + artefacts 2 + 1           # with Keller's reward (if he left one) and the cheat's copy below
+assert keller == 2
+assert bosskills 2 == 0
+cheat arcadeexit 40
+waitfor screen=starmap timeout=300
+waitfor net:dialogues > $d timeout=60
+set n net:applied
+endturns net:applied > $n timeout=300
+waitfor idle
+set i2 items 2 + artefacts 2
+assert $i2 == $i1
+assert keller == 2
+assert bosskills 2 == 0
+assert net:mismatched == 0
+assert net:refused == 0
+shot client-last
+end

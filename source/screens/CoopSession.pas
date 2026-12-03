@@ -2147,6 +2147,11 @@ var
 begin
   if not DialogTracePending or (Galaxy = nil) or (GetPlayer = nil) then
     Exit;
+  // In the client's arcade (Keller's talk after his defeat): the steps go after the arcade's
+  // result, which the host takes from an older day; commands made on that day follow it
+  // (CoopArcadeFinished).
+  if ArcadeActive then
+    Exit;
   Command := TBufEC.Create;
   try
     Count := TakeDialogTrace(Command, GetPlayer);
@@ -2668,6 +2673,9 @@ begin
     end;
     NoteResultSent(rkArcade);
     Result := Script <> nil;
+    ArcadeActive := False;
+    // Keller's talk in the arcade, held until now (FlushDialogTrace).
+    FlushDialogTrace;
   end;
   ArcadeActive := False;
   CoopSetParked(ParkNone);
@@ -2845,7 +2853,7 @@ begin
   if (LoadingFilm = nil) or (GetPlayer = nil) or (LoadingFilmTurn + 1 <> Galaxy.CurrentTurn) then
     Exit;
   if LoadingFilmDeparture then
-    FilmStar := GetPlayer.TransitOriginStar
+    FilmStar := DepartureStar(GetPlayer)
   else
     FilmStar := GetPlayer.CurrentStar;
   if FilmStar = nil then

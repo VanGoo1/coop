@@ -33,6 +33,7 @@ implementation
 
 uses
   aKling,
+  CoopFilms,
   GI_MessageBox,
   GI_MessageLoop,
   GR_DX,
@@ -154,7 +155,7 @@ begin
   // star was the active player's) the hyperspace screen comes at once, as after the film.
   if Departure then
   begin
-    FilmStar := GetPlayer.TransitOriginStar;
+    FilmStar := DepartureStar(GetPlayer);
     Replay := Galaxy.TakePendingStarFilm(FilmStar, GetPlayer, FilmView);
   end
   else

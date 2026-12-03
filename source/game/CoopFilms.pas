@@ -29,6 +29,11 @@ uses
 // ship leaving the star it jumped from.
 function FindHumanDayFilm(Human: TPlayer; out Departure: Boolean): TEFilm;
 
+// The star a ranger in hyperspace left (its departure's film was made there): TransitOriginStar,
+// or for Keller's black hole (type 4, from a star to the same star, so no TShip.TransferToStar
+// on the way in) its own star.
+function DepartureStar(Human: TPlayer): TStar;
+
 // Client: gives every object of Film a scene object, from Star's own where one matches.
 // Returns how many were matched; Unmatched lists the kinds of the game objects (id <> 0) that
 // were not, with their counts.
@@ -56,6 +61,14 @@ begin
       and (Film.SystemProcessName = WideString(Star.SystemProcessName));
 end;
 
+function DepartureStar(Human: TPlayer): TStar;
+begin
+  Result := Human.TransitOriginStar;
+  if (Human.Order = soJumpHole) and (Human.OrderTarget is THole)
+      and (THole(Human.OrderTarget).Star1 = THole(Human.OrderTarget).Star2) then
+    Result := Human.CurrentStar;
+end;
+
 function FindHumanDayFilm(Human: TPlayer; out Departure: Boolean): TEFilm;
 var
   Star: TStar;
@@ -64,7 +77,7 @@ begin
   Result := nil;
   Departure := Human.InHyperspace;
   if Departure then
-    Star := Human.TransitOriginStar
+    Star := DepartureStar(Human)
   else
     Star := Human.CurrentStar;
   if Star = nil then

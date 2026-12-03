@@ -1,0 +1,52 @@
+# p6-keller, single play: Keller and his black hole in the start star (cheat keller); the ranger
+# flies in, beats him in the arcade (cheat kellerdefeat), takes his reward and, with the
+# dematerializer, finishes him in his talk; then leaves the arcade.
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/solo-keller.txt
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300
+click Ok                                   # the intro's arrow, once the galaxy is made
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+assert keller == 1
+cheat keller 1
+cheat dematerial 1
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=120
+waitfor idle
+hole keller
+endturns hyper 1 == 1 timeout=600
+shot h1-in-hole
+endturns screen=arcade timeout=600
+waitfor idle timeout=300
+shot h1-arcade
+cheat kellerdefeat
+waitfor dialog timeout=180
+waitfor idle
+wait 1500
+answers
+shot h1-keller-talk
+answer first
+waitfor nodialog timeout=60
+wait 8000
+set i1 items 1 + artefacts 1 + 1           # Keller's reward (if any) is in by now; the cheat's copy below
+assert keller == 0
+assert bosskills 1 == 1
+cheat arcadeexit 40
+endturns hyper 1 == 0 timeout=900
+waitfor idle
+set i2 items 1 + artefacts 1
+assert $i2 == $i1
+assert keller == 0
+shot h1-out
+end

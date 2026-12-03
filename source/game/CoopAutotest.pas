@@ -92,7 +92,13 @@ unit CoopAutotest;
 //   cheat loot <human>             a stack of 4 protoplasm found on the planet where it is landed
 //   cheat questdays <n>            the open text quest takes n days, as its steps with days do
 //   cheat questend <success|failure>   the open text quest ends so, as its last choice would
-//   hole                           order the active human into the first black hole of its star
+//   hole [keller]                  order the active human into the first black hole of its star
+//                                  (keller: Keller's, type 4)
+//   cheat keller <human>           Keller in hyperspace in the human's star and his black hole
+//                                  there (as his mission leaves them, KellerMissionState 5): a
+//                                  ranger that goes in meets him in its arcade
+//   cheat kellerdefeat             in that arcade: Keller takes his last hit (reward, then his talk)
+//   cheat dematerial <human>       the dematerializer program (Keller's talk offers to finish him)
 //   terron                         order the active human to the Terron (--coop-test-terron): a
 //                                  jump to its star, or there the docking that starts its battle
 //   cheat battleresult <n>         while no battle engine is loaded, planetary battles end with n
@@ -194,7 +200,10 @@ unit CoopAutotest;
 // their arcades), scriptowner:<script> (the number of the human a running script belongs to,
 // 0 the whole galaxy's, -1 no such script running; checklist p6-owner), menuwins (the main menu's planetary battles won so far: the "won" of
 // its "won/total", from robotcomplate.dat in the profile), terron (0: no Terron in the galaxy, 1: it is
-// there, 2: beaten, destroyed at the day's end).
+// there, 2: beaten, destroyed at the day's end), keller (0: no Keller in the galaxy, 1: he is there,
+// 2: he has left, KellerLeaveTurn), kellerstate (-1 no Keller, else 100 if he is in a script,
+// + 10 * KellerMissionState, + 1 in hyperspace); human fields bosskills (DominatorKillsByType[ktBoss]),
+// holekills (BlackHoleKillCount).
 
 interface
 
@@ -209,7 +218,7 @@ implementation
 uses
   Classes, SysUtils, Types, EC_Buf, ab_MainForm, ab_Ship, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
   GI_MessageBox, GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
-  fRuinsTalk, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot, aScriptFun;
+  fRuinsTalk, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot, aScriptFun, ab_Hit, EC_Struct;
 
 type
   // The galaxy is not there: no game yet, or a co-op snapshot is being loaded. A condition
@@ -1175,6 +1184,10 @@ begin
     Result := Human.TimeDebt
   else if Field = 'inrange' then
     Result := ShipsInWeaponRange(Human)
+  else if Field = 'bosskills' then
+    Result := Human.DominatorKillsByType[ktBoss]
+  else if Field = 'holekills' then
+    Result := Human.BlackHoleKillCount
   else if Field = 'interron' then
     // 1 in the Terron's star.
     Result := Ord((TerronShip <> nil) and (Human.CurrentStar <> nil) and (TerronShip.CurrentStar = Human.CurrentStar))
@@ -1308,7 +1321,8 @@ begin
       or (Field = 'relation') or (Field = 'battles') or (Field = 'nobattles') or (Field = 'wins') or (Field = 'hyper') or (Field = 'closed') or (Field = 'prison')
       or (Field = 'station') or (Field = 'nodes') or (Field = 'carried') or (Field = 'loan') or (Field = 'deposit')
       or (Field = 'policy') or (Field = 'stimulants') or (Field = 'diseases')
-      or (Field = 'deadline') or (Field = 'dockdays') or (Field = 'dominated') or (Field = 'interron');
+      or (Field = 'deadline') or (Field = 'dockdays') or (Field = 'dominated') or (Field = 'interron')
+      or (Field = 'bosskills') or (Field = 'holekills');
 end;
 
 // Reads one value from Words starting at Index (a human field takes two words).
@@ -1837,6 +1851,26 @@ begin
     if (Galaxy = nil) or CoopSnapshotLoadPending then
       raise ENoGalaxy.Create('no galaxy');
     Exit(ScriptOwnerNumber(Copy(Words[Index - 1], 13, MaxInt)));
+  end;
+  if Word = 'kellerstate' then
+  begin
+    // 100 if Keller is in a script, + 10 * KellerMissionState, + 1 in hyperspace (151: as his
+    // mission leaves him for a ranger to meet in his hole's arcade).
+    if (Galaxy = nil) or CoopSnapshotLoadPending then
+      raise ENoGalaxy.Create('no galaxy');
+    if KellerShip = nil then
+      Exit(-1);
+    Exit(100 * Ord(KellerShip.ScriptShip <> nil) + 10 * Galaxy.KellerMissionState + Ord(KellerShip.InHyperspace));
+  end;
+  if Word = 'keller' then
+  begin
+    if (Galaxy = nil) or CoopSnapshotLoadPending then
+      raise ENoGalaxy.Create('no galaxy');
+    if KellerShip = nil then
+      Exit(0);
+    if Galaxy.KellerLeaveTurn <> 0 then
+      Exit(2);
+    Exit(1);
   end;
   if Word = 'terron' then
   begin
@@ -2523,6 +2557,70 @@ begin
   PostGameMessage(WM_CLOSE, 0, 0);
 end;
 
+// cheat keller: Keller as the Keller series' mission leaves him (KellerMissionState 5): in
+// hyperspace in the human's star, his black hole (type 4, from the star to itself) open there, as
+// TKling.OpenKellerMissionHole makes it but with no reinforcements. A ranger that goes into the
+// hole meets him in its arcade (ArcadeKellerEncounter). The hole stays 30 days more than usual.
+procedure OpenKellerHole(Human: TPlayer);
+var
+  Star: TStar;
+  Hole: THole;
+  Radius: Single;
+begin
+  if KellerShip = nil then
+    raise Exception.Create('no Keller in the galaxy');
+  if Galaxy.KellerLeaveTurn <> 0 then
+    raise Exception.Create('Keller has left');
+  if KellerShip.ScriptShip = nil then
+    raise Exception.Create('Keller is in no script (MS_Keller)');
+  Star := Human.CurrentStar;
+  if KellerShip.CurrentStar <> Star then
+  begin
+    KellerShip.CurrentStar.Ships.Delete(KellerShip.CurrentStar.Ships.IndexOf(KellerShip));
+    Dec(KellerShip.CurrentStar.ShipTypeCounts[stKling]);
+    KellerShip.CurrentStar := Star;
+    Star.Ships.Add(KellerShip);
+    Inc(Star.ShipTypeCounts[stKling]);
+  end;
+  KellerShip.OrderNone(False);
+  KellerShip.CurrentPlanet := nil;
+  KellerShip.Order := soJump;
+  KellerShip.OrderTarget := Star;
+  KellerShip.OrderAbsolute := False;
+  KellerShip.OrderDestination := MakePointF(0.0, 0.0);
+  KellerShip.OrderStateData := 2;
+  KellerShip.InHyperspace := True;
+  Hole := THole.Create;
+  Hole.InitializeGraphic('');
+  Hole.Graphic.SetState(1);
+  Hole.Star1 := Star;
+  Hole.Star2 := Star;
+  Hole.HoleType := 4;
+  Hole.CreatedTurn := Galaxy.CurrentTurn + 30;
+  Radius := Star.SafeRadius + 100;
+  if Radius < 1500 then
+    Radius := 1500;
+  Hole.Position1 := MakePointF(Radius, 0);
+  Hole.Position2 := MakePointF(100000, 100000);
+  Galaxy.Holes.Add(Hole);
+  Galaxy.KellerTargetStar := Star;
+  Galaxy.KellerMissionState := 5;
+  TestLogW(WideFormat('  Keller (ship %d) in hyperspace at star %d %s, his hole %d there',
+      [KellerShip.Id, Star.Id, Star.Name, Hole.Id]));
+end;
+
+// cheat kellerdefeat: Keller's ship in the arcade takes its last hit (he breaks up, his reward
+// drops, his talk follows).
+procedure DefeatArcadeKeller;
+begin
+  if (CurrentScreenId <> screenArcadeBattle) or (KellerArcadeShip = nil) then
+    raise Exception.Create('no Keller in an open arcade');
+  if KellerArcadeShip.Health <= 0 then
+    raise Exception.Create('Keller is beaten already');
+  KellerArcadeShip.ApplyDamage(KellerArcadeShip.Health, nil, False);
+  TestLog('  Keller beaten in the arcade');
+end;
+
 // cheat arcadeexit: what a flight through the arcade may leave on the ship, then its way out.
 procedure ExitArcade(Hull: Integer);
 var
@@ -2885,6 +2983,15 @@ begin
         RobotTestHoldMs := StrToInt(Words[2])
       else if LowerCase(Words[1]) = 'arcadeexit' then
         ExitArcade(StrToInt(Words[2]))
+      else if LowerCase(Words[1]) = 'keller' then
+        OpenKellerHole(HumanAt(Words[2]))
+      else if LowerCase(Words[1]) = 'kellerdefeat' then
+        DefeatArcadeKeller
+      else if LowerCase(Words[1]) = 'dematerial' then
+      begin
+        HumanAt(Words[2]).ProgramCounts[prgDematerial] := 1;
+        TestLog('  the dematerializer program in its computer');
+      end
       else if LowerCase(Words[1]) = 'questdays' then
       begin
         // As a step of the open text quest that takes days does (TTextQuest -> AdvanceDays).
@@ -2993,7 +3100,8 @@ begin
       // The order a click on a black hole of the star in the star map gives (TfStarMap).
       Hole := nil;
       for Index := 0 to Galaxy.Holes.Count - 1 do
-        if THole(Galaxy.Holes[Index]).Star1 = GetPlayer.CurrentStar then
+        if (THole(Galaxy.Holes[Index]).Star1 = GetPlayer.CurrentStar)
+            and ((Words.Count < 2) or (LowerCase(Words[1]) <> 'keller') or (THole(Galaxy.Holes[Index]).HoleType = 4)) then
         begin
           Hole := THole(Galaxy.Holes[Index]);
           Break;

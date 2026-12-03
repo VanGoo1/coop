@@ -335,6 +335,8 @@ type
     Ids: TItemIds;
     Units: array of Integer;   // per id: a stack's units, -1 not a stack
     Goods: array[TGoodsIndex] of TCargoGoodsEntry;
+    // The arcade's kills (they make Keller's hits weaker, ab_Hit) and the rank points they give.
+    HoleKills, HyperspaceKills, RankPoints: Integer;
   end;
 
 function NoteArcadeStart(Human: TPlayer): TArcadeStart;
@@ -413,6 +415,8 @@ uses
   fPlanetQuest,
   CoopDialogs,
   aKling,
+  ab_Hit,
+  ab_Ship,
   Robot;
 
 const
@@ -429,6 +433,9 @@ type
 var
   // The host's own ranger while a command is made as another human.
   HostPlayer: TPlayer;
+  // Host: the human whose arcade's result said Keller's talk followed; its next dialogue is that
+  // talk (DialogTrace).
+  KellerTalkHuman: TPlayer;
 
 function HumanLocation(Human: TPlayer): TObject;
 begin
@@ -4294,6 +4301,9 @@ begin
     Result.Units[I] := StackUnits(HumanItemById(Human, Result.Ids[I], List));
   for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
     Result.Goods[Good] := Human.CargoGoods[Good];
+  Result.HoleKills := Human.BlackHoleKillCount;
+  Result.HyperspaceKills := Human.HyperspaceKillCount;
+  Result.RankPoints := Human.RankPoints;
 end;
 
 procedure WriteArcadeResult(Buffer: TBufEC; Human: TPlayer; const Start: TArcadeStart; ScriptIndex: Integer;
@@ -4380,6 +4390,12 @@ begin
   end;
   Buffer.AddInt32(ScriptIndex);
   Buffer.AddByte(Status);
+  Buffer.AddInt32(Human.BlackHoleKillCount - Start.HoleKills);
+  Buffer.AddInt32(Human.HyperspaceKillCount - Start.HyperspaceKills);
+  Buffer.AddInt32(Integer(Human.RankPoints) - Start.RankPoints);
+  // Keller's talk followed his defeat: its steps come next (CoopSession.CoopArcadeFinished).
+  Buffer.AddByte(Ord(ArcadeKellerTalked));
+  ArcadeKellerTalked := False;
 end;
 
 // The arcade of script ScriptIndex that waits for Human is over with Status: the script resumes
@@ -4435,6 +4451,7 @@ var
   Good: Byte;
   GoodsText: UnicodeString;
   DeltaCount, DeltaCost, ScriptIndex, Status: Integer;
+  HoleKills, HyperspaceKills, RankPoints: Integer;
 begin
   Result := False;
   Hull := Buffer.GetInt32;
@@ -4544,6 +4561,20 @@ begin
     Text := Text + ', goods' + GoodsText;
   ScriptIndex := Buffer.GetInt32;
   Status := Buffer.GetByte;
+  HoleKills := Buffer.GetInt32;
+  HyperspaceKills := Buffer.GetInt32;
+  RankPoints := Buffer.GetInt32;
+  if Buffer.GetByte <> 0 then
+  begin
+    KellerTalkHuman := Human;
+    Text := Text + ', Keller''s talk follows';
+  end;
+  Inc(Human.BlackHoleKillCount, Max(0, HoleKills));
+  Inc(Human.HyperspaceKillCount, Max(0, HyperspaceKills));
+  if RankPoints > 0 then
+    Human.AddRankPoints(Min(RankPoints, High(Word)));
+  if HoleKills + HyperspaceKills > 0 then
+    Text := Text + WideFormat(', %d kills', [HoleKills + HyperspaceKills]);
   if ScriptIndex >= 0 then
     Text := Text + ScriptArcadeResult(Human, ScriptIndex, Status);
   Result := True;
@@ -5010,6 +5041,7 @@ end;
 // open over the host's screen: its own screen may be inside script code then.
 function DialogTrace(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString): Boolean;
 var
+  KellerHeld: Boolean;
   Before: TItemIds;
   ClientIds: TItemIds;
   I, Count: Integer;
@@ -5023,8 +5055,41 @@ begin
   // A talk is repeated on the host's own talk screen: not while the host talks itself.
   if (Buffer.GetByteAt(Buffer.Position) = dscTalk) and Assigned(TalkScreenBusy) and TalkScreenBusy then
     raise ECommandLater.Create('the host''s talk screen is open');
+  // Keller's talk of the host's own arcade uses the same flag as a client's (KellerFinishRequested).
+  if KellerArcadeShip <> nil then
+    raise ECommandLater.Create('the host fights Keller in its arcade');
+  KellerFinishRequested := False;
   Before := HumanItemIds(Human);
-  Result := ReplayDialogTrace(Human, Buffer, ApplyEmbeddedCommand, Text);
+  // Keller's talk in the client's arcade: the client met him in hyperspace, in his black hole, as
+  // his script's dialogue asks (ShipInNormalSpace). In single play no day passes in the arcade;
+  // here the host has played days since, and Keller may be out.
+  KellerHeld := (KellerTalkHuman = Human) and (KellerShip <> nil) and not KellerShip.InHyperspace;
+  if KellerTalkHuman = Human then
+    KellerTalkHuman := nil;
+  if KellerHeld then
+    KellerShip.InHyperspace := True;
+  try
+    Result := ReplayDialogTrace(Human, Buffer, ApplyEmbeddedCommand, Text);
+    if KellerHeld and (KellerShip <> nil) then
+      KellerShip.InHyperspace := False;
+    KellerHeld := False;
+    // Keller's talk after his defeat in the client's arcade asked to finish him (KellerKill):
+    // there the arcade breaks him up (ab_Hit), here no arcade runs.
+    if Result and KellerFinishRequested and (KellerShip <> nil) then
+    begin
+      if TalkShip = KellerShip then
+        TalkShip := nil;
+      Inc(Human.DominatorKillsByType[ktBoss]);
+      KellerShip.ScriptItemsAct(satOnDeath, nil, nil, 0);
+      KellerShip.Free;
+      Text := Text + '; Keller destroyed';
+      LogGameMessage(gllInfo, 'net', WideFormat('Keller destroyed by %s in its arcade', [Human.Name]));
+    end;
+  finally
+    if KellerHeld and (KellerShip <> nil) then
+      KellerShip.InHyperspace := False;
+    KellerFinishRequested := False;
+  end;
   if not Result then
     Exit;
   Count := Buffer.GetWord;

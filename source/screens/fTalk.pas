@@ -723,6 +723,25 @@ begin
           TalkScreen.FastExit(0);
           Exit;
         end;
+        // A script's answer (callbacks 0, 1, 3 of TalkCallbackIndex; Key is its index): while a
+        // trace is repeated the scripts put no rows on the screen (SF_DAnswer under
+        // ScriptReplayActive), so it runs by its index, as its row would run it.
+        if Callback in [0, 1, 3] then
+        begin
+          StopTalkTimers;
+          try
+            case Callback of
+              0: TalkScreen.RunScriptAnswer(PtrInt(Key));
+              1: TalkScreen.RunScriptAnswerKeepingScroll(PtrInt(Key));
+              3: TalkScreen.RunScriptExitAnswer(PtrInt(Key));
+            end;
+          except
+            on EBreakMessageGI do
+              ;
+          end;
+          StopTalkTimers;
+          Exit;
+        end;
         Row := TalkChoiceRow(Arg);
         if Row = nil then
           Exit(WideFormat('no choice %d', [Arg + 1]));

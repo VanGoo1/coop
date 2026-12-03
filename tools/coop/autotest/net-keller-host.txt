@@ -1,0 +1,38 @@
+# p6-keller, host side: a new game with two humans; Keller and his black hole are put into the
+# client's star (cheat keller), and the client's computer gets the dematerializer program. The
+# client (net-keller-client.txt) goes into the hole, beats Keller in its arcade, takes his reward
+# and finishes him in his talk; the host repeats the talk and destroys him. Runs with:
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-keller-host.txt -ClientScript tools/coop/autotest/net-keller-client.txt -HostArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+assert keller == 1
+cheat keller 2
+cheat dematerial 2
+assert kellerstate == 151
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+set i0 items 2 + artefacts 2 + 1           # the cheat's copy, and Keller's reward if he leaves one
+set d net:dialogues
+endturns hyper 2 == 1 timeout=900
+assert kellerstate == 151
+endturns keller == 0 timeout=900           # the client's talk with Keller repeated here
+assert bosskills 2 == 1
+endturns hull 2 <= 40 timeout=900          # the arcade's result: hull, Keller's reward and more
+set i1 items 2 + artefacts 2
+assert $i1 >= $i0
+endturns net:clients == 0 timeout=900
+assert keller == 0
+assert bosskills 2 == 1
+assert net:mismatched == 0
+shot host-last
+end
