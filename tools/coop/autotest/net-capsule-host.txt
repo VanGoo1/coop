@@ -1,6 +1,6 @@
 # p5-capsule, step 1, network, host side: the client's ranger flies out among hostile pirates
 # (--coop-test-pirates) with 1 hull point and is shot down. It becomes a rescue capsule on the
-# host, sits out the rescue days (the host does not wait for it) and is landed on a planet.
+# host, gets its turns with the capsule panel, calls the rescuers and is towed to a planet.
 # ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-capsule-host.txt -ClientScript tools/coop/autotest/net-capsule-client.txt -HostArgs '--coop-players=2','--coop-test-pirates'
 waitfor screen=mainmenu timeout=120
 waitfor idle
@@ -21,12 +21,14 @@ set a2 artefacts 2
 set e2 equipped 2
 set m2 money 2
 endturns capsule 2 > 0 timeout=900
-assert debt 2 > 0
+assert debt 2 == 0
 assert hull 2 > 0
 assert artefacts 2 == $a2
 assert equipped 2 == $e2            # the installed equipment stays on the wreck
 assert humans == 2
+set d day + 3
 endturns capsule 2 == 0 timeout=900
+assert day <= $d                           # the client called the rescuers
 assert planet 2 > 0
 assert hull 2 > 1                        # the rescue service patched the hull up
 assert equipped 2 == $e2

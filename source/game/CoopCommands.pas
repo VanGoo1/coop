@@ -122,6 +122,7 @@ const
   ckDialog = 18;
   ckStation = 19;
   ckMinigameResult = 20;
+  ckCapsuleCall = 21;
 
   // Minigames whose result is a command (ckMinigameResult).
   mgTextQuest = 1;
@@ -260,6 +261,9 @@ procedure WriteEquipmentPurchase(Buffer: TBufEC; Human: TPlayer; Item: TItem; Pr
 
 // Item of Human sold where it is for Price: whole (Count 0) or Count of a stack; Flags sf*.
 procedure WriteItemSale(Buffer: TBufEC; Human: TPlayer; Item: TItem; Count, Price: Integer; Flags: Byte);
+
+// ckCapsuleCall: Human in its rescue capsule calls the rescue service now (TPlayer.CallRescueNow).
+procedure WriteCapsuleCall(Buffer: TBufEC; Human: TPlayer);
 
 // The hangar's hull repair (Repair) or refuelling, Price paid.
 procedure WriteHangarService(Buffer: TBufEC; Human: TPlayer; Repair: Boolean; Price: Integer);
@@ -547,6 +551,12 @@ begin
   Buffer.AddInt32(Count);
   Buffer.AddInt32(Price);
   Buffer.AddByte(Flags);
+end;
+
+procedure WriteCapsuleCall(Buffer: TBufEC; Human: TPlayer);
+begin
+  Buffer.AddByte(ckCapsuleCall);
+  Buffer.AddDWord(Human.Id);
 end;
 
 procedure WriteHangarService(Buffer: TBufEC; Human: TPlayer; Repair: Boolean; Price: Integer);
@@ -5016,6 +5026,14 @@ begin
       Result := StationAction(Human, Buffer, Text);
     ckMinigameResult:
       Result := MinigameResult(Human, Buffer, Text);
+    ckCapsuleCall:
+      begin
+        Result := Human.CallRescueNow;
+        if Result then
+          Text := 'the rescue service called'
+        else
+          Text := 'no rescue capsule to call for';
+      end;
   else
     raise Exception.CreateFmt('unknown command %d', [Kind]);
   end;

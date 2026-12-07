@@ -1,5 +1,5 @@
 # p5-capsule, step 1, network, client side (with net-capsule-host.txt): takes off, is shot down,
-# sees its capsule and its rescue days go by, then is landed by the rescue service.
+# sees its capsule panel, calls the rescuers at once and is towed to a planet at the day's end.
 waitfor net:connected == 1 timeout=180
 waitfor net:applied >= 1 timeout=400
 waitfor idle
@@ -12,9 +12,14 @@ waitfor net:applied >= 2 timeout=300
 waitfor screen=starmap timeout=120
 waitfor idle
 endturns capsule 2 > 0 timeout=900
+endturns control=CoopCapsuleCall timeout=300   # its turn on the star map: the capsule panel
 shot client-capsule
-assert debt 2 > 0
-waitfor capsule 2 == 0 timeout=900
+set d day + 1
+click CoopCapsuleCall                      # call the rescuers now: they come at the end of the day
+waitfor idle
+shot client-called
+endturns capsule 2 == 0 timeout=300
+assert day <= $d                           # the next day
 waitfor idle timeout=120
 shot client-rescued
 assert planet 2 > 0

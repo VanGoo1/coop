@@ -325,6 +325,7 @@ implementation
 uses
   CoopDialogs,
   CoopHotSeat,
+  fCoopCapsule,
   CoopSession,
   GameDiagnostics,
   GameWindow,
@@ -3122,6 +3123,9 @@ begin
     ReleaseAllTextureSurfaces;
     RequestClose(1);
   end;
+  // Co-op: the rescue capsule's panel while the active human sits in it.
+  ShowCapsuleWrecks;
+  RefreshCapsulePanel(Self, True);
   Galaxy.CheckIntegrityChecksum(105);
   Galaxy.PrimeIntegrityChecksum(106);
 end;
@@ -3131,6 +3135,7 @@ var
   Index: Integer;
 begin
   ClearTouchItem;
+  RefreshCapsulePanel(Self, False);
   Galaxy.CheckIntegrityChecksum(26);
   if DeferredEndTurnTimer <> nil then
   begin

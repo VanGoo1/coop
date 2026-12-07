@@ -66,6 +66,11 @@ const
     '    BattleResultSent=Итоги боя переданы ведущему. Ждём ответа…' + #13#10 +
     '    ArcadeResultSent=Итоги перелёта через чёрную дыру переданы ведущему. Ждём ответа…' + #13#10 +
     '    TimeDebt=Рейнджер ещё занят квестом, осталось дней' + #13#10 +
+    '    Capsule=Спасательная капсула' + #13#10 +
+    '    CapsuleDays=Спасатели прибудут через, дней' + #13#10 +
+    '    CapsuleFee=Плата за спасение, cr' + #13#10 +
+    '    CapsuleCall=Вызвать спасателей сейчас, cr' + #13#10 +
+    '    CapsuleCalled=Спасатели вызваны и прибудут к концу дня. Корабль отбуксируют на ближайшую планету.' + #13#10 +
     '    DeadlinesHeld=Пока вы были заняты, галактика прожила без вас лишних дней: <Days>. На столько же продлены сроки ваших заданий.' + #13#10 +
     '    PlanetCaptured=Планета <Planet> захвачена доминаторами! Вы успеваете взлететь, пока они не добрались до космопорта.' + #13#10 +
     '    BattleTaken=Наши войска уже ведут бой за планету <Planet> вместе с рейнджером <Ranger>. Второй отряд нам не выставить, приходите позже.' + #13#10 +
@@ -121,6 +126,11 @@ const
     '    BattleResultSent=The battle''s outcome has gone to the host. Waiting for the reply…' + #13#10 +
     '    ArcadeResultSent=The black hole flight''s outcome has gone to the host. Waiting for the reply…' + #13#10 +
     '    TimeDebt=The ranger is still busy with the quest, days left' + #13#10 +
+    '    Capsule=Rescue capsule' + #13#10 +
+    '    CapsuleDays=Rescuers arrive in, days' + #13#10 +
+    '    CapsuleFee=Rescue fee, cr' + #13#10 +
+    '    CapsuleCall=Call the rescuers now, cr' + #13#10 +
+    '    CapsuleCalled=The rescuers are on their way and arrive by the end of the day. They will tow the ship to the nearest planet.' + #13#10 +
     '    DeadlinesHeld=While you were busy, the galaxy lived <Days> extra days without you. Your missions'' deadlines are extended by as many.' + #13#10 +
     '    PlanetCaptured=<Planet> has been taken by the Dominators! You take off before they reach the spaceport.' + #13#10 +
     '    BattleTaken=Our forces on <Planet> are already fighting alongside ranger <Ranger>. We cannot field a second force, come back later.' + #13#10 +

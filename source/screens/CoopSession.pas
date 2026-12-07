@@ -190,6 +190,8 @@ function CoopCarriesShip(Ship: TObject): Boolean;
 procedure CoopSendEquipmentPurchase(Item: TItem; Price: Integer);
 procedure CoopSendItemSale(Item: TItem; Count, Price: Integer; SellAll: Boolean);
 procedure CoopSendHangarService(Repair: Boolean; Price: Integer);
+// The capsule panel's "call now" (TPlayer.CallRescueNow), done on the client's copy already.
+procedure CoopSendCapsuleCall;
 procedure CoopSendStoreTranclucator(Ship: TShip);
 procedure CoopSendRepair(const Items: array of TItem; Price, Nodes: Integer);
 procedure CoopSendFuelPurchase(Item: TItem; Units, Price: Integer);
@@ -2266,6 +2268,21 @@ begin
   try
     WriteItemSale(Command, GetPlayer, Item, Count, Price, Flags);
     SendCommand(Command, WideFormat('sell item %d (count %d) for %d', [Item.Id, Count, Price]));
+  finally
+    Command.Free;
+  end;
+end;
+
+procedure CoopSendCapsuleCall;
+var
+  Command: TBufEC;
+begin
+  if not CanSendCommand then
+    Exit;
+  Command := TBufEC.Create;
+  try
+    WriteCapsuleCall(Command, GetPlayer);
+    SendCommand(Command, 'rescue service called');
   finally
     Command.Free;
   end;

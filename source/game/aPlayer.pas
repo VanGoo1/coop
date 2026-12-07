@@ -174,9 +174,12 @@ type
     // is still active then. Done when the human next gets the turn. Both saved.
     CoopArrivalScriptsDue: Boolean;
     // Co-op rescue capsule (DECISIONS.md 2026-12-07): the day the ship was destroyed, 0 while it
-    // flies. A human in its capsule stays where it died, cannot be hit or targeted, and sits out
-    // the days until the rescue service comes (its TimeDebt). Saved for every human.
+    // flies. A human in its capsule stays where it died, cannot be hit, targeted or moved; it
+    // gets its turns (the star map's capsule panel) until the rescue service comes. Saved.
     CapsuleDay: Integer;
+    // The ranger called the rescue service now (the capsule panel's button): it comes at the end
+    // of this day, for twice the fee. Saved with CapsuleDay.
+    CapsuleCalled: Boolean;
     // Not saved: InHyperspace when the day's computation began (TGalaxy.NoteHyperspaceEntries).
     CoopInHyperspaceAtDayStart: Boolean;
     procedure ClearOldQuests;
@@ -199,6 +202,14 @@ type
     // The rescue service tows the ranger's wreck to the nearest planet of its race (any coalition
     // planet if there is none), for a share of its money; the hull keeps a tenth of its points.
     procedure RescueFromCapsule;
+    // The fee the rescue service takes now, called (Called) or when its days are over.
+    function CapsuleRescueFee(Called: Boolean): Integer;
+    // The capsule panel's "call now": False when there is no capsule or it was called already.
+    function CallRescueNow: Boolean;
+    // Days until the rescue service comes by itself (0: at the end of this day).
+    function CapsuleDaysLeft: Integer;
+    // The day being computed ends with the rescue (TGalaxy.PayTimeDebts).
+    function RescueDue: Boolean;
     function ComputeDepositAccruedValue: Integer;
     procedure RechargeTransmitters;
     procedure ApplyBioArtefactHealthEffects;
@@ -352,11 +363,15 @@ const
   // Days the rescue service takes to reach a capsule, and the share of money it charges.
   CoopCapsuleRescueDays = 10;
   CoopCapsuleRescueFeePercent = 15;
+  // Calling the rescue service at once (the capsule panel) costs this many times the fee.
+  CoopCapsuleCallFeeFactor = 2;
   // The wreck: its installed equipment's condition (percent, random in the range) and the hull's
   // points the rescue service leaves it with (percent of the full hull).
   CoopCapsuleConditionMin = 10;
   CoopCapsuleConditionMax = 30;
   CoopCapsuleHullPercent = 10;
+  // How opaque the wreck of a rescue capsule is drawn in space (255: as a ship).
+  CoopCapsuleAlpha = 110;
 
 // Co-op: some human's CurrentStar is Star (the original "GetPlayer.CurrentStar = Star");
 // ...InNormalSpace also asks TShip.InNormalSpace of that human.
@@ -1438,11 +1453,8 @@ begin
   for I := 1 to WeaponCount do
     Weapons[I].Target := nil;
   RefreshDerivedStats(True);
-  if TimeDebt < CoopCapsuleRescueDays then
-    TimeDebt := CoopCapsuleRescueDays;
-  TimeDebtFresh := True;
   LogGameMessage(gllInfo, 'capsule', WideFormat('%s was destroyed in %s on day %d: rescue capsule, %d items dropped, %d damaged, rescue in %d days',
-      [Name, CurrentStar.Name, Galaxy.CurrentTurn, Dropped, Damaged, TimeDebt]));
+      [Name, CurrentStar.Name, Galaxy.CurrentTurn, Dropped, Damaged, CapsuleDaysLeft]));
 end;
 
 procedure TPlayer.RescueFromCapsule;
@@ -1479,10 +1491,9 @@ begin
   if Best = nil then
   begin
     LogGameMessage(gllWarning, 'capsule', WideFormat('%s: no planet for the rescue service, the capsule waits', [Name]));
-    TimeDebt := 1;
     Exit;
   end;
-  Fee := Int64(Money) * CoopCapsuleRescueFeePercent div 100;
+  Fee := CapsuleRescueFee(CapsuleCalled);
   SetMoney(Money - Fee);
   // The wreck is towed along: its hull patched up just enough to fly.
   GetHull.HullPoints := Max(GetHull.HullPoints, GetHull.Weight * CoopCapsuleHullPercent div 100);
@@ -1499,12 +1510,41 @@ begin
   CurrentPlanet := Best;
   Position := Best.GetPosition;
   CapsuleDay := 0;
-  TimeDebt := 0;
-  TimeDebtFresh := False;
+  CapsuleCalled := False;
   RefreshDerivedStats(True);
   CalculateWealth;
   LogGameMessage(gllInfo, 'capsule', WideFormat('%s rescued on day %d: landed on %s in %s, hull %d, fee %d, money left %d',
       [Name, Galaxy.CurrentTurn, Best.Name, Target.Name, GetHull.HullPoints, Fee, Money]));
+end;
+
+function TPlayer.CapsuleRescueFee(Called: Boolean): Integer;
+begin
+  Result := Int64(Money) * CoopCapsuleRescueFeePercent div 100;
+  if Called then
+    Result := Min(Money, Result * CoopCapsuleCallFeeFactor);
+end;
+
+function TPlayer.CapsuleDaysLeft: Integer;
+begin
+  Result := 0;
+  if CapsuleDay > 0 then
+    Result := Max(0, CoopCapsuleRescueDays - (Galaxy.CurrentTurn - CapsuleDay));
+end;
+
+function TPlayer.RescueDue: Boolean;
+begin
+  Result := (CapsuleDay > 0) and (CapsuleCalled or (CapsuleDaysLeft <= 0));
+end;
+
+function TPlayer.CallRescueNow: Boolean;
+begin
+  Result := (CapsuleDay > 0) and not CapsuleCalled;
+  if not Result then
+    Exit;
+  // The rescue comes at the end of this day (TGalaxy.PayTimeDebts).
+  CapsuleCalled := True;
+  LogGameMessage(gllInfo, 'capsule', WideFormat('%s calls the rescue service on day %d, fee %d',
+      [Name, Galaxy.CurrentTurn, CapsuleRescueFee(True)]));
 end;
 
 procedure TPlayer.ApplyCharacterPreset(Planet: TPlanet; InitialMoney, CharacterPreset: Integer);

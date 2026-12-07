@@ -3673,7 +3673,10 @@ begin
   SaveScriptOwners(Buffer);
   // Rescue capsules (DECISIONS.md 2026-12-07): the day each human's ship was destroyed, 0 none.
   for I := 0 to HumanPlayers.Count - 1 do
+  begin
     Buffer.AddDWord(TPlayer(HumanPlayers[I]).CapsuleDay);
+    Buffer.AddBoolean(TPlayer(HumanPlayers[I]).CapsuleCalled);
+  end;
 end;
 
 // Checklist p6-owner: each script's owner in Scripts order (the human's ship id, 0 for a script
@@ -4172,10 +4175,10 @@ begin
       Dec(Human.TimeDebt);
       LogGameMessage(gllInfo, 'hotseat', WideFormat('%s sat out day %d, time debt left %d',
           [Human.Name, CurrentTurn, Human.TimeDebt]));
-      // Co-op: the rescue service reaches a capsule when its days are over.
-      if (Human.TimeDebt = 0) and (Human.CapsuleDay > 0) then
-        Human.RescueFromCapsule;
     end;
+    // Co-op: the rescue service reaches a capsule when its days are over or it was called.
+    if Human.RescueDue then
+      Human.RescueFromCapsule;
   end;
 end;
 
@@ -4369,12 +4372,16 @@ begin
   if not Buffer.IsAtEnd then
     LoadScriptOwners(Buffer);
   for I := 0 to HumanPlayers.Count - 1 do
+  begin
     TPlayer(HumanPlayers[I]).CapsuleDay := 0;
+    TPlayer(HumanPlayers[I]).CapsuleCalled := False;
+  end;
   if not Buffer.IsAtEnd then
     for I := 0 to HumanPlayers.Count - 1 do
     begin
       Player := TPlayer(HumanPlayers[I]);
       Player.CapsuleDay := Buffer.GetInt32;
+      Player.CapsuleCalled := Buffer.GetBoolean;
       if (Player.CapsuleDay < 0) or (Player.CapsuleDay > 1000000) then
         raise EAbort.Create('Err in human players load: capsule');
     end;
@@ -7236,11 +7243,15 @@ begin
     Ship := Ships[I];
     if Ship.InNormalSpace then
     begin
-      Ship.Graphic.SetAlpha(255);
+      // Co-op: a rescue capsule is shown as the ship's faded wreck, its engines dark.
+      if IsHumanInCapsule(Ship) then
+        Ship.Graphic.SetAlpha(CoopCapsuleAlpha)
+      else
+        Ship.Graphic.SetAlpha(255);
       if Ship.Graphic is TShip2SE then
       begin
         with TShip2SE(Ship.Graphic) do
-          if (ShipTail = 2) or ((ShipTail = 1) and (IsHumanPlayer(Ship))) then
+          if ((ShipTail = 2) or ((ShipTail = 1) and (IsHumanPlayer(Ship)))) and not IsHumanInCapsule(Ship) then
             SetTailMode(1)
           else
             SetTailMode(0);

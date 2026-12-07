@@ -3184,13 +3184,16 @@ the game folder as its working directory, and forwards every callback over loopb
   events above are skipped, and stage 37 calls `TPlayer.EnterRescueCapsule` instead of
   freeing the human: hull to 1 point, `CapsuleDay` set, installed equipment kept at 10-30%
   condition, items not installed through `DropCarriedItemAsMovingLoot`, goods through
-  `DropAllCargoGoods`, and a `TimeDebt` of the rescue days. `ApplyDamage`'s random loot
+  `DropAllCargoGoods`, and the day of death in `CapsuleDay` (the rescue days counted from it). `ApplyDamage`'s random loot
   (`DropRandomCheapItemsOnDestruction` picks installed equipment too) is skipped for it.
   Immunity: early exits in the four damage functions and
   `FireWeaponAtShip`; `TShip.NextDay` clears an AI's `EnemyShip` and follow order on a
   capsule, and any order of the capsule itself. `TGalaxy.PayTimeDebts` calls
-  `RescueFromCapsule` when the debt reaches 0. `CapsuleDay` is a trailing field of the
-  co-op save block.
+  `RescueFromCapsule` when `RescueDue`. `CapsuleDay` is a trailing field of the
+  co-op save block, with `CapsuleCalled`.
+- After the day's film a destroyed ship's scene object is out of the star map's space (alpha 0,
+  `Graphic.Space = nil`), though the ship stays in `star.Ships`. `fCoopCapsule.ShowCapsuleWrecks`
+  attaches the capsules' wrecks again when the star map's order mode starts.
 - A ship that hails the player during the day's film opens its talk as a child loop of the
   star map (`TfStarMap.RunTalkDialogs`): `CurrentScreenId` stays `screenStarMap` while the
   calculation thread waits for the answer.

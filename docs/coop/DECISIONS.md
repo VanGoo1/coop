@@ -746,3 +746,14 @@ items not installed float away. The fee went down from 25% to 15%, as repairs no
 (a repair from 20% costs about 16% of an item's price, `TEquipment` repair cost). Equipment
 breaks only when its condition drops below 0 through wear, so a 10% engine does not fail at
 once.
+
+## 2026-12-07: A ranger in its capsule gets its turns; "Call now" costs twice the fee
+
+The capsule was first meant to be "always ready", sitting out its days like a quest's time debt.
+Then its ranger never sees the star map in hot-seat (the round skips a busy human) and a client
+ends its turns by itself, so there is no moment to press "Call now". Now the capsule's ranger
+gets its turns as usual. It cannot fly: any order is dropped at the start of the day. The star
+map shows the capsule panel: days until the rescue service comes, its fee, and "Call the rescuers
+now" for twice the fee (30% of the money by default). A call is a client command (ckCapsuleCall);
+the rescue comes at the end of that day. The days are counted from `CapsuleDay`, not as a time
+debt. The capsule is the ship's faded wreck with its engines dark.
