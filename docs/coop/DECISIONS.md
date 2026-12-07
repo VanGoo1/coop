@@ -801,3 +801,18 @@ Done on 2026-12-08, with these details:
   star while its carrier is in hyperspace and joins it when it comes out.
 - The capsule panel shows the carrier whose capsule it has and the reward, and the carried
   ranger who carries it (its "call now" stays).
+
+## 2026-12-08: The pirate story line stays one per galaxy (for now)
+
+Anyone can turn pirate (the side change at a pirate base is ordinary game play). The pirate
+career of the story scripts PC_part0..7, with its ranks up to baron and the rulers' tasks
+PC_pla01..21 that PC_part6 gives, runs once per galaxy, as in the original: it goes to the first
+human who accepts the pirates' offer (PC_part0), and the others should see in their quest panel
+that it is taken by that human. A career for each pirate up to PC_part6 with one PC_part7 for the
+galaxy was considered: its unique characters (the Ataman, Шу's centre, baron Чушкаш) and the
+rulers' tasks would have to be checked step by step, a week or two more. The user may come back
+to it later. The rest of the script review (RESEARCH.md, "The story scripts") is in the chat of
+2026-12-08: personal per human MS_Begin, MS_SB1, MS_SB2, MS_PB; shared MS_Blazer, MS_Keller,
+MS_Terron; one per galaxy to the first taker PC_fem_rangers, PC_destroyer. Open: endings a
+single human chooses (conversion by the Terron, the Coalition destroyed, retiring in PC_final)
+and one PC_final scene for each human.

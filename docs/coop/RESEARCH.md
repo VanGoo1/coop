@@ -816,6 +816,31 @@ DECISIONS.md, 2026-12-02. Protocol version 24.
   (the tutorial) and the review of which scripts are shared (`p6-review`); a hot-seat run with a
   battle waiting for the other human.
 
+### The story scripts (2026-12-08, for `p6-review`)
+
+- The game argument `savemergedcfg` writes `Main.txt`, `Lang.txt` and `CacheData.txt` (UTF-16)
+  into the GAME folder (`--game-dir`); move them out at once (done into
+  `runs\20261208-012220-autotest-smoke\cfgdump`). `Main.txt` block `Script` lists 40 templates
+  (`name=1,Script.<name>`, the file is `data\Script\<name>.scr` in CacheData): MS_Begin,
+  MS_Blazer, MS_Keller, MS_PB, MS_SB1, MS_SB2, MS_Terron, PC_destroyer, PC_fem_rangers,
+  PC_final, PC_part0..7, PC_pla01..21, test (no texts). Their texts are `Lang.txt` block
+  `Script.<name>` (numbered lines, about 350 000 characters in Russian).
+- What the texts show: MS_Begin the start and the ranger centre's welcome; MS_SB1/MS_SB2 the
+  science base's briefings on the Dominators (MS_SB2 after a new rank); MS_PB a bar tale of their
+  origin for money; MS_Blazer, MS_Keller, MS_Terron talks with the three bosses (Blazer
+  reprogrammed into self-destruction, Keller's research talks, also as a pirate baron's partner,
+  Terron hacked with "Сабмодем" or the ranger converted); PC_part0..7 the pirate career (offer,
+  prison, double agent of the ranger centre, Ataman, Шу's centre, baron, the Coalition destroyed
+  or the clan destroyed); PC_final the victory over the last boss (concert, retire or go on, a
+  pirate baron's planets); PC_fem_rangers the secret women's corps (cloning, the pirates'
+  coordination centre); PC_destroyer a holocrystal decoded at a science base, then the hull
+  "Тень империи" sold for nodes; PC_pla01..21 a ruler's special task given in return for
+  his support (quests, battles PC_pla14/19/20, text quests PC_pla03/13).
+- Who starts whom (`scripts.pkg`: zlib streams at each `78 xx` header; names in the inflated
+  bytes without zeros): only PC_part6 names PC_pla01..21, so the rulers' tasks belong to the
+  pirate line's step 6; MS_Begin names MS_SB1 (`MS_Begin_GoSB`), MS_PB and MS_SB2 name
+  MS_SB1_DialogOk (they follow the first briefing).
+
 ### A client's script quests (2026-12-03, after `p6-owner`)
 
 DECISIONS.md, 2026-12-03. Protocol version 25.
