@@ -757,3 +757,9 @@ map shows the capsule panel: days until the rescue service comes, its fee, and "
 now" for twice the fee (30% of the money by default). A call is a client command (ckCapsuleCall);
 the rescue comes at the end of that day. The days are counted from `CapsuleDay`, not as a time
 debt. The capsule is the ship's faded wreck with its engines dark.
+
+## 2026-12-07: Capsule settings wait for the lobby
+
+The rescue days, the fee and the "call now" factor stay constants (`aPlayer.pas`,
+`CoopCapsule*`) until the lobby becomes its own window, where every player sees the difficulty
+and the settings the host picks (like single play's new game screen). They are set there then.
