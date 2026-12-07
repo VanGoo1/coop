@@ -756,7 +756,8 @@ gets its turns as usual. It cannot fly: any order is dropped at the start of the
 map shows the capsule panel: days until the rescue service comes, its fee, and "Call the rescuers
 now" for twice the fee (30% of the money by default). A call is a client command (ckCapsuleCall);
 the rescue comes at the end of that day. The days are counted from `CapsuleDay`, not as a time
-debt. The capsule is the ship's faded wreck with its engines dark.
+debt. The capsule is the ship's wreck (slightly faded, engines dark) with the star map's
+"centre on ship" rings pulsing over it; its ranger's turn starts with the camera on it.
 
 ## 2026-12-07: Capsule settings wait for the lobby
 

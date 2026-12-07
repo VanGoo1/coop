@@ -371,7 +371,7 @@ const
   CoopCapsuleConditionMax = 30;
   CoopCapsuleHullPercent = 10;
   // How opaque the wreck of a rescue capsule is drawn in space (255: as a ship).
-  CoopCapsuleAlpha = 110;
+  CoopCapsuleAlpha = 210;
 
 // Co-op: some human's CurrentStar is Star (the original "GetPlayer.CurrentStar = Star");
 // ...InNormalSpace also asks TShip.InNormalSpace of that human.

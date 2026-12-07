@@ -122,6 +122,8 @@ type
     SpacePanelTimer: PCallbackTimerGI;
     AnimateSpacePanelOnResume: Boolean;
     DeferredEndTurnTimer: PCallbackTimerGI;
+    // Co-op: rings pulse over the rescue capsules' wrecks in the star while orders are given.
+    CapsuleBeaconTimer: PCallbackTimerGI;
     PathAsteroid: TAsteroid;
     FilmFrameTimer: PCallbackTimerGI;
     FilmStepIndex: Integer;
@@ -204,6 +206,7 @@ type
     procedure SaveSpaceImageState(SpaceImage: TSpaceImgGI);
     procedure SaveSpaceBackground;
     procedure DeferredEndTurn(Timer: PCallbackTimerGI; UserData: PtrInt);
+    procedure CapsuleBeacon(Timer: PCallbackTimerGI; UserData: PtrInt);
     procedure EndTurnClicked(Sender: TObjectGI);
     procedure MapKeyDown(Sender: TObjectGI; Key: Cardinal);
     procedure MapKeyUp(Sender: TObjectGI; Key: Cardinal);
@@ -1520,6 +1523,24 @@ end;
 procedure TfStarMap.SaveSpaceBackground;
 begin
   SaveSpaceImageState(GetByName('SpaceImg') as TSpaceImgGI);
+end;
+
+procedure TfStarMap.CapsuleBeacon(Timer: PCallbackTimerGI; UserData: PtrInt);
+var
+  I: Integer;
+  Ship: TShip;
+begin
+  if PlayerStar = nil then
+    Exit;
+  for I := 0 to PlayerStar.Ships.Count - 1 do
+  begin
+    Ship := PlayerStar.Ships[I];
+    if IsHumanInCapsule(Ship) and Ship.InNormalSpace then
+    begin
+      AddMapAnimation(Ship.Position, 'Bm.SI.' + GiResourceSuffix + 'Ring', 0);
+      AddMapAnimation(Ship.Position, 'Bm.SI.' + GiResourceSuffix + 'Ring', 300);
+    end;
+  end;
 end;
 
 procedure TfStarMap.DeferredEndTurn(Timer: PCallbackTimerGI; UserData: PtrInt);
@@ -3123,8 +3144,15 @@ begin
     ReleaseAllTextureSurfaces;
     RequestClose(1);
   end;
-  // Co-op: the rescue capsule's panel while the active human sits in it.
-  ShowCapsuleWrecks;
+  // Co-op: the rescue capsules' wrecks with pulsing rings, the camera on the active human's own,
+  // and its panel.
+  if (ShowCapsuleWrecks > 0) and (CapsuleBeaconTimer = nil) then
+  begin
+    CapsuleBeacon(nil, 0);
+    CapsuleBeaconTimer := ScheduleCallbackTimer(1500, 1500, CapsuleBeacon);
+  end;
+  if IsHumanInCapsule(GetPlayer) then
+    CenterOnShip(GetPlayer);
   RefreshCapsulePanel(Self, True);
   Galaxy.CheckIntegrityChecksum(105);
   Galaxy.PrimeIntegrityChecksum(106);
@@ -3136,6 +3164,11 @@ var
 begin
   ClearTouchItem;
   RefreshCapsulePanel(Self, False);
+  if CapsuleBeaconTimer <> nil then
+  begin
+    CancelCallbackTimer(CapsuleBeaconTimer);
+    CapsuleBeaconTimer := nil;
+  end;
   Galaxy.CheckIntegrityChecksum(26);
   if DeferredEndTurnTimer <> nil then
   begin

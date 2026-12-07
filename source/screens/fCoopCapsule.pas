@@ -14,8 +14,9 @@ uses GI_MessageLoop;
 // Shows (Show and the active human is in its capsule) or hides the panel over Screen.
 procedure RefreshCapsulePanel(Screen: TMessageLoopGI; Show: Boolean);
 // Puts the wrecks of the rescue capsules in the active human's star back into the star map's
-// space, faded and with their engines dark: the day's film took the destroyed ships out of it.
-procedure ShowCapsuleWrecks;
+// space, a little faded and with their engines dark: the day's film took the destroyed ships out
+// of it. Returns how many there are.
+function ShowCapsuleWrecks: Integer;
 
 implementation
 
@@ -153,11 +154,12 @@ begin
   FullFrameRedrawRequested := True;
 end;
 
-procedure ShowCapsuleWrecks;
+function ShowCapsuleWrecks: Integer;
 var
   I: Integer;
   Ship: TShip;
 begin
+  Result := 0;
   if (PlayerStar = nil) or (SpaceProcess = nil) or (SpaceProcess.Space = nil) then
     Exit;
   for I := 0 to PlayerStar.Ships.Count - 1 do
@@ -165,6 +167,7 @@ begin
     Ship := PlayerStar.Ships[I];
     if not IsHumanInCapsule(Ship) or (Ship.Graphic = nil) or not Ship.InNormalSpace then
       Continue;
+    Inc(Result);
     Ship.Graphic.SetPosition(Ship.Position);
     Ship.Graphic.SetAlpha(CoopCapsuleAlpha);
     if Ship.Graphic is TShip2SE then

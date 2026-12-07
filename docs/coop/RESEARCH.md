@@ -3194,6 +3194,8 @@ the game folder as its working directory, and forwards every callback over loopb
 - After the day's film a destroyed ship's scene object is out of the star map's space (alpha 0,
   `Graphic.Space = nil`), though the ship stays in `star.Ships`. `fCoopCapsule.ShowCapsuleWrecks`
   attaches the capsules' wrecks again when the star map's order mode starts.
+  Rings that pulse over them are the star map's own "centre on ship" rings
+  (`TfStarMap.AddMapAnimation` with `Bm.SI.<suffix>Ring`, as `CenterOnShip`), on a 1.5 s timer.
 - A ship that hails the player during the day's film opens its talk as a child loop of the
   star map (`TfStarMap.RunTalkDialogs`): `CurrentScreenId` stays `screenStarMap` while the
   calculation thread waits for the answer.
