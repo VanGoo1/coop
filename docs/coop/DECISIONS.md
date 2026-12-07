@@ -824,3 +824,28 @@ and one PC_final scene for each human.
   (PC_part7) change the world for everyone, so they still end the game for all humans.
 - The victory over the last boss is shared, but every human gets their own PC_final scene and
   makes their own choice there.
+
+## 2026-12-08: Story lines belong to the team (as in Baldur's Gate 3)
+
+Replaces "The pirate story line stays one per galaxy" of the same day. The user weighed two
+models: Dying Light (everyone gathers, one shared dialogue, votes) and Baldur's Gate 3 (each
+plays on their own, a shared journal, a teammate can take a quest over). The second fits Space
+Rangers: rangers are usually in different stars days apart, and a shared dialogue would stop
+the shared day for everyone.
+
+- A story line that runs once per galaxy (PC_part0..7 with PC_pla01..21, PC_fem_rangers,
+  PC_destroyer) belongs to the team that took it, not to one human. At any moment one human of
+  the team leads it (the script's owner, `Player()`); a teammate who talks to the line's
+  character takes the lead over (the owner changes). Quests whose item is in the former
+  leader's hold (a disk, cargo) must be checked one by one: carry the item over or refuse the
+  takeover.
+- The journal is shared within the team: everyone sees the team's lines and their steps.
+- Ranks and rewards of a team line: open (for instance a pirate rank to every pirate of the
+  team, the money to whoever did the step).
+- Teammates may follow a dialogue read-only ("eavesdrop") or ignore it; later.
+- Only the dialogues that change the world for everyone (the endings: the Coalition destroyed,
+  the Terron's conversion) take a vote of all humans, as in Dying Light; later.
+- Teams come from the PvP decision (2026-11-21); with PvP off all humans are one team.
+- Still per human: MS_Begin, MS_SB1, MS_SB2, MS_PB. Shared world: MS_Blazer, MS_Keller,
+  MS_Terron. Endings: as decided above.
+- Estimate without eavesdropping and votes: 3-5 weeks.
