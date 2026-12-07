@@ -779,3 +779,12 @@ and the settings the host picks (like single play's new game screen). They are s
   deaths and still end the game for everyone. What they should do in co-op is an open question.
 - Text quest retries follow the table of 2026-12-07 with no limit yet; the host's limit
   (unlimited / 3 / 0) comes with the lobby window.
+
+## 2026-12-07: A teammate picks the capsule up (step 3, chosen by the user)
+
+- A teammate clicks the capsule's pod on the star map, as it would click a container: its ship
+  flies there, and at the end of a day it is close to the capsule it takes it on board.
+- It brings the capsule to a planet or station where it lands or docks; the rescued ranger lands
+  there with its wreck, the hull patched as by the rescue service (10%).
+- The rescued ranger pays 5% of its money (a third of the rescue service's 15%), and the teammate
+  gets that money.
