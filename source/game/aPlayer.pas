@@ -193,12 +193,11 @@ type
     procedure InitializePlayerAtPlanet(Planet: TPlanet; InitialMoney: Integer; CharacterPreset: Integer);
     procedure ApplyCharacterPreset(Planet: TPlanet; InitialMoney: Integer; CharacterPreset: Integer);
     // Co-op rescue capsule (DECISIONS.md 2026-12-07): the destroyed ship becomes a capsule where
-    // it died. Its cargo and the equipment it can lose float away; the hull, engine, fuel tanks,
-    // equipment with a micromodule and the artefacts stay with the ranger.
+    // it died. Its cargo and the items not installed float away; the installed equipment stays,
+    // badly damaged, and so do the artefacts.
     procedure EnterRescueCapsule;
-    // The rescue service takes the ranger in its capsule to the nearest planet of its race
-    // (any coalition planet if there is none), for a share of its money; the burnt hull, engine
-    // and fuel tanks become the cheapest ones.
+    // The rescue service tows the ranger's wreck to the nearest planet of its race (any coalition
+    // planet if there is none), for a share of its money; the hull keeps a tenth of its points.
     procedure RescueFromCapsule;
     function ComputeDepositAccruedValue: Integer;
     procedure RechargeTransmitters;
@@ -352,7 +351,12 @@ function IsHumanInCapsule(Ship: TObject): Boolean;
 const
   // Days the rescue service takes to reach a capsule, and the share of money it charges.
   CoopCapsuleRescueDays = 10;
-  CoopCapsuleRescueFeePercent = 25;
+  CoopCapsuleRescueFeePercent = 15;
+  // The wreck: its installed equipment's condition (percent, random in the range) and the hull's
+  // points the rescue service leaves it with (percent of the full hull).
+  CoopCapsuleConditionMin = 10;
+  CoopCapsuleConditionMax = 30;
+  CoopCapsuleHullPercent = 10;
 
 // Co-op: some human's CurrentStar is Star (the original "GetPlayer.CurrentStar = Star");
 // ...InNormalSpace also asks TShip.InNormalSpace of that human.
@@ -1400,18 +1404,26 @@ end;
 
 procedure TPlayer.EnterRescueCapsule;
 var
-  I, Dropped: Integer;
+  I, Dropped, Damaged: Integer;
   Item: TItem;
 begin
   CapsuleDay := Max(1, Galaxy.CurrentTurn);
   Dropped := 0;
+  Damaged := 0;
   for I := Inventory.Count - 1 downto 0 do
   begin
     Item := Inventory[I];
-    if (Item = GetHull) or (Item = GetEngine) or (Item = GetFuelTanks) then
+    // The installed equipment stays on the wreck, badly damaged; the rest of the hold floats away.
+    if (Item is TEquipment) and (TEquipment(Item).EquippedFlag <> 0) then
+    begin
+      if Item <> GetHull then
+      begin
+        TEquipment(Item).ConditionPercent := Min(TEquipment(Item).ConditionPercent,
+            NextRandomIntRange(CoopCapsuleConditionMin, CoopCapsuleConditionMax, RandomState));
+        Inc(Damaged);
+      end;
       Continue;
-    if (Item is TEquipment) and TEquipment(Item).HasMicroModule then
-      Continue;
+    end;
     if DropCarriedItemAsMovingLoot(Item) then
       Inc(Dropped);
   end;
@@ -1429,8 +1441,8 @@ begin
   if TimeDebt < CoopCapsuleRescueDays then
     TimeDebt := CoopCapsuleRescueDays;
   TimeDebtFresh := True;
-  LogGameMessage(gllInfo, 'capsule', WideFormat('%s was destroyed in %s on day %d: rescue capsule, %d items dropped, rescue in %d days',
-      [Name, CurrentStar.Name, Galaxy.CurrentTurn, Dropped, TimeDebt]));
+  LogGameMessage(gllInfo, 'capsule', WideFormat('%s was destroyed in %s on day %d: rescue capsule, %d items dropped, %d damaged, rescue in %d days',
+      [Name, CurrentStar.Name, Galaxy.CurrentTurn, Dropped, Damaged, TimeDebt]));
 end;
 
 procedure TPlayer.RescueFromCapsule;
@@ -1439,11 +1451,7 @@ var
   Star, Target: TStar;
   Planet, Best: TPlanet;
   Distance, BestDistance: Single;
-  OwnRace: Boolean;
-  BestOwnRace: Boolean;
-  OldHull, NewHull: THull;
-  OldEngine: TEngine;
-  OldTanks: TFuelTanks;
+  OwnRace, BestOwnRace: Boolean;
 begin
   Best := nil;
   BestDistance := 1e30;
@@ -1476,41 +1484,8 @@ begin
   end;
   Fee := Int64(Money) * CoopCapsuleRescueFeePercent div 100;
   SetMoney(Money - Fee);
-  // The burnt parts.
-  OldHull := GetHull;
-  if (OldHull <> nil) and (OldHull.NoDropFlag = 0) then
-  begin
-    NewHull := THull.Create;
-    NewHull.Init(NextRandomIntRange(240, 270, RandomState), 1, OwnerId, GetDefaultHullType, -1, False);
-    Inventory.Insert(0, NewHull);
-    Hull := NewHull;
-    NewHull.OwnerShip := Self;
-    NewHull.AssignedSlotData := 0;
-    NewHull.EquippedFlag := 1;
-    OldHull.OwnerShip := nil;
-    Inventory.Delete(Inventory.IndexOf(OldHull));
-    OldHull.Free;
-  end;
-  OldEngine := GetEngine;
-  if (OldEngine <> nil) and (OldEngine.NoDropFlag = 0) then
-  begin
-    UnequipItem(OldEngine);
-    Inventory.Delete(Inventory.IndexOf(OldEngine));
-    OldEngine.Free;
-    CreateAndEquipEngine(Round(EngineBaseSize * EquipmentSizeFactors[2]), 1, OwnerId);
-  end;
-  OldTanks := GetFuelTanks;
-  if (OldTanks <> nil) and (OldTanks.NoDropFlag = 0) then
-  begin
-    UnequipItem(OldTanks);
-    Inventory.Delete(Inventory.IndexOf(OldTanks));
-    OldTanks.Free;
-    CreateAndEquipFuelTanks(Round(FuelTanksBaseSize * EquipmentSizeFactors[5]), 1, OwnerId);
-  end;
-  RefreshAssignedItemSlots;
-  RebuildEquipmentCache;
-  GetHull.HullPoints := GetHull.Weight;
-  // To the planet.
+  // The wreck is towed along: its hull patched up just enough to fly.
+  GetHull.HullPoints := Max(GetHull.HullPoints, GetHull.Weight * CoopCapsuleHullPercent div 100);
   Target := Best.CurrentStar;
   CurrentStar.HandleObjectLeavingStar(Self);
   if Target <> CurrentStar then
@@ -1527,14 +1502,9 @@ begin
   TimeDebt := 0;
   TimeDebtFresh := False;
   RefreshDerivedStats(True);
-  if not ScriptChameleon then
-  begin
-    ReleaseSpaceObject(Graphic);
-    RefreshGraphic;
-  end;
   CalculateWealth;
-  LogGameMessage(gllInfo, 'capsule', WideFormat('%s rescued on day %d: landed on %s in %s, fee %d, money left %d',
-      [Name, Galaxy.CurrentTurn, Best.Name, Target.Name, Fee, Money]));
+  LogGameMessage(gllInfo, 'capsule', WideFormat('%s rescued on day %d: landed on %s in %s, hull %d, fee %d, money left %d',
+      [Name, Galaxy.CurrentTurn, Best.Name, Target.Name, GetHull.HullPoints, Fee, Money]));
 end;
 
 procedure TPlayer.ApplyCharacterPreset(Planet: TPlanet; InitialMoney, CharacterPreset: Integer);

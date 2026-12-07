@@ -1,6 +1,6 @@
 # p5-capsule, step 1, hot-seat: human 1 flies out among hostile pirates with 1 hull point and is
 # shot down; it becomes a rescue capsule (no game end), sits out the rescue days while human 2
-# plays, and the rescue service lands it on a planet with a new cheap hull.
+# plays, and the rescue service tows its damaged ship to a planet.
 # ./tools/coop/autotest.ps1 -Script tools/coop/autotest/capsule-hotseat.txt -GameArgs '--coop-players=2','--coop-test-pirates'
 waitfor screen=mainmenu timeout=120
 waitfor idle
@@ -21,6 +21,8 @@ waitfor screen=hangar
 waitfor idle
 cheat hull 1 1
 set a1 artefacts 1
+set e1 equipped 1
+set m1 money 1
 click ButTakeOff                           # the takeoff ends human 1's turn
 waitfor human == 2 timeout=120
 waitfor dialog
@@ -32,11 +34,15 @@ shot capsule
 assert debt 1 > 0
 assert hull 1 > 0
 assert artefacts 1 == $a1
+assert equipped 1 == $e1            # the installed equipment stays on the wreck
 assert planet 1 == 0
 assert humans == 2
 endturns capsule 1 == 0 && nodialog && idle timeout=900
 shot rescued
 assert planet 1 > 0
+assert hull 1 > 1                        # the rescue service patched the hull up
+assert equipped 1 == $e1
+assert money 1 < $m1                   # the rescue fee
 assert debt 1 == 0
 assert humans == 2
 end

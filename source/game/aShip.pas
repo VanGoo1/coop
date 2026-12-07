@@ -4306,7 +4306,9 @@ begin
       NotifyCompanionDeath(CompanionHuman);
     CurrentStar.UpdateControlFaction;
     GetPlayer.ProcessShipDestructionQuests(Self);
-    if (NextRandomUnitFloat(RandomState) < 0.5) and not HasScriptStateText then
+    // Co-op: a human's wreck drops its loot by the capsule's rules (TPlayer.EnterRescueCapsule),
+    // not at random.
+    if not IsHumanCapsuleCandidate(Self) and (NextRandomUnitFloat(RandomState) < 0.5) and not HasScriptStateText then
     begin
       Cistern := TCistern.Create;
       I := NextRandomIntRange(10, Round(RemapClamped(GetHull.Weight, 200, 2000, 10, 150)), RandomState);
@@ -4316,7 +4318,8 @@ begin
       Inventory.Add(Cistern);
       DropCarriedItemAsMovingLoot(Cistern);
     end;
-    if Self is TRuins then
+    if IsHumanCapsuleCandidate(Self) then
+    else if Self is TRuins then
       JettisonCargoGoodsTowardTargetValue(Galaxy.ComputeScaledHugeMoney(oiHuman))
     else if (CurrentStar.Items = nil) or (CurrentStar.Items.Count < 20) or (OwnerId = oiDominator) or HasIndependentScriptFaction then
     begin

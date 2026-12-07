@@ -3182,9 +3182,11 @@ the game folder as its working directory, and forwards every callback over loopb
   `HumanPlayers`).
 - Co-op capsule (DECISIONS.md 2026-12-07): with more than one human, the `PlayerDeath`
   events above are skipped, and stage 37 calls `TPlayer.EnterRescueCapsule` instead of
-  freeing the human: hull to 1 point, `CapsuleDay` set, the droppable items through
-  `DropCarriedItemAsMovingLoot`, goods through `DropAllCargoGoods`, and a `TimeDebt` of
-  the rescue days. Immunity: early exits in the four damage functions and
+  freeing the human: hull to 1 point, `CapsuleDay` set, installed equipment kept at 10-30%
+  condition, items not installed through `DropCarriedItemAsMovingLoot`, goods through
+  `DropAllCargoGoods`, and a `TimeDebt` of the rescue days. `ApplyDamage`'s random loot
+  (`DropRandomCheapItemsOnDestruction` picks installed equipment too) is skipped for it.
+  Immunity: early exits in the four damage functions and
   `FireWeaponAtShip`; `TShip.NextDay` clears an AI's `EnemyShip` and follow order on a
   capsule, and any order of the capsule itself. `TGalaxy.PayTimeDebts` calls
   `RescueFromCapsule` when the debt reaches 0. `CapsuleDay` is a trailing field of the

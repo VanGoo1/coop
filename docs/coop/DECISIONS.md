@@ -705,17 +705,17 @@ Refines the capsule of 2026-11-21 after a talk with the user.
 
 - The capsule exists only in co-op (more than one human). Single play keeps the original
   death and game end. A "hardcore" setting is left for later.
-- What a destroyed ship keeps and loses:
-  - Burns: the hull, the engine and the fuel tanks. They stay on the capsule (so the ship
-    object stays whole) and become the cheapest ones at the rescue.
-  - Stays in the capsule: the artefacts and every piece of equipment with a micromodule built
-    in (a built-in micromodule cannot be taken out of its equipment).
-  - Floats away into space as loot: all other equipment and all cargo. Station storage is
-    untouched.
+- What a destroyed ship keeps and loses (changed the same day, see below):
+  - Stays on the wreck: all installed equipment (hull, engine, fuel tanks, weapons, the rest)
+    and the artefacts.
+  - Floats away into space as loot: all cargo and every item in the hold that is not
+    installed. Station storage is untouched.
+  - The random loot of an AI ship's death is not dropped for a human.
 - The capsule waits where the ship died, cannot be hit or targeted, cannot move, and sits out
   its days like a time debt (the round does not wait for it). Deadlines keep running.
-- The rescue service comes after N days (default 10): the ranger lands on the nearest planet
-  of its race (any coalition planet if none), and pays a share of its money (default 25%).
+- The rescue service comes after N days (default 10): it tows the wreck to the nearest planet
+  of its race (any coalition planet if none) and takes a share of the ranger's money
+  (default 15%).
   A styled star-map panel shows the days left and a "Call now" button with its price;
   it is not a message box.
 - A teammate can pick the capsule up instead (step 3 of the work).
@@ -736,3 +736,13 @@ Refines the capsule of 2026-11-21 after a talk with the user.
 Why: losing a run to one bad fight is too harsh with friends waiting, while losing cargo,
 gear, money and days keeps death costly. Retrying a text quest only where the original
 offers a reload keeps unique story quests unique.
+
+## 2026-12-07: The wreck is towed back damaged instead of rebuilt cheap
+
+The user asked to keep the old ship: losing an expensive late-game hull, engine and weapons to
+one fight was too harsh. Now the installed equipment stays, its condition set to 10-30%
+(never raised), and the rescue service leaves the hull a tenth of its points. Only cargo and
+items not installed float away. The fee went down from 25% to 15%, as repairs now add to it
+(a repair from 20% costs about 16% of an item's price, `TEquipment` repair cost). Equipment
+breaks only when its condition drops below 0 through wear, so a 10% engine does not fail at
+once.

@@ -18,13 +18,19 @@ waitfor net:acked >= 1 timeout=120
 endturns docked 2 == 0 timeout=600         # the client has taken off
 cheat hull 2 1
 set a2 artefacts 2
+set e2 equipped 2
+set m2 money 2
 endturns capsule 2 > 0 timeout=900
 assert debt 2 > 0
 assert hull 2 > 0
 assert artefacts 2 == $a2
+assert equipped 2 == $e2            # the installed equipment stays on the wreck
 assert humans == 2
 endturns capsule 2 == 0 timeout=900
 assert planet 2 > 0
+assert hull 2 > 1                        # the rescue service patched the hull up
+assert equipped 2 == $e2
+assert money 2 < $m2                   # the rescue fee
 assert humans == 2
 assert net:rejected == 0
 assert net:mismatched == 0
