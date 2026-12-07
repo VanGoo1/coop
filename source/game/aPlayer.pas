@@ -180,6 +180,10 @@ type
     // The ranger called the rescue service now (the capsule panel's button): it comes at the end
     // of this day, for twice the fee. Saved with CapsuleDay.
     CapsuleCalled: Boolean;
+    // Lost an arcade (a black hole's or a script's): the ranger flies on with 1 hull point and
+    // goes into its capsule at the end of the first day it is in a star's space (not landed,
+    // docked or in hyperspace): at the hole's exit star. Saved, after CapsuleDay.
+    CapsuleDue: Boolean;
     // Not saved: InHyperspace when the day's computation began (TGalaxy.NoteHyperspaceEntries).
     CoopInHyperspaceAtDayStart: Boolean;
     procedure ClearOldQuests;

@@ -766,3 +766,16 @@ the user could not see it in play.
 The rescue days, the fee and the "call now" factor stay constants (`aPlayer.pas`,
 `CoopCapsule*`) until the lobby becomes its own window, where every player sees the difficulty
 and the settings the host picks (like single play's new game screen). They are set there then.
+
+## 2026-12-07: A lost arcade, a captured planet and story endings in co-op
+
+- A lost arcade (a black hole's or a script's) ends the passage with 1 hull point; the ranger
+  goes into its capsule at the end of the first day it is out in a star (the hole's exit star).
+  A script's arcade gets GABStatus 3 ("lost"); the original scripts treat any value above 1 as
+  over, so they go on as after the arcade.
+- The host and hot-seat rangers on a planet the Klissans take go up to orbit like a network
+  client.
+- The story's endings that scripts choose (PC_final, PC_part7, MS_Terron's conversion) are not
+  deaths and still end the game for everyone. What they should do in co-op is an open question.
+- Text quest retries follow the table of 2026-12-07 with no limit yet; the host's limit
+  (unlimited / 3 / 0) comes with the lobby window.

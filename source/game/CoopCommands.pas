@@ -79,8 +79,9 @@ unit CoopCommands;
 //     artefacts), u32 the client's id, u8 item type, u32 size and the item as the save writes it
 //     (TItem.SaveToBuffer), u8 count and per good whose cargo changed u8 good, i32 units, i32 cost
 //     (both added), i32 the script's index in Galaxy.Scripts for a script's arcade (StartAB; -1 a
-//     black hole's) and u8 the GABStatus it gives (2: over; the host resumes the script as the
-//     client's ranger). Made on the day the ranger went into the hole or the script asked.
+//     black hole's) and u8 the GABStatus it gives (2: over, 3: lost; the host resumes the script
+//     as the client's ranger). Hull 0: the arcade was lost; the host leaves 1 point and the
+//     capsule due (TPlayer.CapsuleDue). Made on the day the ranger went into the hole or the script asked.
 // A location is u8 kind (1 planet, 2 station, 3 a star's space, 4 docked with a ship that is no
 // station: the Terron, 0 none) and u32 id. A possession is u8 kind:
 //   pkGoods (storage only): u8 good, i32 quantity, i32 cost; else u32 item id, u8 equipped,
@@ -146,7 +147,7 @@ const
   qoLeft = 0;             // the screen closed without an end (a script quest's exit button)
   qoSuccess = 1;
   qoFailure = 2;
-  qoDeath = 3;            // not carried yet: the client's ranger is gone there
+  qoDeath = 3;            // not sent in co-op: a death there is a retry or a failure (medical centre)
 
   // What the government screen did (ckGovernment).
   gaBribe = 1;            // the bribe paid
@@ -4364,7 +4365,11 @@ begin
   Buffer.AddByte(ckMinigameResult);
   Buffer.AddDWord(Human.Id);
   Buffer.AddByte(mgArcade);
-  Buffer.AddInt32(Human.GetHull.HullPoints);
+  // A lost arcade (TPlayer.CapsuleDue) sends hull 0: the host leaves 1 point and the capsule due.
+  if Human.CapsuleDue then
+    Buffer.AddInt32(0)
+  else
+    Buffer.AddInt32(Human.GetHull.HullPoints);
   Buffer.AddWord(Length(Gone));
   for I := 0 to High(Gone) do
     Buffer.AddDWord(Gone[I]);
@@ -4474,6 +4479,11 @@ begin
     Exit;
   end;
   Human.GetHull.HullPoints := Max(1, Min(Hull, Human.GetHull.Weight));
+  if (Hull <= 0) and CoopCapsulesEnabled then
+  begin
+    Human.CapsuleDue := True;
+    LogGameMessage(gllInfo, 'capsule', WideFormat('%s lost the arcade: rescue capsule once out in a star', [Human.Name]));
+  end;
   Count := Buffer.GetWord;
   for I := 0 to Count - 1 do
   begin
@@ -4880,7 +4890,7 @@ begin
       end;
   end;
   if Outcome = qoDeath then
-    Done := ', the death is not carried';
+    Done := ', a death (an older client: co-op sends a failure after the medical centre)';
   if not Found and (Source = qsGovernment) and (Outcome in [qoSuccess, qoFailure]) then
     Inc(QuestResultsWithoutQuest);
   // The deadlines held while the ranger was parked, less the quest's own days (p5-conflicts).

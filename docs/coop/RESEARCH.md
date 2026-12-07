@@ -3203,6 +3203,62 @@ the game folder as its working directory, and forwards every callback over loopb
   star map (`TfStarMap.RunTalkDialogs`): `CurrentScreenId` stays `screenStarMap` while the
   calculation thread waits for the answer.
 
+### The other ways to die in co-op (2026-12-07)
+
+Every way into `screenGameEnd` was checked (`grep screenGameEnd`, `GameEndReason :=`):
+
+- `GetPlayer = nil` after a day (`fHangar.TryTakeOff`, `fPlanetNO`, `fStarMap` after a battle,
+  `fJump.AdvanceTravel`, `TfAB` timers): in co-op a human is never freed (stage 37 makes the
+  capsule), so these stay for single play. The `HullPoints <= 0` checks in `fJump` and `TfAB`
+  wait for the player to be freed (`while GetPlayer <> nil do Sleep`); they are not reached either
+  (stage 37 leaves 1 point at once, a lost arcade leaves 1 point).
+- A planet the Klissans hold (`fPlanet.OnOpen`, `fGov.OnOpen`, `TfPanelMain.EndTurnClicked`
+  after the day): `CoopLeaveCapturedPlanet` now acts for every role when more than one human
+  plays (it was the network client's only): a message, then the hangar's takeoff (in hot-seat
+  that passes the turn). `OnCapturedPlanet` also looks at the planet's own owner
+  (`OwnerId = oiDominator`), which `TfPanelMain` checked. Test `capsule-captured.txt`.
+- A lost arcade (`TfAB.TimerTakt`, stage 3, after `DefeatCountdownTicks`): in co-op `ArcadeLost`
+  ends it through `BeginBattleExit` with hull 1 and `TPlayer.CapsuleDue`; a script's arcade gets
+  GABStatus 3 (the original scripts read `GABStatus > 1`, so it counts as over).
+  `TGalaxy.PayTimeDebts` puts the human into its capsule at the end of the first day it is in a
+  star's space (not landed, docked or in hyperspace): the hole's exit star. `CapsuleDue` is a
+  trailing field of the co-op save block. A network client's arcade result sends hull 0 for it;
+  the host keeps 1 point and sets `CapsuleDue` (protocol version 29). Test `capsule-arcade.txt`
+  (run `20261207-160619-autotest-capsule-arcade`: out in Муррац, capsule on day 309).
+- A text quest's death (`TfPlanetQuest.CompleteQuestDeath`): see "Text quest retries" below.
+- Script endings: `SF_EndGame` (PC_final's endings 5-18, PC_part7's 11/12, PC_pla01's pirate 8),
+  `exit_end` of a dialogue (MS_Terron's conversion, `gerTerronConversion`), `SF_CustomWin`,
+  `SF_CustomLose` (no original script calls the last two), `fRuinsTalk.RunScriptGameEnd`. They
+  are the story's endings, chosen in a dialogue, not deaths; they still end the game for every
+  copy. No original script destroys the player's ship (`ShipDestroy` is called on quest ships,
+  groups and a station: `PC_part3`'s, whose docked ships go through stage 36 to a capsule).
+- The trailing film effect (`fStarMap`, `TrailingEffectSteps`) needs `GetPlayer = nil`.
+
+### Text quest retries (2026-12-07)
+
+- The original offers its autosave ("Вы хотите вернуться в прошлое...", `MsgLoad`) after a death,
+  and after the failure of a quest that is no script's and not the prison's. In co-op
+  (`CoopCapsulesEnabled`) the quest screen asks `Coop.QuestRetryFail` / `Coop.QuestRetryDeath`
+  there instead (`OfferCoopRetry`) and starts the quest again on the same screen
+  (`RestartQuest`): loaded again by id or name, its texts and `GRewardMoney` set as at the start,
+  the money and the ext_ script variables of the attempt's start given back (`NoteAttemptStart`,
+  in `StartLoadedQuest`), `DaysElapsed` 0, and the time debt its days added (`AttemptDebt`, host
+  and hot-seat) taken back. A client sends only the last attempt's days.
+- A death refused: `Coop.QuestMedical`, the rescue service's fee (`CapsuleRescueFee(False)`, 15%),
+  then the failure's own path (`FinishQuestFailure`: the government's quest failed, a script's
+  gets `sqsFailure`, a prison's means leaving it). A client sends `qoFailure` with the fee in its
+  money; `qoDeath` is no longer sent in co-op. Hot-seat no longer offers the autosave after a
+  failure either (it would load every human's galaxy).
+- Test `quest-retry.txt` (`cheat questend death`, values `questretries`, `medical`; run
+  `20261207-164619-autotest-quest-retry`). `cheat questend` now ends the quest on the quest screen's
+  timer, as a click would, since its end may open a message box. `questplay` answers "start the
+  quest again?" with ESC (`CoopQuestRetryAsked`), so a random walk still ends: in
+  `net-questres` (run `20261207-172458-net`) the client declined it and sent a failure.
+- Regressions passed after these changes: `solo-arcade`, `net-arcade`, `net-scriptquest`,
+  `net-questres`, `net-conflicts`, `capsule-hotseat`. Network tests cannot run at the same time
+  on one PC (one port, 47100): a second host fails to listen and its client joins the first.
+- Days a quest ran in the galaxy (hot-seat, nobody else able to act) are not given back.
+
 ## 6. Open questions
 
 - Whether a 32-bit host's snapshot loads in a 64-bit client (the other way works,

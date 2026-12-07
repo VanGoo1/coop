@@ -91,7 +91,7 @@ unit CoopAutotest;
 //   cheat satellite <human>        a satellite into the hold
 //   cheat loot <human>             a stack of 4 protoplasm found on the planet where it is landed
 //   cheat questdays <n>            the open text quest takes n days, as its steps with days do
-//   cheat questend <success|failure>   the open text quest ends so, as its last choice would
+//   cheat questend <success|failure|death>   the open text quest ends so, as its last choice would
 //   hole [keller]                  order the active human into the first black hole of its star
 //                                  (keller: Keller's, type 4)
 //   cheat keller <human>           Keller in hyperspace in the human's star and his black hole
@@ -114,6 +114,7 @@ unit CoopAutotest;
 //                                  ConvertToABShip of a ship of its star (label source),
 //                                  CreateABShip of a liner (label liner, its reward a copy of the
 //                                  human's first equipment) and of a warrior, StartAB on map_sky
+//   cheat arcadelose               in an arcade: the ranger's ship is destroyed (its defeat)
 //   cheat arcadeexit <hull>        in an arcade (a black hole's or a script's): the ship is left with hull points, gets
 //                                  a copy of its first equipment and 3 units of the first goods it
 //                                  has room for, and leaves the arcade (as its exit zone does)
@@ -160,7 +161,8 @@ unit CoopAutotest;
 //                                  planet farthest from it; quest: the planet of its text quest
 //   questplay <condition> [timeout=<s>]   play the open text quest with random choices (seeded
 //                                  by the human's number) until the condition holds (default
-//                                  600 s; checklist p5-parked); message boxes get ENTER
+//                                  600 s; checklist p5-parked); message boxes get ENTER, the
+//                                  co-op "start the quest again?" ESC
 //   aim                            every weapon of the active human at the nearest ship (not a
 //                                  station) in its range, as selecting weapons and clicking a
 //                                  ship does
@@ -192,12 +194,14 @@ unit CoopAutotest;
 // scriptvar:<script>.<variable> (a running script's integer variable), scriptdialogs (the scripts' dialogues at planets' governments), scriptstate
 // (CoopDialogs.ScriptsFingerprint, 31 bits), govexit (1: the open government screen offers its
 // own exit, so no script's dialogue holds it), deadline (days to the deadline of its first quest
-// that fails on its day, -1000 if none), dockdays (its consecutive docked days), dominated (1: the
+// that fails on its day, -1000 if none), dockdays (its consecutive docked days), capsuledue (1: it
+// lost an arcade and goes into its capsule once out in a star), dominated (1: the
 // planet where it is landed is the Klissans'), questplanet (the id of the planet of its first text
 // quest, 0 if none), scriptbattle (the GRobotStatus the last script battle gave its script: 2 won,
 // 3 failed, 0 none yet), scriptbattles (the scripts' planetary battles waiting in this copy's queue,
 // another human's too), scriptquests (the same for the scripts' text quests), scriptarcades (and for
-// their arcades), scriptowner:<script> (the number of the human a running script belongs to,
+// their arcades), questretries (text quests started again, co-op), medical (deaths in text quests
+// that ended at a medical centre, co-op), scriptowner:<script> (the number of the human a running script belongs to,
 // 0 the whole galaxy's, -1 no such script running; checklist p6-owner), menuwins (the main menu's planetary battles won so far: the "won" of
 // its "won/total", from robotcomplate.dat in the profile), terron (0: no Terron in the galaxy, 1: it is
 // there, 2: beaten, destroyed at the day's end), keller (0: no Keller in the galaxy, 1: he is there,
@@ -221,6 +225,13 @@ uses
   fRuinsTalk, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot, aScriptFun, ab_Hit, EC_Struct;
 
 type
+  // cheat questend: the quest ends a moment later on the quest screen's own timer, as a click on
+  // its last choice would (its end may open a message box, which the script then answers).
+  TQuestEnd = class
+    Kind: Integer;   // 0 success, 1 failure, 2 death
+    procedure Tick(Timer: PCallbackTimerGI; UserData: PtrInt);
+  end;
+
   // The galaxy is not there: no game yet, or a co-op snapshot is being loaded. A condition
   // that is waited for is then not reached yet; an assert fails.
   ENoGalaxy = class(Exception);
@@ -1192,6 +1203,8 @@ begin
     Result := Human.TimeDebt
   else if Field = 'capsule' then
     Result := Human.CapsuleDay
+  else if Field = 'capsuledue' then
+    Result := Ord(Human.CapsuleDue)
   else if Field = 'inrange' then
     Result := ShipsInWeaponRange(Human)
   else if Field = 'bosskills' then
@@ -1323,6 +1336,7 @@ begin
   Result := (Field = 'money') or (Field = 'race') or (Field = 'career') or (Field = 'cargo') or (Field = 'items') or (Field = 'exp') or (Field = 'rank')
       or (Field = 'place') or (Field = 'messages') or (Field = 'events') or (Field = 'quests') or (Field = 'questplanet')
       or (Field = 'journal') or (Field = 'news') or (Field = 'star') or (Field = 'docked') or (Field = 'debt') or (Field = 'capsule')
+      or (Field = 'capsuledue')
       or (Field = 'planet') or (Field = 'target') or (Field = 'inrange') or (Field = 'traders') or (Field = 'hull') or (Field = 'fuel')
       or (Field = 'equipped') or (Field = 'artefacts') or (Field = 'shop')
       or (Field = 'stored') or (Field = 'units') or (Field = 'goods') or (Field = 'skills') or (Field = 'freeexp')
@@ -1856,6 +1870,10 @@ begin
     Exit(QueuedTextQuests.Count);
   if Word = 'scriptarcades' then
     Exit(QueuedArcadeBattles.Count);
+  if Word = 'questretries' then
+    Exit(CoopQuestRetries);
+  if Word = 'medical' then
+    Exit(CoopQuestMedicalVisits);
   if Copy(Word, 1, 12) = 'scriptowner:' then
   begin
     if (Galaxy = nil) or CoopSnapshotLoadPending then
@@ -2662,6 +2680,39 @@ begin
   ArcadeBattleScreen.BeginBattleExit;
 end;
 
+var
+  QuestEnd: TQuestEnd = nil;
+
+procedure TQuestEnd.Tick(Timer: PCallbackTimerGI; UserData: PtrInt);
+begin
+  PlanetQuestScreen.CancelCallbackTimer(Timer);
+  if (CurrentScreenId <> screenPlanetQuest) or (PlanetQuestScreen.Quest = nil) then
+    Exit;
+  case Kind of
+    0: PlanetQuestScreen.CompleteQuestSuccess(0);
+    1: PlanetQuestScreen.CompleteQuestFailure(0);
+  else
+    PlanetQuestScreen.CompleteQuestDeath(0);
+  end;
+end;
+
+// cheat arcadelose: the ranger's ship in the arcade takes hits until it is destroyed (the defeat;
+// in co-op the passage ends and the ranger goes into its capsule at the hole's exit star).
+procedure LoseArcade;
+var
+  Tries: Integer;
+begin
+  if (CurrentScreenId <> screenArcadeBattle) or (GetPlayer = nil) or (PlayerArcadeShip = nil) then
+    raise Exception.Create('no arcade is open');
+  Tries := 0;
+  while (PlayerArcadeShip <> nil) and (PlayerArcadeShip.Health > 0) and (Tries < 100) do
+  begin
+    PlayerArcadeShip.ApplyDamage(PlayerArcadeShip.Health + 1000, nil, False);
+    Inc(Tries);
+  end;
+  TestLog('  the ranger''s ship destroyed in the arcade');
+end;
+
 procedure RunCommand(const Line: string);
 var
   Words: TStringList;
@@ -2993,6 +3044,8 @@ begin
         RobotTestHoldMs := StrToInt(Words[2])
       else if LowerCase(Words[1]) = 'arcadeexit' then
         ExitArcade(StrToInt(Words[2]))
+      else if LowerCase(Words[1]) = 'arcadelose' then
+        LoseArcade
       else if LowerCase(Words[1]) = 'keller' then
         OpenKellerHole(HumanAt(Words[2]))
       else if LowerCase(Words[1]) = 'kellerdefeat' then
@@ -3015,12 +3068,17 @@ begin
         // may never get there).
         if (CurrentScreenId <> screenPlanetQuest) or (PlanetQuestScreen.Quest = nil) then
           raise Exception.Create('no text quest is open');
+        if QuestEnd = nil then
+          QuestEnd := TQuestEnd.Create;
         if LowerCase(Words[2]) = 'success' then
-          PlanetQuestScreen.CompleteQuestSuccess(0)
+          QuestEnd.Kind := 0
         else if LowerCase(Words[2]) = 'failure' then
-          PlanetQuestScreen.CompleteQuestFailure(0)
+          QuestEnd.Kind := 1
+        else if LowerCase(Words[2]) = 'death' then
+          QuestEnd.Kind := 2
         else
           raise Exception.CreateFmt('unknown quest end %s', [Words[2]]);
+        PlanetQuestScreen.ScheduleCallbackTimer(10, 10, QuestEnd.Tick, 0);
       end
       else
         raise Exception.CreateFmt('unknown cheat %s', [Words[1]]);
@@ -3426,6 +3484,14 @@ var
   Center: TPoint;
 begin
   Result := True;
+  // A random walk does not take the co-op retry (quest-retry.txt answers it itself).
+  if DialogOpen and CoopQuestRetryAsked then
+  begin
+    TestLog('  ESC on "start the quest again?"');
+    AddMicro(mkKey, 0, 0, VK_ESCAPE, True, 80);
+    AddMicro(mkKey, 0, 0, VK_ESCAPE, False, StepPause);
+    Exit;
+  end;
   if DialogOpen then
   begin
     TestLog('  ENTER on the message box');

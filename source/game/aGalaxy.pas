@@ -3677,6 +3677,8 @@ begin
     Buffer.AddDWord(TPlayer(HumanPlayers[I]).CapsuleDay);
     Buffer.AddBoolean(TPlayer(HumanPlayers[I]).CapsuleCalled);
   end;
+  for I := 0 to HumanPlayers.Count - 1 do
+    Buffer.AddBoolean(TPlayer(HumanPlayers[I]).CapsuleDue);
 end;
 
 // Checklist p6-owner: each script's owner in Scripts order (the human's ship id, 0 for a script
@@ -4176,6 +4178,16 @@ begin
       LogGameMessage(gllInfo, 'hotseat', WideFormat('%s sat out day %d, time debt left %d',
           [Human.Name, CurrentTurn, Human.TimeDebt]));
     end;
+    // Co-op: a ranger that lost an arcade goes into its capsule once it is out in a star.
+    if Human.CapsuleDue and (Human.CapsuleDay = 0) and not Human.InHyperspace and (Human.CurrentPlanet = nil)
+        and (Human.DockedTo = nil) and (Human.CurrentStar <> nil) then
+    begin
+      Human.CapsuleDue := False;
+      LogGameMessage(gllInfo, 'capsule', WideFormat('%s lost its arcade and is out in %s',
+          [Human.Name, Human.CurrentStar.Name]));
+      Human.EnterRescueCapsule;
+      Continue;
+    end;
     // Co-op: the rescue service reaches a capsule when its days are over or it was called.
     if Human.RescueDue then
       Human.RescueFromCapsule;
@@ -4375,6 +4387,7 @@ begin
   begin
     TPlayer(HumanPlayers[I]).CapsuleDay := 0;
     TPlayer(HumanPlayers[I]).CapsuleCalled := False;
+    TPlayer(HumanPlayers[I]).CapsuleDue := False;
   end;
   if not Buffer.IsAtEnd then
     for I := 0 to HumanPlayers.Count - 1 do
@@ -4385,6 +4398,9 @@ begin
       if (Player.CapsuleDay < 0) or (Player.CapsuleDay > 1000000) then
         raise EAbort.Create('Err in human players load: capsule');
     end;
+  if not Buffer.IsAtEnd then
+    for I := 0 to HumanPlayers.Count - 1 do
+      TPlayer(HumanPlayers[I]).CapsuleDue := Buffer.GetBoolean;
   // Stage 48 refreshed only the active player's star (the global Galaxy is not set during
   // the load, so TStar.RefreshMovementStepParameters cannot see the other humans).
   for I := 0 to HumanPlayers.Count - 1 do

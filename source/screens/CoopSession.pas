@@ -245,10 +245,11 @@ procedure CoopNetworkFilmFinished;
 // Client: its flight goes on, and the star map ends the turn by itself (checklist p4-autotravel).
 procedure CoopNoteAutoTravel;
 
-// Client, the planet or government screen opens while the Klissans hold the star of the planet
-// where its ranger is landed (p5-conflicts: a minigame's result applies on a captured planet, and
-// the ranger goes up to orbit; the original kills the player there). True: a moment later the
-// screen says so and takes off, as the hangar's button does; the screen leaves the death out.
+// Co-op (any role, hot-seat too; DECISIONS.md 2026-12-07), the planet or government screen opens,
+// or a day ends on it, while the Klissans hold the star of the planet where the active ranger is
+// landed (p5-conflicts: a minigame's result applies on a captured planet; the original kills the
+// player there). True: a moment later the screen says so and takes off, as the hangar's button
+// does; the screen leaves the death out.
 function CoopLeaveCapturedPlanet(Screen: TObject): Boolean;
 
 // Chat between the rangers (checklist p4-chat): TAB opens the window (fCoopChat) on a game
@@ -3019,7 +3020,8 @@ var
 function OnCapturedPlanet: Boolean;
 begin
   Result := (Galaxy <> nil) and (GetPlayer <> nil) and (GetPlayer.CurrentPlanet <> nil)
-      and (GetPlayer.CurrentStar <> nil) and (GetPlayer.CurrentStar.ControlFaction = sfDominators);
+      and (GetPlayer.CurrentStar <> nil) and ((GetPlayer.CurrentStar.ControlFaction = sfDominators)
+      or (GetPlayer.CurrentPlanet.OwnerId = oiDominator));
 end;
 
 // A moment after the screen opened (OnOpen is not the place for a modal or a day's wait).
@@ -3047,7 +3049,7 @@ end;
 
 function CoopLeaveCapturedPlanet(Screen: TObject): Boolean;
 begin
-  Result := (CoopRole = crClient) and OnCapturedPlanet and (Screen is TMessageLoopGI);
+  Result := CoopCapsulesEnabled and OnCapturedPlanet and (Screen is TMessageLoopGI);
   if not Result then
     Exit;
   if CapturedPlanetExit = nil then

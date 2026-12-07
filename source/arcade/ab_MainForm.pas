@@ -131,6 +131,9 @@ type
     CampaignLoadFinished: Boolean;
     CacheLoader: TCacheLoader;
     DefeatCountdownTicks: Integer;
+    // Co-op (DECISIONS.md 2026-12-07): the ranger's ship was destroyed; the arcade ends as a
+    // passage does, and the ranger goes into its rescue capsule (TPlayer.CapsuleDue).
+    ArcadeLost: Boolean;
     CampaignLoadProgress: Single;
     DepartureTurn: Integer;
     ArrivalTurn: Integer;
@@ -599,6 +602,7 @@ begin
   ArcadeKellerTalked := False;
   ArcadeMapViewPosition := Classes.Point(0, 0);
   DefeatCountdownTicks := 150;
+  ArcadeLost := False;
   if GetPlayer <> nil then
   begin
     DepartureTurn := Galaxy.CurrentTurn;
@@ -2920,10 +2924,21 @@ begin
       ab_Item_Update;
     end;
     Stage := 2;
-    if (GetPlayer <> nil) and ((PlayerArcadeShip = nil) or (PlayerArcadeShip.Health <= 0)) then
+    if (GetPlayer <> nil) and not ArcadeLost and ((PlayerArcadeShip = nil) or (PlayerArcadeShip.Health <= 0)) then
     begin
       Stage := 3;
-      if DefeatCountdownTicks <= 0 then
+      if (DefeatCountdownTicks <= 0) and CoopCapsulesEnabled then
+      begin
+        // Co-op: no end of the game; the passage ends with the ranger in a capsule.
+        ArcadeLost := True;
+        GetPlayer.CapsuleDue := True;
+        LogGameMessage(gllInfo, 'capsule', WideFormat('%s lost the arcade: rescue capsule once out in a star',
+            [GetPlayer.Name]));
+        if VictoryPanel.Active then
+          CloseVictory(nil, 0);
+        BeginBattleExit;
+      end
+      else if DefeatCountdownTicks <= 0 then
       begin
         ScoreScreen.RecordPlayerResult(False);
         GetPlayer.Free;
@@ -4644,7 +4659,10 @@ begin
     Galaxy.CheckIntegrityChecksum2(615);
     if GetPlayer <> nil then
     begin
-      GetPlayer.GetHull.HullPoints := PlayerArcadeShip.Health;
+      if ArcadeLost or (PlayerArcadeShip = nil) then
+        GetPlayer.GetHull.HullPoints := 1
+      else
+        GetPlayer.GetHull.HullPoints := PlayerArcadeShip.Health;
       if not (GetPlayer.Order in [soJump, soJumpHole]) then
         GetPlayer.InHyperspace := False;
     end;
@@ -4653,10 +4671,11 @@ begin
       ReportSurvivingShips;
       // Co-op: a network client sends the result with its script's GABStatus and drops the
       // request; the script's sequel is the host's. Every copy unparks.
-      if CoopArcadeFinished(ActiveArcadeRequest.Script, 2) then
+      // A lost arcade gives GABStatus 3 (the original scripts read GABStatus > 1 as over).
+      if CoopArcadeFinished(ActiveArcadeRequest.Script, IfThen(ArcadeLost, 3, 2)) then
         DropScriptArcadeBattle(ActiveArcadeRequest)
       else
-        CompleteQueuedArcadeBattle(2);
+        CompleteQueuedArcadeBattle(IfThen(ArcadeLost, 3, 2));
       ActiveArcadeRequest := nil;
       ActiveArcadeRequestShips := nil;
       RequestedScreenId := TGameScreenId(ScriptArcadeReturnScreenId);

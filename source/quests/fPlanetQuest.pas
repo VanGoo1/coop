@@ -113,6 +113,13 @@ type
     procedure CompleteQuestSuccess(Value: Integer);
     procedure CompleteQuestFailure(Value: Integer);
     procedure CompleteQuestDeath(Value: Integer);
+    // The failure's consequences (CompleteQuestFailure past its co-op retry).
+    procedure FinishQuestFailure;
+    // Co-op (DECISIONS.md 2026-12-07): asks "start the quest again?" where the table allows it (a
+    // failure: no script's or prison quest; a death: any) and starts it again. True: restarted.
+    function OfferCoopRetry(Death: Boolean): Boolean;
+    procedure RestartQuest;
+    procedure NoteAttemptStart;
     procedure ApplyLegacyPictureOverrides;
     procedure ExportMoneyToPlayer;
     procedure ImportMoneyFromPlayer;
@@ -147,6 +154,13 @@ var
   QuestPlayerInterface: TTextQuestPlayerInterface = nil;
 
   ActiveQueuedTextQuest: PQueuedTextQuest = nil;
+
+  // Test aid: the co-op retries of text quests (OfferCoopRetry) and the deaths that ended at a
+  // medical centre instead, since the game started.
+  CoopQuestRetries: Integer = 0;
+  CoopQuestMedicalVisits: Integer = 0;
+  // Test aid: the message box open now asks "start the quest again?".
+  CoopQuestRetryAsked: Boolean = False;
 
 // What a text quest's end changes in the galaxy for the active player at its planet: the
 // government's planet quest there done (Completed: the text quest completes it,
@@ -213,6 +227,12 @@ var
   // A script's quest (qsScript): its script (a TScript) and the GQuestStatus the quest gave it,
   // which a network client sends the host instead of running the script's sequel itself.
   CoopQuestScript: TObject = nil;
+  // Co-op retries: what the attempt on the screen began with (NoteAttemptStart), given back when
+  // the quest starts again, and the time debt its days added (only the last attempt's count).
+  AttemptStartMoney: Integer = 0;
+  AttemptExtVars: array of TVarEC = nil;
+  AttemptExtValues: array of Integer = nil;
+  AttemptDebt: Integer = 0;
   CoopQuestScriptStatus: Byte = 0;
 
 type
@@ -418,10 +438,44 @@ begin
   end;
 end;
 
+procedure TfPlanetQuest.NoteAttemptStart;
+var
+  I: Integer;
+  Name: WideString;
+  Variable: TVarEC;
+begin
+  AttemptDebt := 0;
+  AttemptExtVars := nil;
+  AttemptExtValues := nil;
+  if GetPlayer <> nil then
+    AttemptStartMoney := GetPlayer.Money;
+  for I := 1 to Quest.GetParameterCount do
+    if FindTextPosW('ext_', Quest.GetParameter(I).NameText.Text) = 1 then
+    begin
+      Name := Quest.GetParameter(I).NameText.Text;
+      Name[1] := 'E';
+      Name := 'GQuestVar' + Name;
+      Variable := nil;
+      if (ActiveQueuedTextQuest <> nil) and (ActiveQueuedTextQuest.Script <> nil) then
+        Variable := ActiveQueuedTextQuest.Script.InitCode.LocalVar.GetVarNE(Name);
+      if Variable = nil then
+        Variable := SharedScriptVariables.GetVarNE(Name);
+      if (Variable <> nil) and (Variable.RealVType = vkInt) then
+      begin
+        SetLength(AttemptExtVars, Length(AttemptExtVars) + 1);
+        SetLength(AttemptExtValues, Length(AttemptExtValues) + 1);
+        AttemptExtVars[High(AttemptExtVars)] := Variable;
+        AttemptExtValues[High(AttemptExtValues)] := Variable.GetInt;
+      end;
+    end;
+end;
+
 procedure TfPlanetQuest.StartLoadedQuest;
 begin
   ClearChoices;
   DaysElapsed := 0;
+  if (Galaxy <> nil) and not StandaloneQuestMode then
+    NoteAttemptStart;
   if Quest.FormatVersion <= 1111111124 then
     ApplyLegacyPictureOverrides;
   if GetPlayer = nil then
@@ -2438,6 +2492,91 @@ end;
 
 procedure TfPlanetQuest.CompleteQuestFailure(Value: Integer);
 begin
+  if OfferCoopRetry(False) then
+    Exit;
+  FinishQuestFailure;
+end;
+
+function TfPlanetQuest.OfferCoopRetry(Death: Boolean): Boolean;
+var
+  Key: AnsiString;
+begin
+  Result := False;
+  if (Galaxy = nil) or StandaloneQuestMode or (GetPlayer = nil) or (Quest = nil) or not CoopCapsulesEnabled then
+    Exit;
+  // A failure is tried again where the original offers its autosave: not a script's or prison quest.
+  if not Death and ((ActiveQueuedTextQuest <> nil) or GetPlayer.InPrison) then
+    Exit;
+  if Death then
+    Key := 'Coop.QuestRetryDeath'
+  else
+    Key := 'Coop.QuestRetryFail';
+  CoopQuestRetryAsked := True;
+  try
+    if ShowMessageBoxGI(Self, LocalizedText(Key), mbgOK or mbgCancel) <> mbgResultOK then
+      Exit;
+  finally
+    CoopQuestRetryAsked := False;
+  end;
+  RestartQuest;
+  Result := True;
+end;
+
+// Co-op: the quest on the screen from its start again, as the attempt began: the ranger's money and
+// the script variables of its ext_ parameters given back, the time debt of its days taken back.
+procedure TfPlanetQuest.RestartQuest;
+var
+  I, J: Integer;
+  Texts: array[0..7] of WideString;
+begin
+  Inc(CoopQuestRetries);
+  LogGameMessage(gllInfo, 'quest', WideFormat('%s starts quest %s again (retry %d): %d days and time debt %d of the attempt taken back',
+      [GetPlayer.Name, QuestName, CoopQuestRetries, DaysElapsed, AttemptDebt]));
+  Texts[0] := Quest.ToStarText.Text;
+  Texts[1] := Quest.ToPlanetText.Text;
+  Texts[2] := Quest.DateText.Text;
+  Texts[3] := Quest.MoneyText.Text;
+  Texts[4] := Quest.FromPlanetText.Text;
+  Texts[5] := Quest.FromStarText.Text;
+  Texts[6] := Quest.RangerText.Text;
+  Quest.Free;
+  Quest := TTextQuest.Create;
+  if QuestId >= 0 then
+    LoadQuestById(QuestId)
+  else
+    LoadQuestByName(QuestName);
+  Quest.ToStarText.Text := Texts[0];
+  Quest.ToPlanetText.Text := Texts[1];
+  Quest.DateText.Text := Texts[2];
+  Quest.MoneyText.Text := Texts[3];
+  Quest.FromPlanetText.Text := Texts[4];
+  Quest.FromStarText.Text := Texts[5];
+  Quest.RangerText.Text := Texts[6];
+  if (CoopQuestSource = qsGovernment) and (ActiveGovernmentQuest <> nil) then
+    for J := 1 to Quest.GetParameterCount do
+      if Quest.GetParameter(J).Enabled and (Quest.GetParameter(J).NameText.Text = 'GRewardMoney') then
+      begin
+        Quest.GetParameter(J).Value := ActiveGovernmentQuest.RewardMoney;
+        Break;
+      end;
+  GetPlayer.SetMoney(AttemptStartMoney);
+  for I := 0 to High(AttemptExtVars) do
+    AttemptExtVars[I].SetInt(AttemptExtValues[I]);
+  GetPlayer.TimeDebt := Max(0, GetPlayer.TimeDebt - AttemptDebt);
+  CoopQuestOutcome := qoLeft;
+  CoopQuestCompleted := False;
+  CoopQuestRelationDelta := 0;
+  CurrentPicture := '';
+  SetQuestText('');
+  ClearParameterPanel;
+  LayoutParameterPanel;
+  StartLoadedQuest;
+  ApplyStyle;
+  TGraphButtonGI(GetByName('Style' + IntToWideString(QuestStyleIndex + 1))).ExecuteOnPressCode;
+end;
+
+procedure TfPlanetQuest.FinishQuestFailure;
+begin
   CoopQuestOutcome := qoFailure;
   if GetPlayer = nil then
     RequestedScreenId := QuestReturnScreenId
@@ -2455,6 +2594,7 @@ begin
     // instead of loading the autosave.
     if (ActiveQueuedTextQuest = nil)
         and (CoopRole = crNone)
+        and not CoopCapsulesEnabled
         and SaveManagerScreen.AutoSaveExists
         and (ShowMessageBoxGI(Self, LocalizedText('Planet.NotCivil.QuestPlay.MsgLoad'), mbgOK or mbgCancel) = mbgResultOK) then
     begin
@@ -2470,7 +2610,27 @@ begin
 end;
 
 procedure TfPlanetQuest.CompleteQuestDeath(Value: Integer);
+var
+  Fee: Integer;
+  Text: WideString;
 begin
+  // Co-op (DECISIONS.md 2026-12-07): no end of the game. The quest may start again; refused, the
+  // ranger wakes up in a medical centre, pays like the rescue service and the quest has failed.
+  if (Galaxy <> nil) and not StandaloneQuestMode and (GetPlayer <> nil) and CoopCapsulesEnabled then
+  begin
+    if OfferCoopRetry(True) then
+      Exit;
+    Fee := GetPlayer.CapsuleRescueFee(False);
+    GetPlayer.SetMoney(GetPlayer.Money - Fee);
+    Inc(CoopQuestMedicalVisits);
+    LogGameMessage(gllInfo, 'quest', WideFormat('%s died in quest %s: taken to a medical centre for %d, the quest failed',
+        [GetPlayer.Name, QuestName, Fee]));
+    Text := LocalizedText('Coop.QuestMedical');
+    ReplaceTextToken(Text, '<Money>', IntToStr(Fee), TextHighlightColorTag);
+    ShowMessageBoxGI(Self, Text, mbgOK);
+    FinishQuestFailure;
+    Exit;
+  end;
   CoopQuestOutcome := qoDeath;
   if GetPlayer = nil then
     RequestedScreenId := QuestReturnScreenId
@@ -2770,6 +2930,7 @@ begin
     if CoopNetworkHost and (GetPlayer <> nil) then
     begin
       Inc(GetPlayer.TimeDebt);
+      Inc(AttemptDebt);
       LogGameMessage(gllInfo, 'net', WideFormat('Quest day %d of %s becomes time debt %d on day %d',
           [PlanetQuestScreen.DaysElapsed, GetPlayer.Name, GetPlayer.TimeDebt, Galaxy.CurrentTurn]));
       Continue;
@@ -2779,6 +2940,7 @@ begin
     if (GetPlayer <> nil) and Galaxy.HotSeatOtherCanAct then
     begin
       Inc(GetPlayer.TimeDebt);
+      Inc(AttemptDebt);
       GetPlayer.TimeDebtFresh := True;
       LogGameMessage(gllInfo, 'hotseat', WideFormat('Quest day %d of %s becomes time debt %d on day %d',
           [PlanetQuestScreen.DaysElapsed, GetPlayer.Name, GetPlayer.TimeDebt, Galaxy.CurrentTurn]));

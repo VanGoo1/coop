@@ -73,6 +73,9 @@ const
     '    CapsuleCalled=Спасатели вызваны и прибудут к концу дня. Корабль отбуксируют на ближайшую планету.' + #13#10 +
     '    DeadlinesHeld=Пока вы были заняты, галактика прожила без вас лишних дней: <Days>. На столько же продлены сроки ваших заданий.' + #13#10 +
     '    PlanetCaptured=Планета <Planet> захвачена доминаторами! Вы успеваете взлететь, пока они не добрались до космопорта.' + #13#10 +
+    '    QuestRetryFail=Квест провален. Начать квест заново?' + #13#10 +
+    '    QuestRetryDeath=Жизнь великого рейнджера едва не закончилась. Начать квест заново?' + #13#10 +
+    '    QuestMedical=Вас без сознания доставили в медицинский центр. Лечение обошлось в <Money> cr. Квест провален.' + #13#10 +
     '    BattleTaken=Наши войска уже ведут бой за планету <Planet> вместе с рейнджером <Ranger>. Второй отряд нам не выставить, приходите позже.' + #13#10 +
     '    BattleHostFailed=Внимание! Планетарное сражение прервано: его программа завершилась с ошибкой. Данные игры не пострадали, сражение не засчитано. Начать его заново?' + #13#10 +
     '    BattleHostFailedScript=Внимание! Планетарное сражение прервано: его программа завершилась с ошибкой. Данные игры не пострадали. Начать сражение заново? При отказе оно будет засчитано как проигранное.' + #13#10 +
@@ -133,6 +136,9 @@ const
     '    CapsuleCalled=The rescuers are on their way and arrive by the end of the day. They will tow the ship to the nearest planet.' + #13#10 +
     '    DeadlinesHeld=While you were busy, the galaxy lived <Days> extra days without you. Your missions'' deadlines are extended by as many.' + #13#10 +
     '    PlanetCaptured=<Planet> has been taken by the Dominators! You take off before they reach the spaceport.' + #13#10 +
+    '    QuestRetryFail=The quest has failed. Start the quest again?' + #13#10 +
+    '    QuestRetryDeath=The great ranger''s life nearly came to an end. Start the quest again?' + #13#10 +
+    '    QuestMedical=You were brought unconscious to a medical centre. The treatment cost <Money> cr. The quest has failed.' + #13#10 +
     '    BattleTaken=Our forces on <Planet> are already fighting alongside ranger <Ranger>. We cannot field a second force, come back later.' + #13#10 +
     '    BattleHostFailed=Attention! The planetary battle was interrupted: its program ended with an error. Game data is intact, and the battle does not count. Start it again?' + #13#10 +
     '    BattleHostFailedScript=Attention! The planetary battle was interrupted: its program ended with an error. Game data is intact. Start the battle again? If you refuse, it will count as lost.' + #13#10 +

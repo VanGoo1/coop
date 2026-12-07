@@ -1,0 +1,118 @@
+# Text quest retries, hot-seat (DECISIONS.md 2026-12-07): human 1 takes a government's text quest
+# (--coop-test-battles --coop-test-quests: the battles declined first) and plays it. A death asks "start the quest again?": yes, and the quest starts
+# over with the time debt of its days taken back. A failure of this ordinary quest asks too: yes
+# again. A death once more, refused: the ranger is taken to a medical centre (a fee like the rescue
+# service's), the quest has failed, and only that last attempt's days are its time debt.
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/quest-retry.txt -GameArgs '--coop-players=2','--coop-test-battles','--coop-test-quests'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+click Ok                                   # the intro's arrow, once the galaxy is made
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+assert human == 1
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # the takeoff ends human 1's turn
+waitfor human == 2 timeout=120
+waitfor dialog
+key ENTER
+waitfor nodialog
+waitfor idle
+endturns human == 1 && screen=starmap && nodialog && idle timeout=300
+land gov
+endturns human == 1 && planet 1 > 0 && nodialog && idle timeout=600
+assert screen=planet
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+answers
+govanswer quest                            # a planetary battle first (--coop-test-battles)
+wait 1500
+govanswer declineall
+wait 1500
+govanswer declineallyes
+wait 1500
+waitfor idle
+govanswer quest                            # a text quest (--coop-test-quests)
+wait 1500
+govanswer accept
+wait 1500
+waitfor idle
+assert quests 1 == 1
+govanswer exit
+waitfor screen=planet timeout=60
+waitfor idle
+click PP_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+endturns human == 1 && screen=starmap && nodialog && idle timeout=300
+land quest
+set q target 1
+endturns human == 1 && planet 1 == $q && nodialog && idle timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+set m money 1
+assert debt 1 == 0
+waitfor control=QuestInfo_Run timeout=30
+click QuestInfo_Run
+wait 3000
+questplay screen=quest timeout=60
+set e debt 1 + 3
+cheat questdays 3                          # attempt 1: three days
+assert debt 1 == $e
+cheat questend death
+waitfor dialog timeout=30                  # "start the quest again?"
+shot retry-death
+key ENTER                                  # yes
+waitfor nodialog timeout=30
+waitfor idle
+assert screen=quest
+assert questretries == 1
+assert debt 1 == 0                         # the attempt's days taken back
+assert money 1 == $m
+assert humans == 2
+questplay screen=quest timeout=60
+cheat questdays 1                          # attempt 2: a day
+cheat questend failure
+waitfor dialog timeout=30                  # an ordinary quest's failure: again?
+shot retry-failure
+key ENTER
+waitfor nodialog timeout=30
+waitfor idle
+assert screen=quest
+assert questretries == 2
+assert debt 1 == 0
+assert quests 1 == 1
+questplay screen=quest timeout=60
+set e debt 1 + 2
+cheat questdays 2                          # attempt 3: two days
+cheat questend death
+waitfor dialog timeout=30
+key ESC                                    # no more tries
+wait 1500
+waitfor dialog timeout=30                  # the medical centre
+shot medical
+key ENTER
+waitfor screen!=quest timeout=60
+waitfor nodialog timeout=60
+waitfor idle
+assert questretries == 2
+assert medical == 1
+assert quests 1 == 0                       # the quest has failed
+assert debt 1 == $e                        # only the last attempt's days
+assert money 1 < $m                        # the medical centre's fee
+assert humans == 2
+assert hull 1 > 0
+shot back
+end

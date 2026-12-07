@@ -127,6 +127,7 @@ implementation
 
 uses
   CoopHotSeat,
+  CoopSession,
   GameDiagnostics,
   Math,
   GameWindow,
@@ -621,7 +622,10 @@ begin
         Break;
     until False;
   end;
-  if (GetPlayer = nil) or ((GetPlayer.CurrentPlanet <> nil) and (GetPlayer.CurrentPlanet.OwnerId = oiDominator)) then
+  // Co-op (DECISIONS.md 2026-12-07): the ranger goes up to orbit instead of dying.
+  if (GetPlayer <> nil) and CoopLeaveCapturedPlanet(Screen) then
+    PostMouseMoveMessage
+  else if (GetPlayer = nil) or ((GetPlayer.CurrentPlanet <> nil) and (GetPlayer.CurrentPlanet.OwnerId = oiDominator)) then
   begin
     Event := AddGalaxyEvent('PlayerDeath');
     Event.AddTextData('PlanetCaptured');

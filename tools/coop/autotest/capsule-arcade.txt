@@ -1,0 +1,49 @@
+# Death cases, hot-seat (DECISIONS.md 2026-12-07): human 1 flies into the test black hole and loses
+# its arcade. The game does not end: the passage goes on with 1 hull point, and at the end of the
+# day it is out at the hole's exit star it goes into its rescue capsule there.
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/capsule-arcade.txt -GameArgs '--coop-players=2','--coop-test-hole'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+click Ok                                   # the intro's arrow, once the galaxy is made
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+assert human == 1
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+set e1 equipped 1
+click ButTakeOff                           # the takeoff ends human 1's turn
+waitfor human == 2 timeout=120
+waitfor dialog
+key ENTER
+waitfor nodialog
+waitfor idle
+endturns human == 1 && screen=starmap && nodialog && idle timeout=300
+set s0 star 1
+hole
+endturns screen=arcade timeout=900
+waitfor idle timeout=300
+shot arcade
+cheat arcadelose
+waitfor screen!=arcade timeout=300
+assert humans == 2
+assert screen!=gameend
+assert capsuledue 1 == 1
+endturns capsule 1 > 0 && nodialog && idle timeout=900
+shot h1-capsule
+assert star 1 != $s0                       # at the hole's exit star
+assert capsuledue 1 == 0
+assert hyper 1 == 0
+assert equipped 1 == $e1
+assert humans == 2
+endturns human == 1 && control=CoopCapsuleCall timeout=300   # its turn: the capsule panel
+shot capsule-panel
+end
