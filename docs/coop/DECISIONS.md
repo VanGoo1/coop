@@ -816,3 +816,11 @@ to it later. The rest of the script review (RESEARCH.md, "The story scripts") is
 MS_Terron; one per galaxy to the first taker PC_fem_rangers, PC_destroyer. Open: endings a
 single human chooses (conversion by the Terron, the Coalition destroyed, retiring in PC_final)
 and one PC_final scene for each human.
+
+## 2026-12-08: Endings one human chooses; a victory scene for each
+
+- Retiring in PC_final takes only that human out of the game; the others play on.
+- The conversion by the Terron (MS_Terron) and the Coalition destroyed by the pirate line
+  (PC_part7) change the world for everyone, so they still end the game for all humans.
+- The victory over the last boss is shared, but every human gets their own PC_final scene and
+  makes their own choice there.
