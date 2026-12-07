@@ -2283,6 +2283,14 @@ begin
   try
     if EnemyShip = Self then
       EnemyShip := nil;
+    // Co-op: a rescue capsule is nobody's enemy; only a human may still fly to it (to pick it up).
+    if IsHumanInCapsule(EnemyShip) then
+      EnemyShip := nil;
+    if (Order = soFollowShip) and IsHumanInCapsule(OrderTarget) and not IsHumanPlayer(Self) then
+      OrderNone(False);
+    // The capsule itself cannot fly.
+    if IsHumanInCapsule(Self) and (Order <> soNone) then
+      OrderNone(True);
     if Order = soFollowShip then
       if GetRelationLevelToShip(TShip(OrderTarget)) > rlHostile then
         if PartnerShip <> OrderTarget then
@@ -4060,6 +4068,13 @@ var
   StatusStrength: Single;
   LootHuman: TPlayer;
 begin
+  // Co-op rescue capsule: nothing can hurt it.
+  if IsHumanInCapsule(Self) then
+  begin
+    DamageColor := 0;
+    Result := 0;
+    Exit;
+  end;
   Attacker := nil;
   if Source <> nil then
   begin
@@ -4392,7 +4407,8 @@ begin
     end;
     if IsHumanPlayer(Attacker) then
       TryDropTreasureMap(Attacker);
-    if Artefacts.Count > 0 then
+    // Co-op: a human's artefacts stay with it in its rescue capsule.
+    if (Artefacts.Count > 0) and not IsHumanCapsuleCandidate(Self) then
       DropAllArtefactsOnDestruction;
     for I := Inventory.Count - 1 downto 1 do
     begin
@@ -4652,7 +4668,7 @@ begin
     if dkEnergy in Weapon.GetWeaponInfo.DamageFlags then
       TryAddAchievementProgress('ENERGY', 1);
   end;
-  if (GetPlayer = Self) and (GetHull.HullPoints < 1) then
+  if (GetPlayer = Self) and (GetHull.HullPoints < 1) and not IsHumanCapsuleCandidate(Self) then
   begin
     Event := AddGalaxyEvent('PlayerDeath');
     Event.AddTextData('KilledByBeamWeapon');
@@ -4710,7 +4726,7 @@ begin
   Result := ApplyDamage(Shot, Damage, HitRange, DamageColor, DamageFlags);
   if (GetHull.HullPoints < 1) and (Shot.OwnerShip <> nil) and (GetPlayer = Shot.OwnerShip) then
     TryAddAchievementProgress('ROCKET', 1);
-  if (GetPlayer = Self) and (GetHull.HullPoints < 1) then
+  if (GetPlayer = Self) and (GetHull.HullPoints < 1) and not IsHumanCapsuleCandidate(Self) then
   begin
     ScoreScreen.RecordPlayerResult(False);
     Event := AddGalaxyEvent('PlayerDeath');
@@ -4946,7 +4962,8 @@ var
   end;
 
 begin
-  if Target.IsHullDestroyed then
+  // Co-op: nobody shoots at a rescue capsule.
+  if Target.IsHullDestroyed or IsHumanInCapsule(Target) then
     Exit;
   Star := CurrentStar;
   StepIndex := Star.CurrentStepIndex;
@@ -5440,7 +5457,7 @@ begin
   if (Self is TKling) and ((Self as TKling).KlingType = ktBoss) then
     Damage := Max(1, Damage div 2);
   Result := ApplyDamage(SourceShip, Damage, -1, DamageColor, InterceptorDamageFlags);
-  if (GetPlayer = Self) and (GetHull.HullPoints < 1) then
+  if (GetPlayer = Self) and (GetHull.HullPoints < 1) and not IsHumanCapsuleCandidate(Self) then
   begin
     ScoreScreen.RecordPlayerResult(False);
     Event := AddGalaxyEvent('PlayerDeath');
@@ -5465,7 +5482,7 @@ begin
     Damage := 0
   else
   begin
-    if IsHumanPlayer(Self) and ((Galaxy.GodModEnabled = 1) or (Galaxy.SpecialSimulationMode <> 0)) then
+    if IsHumanPlayer(Self) and ((Galaxy.GodModEnabled = 1) or (Galaxy.SpecialSimulationMode <> 0) or IsHumanInCapsule(Self)) then
       Damage := 0
     else
     begin
@@ -5518,7 +5535,7 @@ begin
   if Damage <= 0 then
     DamageColor := 0;
   Result := Damage;
-  if (GetPlayer = Self) and (GetHull.HullPoints < 1) then
+  if (GetPlayer = Self) and (GetHull.HullPoints < 1) and not IsHumanCapsuleCandidate(Self) then
   begin
     ScoreScreen.RecordPlayerResult(False);
     Event := AddGalaxyEvent('PlayerDeath');
@@ -5539,6 +5556,8 @@ begin
   Damage := ExtraDamage;
   Item := nil;
   Result := 0;
+  if IsHumanInCapsule(Self) then
+    Exit;
   if ExplodingObject is TItem then
   begin
     Item := TItem(ExplodingObject);
@@ -5604,7 +5623,7 @@ begin
       end;
       if CompanionHuman <> nil then
         NotifyCompanionDeath(CompanionHuman);
-      if GetPlayer = Self then
+      if (GetPlayer = Self) and not IsHumanCapsuleCandidate(Self) then
       begin
         ScoreScreen.RecordPlayerResult(False);
         Event := AddGalaxyEvent('PlayerDeath');
@@ -5627,7 +5646,7 @@ var
   FuelAdded, I: Integer;
 begin
   Result := 0;
-  if CurrentStar = nil then
+  if (CurrentStar = nil) or IsHumanInCapsule(Self) then
     Exit;
   DistanceSquared := Sqr(Position.X) + Sqr(Position.Y);
   if Sqr(CurrentStar.DamageRadius) > DistanceSquared then
@@ -5659,7 +5678,7 @@ begin
         end;
       if CompanionHuman <> nil then
         NotifyCompanionDeath(CompanionHuman);
-      if GetPlayer = Self then
+      if (GetPlayer = Self) and not IsHumanCapsuleCandidate(Self) then
       begin
         ScoreScreen.RecordPlayerResult(False);
         Event := AddGalaxyEvent('PlayerDeath');

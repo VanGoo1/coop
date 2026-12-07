@@ -698,3 +698,41 @@ returns 3 at once with zeroed statistics, so the battle counts as won. Kept as i
   replace robot_host and this fallback.
 - Brightness and contrast of battles do nothing while the host keeps a window (gamma ramp works in
   exclusive fullscreen only, RESEARCH.md); accepted as minor.
+
+## 2026-12-07: Rescue capsule details; kinder text quests
+
+Refines the capsule of 2026-11-21 after a talk with the user.
+
+- The capsule exists only in co-op (more than one human). Single play keeps the original
+  death and game end. A "hardcore" setting is left for later.
+- What a destroyed ship keeps and loses:
+  - Burns: the hull, the engine and the fuel tanks. They stay on the capsule (so the ship
+    object stays whole) and become the cheapest ones at the rescue.
+  - Stays in the capsule: the artefacts and every piece of equipment with a micromodule built
+    in (a built-in micromodule cannot be taken out of its equipment).
+  - Floats away into space as loot: all other equipment and all cargo. Station storage is
+    untouched.
+- The capsule waits where the ship died, cannot be hit or targeted, cannot move, and sits out
+  its days like a time debt (the round does not wait for it). Deadlines keep running.
+- The rescue service comes after N days (default 10): the ranger lands on the nearest planet
+  of its race (any coalition planet if none), and pays a share of its money (default 25%).
+  A styled star-map panel shows the days left and a "Call now" button with its price;
+  it is not a message box.
+- A teammate can pick the capsule up instead (step 3 of the work).
+- Text quests, as the original allows them:
+
+  | Result | Ordinary quest (government, planet) | Script quest |
+  |---|---|---|
+  | Failure | "Try again?"; refusing means the usual failure | No retry |
+  | Death | "Try again?" | "Try again?" |
+
+  Refusing the retry after a death means "taken to the medical centre": a money penalty like
+  the rescue service's, the ship intact, no capsule. Only the last attempt's days count
+  toward the time debt. A host setting limits the host's own retries: unlimited, 3 or 0.
+- A defeat in an arcade leaves a capsule at the hole's exit star; a script's arcade reports
+  the defeat to the script (GABStatus).
+- The host on a planet the Klissans take is put into orbit, as clients already are.
+
+Why: losing a run to one bad fight is too harsh with friends waiting, while losing cargo,
+gear, money and days keeps death costly. Retrying a text quest only where the original
+offers a reload keeps unique story quests unique.

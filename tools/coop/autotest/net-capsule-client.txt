@@ -1,0 +1,21 @@
+# p5-capsule, step 1, network, client side (with net-capsule-host.txt): takes off, is shot down,
+# sees its capsule and its rescue days go by, then is landed by the rescue service.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+endturns capsule 2 > 0 timeout=900
+shot client-capsule
+assert debt 2 > 0
+waitfor capsule 2 == 0 timeout=900
+waitfor idle timeout=120
+shot client-rescued
+assert planet 2 > 0
+end

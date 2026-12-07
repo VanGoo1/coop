@@ -3671,6 +3671,9 @@ begin
     Buffer.AddBoolean(Player.CoopArrivalScriptsDue);
   end;
   SaveScriptOwners(Buffer);
+  // Rescue capsules (DECISIONS.md 2026-12-07): the day each human's ship was destroyed, 0 none.
+  for I := 0 to HumanPlayers.Count - 1 do
+    Buffer.AddDWord(TPlayer(HumanPlayers[I]).CapsuleDay);
 end;
 
 // Checklist p6-owner: each script's owner in Scripts order (the human's ship id, 0 for a script
@@ -4169,6 +4172,9 @@ begin
       Dec(Human.TimeDebt);
       LogGameMessage(gllInfo, 'hotseat', WideFormat('%s sat out day %d, time debt left %d',
           [Human.Name, CurrentTurn, Human.TimeDebt]));
+      // Co-op: the rescue service reaches a capsule when its days are over.
+      if (Human.TimeDebt = 0) and (Human.CapsuleDay > 0) then
+        Human.RescueFromCapsule;
     end;
   end;
 end;
@@ -4362,6 +4368,16 @@ begin
     end;
   if not Buffer.IsAtEnd then
     LoadScriptOwners(Buffer);
+  for I := 0 to HumanPlayers.Count - 1 do
+    TPlayer(HumanPlayers[I]).CapsuleDay := 0;
+  if not Buffer.IsAtEnd then
+    for I := 0 to HumanPlayers.Count - 1 do
+    begin
+      Player := TPlayer(HumanPlayers[I]);
+      Player.CapsuleDay := Buffer.GetInt32;
+      if (Player.CapsuleDay < 0) or (Player.CapsuleDay > 1000000) then
+        raise EAbort.Create('Err in human players load: capsule');
+    end;
   // Stage 48 refreshed only the active player's star (the global Galaxy is not set during
   // the load, so TStar.RefreshMovementStepParameters cannot see the other humans).
   for I := 0 to HumanPlayers.Count - 1 do
@@ -16737,7 +16753,7 @@ begin
           if GetPlayer <> nil then
           begin
             GetPlayer.ProcessShipDestructionQuests(Ship);
-            if GetPlayer = Ship then
+            if (GetPlayer = Ship) and not IsHumanCapsuleCandidate(Ship) then
             begin
               Globals.ScoreScreen.RecordPlayerResult(False);
               DeathEvent := AddGalaxyEvent('PlayerDeath');
@@ -16762,6 +16778,14 @@ begin
     while Self.Ships.Count > Index do
     begin
       Ship := Self.Ships[Index];
+      // Co-op (DECISIONS.md 2026-12-07): a destroyed human stays in the star as a rescue capsule;
+      // the game goes on and nobody waits for a score screen.
+      if Ship.IsHullDestroyed and IsHumanCapsuleCandidate(Ship) then
+      begin
+        TPlayer(Ship).EnterRescueCapsule;
+        Inc(Index);
+        Continue;
+      end;
       if Ship.IsHullDestroyed then
       begin
         if RecordFilm then

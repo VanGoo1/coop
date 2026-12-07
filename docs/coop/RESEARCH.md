@@ -3168,6 +3168,31 @@ the game folder as its working directory, and forwards every callback over loopb
   medical centre and ownerless drones for the player. Its exact template name is not
   yet identified.
 
+### Where a destroyed ship dies, and the rescue capsule (2026-12-07)
+
+- A ship is destroyed by `HullPoints` reaching 0, not freed at once. The killing paths:
+  `TShip.ApplyDamage` (beams and missiles through `ApplyWeaponHit`, interceptors), plus
+  `ApplyAsteroidImpactDamage`, `ApplyExplosionDamage` and `ApplyStarHeatDamage`, which set
+  `HullPoints` themselves. Only `ApplyDamage`'s fatal branch drops loot (a cistern, random
+  cheap or valuable items, jettisoned goods, all artefacts, `TUselessItem`s).
+- `TStar.NextDay` stage 36 zeroes the hull of every ship docked at a destroyed ship
+  (a station); stage 37 deletes and frees every ship with `IsHullDestroyed`. For the active
+  player it first waits on the score screen in a `Sleep` loop on the calculation thread.
+  A human that is not active was freed like an AI ship (`TShip.Destroy` takes it out of
+  `HumanPlayers`).
+- Co-op capsule (DECISIONS.md 2026-12-07): with more than one human, the `PlayerDeath`
+  events above are skipped, and stage 37 calls `TPlayer.EnterRescueCapsule` instead of
+  freeing the human: hull to 1 point, `CapsuleDay` set, the droppable items through
+  `DropCarriedItemAsMovingLoot`, goods through `DropAllCargoGoods`, and a `TimeDebt` of
+  the rescue days. Immunity: early exits in the four damage functions and
+  `FireWeaponAtShip`; `TShip.NextDay` clears an AI's `EnemyShip` and follow order on a
+  capsule, and any order of the capsule itself. `TGalaxy.PayTimeDebts` calls
+  `RescueFromCapsule` when the debt reaches 0. `CapsuleDay` is a trailing field of the
+  co-op save block.
+- A ship that hails the player during the day's film opens its talk as a child loop of the
+  star map (`TfStarMap.RunTalkDialogs`): `CurrentScreenId` stays `screenStarMap` while the
+  calculation thread waits for the answer.
+
 ## 6. Open questions
 
 - Whether a 32-bit host's snapshot loads in a 64-bit client (the other way works,

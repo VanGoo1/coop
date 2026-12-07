@@ -341,6 +341,14 @@ begin
   Result := (Screen is TMessageLoopGI) and (TMessageLoopGI(Screen).ChildLoop <> nil);
 end;
 
+// A talk with a ship: its own screen, or opened over the star map by a ship that hails the
+// player during the day's film (TfStarMap.RunTalkDialogs).
+function TalkOpen: Boolean;
+begin
+  Result := (CurrentScreenId = screenTalk)
+      or ((TopLoop <> nil) and (TObject(TopLoop) = RegisteredScreens[screenTalk]));
+end;
+
 function ShownOnScreen(Control: TObjectGI): Boolean;
 begin
   Result := True;
@@ -492,7 +500,7 @@ begin
   Result := False;
   // A ship that hails the player during the day's film (TShip.OpenPlayerConversation) holds
   // the calculation until the talk is answered.
-  if IsTurnCalculationRunning and (CurrentScreenId <> screenTalk) then
+  if IsTurnCalculationRunning and not TalkOpen then
     Exit;
   // The hyperspace screen waits for the days, except for a hot-seat hand-over's message box
   // ("Ход рейнджера ...", CoopHotSeat.HotSeatPassTurn) shown over it.
@@ -1182,6 +1190,8 @@ begin
     Result := Ord(Human.InHyperspace)
   else if Field = 'debt' then
     Result := Human.TimeDebt
+  else if Field = 'capsule' then
+    Result := Human.CapsuleDay
   else if Field = 'inrange' then
     Result := ShipsInWeaponRange(Human)
   else if Field = 'bosskills' then
@@ -1312,7 +1322,7 @@ function IsHumanField(const Field: string): Boolean;
 begin
   Result := (Field = 'money') or (Field = 'race') or (Field = 'career') or (Field = 'cargo') or (Field = 'items') or (Field = 'exp') or (Field = 'rank')
       or (Field = 'place') or (Field = 'messages') or (Field = 'events') or (Field = 'quests') or (Field = 'questplanet')
-      or (Field = 'journal') or (Field = 'news') or (Field = 'star') or (Field = 'docked') or (Field = 'debt')
+      or (Field = 'journal') or (Field = 'news') or (Field = 'star') or (Field = 'docked') or (Field = 'debt') or (Field = 'capsule')
       or (Field = 'planet') or (Field = 'target') or (Field = 'inrange') or (Field = 'traders') or (Field = 'hull') or (Field = 'fuel')
       or (Field = 'equipped') or (Field = 'artefacts') or (Field = 'shop')
       or (Field = 'stored') or (Field = 'units') or (Field = 'goods') or (Field = 'skills') or (Field = 'freeexp')
@@ -3509,13 +3519,13 @@ begin
         begin
           NextTime := Now + 1200;
           LastSignature := '';
-          if DialogOpen then
+          if TalkOpen and ClickAnswer('last') then
+          else if DialogOpen then
           begin
             TestLog('  ENTER on the message box');
             AddMicro(mkKey, 0, 0, VK_RETURN, True, 80);
             AddMicro(mkKey, 0, 0, VK_RETURN, False, StepPause);
           end
-          else if (CurrentScreenId = screenTalk) and ClickAnswer('last') then
           else if FindControl('PM_EndTurn') <> nil then
           begin
             Inc(TurnsEnded);

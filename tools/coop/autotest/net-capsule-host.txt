@@ -1,0 +1,32 @@
+# p5-capsule, step 1, network, host side: the client's ranger flies out among hostile pirates
+# (--coop-test-pirates) with 1 hull point and is shot down. It becomes a rescue capsule on the
+# host, sits out the rescue days (the host does not wait for it) and is landed on a planet.
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-capsule-host.txt -ClientScript tools/coop/autotest/net-capsule-client.txt -HostArgs '--coop-players=2','--coop-test-pirates'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+endturns docked 2 == 0 timeout=600         # the client has taken off
+cheat hull 2 1
+set a2 artefacts 2
+endturns capsule 2 > 0 timeout=900
+assert debt 2 > 0
+assert hull 2 > 0
+assert artefacts 2 == $a2
+assert humans == 2
+endturns capsule 2 == 0 timeout=900
+assert planet 2 > 0
+assert humans == 2
+assert net:rejected == 0
+assert net:mismatched == 0
+endturns net:clients == 0 timeout=300
+end

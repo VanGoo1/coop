@@ -173,6 +173,10 @@ type
     // run: the hyperspace screen runs them a day before the landing, but only for a human who
     // is still active then. Done when the human next gets the turn. Both saved.
     CoopArrivalScriptsDue: Boolean;
+    // Co-op rescue capsule (DECISIONS.md 2026-12-07): the day the ship was destroyed, 0 while it
+    // flies. A human in its capsule stays where it died, cannot be hit or targeted, and sits out
+    // the days until the rescue service comes (its TimeDebt). Saved for every human.
+    CapsuleDay: Integer;
     // Not saved: InHyperspace when the day's computation began (TGalaxy.NoteHyperspaceEntries).
     CoopInHyperspaceAtDayStart: Boolean;
     procedure ClearOldQuests;
@@ -188,6 +192,14 @@ type
     destructor Destroy; override;
     procedure InitializePlayerAtPlanet(Planet: TPlanet; InitialMoney: Integer; CharacterPreset: Integer);
     procedure ApplyCharacterPreset(Planet: TPlanet; InitialMoney: Integer; CharacterPreset: Integer);
+    // Co-op rescue capsule (DECISIONS.md 2026-12-07): the destroyed ship becomes a capsule where
+    // it died. Its cargo and the equipment it can lose float away; the hull, engine, fuel tanks,
+    // equipment with a micromodule and the artefacts stay with the ranger.
+    procedure EnterRescueCapsule;
+    // The rescue service takes the ranger in its capsule to the nearest planet of its race
+    // (any coalition planet if there is none), for a share of its money; the burnt hull, engine
+    // and fuel tanks become the cheapest ones.
+    procedure RescueFromCapsule;
     function ComputeDepositAccruedValue: Integer;
     procedure RechargeTransmitters;
     procedure ApplyBioArtefactHealthEffects;
@@ -329,6 +341,19 @@ function IsHumanInMinigame(Ship: TObject): Boolean;
 var
   CoopMinigameHumanIds: array of Cardinal = nil;
 
+// Co-op rescue capsule (DECISIONS.md 2026-12-07): with more than one human a destroyed human
+// ship becomes a rescue capsule instead of ending the game. Single play keeps the original.
+function CoopCapsulesEnabled: Boolean;
+// Ship is a human that dies into a capsule (not the original end of the game).
+function IsHumanCapsuleCandidate(Ship: TObject): Boolean;
+// Ship is a human sitting in its rescue capsule (TPlayer.CapsuleDay).
+function IsHumanInCapsule(Ship: TObject): Boolean;
+
+const
+  // Days the rescue service takes to reach a capsule, and the share of money it charges.
+  CoopCapsuleRescueDays = 10;
+  CoopCapsuleRescueFeePercent = 25;
+
 // Co-op: some human's CurrentStar is Star (the original "GetPlayer.CurrentStar = Star");
 // ...InNormalSpace also asks TShip.InNormalSpace of that human.
 function IsHumanInStar(Star: TObject): Boolean;
@@ -372,6 +397,7 @@ uses
   aKling,
   fEquipmentShop,
   GlobalsV,
+  SE_Space,
   aTranclucator;
 
 constructor TJournalRecord.Create;
@@ -487,6 +513,21 @@ begin
   for I := 0 to High(CoopMinigameHumanIds) do
     if CoopMinigameHumanIds[I] = TPlayer(Ship).Id then
       Exit(True);
+end;
+
+function CoopCapsulesEnabled: Boolean;
+begin
+  Result := HumanPlayerCount > 1;
+end;
+
+function IsHumanCapsuleCandidate(Ship: TObject): Boolean;
+begin
+  Result := CoopCapsulesEnabled and IsHumanPlayer(Ship);
+end;
+
+function IsHumanInCapsule(Ship: TObject): Boolean;
+begin
+  Result := IsHumanPlayer(Ship) and (TPlayer(Ship).CapsuleDay > 0);
 end;
 
 function IsHumanKillTarget(Ship: TObject): Boolean;
@@ -1355,6 +1396,145 @@ begin
   BaseSkills[psTrading] := 0;
   BaseSkills[psCharisma] := 0;
   BaseSkills[psLeadership] := 0;
+end;
+
+procedure TPlayer.EnterRescueCapsule;
+var
+  I, Dropped: Integer;
+  Item: TItem;
+begin
+  CapsuleDay := Max(1, Galaxy.CurrentTurn);
+  Dropped := 0;
+  for I := Inventory.Count - 1 downto 0 do
+  begin
+    Item := Inventory[I];
+    if (Item = GetHull) or (Item = GetEngine) or (Item = GetFuelTanks) then
+      Continue;
+    if (Item is TEquipment) and TEquipment(Item).HasMicroModule then
+      Continue;
+    if DropCarriedItemAsMovingLoot(Item) then
+      Inc(Dropped);
+  end;
+  DropAllCargoGoods;
+  GetHull.HullPoints := 1;
+  OrderNone(True);
+  EnemyShip := nil;
+  PartnerShip := nil;
+  FollowTarget := nil;
+  AutomaticControl := False;
+  AfterburnerActive := False;
+  for I := 1 to WeaponCount do
+    Weapons[I].Target := nil;
+  RefreshDerivedStats(True);
+  if TimeDebt < CoopCapsuleRescueDays then
+    TimeDebt := CoopCapsuleRescueDays;
+  TimeDebtFresh := True;
+  LogGameMessage(gllInfo, 'capsule', WideFormat('%s was destroyed in %s on day %d: rescue capsule, %d items dropped, rescue in %d days',
+      [Name, CurrentStar.Name, Galaxy.CurrentTurn, Dropped, TimeDebt]));
+end;
+
+procedure TPlayer.RescueFromCapsule;
+var
+  I, J, Fee: Integer;
+  Star, Target: TStar;
+  Planet, Best: TPlanet;
+  Distance, BestDistance: Single;
+  OwnRace: Boolean;
+  BestOwnRace: Boolean;
+  OldHull, NewHull: THull;
+  OldEngine: TEngine;
+  OldTanks: TFuelTanks;
+begin
+  Best := nil;
+  BestDistance := 1e30;
+  BestOwnRace := False;
+  for I := 0 to Galaxy.Stars.Count - 1 do
+  begin
+    Star := Galaxy.Stars[I];
+    if Star.ControlFaction <> sfCoalition then
+      Continue;
+    Distance := PointDistanceSquared(CurrentStar.Position, Star.Position);
+    for J := 0 to Star.Planets.Count - 1 do
+    begin
+      Planet := Star.Planets[J];
+      if not (Planet.OwnerId in PlanetOwnerMasks.Coalition) then
+        Continue;
+      OwnRace := Planet.OwnerId = OwnerId;
+      if (OwnRace and not BestOwnRace) or ((OwnRace = BestOwnRace) and (Distance < BestDistance)) then
+      begin
+        Best := Planet;
+        BestDistance := Distance;
+        BestOwnRace := OwnRace;
+      end;
+    end;
+  end;
+  if Best = nil then
+  begin
+    LogGameMessage(gllWarning, 'capsule', WideFormat('%s: no planet for the rescue service, the capsule waits', [Name]));
+    TimeDebt := 1;
+    Exit;
+  end;
+  Fee := Int64(Money) * CoopCapsuleRescueFeePercent div 100;
+  SetMoney(Money - Fee);
+  // The burnt parts.
+  OldHull := GetHull;
+  if (OldHull <> nil) and (OldHull.NoDropFlag = 0) then
+  begin
+    NewHull := THull.Create;
+    NewHull.Init(NextRandomIntRange(240, 270, RandomState), 1, OwnerId, GetDefaultHullType, -1, False);
+    Inventory.Insert(0, NewHull);
+    Hull := NewHull;
+    NewHull.OwnerShip := Self;
+    NewHull.AssignedSlotData := 0;
+    NewHull.EquippedFlag := 1;
+    OldHull.OwnerShip := nil;
+    Inventory.Delete(Inventory.IndexOf(OldHull));
+    OldHull.Free;
+  end;
+  OldEngine := GetEngine;
+  if (OldEngine <> nil) and (OldEngine.NoDropFlag = 0) then
+  begin
+    UnequipItem(OldEngine);
+    Inventory.Delete(Inventory.IndexOf(OldEngine));
+    OldEngine.Free;
+    CreateAndEquipEngine(Round(EngineBaseSize * EquipmentSizeFactors[2]), 1, OwnerId);
+  end;
+  OldTanks := GetFuelTanks;
+  if (OldTanks <> nil) and (OldTanks.NoDropFlag = 0) then
+  begin
+    UnequipItem(OldTanks);
+    Inventory.Delete(Inventory.IndexOf(OldTanks));
+    OldTanks.Free;
+    CreateAndEquipFuelTanks(Round(FuelTanksBaseSize * EquipmentSizeFactors[5]), 1, OwnerId);
+  end;
+  RefreshAssignedItemSlots;
+  RebuildEquipmentCache;
+  GetHull.HullPoints := GetHull.Weight;
+  // To the planet.
+  Target := Best.CurrentStar;
+  CurrentStar.HandleObjectLeavingStar(Self);
+  if Target <> CurrentStar then
+  begin
+    TransferToStar(Target);
+    if GetPlayer = Self then
+      PlayerStar := Target;
+  end;
+  OrderNone(True);
+  DockedTo := nil;
+  CurrentPlanet := Best;
+  Position := Best.GetPosition;
+  CapsuleDay := 0;
+  TimeDebt := 0;
+  TimeDebtFresh := False;
+  RefreshDerivedStats(True);
+  if not ScriptChameleon then
+  begin
+    ReleaseSpaceObject(Graphic);
+    RefreshGraphic;
+  end;
+  CalculateWealth;
+  LogGameMessage(gllInfo, 'capsule', WideFormat('%s rescued on day %d: landed on %s in %s, fee %d, money left %d',
+      [Name, Galaxy.CurrentTurn, Best.Name, Target.Name, Fee, Money]));
 end;
 
 procedure TPlayer.ApplyCharacterPreset(Planet: TPlanet; InitialMoney, CharacterPreset: Integer);
