@@ -3193,7 +3193,10 @@ the game folder as its working directory, and forwards every callback over loopb
   co-op save block, with `CapsuleCalled`.
 - After the day's film a destroyed ship's scene object is out of the star map's space (alpha 0,
   `Graphic.Space = nil`), though the ship stays in `star.Ships`. `fCoopCapsule.ShowCapsuleWrecks`
-  attaches the capsules' wrecks again when the star map's order mode starts.
+  attaches the capsules' ships again (alpha 0) when the star map's order mode starts and puts a
+  `TContainerSE` ('Container', `Item.c3_0`, a rotating item sprite) at each; `HidePods` takes
+  them away when order mode stops. Swapping the ship's own `Graphic` for a container was avoided:
+  some code casts a ship's graphic to `TShip2SE` unchecked (`fStarMap` ship info, `fGalaxy2`).
   Rings that pulse over them are the star map's own "centre on ship" rings
   (`TfStarMap.AddMapAnimation` with `Bm.SI.<suffix>Ring`, as `CenterOnShip`), on a 1.5 s timer.
 - A ship that hails the player during the day's film opens its talk as a child loop of the

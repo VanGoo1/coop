@@ -3164,6 +3164,7 @@ var
 begin
   ClearTouchItem;
   RefreshCapsulePanel(Self, False);
+  HidePods;
   if CapsuleBeaconTimer <> nil then
   begin
     CancelCallbackTimer(CapsuleBeaconTimer);

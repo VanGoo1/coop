@@ -1,6 +1,6 @@
-# p5-capsule, step 1, hot-seat: human 1 flies out among hostile pirates with 1 hull point and is
-# shot down; it becomes a rescue capsule (no game end) with its panel on the star map, waits
-# plays, and the rescue service tows its damaged ship to a planet.
+# p5-capsule, hot-seat: human 1 flies away from the station among hostile pirates, gets 1 hull point and is
+# shot down; it becomes a rescue capsule (no game end): a rotating pod with rings and its panel on
+# the star map; nobody calls, and after 10 days the rescue service tows its damaged ship to a planet.
 # ./tools/coop/autotest.ps1 -Script tools/coop/autotest/capsule-hotseat.txt -GameArgs '--coop-players=2','--coop-test-pirates'
 waitfor screen=mainmenu timeout=120
 waitfor idle
@@ -19,7 +19,6 @@ waitfor idle
 click PR_Hangar
 waitfor screen=hangar
 waitfor idle
-cheat hull 1 1
 set a1 artefacts 1
 set e1 equipped 1
 set m1 money 1
@@ -29,6 +28,13 @@ waitfor dialog
 key ENTER
 waitfor nodialog
 waitfor idle
+endturns human == 1 && screen=starmap && nodialog && idle timeout=300
+click 300 600                              # fly away from the station
+waitfor idle
+set t day + 2
+endturns day >= $t && human == 1 && screen=starmap && nodialog && idle timeout=300
+shot away
+cheat hull 1 1
 endturns capsule 1 > 0 && nodialog && idle timeout=900
 assert debt 1 == 0                         # a capsule is not a time debt: its ranger gets its turns
 assert hull 1 > 0

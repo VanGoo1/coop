@@ -17,12 +17,14 @@ procedure RefreshCapsulePanel(Screen: TMessageLoopGI; Show: Boolean);
 // space, a little faded and with their engines dark: the day's film took the destroyed ships out
 // of it. Returns how many there are.
 function ShowCapsuleWrecks: Integer;
+// Takes the capsules' sprites out of space again (the star map stops taking orders).
+procedure HidePods;
 
 implementation
 
 uses
   Classes, SysUtils, Types, aConst, aMyFunction, aPlayer, CoopSession, GameDiagnostics,
-  Globals, GlobalsV, GR_Main, GI_Main, GI_Window, GI_GraphButton, GI_Label, GI_Panel, SE_Space, SE_Ship2, aGalaxy, aShip;
+  Globals, GlobalsV, GR_Main, GI_Main, GI_Window, GI_GraphButton, GI_Label, GI_Panel, SE_Space, SE_Ship2, SE_Process, aGalaxy, aShip;
 
 const
   PanelName = 'CoopCapsule';
@@ -35,8 +37,13 @@ type
     procedure CallClicked(Sender: TObjectGI);
   end;
 
+const
+  // The capsule's sprite in space: the largest of the game's rotating item containers.
+  CoopCapsuleSprite = 'Item.c3_0';
+
 var
   Handler: TCapsulePanelHandler = nil;
+  Pods: TList = nil;
 
 function DarkText: Cardinal;
 begin
@@ -154,12 +161,31 @@ begin
   FullFrameRedrawRequested := True;
 end;
 
+// The capsules' own sprites: a rotating grey container of the game's items ('Item.c3_N'), made
+// when the star map starts taking orders and taken away when it stops (the film shows the wreck).
+procedure HidePods;
+var
+  I: Integer;
+  Pod: TObjectSE;
+begin
+  for I := 0 to Pods.Count - 1 do
+  begin
+    Pod := TObjectSE(Pods[I]);
+    if Pod.Space <> nil then
+      Pod.DetachFromSpace;
+    ReleaseSpaceObject(Pod);
+  end;
+  Pods.Clear;
+end;
+
 function ShowCapsuleWrecks: Integer;
 var
   I: Integer;
   Ship: TShip;
+  Pod: TObjectSE;
 begin
   Result := 0;
+  HidePods;
   if (PlayerStar = nil) or (SpaceProcess = nil) or (SpaceProcess.Space = nil) then
     Exit;
   for I := 0 to PlayerStar.Ships.Count - 1 do
@@ -168,17 +194,21 @@ begin
     if not IsHumanInCapsule(Ship) or (Ship.Graphic = nil) or not Ship.InNormalSpace then
       Continue;
     Inc(Result);
+    // The ship stays in space, unseen, where clicks on the capsule find it.
     Ship.Graphic.SetPosition(Ship.Position);
-    Ship.Graphic.SetAlpha(CoopCapsuleAlpha);
+    Ship.Graphic.SetAlpha(0);
     if Ship.Graphic is TShip2SE then
       TShip2SE(Ship.Graphic).SetTailMode(0);
     if Ship.Graphic.Space = nil then
-    begin
       Ship.Graphic.AttachToSpace(SpaceProcess.Space);
-      LogGameMessage(gllInfo, 'capsule', WideFormat('The wreck of %s is shown at %.0f,%.0f in %s',
-          [TPlayer(Ship).Name, Ship.Position.X, Ship.Position.Y, PlayerStar.Name]));
-    end;
+    Pod := nil;
+    RetainSpaceObject(Pod, CreateSpaceObjectByName('Container', CoopCapsuleSprite, Classes.Point(0, 0)));
+    Pod.SetPosition(Ship.Position);
+    Pod.AttachToSpace(SpaceProcess.Space);
+    Pods.Add(Pod);
   end;
+  if Result > 0 then
+    LogGameMessage(gllInfo, 'capsule', WideFormat('%d rescue capsules shown in %s', [Result, PlayerStar.Name]));
 end;
 
 procedure TCapsulePanelHandler.CallClicked(Sender: TObjectGI);
@@ -193,7 +223,11 @@ begin
   RefreshCapsulePanel(Screen, True);
 end;
 
+initialization
+  Pods := TList.Create;
+
 finalization
   FreeAndNil(Handler);
+  FreeAndNil(Pods);
 
 end.
