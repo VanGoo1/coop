@@ -3679,6 +3679,9 @@ begin
   end;
   for I := 0 to HumanPlayers.Count - 1 do
     Buffer.AddBoolean(TPlayer(HumanPlayers[I]).CapsuleDue);
+  // The teammate carrying each human's capsule: its index in HumanPlayers + 1, 0 none.
+  for I := 0 to HumanPlayers.Count - 1 do
+    Buffer.AddByte(Byte(HumanPlayers.IndexOf(TPlayer(HumanPlayers[I]).CapsuleCarrier) + 1));
 end;
 
 // Checklist p6-owner: each script's owner in Scripts order (the human's ship id, 0 for a script
@@ -4164,8 +4167,8 @@ end;
 // day it played the quest in.
 procedure TGalaxy.PayTimeDebts;
 var
-  I: Integer;
-  Human: TPlayer;
+  I, J: Integer;
+  Human, Carrier: TPlayer;
 begin
   for I := 0 to HumanPlayers.Count - 1 do
   begin
@@ -4188,9 +4191,54 @@ begin
       Human.EnterRescueCapsule;
       Continue;
     end;
+    // Co-op: a teammate took the capsule on board (DECISIONS.md 2026-12-07, step 3).
+    if Human.CapsuleCarrier <> nil then
+    begin
+      Carrier := Human.CapsuleCarrier;
+      if (HumanPlayers.IndexOf(Carrier) < 0) or (Carrier.CapsuleDay > 0) then
+      begin
+        // The carrier was destroyed itself (or left): the capsule floats out where it is.
+        if HumanPlayers.IndexOf(Carrier) >= 0 then
+          Human.FollowCapsuleCarrier;
+        Human.CapsuleCarrier := nil;
+        LogGameMessage(gllInfo, 'capsule', WideFormat('the capsule of %s is out in space again in %s',
+            [Human.Name, Human.CurrentStar.Name]));
+      end
+      else if not Carrier.InHyperspace and ((Carrier.CurrentPlanet <> nil) or (Carrier.DockedTo <> nil)) then
+      begin
+        Human.DeliverCapsule;
+        Continue;
+      end
+      else
+        Human.FollowCapsuleCarrier;
+    end;
     // Co-op: the rescue service reaches a capsule when its days are over or it was called.
     if Human.RescueDue then
       Human.RescueFromCapsule;
+  end;
+  // Co-op: a teammate that flew to a capsule takes it on board once it is close.
+  for I := 0 to HumanPlayers.Count - 1 do
+  begin
+    Human := TPlayer(HumanPlayers[I]);
+    if (Human.CapsuleDay = 0) or (Human.CapsuleCarrier <> nil) or not Human.InNormalSpace then
+      Continue;
+    for J := 0 to HumanPlayers.Count - 1 do
+    begin
+      Carrier := TPlayer(HumanPlayers[J]);
+      if (Carrier = Human) or (Carrier.CapsuleDay > 0) or not Carrier.InNormalSpace
+          or (Carrier.CurrentStar <> Human.CurrentStar) then
+        Continue;
+      if not (((Carrier.Order = soFollowShip) and (Carrier.OrderTarget = Human)) or (Carrier.FollowTarget = Human)) then
+        Continue;
+      if PointDistance(Carrier.Position, Human.Position) > CoopCapsulePickupRange then
+      begin
+        LogGameMessage(gllInfo, 'capsule', WideFormat('%s flies to the capsule of %s, %.0f away',
+            [Carrier.Name, Human.Name, PointDistance(Carrier.Position, Human.Position)]));
+        Continue;
+      end;
+      Human.BoardCapsule(Carrier);
+      Break;
+    end;
   end;
 end;
 
@@ -4388,6 +4436,7 @@ begin
     TPlayer(HumanPlayers[I]).CapsuleDay := 0;
     TPlayer(HumanPlayers[I]).CapsuleCalled := False;
     TPlayer(HumanPlayers[I]).CapsuleDue := False;
+    TPlayer(HumanPlayers[I]).CapsuleCarrier := nil;
   end;
   if not Buffer.IsAtEnd then
     for I := 0 to HumanPlayers.Count - 1 do
@@ -4401,6 +4450,15 @@ begin
   if not Buffer.IsAtEnd then
     for I := 0 to HumanPlayers.Count - 1 do
       TPlayer(HumanPlayers[I]).CapsuleDue := Buffer.GetBoolean;
+  if not Buffer.IsAtEnd then
+    for I := 0 to HumanPlayers.Count - 1 do
+    begin
+      Count := Buffer.GetByte;
+      if Count > HumanPlayers.Count then
+        raise EAbort.Create('Err in human players load: capsule carrier');
+      if Count > 0 then
+        TPlayer(HumanPlayers[I]).CapsuleCarrier := TPlayer(HumanPlayers[Count - 1]);
+    end;
   // Stage 48 refreshed only the active player's star (the global Galaxy is not set during
   // the load, so TStar.RefreshMovementStepParameters cannot see the other humans).
   for I := 0 to HumanPlayers.Count - 1 do
@@ -7260,7 +7318,10 @@ begin
     if Ship.InNormalSpace then
     begin
       // Co-op: a rescue capsule is shown as the ship's faded wreck, its engines dark.
-      if IsHumanInCapsule(Ship) then
+      // (on a teammate's board it is not seen at all)
+      if IsHumanInCapsule(Ship) and not IsCapsuleInSpace(Ship) then
+        Ship.Graphic.SetAlpha(0)
+      else if IsHumanInCapsule(Ship) then
         Ship.Graphic.SetAlpha(CoopCapsuleAlpha)
       else
         Ship.Graphic.SetAlpha(255);

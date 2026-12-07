@@ -1535,7 +1535,7 @@ begin
   for I := 0 to PlayerStar.Ships.Count - 1 do
   begin
     Ship := PlayerStar.Ships[I];
-    if IsHumanInCapsule(Ship) and Ship.InNormalSpace then
+    if IsCapsuleInSpace(Ship) then
     begin
       AddMapAnimation(Ship.Position, 'Bm.SI.' + GiResourceSuffix + 'Ring', 0);
       AddMapAnimation(Ship.Position, 'Bm.SI.' + GiResourceSuffix + 'Ring', 300);

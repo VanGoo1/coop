@@ -788,3 +788,16 @@ and the settings the host picks (like single play's new game screen). They are s
   there with its wreck, the hull patched as by the rescue service (10%).
 - The rescued ranger pays 5% of its money (a third of the rescue service's 15%), and the teammate
   gets that money.
+
+Done on 2026-12-08, with these details:
+
+- No new order kind: a click on the pod is a click on the ship under it, so the ordinary "follow"
+  order (`soFollowShip`) is the intent, and the network orders already carry it. A click that
+  chose to fight the capsule is turned into a near follow.
+- "Close" is 150 map units at the end of a day (`CoopCapsulePickupRange`). The rescue service's
+  days keep running while the capsule is carried, so a teammate that never lands cannot strand
+  it; it may still come first.
+- A carrier that is destroyed itself drops the capsule where it is. A capsule waits in its old
+  star while its carrier is in hyperspace and joins it when it comes out.
+- The capsule panel shows the carrier whose capsule it has and the reward, and the carried
+  ranger who carries it (its "call now" stays).

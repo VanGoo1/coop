@@ -184,6 +184,10 @@ type
     // goes into its capsule at the end of the first day it is in a star's space (not landed,
     // docked or in hyperspace): at the hole's exit star. Saved, after CapsuleDay.
     CapsuleDue: Boolean;
+    // Co-op (DECISIONS.md 2026-12-07, step 3): the teammate that took this ranger's capsule on
+    // board, nil if none. The capsule goes along with it (TGalaxy.MoveCarriedCapsules) and lands
+    // where it lands or docks. Saved, after CapsuleDue.
+    CapsuleCarrier: TPlayer;
     // Not saved: InHyperspace when the day's computation began (TGalaxy.NoteHyperspaceEntries).
     CoopInHyperspaceAtDayStart: Boolean;
     procedure ClearOldQuests;
@@ -206,6 +210,18 @@ type
     // The rescue service tows the ranger's wreck to the nearest planet of its race (any coalition
     // planet if there is none), for a share of its money; the hull keeps a tenth of its points.
     procedure RescueFromCapsule;
+    // The ranger leaves its capsule on Planet (landed) or at Station (docked) in Star, its hull
+    // patched as by the rescue service.
+    procedure LandFromCapsule(Star: TStar; Planet: TPlanet; Station: TShip);
+    // Carrier, a teammate near the capsule that ordered its ship to it, takes it on board.
+    procedure BoardCapsule(Carrier: TPlayer);
+    // The carrier lands or docks: the ranger lands there too and pays it CoopCapsuleCarryFeePercent
+    // of its money.
+    procedure DeliverCapsule;
+    // The capsule goes on with its carrier: into its star, at its place (not in hyperspace).
+    procedure FollowCapsuleCarrier;
+    // What the ranger would pay the teammate carrying its capsule if it were set down now.
+    function CapsuleCarryFee: Integer;
     // The fee the rescue service takes now, called (Called) or when its days are over.
     function CapsuleRescueFee(Called: Boolean): Integer;
     // The capsule panel's "call now": False when there is no capsule or it was called already.
@@ -362,6 +378,10 @@ function CoopCapsulesEnabled: Boolean;
 function IsHumanCapsuleCandidate(Ship: TObject): Boolean;
 // Ship is a human sitting in its rescue capsule (TPlayer.CapsuleDay).
 function IsHumanInCapsule(Ship: TObject): Boolean;
+// Ship is a capsule out in space, not on a teammate's board: drawn as a pod, can be picked up.
+function IsCapsuleInSpace(Ship: TObject): Boolean;
+// The capsules Human carries on board.
+function CountCarriedCapsules(Human: TObject): Integer;
 
 const
   // Days the rescue service takes to reach a capsule, and the share of money it charges.
@@ -369,6 +389,10 @@ const
   CoopCapsuleRescueFeePercent = 15;
   // Calling the rescue service at once (the capsule panel) costs this many times the fee.
   CoopCapsuleCallFeeFactor = 2;
+  // A teammate takes a capsule on board at the end of a day it is this close to it (after it
+  // ordered its ship there), and gets this share of the rescued ranger's money on delivery.
+  CoopCapsulePickupRange = 150;
+  CoopCapsuleCarryFeePercent = 5;
   // The wreck: its installed equipment's condition (percent, random in the range) and the hull's
   // points the rescue service leaves it with (percent of the full hull).
   CoopCapsuleConditionMin = 10;
@@ -551,6 +575,23 @@ end;
 function IsHumanInCapsule(Ship: TObject): Boolean;
 begin
   Result := IsHumanPlayer(Ship) and (TPlayer(Ship).CapsuleDay > 0);
+end;
+
+function IsCapsuleInSpace(Ship: TObject): Boolean;
+begin
+  Result := IsHumanInCapsule(Ship) and (TPlayer(Ship).CapsuleCarrier = nil) and TPlayer(Ship).InNormalSpace;
+end;
+
+function CountCarriedCapsules(Human: TObject): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  if (Human = nil) or (Galaxy = nil) then
+    Exit;
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+    if (TPlayer(Galaxy.HumanPlayers[I]).CapsuleDay > 0) and (TPlayer(Galaxy.HumanPlayers[I]).CapsuleCarrier = Human) then
+      Inc(Result);
 end;
 
 function IsHumanKillTarget(Ship: TObject): Boolean;
@@ -1499,26 +1540,93 @@ begin
   end;
   Fee := CapsuleRescueFee(CapsuleCalled);
   SetMoney(Money - Fee);
-  // The wreck is towed along: its hull patched up just enough to fly.
-  GetHull.HullPoints := Max(GetHull.HullPoints, GetHull.Weight * CoopCapsuleHullPercent div 100);
   Target := Best.CurrentStar;
-  CurrentStar.HandleObjectLeavingStar(Self);
-  if Target <> CurrentStar then
-  begin
-    TransferToStar(Target);
-    if GetPlayer = Self then
-      PlayerStar := Target;
-  end;
-  OrderNone(True);
-  DockedTo := nil;
-  CurrentPlanet := Best;
-  Position := Best.GetPosition;
-  CapsuleDay := 0;
-  CapsuleCalled := False;
-  RefreshDerivedStats(True);
-  CalculateWealth;
+  LandFromCapsule(Target, Best, nil);
   LogGameMessage(gllInfo, 'capsule', WideFormat('%s rescued on day %d: landed on %s in %s, hull %d, fee %d, money left %d',
       [Name, Galaxy.CurrentTurn, Best.Name, Target.Name, GetHull.HullPoints, Fee, Money]));
+end;
+
+procedure TPlayer.LandFromCapsule(Star: TStar; Planet: TPlanet; Station: TShip);
+begin
+  // The wreck is towed along: its hull patched up just enough to fly.
+  GetHull.HullPoints := Max(GetHull.HullPoints, GetHull.Weight * CoopCapsuleHullPercent div 100);
+  CurrentStar.HandleObjectLeavingStar(Self);
+  if Star <> CurrentStar then
+  begin
+    TransferToStar(Star);
+    if GetPlayer = Self then
+      PlayerStar := Star;
+  end;
+  OrderNone(True);
+  DockedTo := Station;
+  CurrentPlanet := Planet;
+  if Planet <> nil then
+    Position := Planet.GetPosition
+  else if Station.CurrentPlanet <> nil then
+    Position := Station.CurrentPlanet.GetPosition
+  else
+    Position := Station.Position;
+  CapsuleDay := 0;
+  CapsuleCalled := False;
+  CapsuleCarrier := nil;
+  RefreshDerivedStats(True);
+  CalculateWealth;
+end;
+
+procedure TPlayer.BoardCapsule(Carrier: TPlayer);
+begin
+  CapsuleCarrier := Carrier;
+  // The carrier has reached the capsule: it stops there.
+  if (Carrier.Order = soFollowShip) and (Carrier.OrderTarget = Self) then
+    Carrier.OrderNone(False);
+  if Carrier.FollowTarget = Self then
+    Carrier.FollowTarget := nil;
+  LogGameMessage(gllInfo, 'capsule', WideFormat('%s takes the capsule of %s on board in %s on day %d',
+      [Carrier.Name, Name, CurrentStar.Name, Galaxy.CurrentTurn]));
+end;
+
+procedure TPlayer.DeliverCapsule;
+var
+  Carrier: TPlayer;
+  Fee: Integer;
+  Place: UnicodeString;
+begin
+  Carrier := CapsuleCarrier;
+  Fee := CapsuleCarryFee;
+  SetMoney(Money - Fee);
+  Carrier.SetMoney(Carrier.Money + Fee);
+  Carrier.CalculateWealth;
+  LandFromCapsule(Carrier.CurrentStar, Carrier.CurrentPlanet, Carrier.DockedTo);
+  if CurrentPlanet <> nil then
+    Place := CurrentPlanet.Name
+  else
+    Place := WideFormat('station %d', [DockedTo.Id]);
+  LogGameMessage(gllInfo, 'capsule', WideFormat('%s brought the capsule of %s to %s in %s on day %d: hull %d, fee %d to %s, money left %d',
+      [Carrier.Name, Name, Place, CurrentStar.Name, Galaxy.CurrentTurn, GetHull.HullPoints, Fee, Carrier.Name, Money]));
+end;
+
+procedure TPlayer.FollowCapsuleCarrier;
+var
+  Carrier: TPlayer;
+begin
+  Carrier := CapsuleCarrier;
+  if Carrier.InHyperspace or (Carrier.CurrentStar = nil) then
+    Exit;
+  if Carrier.CurrentStar <> CurrentStar then
+  begin
+    CurrentStar.HandleObjectLeavingStar(Self);
+    TransferToStar(Carrier.CurrentStar);
+    if GetPlayer = Self then
+      PlayerStar := CurrentStar;
+    LogGameMessage(gllInfo, 'capsule', WideFormat('the capsule of %s goes with %s to %s',
+        [Name, Carrier.Name, CurrentStar.Name]));
+  end;
+  Position := Carrier.Position;
+end;
+
+function TPlayer.CapsuleCarryFee: Integer;
+begin
+  Result := Max(0, Int64(Money) * CoopCapsuleCarryFeePercent div 100);
 end;
 
 function TPlayer.CapsuleRescueFee(Called: Boolean): Integer;

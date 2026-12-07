@@ -71,6 +71,8 @@ const
     '    CapsuleFee=Плата за спасение, cr' + #13#10 +
     '    CapsuleCall=Вызвать спасателей сейчас, cr' + #13#10 +
     '    CapsuleCalled=Спасатели вызваны и прибудут к концу дня. Корабль отбуксируют на ближайшую планету.' + #13#10 +
+    '    CapsuleCarried=Капсулу подобрал рейнджер <Ranger>. Вы высадитесь там, где он сядет на планету или станцию, и заплатите ему <Money> cr.' + #13#10 +
+    '    CapsuleOnBoard=На борту капсула рейнджера <Ranger>. Сядьте на планету или станцию, чтобы высадить его. Награда: <Money> cr.' + #13#10 +
     '    DeadlinesHeld=Пока вы были заняты, галактика прожила без вас лишних дней: <Days>. На столько же продлены сроки ваших заданий.' + #13#10 +
     '    PlanetCaptured=Планета <Planet> захвачена доминаторами! Вы успеваете взлететь, пока они не добрались до космопорта.' + #13#10 +
     '    QuestRetryFail=Квест провален. Начать квест заново?' + #13#10 +
@@ -134,6 +136,8 @@ const
     '    CapsuleFee=Rescue fee, cr' + #13#10 +
     '    CapsuleCall=Call the rescuers now, cr' + #13#10 +
     '    CapsuleCalled=The rescuers are on their way and arrive by the end of the day. They will tow the ship to the nearest planet.' + #13#10 +
+    '    CapsuleCarried=Ranger <Ranger> has picked up your capsule. You will be set down where they land on a planet or dock at a station, and pay them <Money> cr.' + #13#10 +
+    '    CapsuleOnBoard=The capsule of ranger <Ranger> is on board. Land on a planet or dock at a station to set them down. Reward: <Money> cr.' + #13#10 +
     '    DeadlinesHeld=While you were busy, the galaxy lived <Days> extra days without you. Your missions'' deadlines are extended by as many.' + #13#10 +
     '    PlanetCaptured=<Planet> has been taken by the Dominators! You take off before they reach the spaceport.' + #13#10 +
     '    QuestRetryFail=The quest has failed. Start the quest again?' + #13#10 +

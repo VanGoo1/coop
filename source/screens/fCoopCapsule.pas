@@ -117,17 +117,42 @@ begin
     TLabelGI(Control).SetText(Text);
 end;
 
+// The first teammate whose capsule Human carries, nil if none.
+function FirstCarriedCapsule(Human: TPlayer): TPlayer;
+var
+  I: Integer;
+begin
+  Result := nil;
+  if (Human = nil) or (Galaxy = nil) then
+    Exit;
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+    if IsHumanInCapsule(Galaxy.HumanPlayers[I]) and (TPlayer(Galaxy.HumanPlayers[I]).CapsuleCarrier = Human) then
+    begin
+      Result := TPlayer(Galaxy.HumanPlayers[I]);
+      Exit;
+    end;
+end;
+
+function CapsuleText(const Key: WideString; const Ranger: WideString; Money: Integer): WideString;
+begin
+  Result := LocalizedText(Key);
+  ReplaceTextToken(Result, '<Ranger>', Ranger, '');
+  ReplaceTextToken(Result, '<Money>', IntToStr(Money), '');
+end;
+
 procedure RefreshCapsulePanel(Screen: TMessageLoopGI; Show: Boolean);
 var
   Panel: TPanelGI;
-  Human: TPlayer;
+  Human, Carried: TPlayer;
   Text: WideString;
   Call: TObjectGI;
+  CanCall: Boolean;
 begin
   if (Screen = nil) or (Screen.RootUiObject = nil) or (Screen.OverlayPanel = nil) then
     Exit;
   Human := GetPlayer;
-  Show := Show and (Human <> nil) and IsHumanInCapsule(Human);
+  Carried := FirstCarriedCapsule(Human);
+  Show := Show and (Human <> nil) and (IsHumanInCapsule(Human) or (Carried <> nil));
   Panel := TPanelGI(Screen.OverlayPanel.FindByNameRecursive(PanelName));
   if not Show then
   begin
@@ -141,20 +166,35 @@ begin
   if Panel = nil then
     Panel := BuildPanel(Screen);
   Handler.Screen := Screen;
-  if Human.CapsuleCalled then
+  CanCall := IsHumanInCapsule(Human) and not Human.CapsuleCalled;
+  if not IsHumanInCapsule(Human) then
+    // A teammate's capsule on this ranger's board (DECISIONS.md 2026-12-07, step 3).
+    Text := CapsuleText('Coop.CapsuleOnBoard', Carried.Name, Carried.CapsuleCarryFee)
+  else if Human.CapsuleCalled then
     Text := LocalizedText('Coop.CapsuleCalled')
   else
+  begin
     Text := LocalizedText('Coop.CapsuleDays') + ': ' + IntToStr(Human.CapsuleDaysLeft) + #13#10
         + LocalizedText('Coop.CapsuleFee') + ': ' + IntToStr(Human.CapsuleRescueFee(False));
+    if Human.CapsuleCarrier <> nil then
+      Text := CapsuleText('Coop.CapsuleCarried', Human.CapsuleCarrier.Name, Human.CapsuleCarryFee) + #13#10 + Text;
+  end;
   SetLabel(Panel, 'CoopCapsuleText', Text);
   SetLabel(Panel, 'CoopCapsuleCallText', LocalizedText('Coop.CapsuleCall') + ': '
       + IntToStr(Human.CapsuleRescueFee(True)));
   Call := Panel.FindByNameRecursive('CoopCapsuleCall');
   if Call <> nil then
-    Call.SetActive(not Human.CapsuleCalled);
+    Call.SetActive(CanCall);
   Call := Panel.FindByNameRecursive('CoopCapsuleCallText');
   if Call <> nil then
-    Call.SetActive(not Human.CapsuleCalled);
+    Call.SetActive(CanCall);
+  // The text takes the button's room when there is no button.
+  Call := Panel.FindByNameRecursive('CoopCapsuleText');
+  if Call <> nil then
+    if CanCall then
+      Call.SetSize(Classes.Point(Panel.ClientSize.X - 60, Panel.ClientSize.Y - 52 - 66))
+    else
+      Call.SetSize(Classes.Point(Panel.ClientSize.X - 60, Panel.ClientSize.Y - 52 - 16));
   Panel.SetActive(True);
   Panel.UpdateAbsolutePosition;
   Panel.UpdateSubtreeHitBounds;
@@ -191,7 +231,8 @@ begin
   for I := 0 to PlayerStar.Ships.Count - 1 do
   begin
     Ship := PlayerStar.Ships[I];
-    if not IsHumanInCapsule(Ship) or (Ship.Graphic = nil) or not Ship.InNormalSpace then
+    // A capsule on a teammate's board is not out in space.
+    if not IsCapsuleInSpace(Ship) or (Ship.Graphic = nil) then
       Continue;
     Inc(Result);
     // The ship stays in space, unseen, where clicks on the capsule find it.

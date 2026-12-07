@@ -993,6 +993,14 @@ begin
   end;
   if (EnemyShip <> nil) and (EnemyShip.CurrentStar <> CurrentStar) then
     EnemyShip := nil;
+  // Co-op: a click that chose to fight a teammate's capsule flies near it to pick it up
+  // (TGalaxy.PayTimeDebts); one already on board is out of reach.
+  if IsHumanInCapsule(TPlayer(Self).FollowTarget) then
+  begin
+    if IsCapsuleInSpace(TPlayer(Self).FollowTarget) and (TPlayer(Self).FollowTarget.CurrentStar = CurrentStar) then
+      OrderFollowShip(TPlayer(Self).FollowTarget, fmFollowNear, False);
+    TPlayer(Self).FollowTarget := nil;
+  end;
   if TPlayer(Self).FollowTarget <> nil then
   begin
     if TPlayer(Self).FollowTarget.InNormalSpace and InNormalSpace and (TPlayer(Self).FollowTarget.CurrentStar = CurrentStar) then

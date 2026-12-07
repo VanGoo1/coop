@@ -1,0 +1,32 @@
+# p5-capsule, step 3, network, client side (with net-pickup-host.txt): takes off, waits for the
+# host's ranger's capsule, flies to it (as a click on its pod does: the order goes to the host),
+# carries it and docks at the ranger centre, where the host's ranger is set down.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+endturns capsule 1 > 0 && screen=starmap && nodialog && idle timeout=900
+shot client-pod
+capsulepick 1
+waitfor idle
+endturns carrier 1 == 2 && screen=starmap && nodialog && idle timeout=900
+assert control=CoopCapsuleText             # the carrier's panel
+shot client-on-board
+set m2 money 2
+dock rc                                    # deliver at a station
+waitfor idle
+endturns capsule 1 == 0 timeout=900
+waitfor idle timeout=120
+assert station 1 == station 2
+assert station 1 > 0
+assert money 2 > $m2                       # the reward
+assert net:mismatched == 0
+shot client-delivered
+end

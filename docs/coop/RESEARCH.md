@@ -3199,6 +3199,21 @@ the game folder as its working directory, and forwards every callback over loopb
   some code casts a ship's graphic to `TShip2SE` unchecked (`fStarMap` ship info, `fGalaxy2`).
   Rings that pulse over them are the star map's own "centre on ship" rings
   (`TfStarMap.AddMapAnimation` with `Bm.SI.<suffix>Ring`, as `CenterOnShip`), on a 1.5 s timer.
+- A teammate picks a capsule up (DECISIONS.md 2026-12-07, step 3). No new order is needed: a
+  click on the pod hits the unseen ship under it, and the star map gives the ordinary
+  `soFollowShip` (or `FollowTarget`, which `TRanger`'s turn code turns into a near follow for a
+  capsule); the network orders (`CoopOrders`) already carry the target ship's id. At the end of
+  each day `TGalaxy.PayTimeDebts` takes a capsule on board (`TPlayer.BoardCapsule`,
+  `CapsuleCarrier`) for a human in normal space of the same star whose order targets it and that
+  is within `CoopCapsulePickupRange`. A carried capsule follows its carrier at each day's end
+  (`FollowCapsuleCarrier`: into its star, at its place; it waits while the carrier is in
+  hyperspace), is drawn with alpha 0 and gets no pod. When the carrier is landed or docked at a
+  day's end, `DeliverCapsule` sets the ranger down there (`LandFromCapsule`, shared with the rescue
+  service: hull patched to 10%) and moves 5% of its money to the carrier. A carrier that goes
+  into its own capsule drops the one it carries. The rescue service's days still run (it may come
+  first). `CapsuleCarrier` is a trailing byte per human of the co-op save block (index + 1);
+  protocol version 30. The capsule panel shows the carrier "on board: whose, reward" and the
+  carried ranger who carries it. Tests `capsule-pickup.txt`, `net-pickup-*.txt`.
 - A ship that hails the player during the day's film opens its talk as a child loop of the
   star map (`TfStarMap.RunTalkDialogs`): `CurrentScreenId` stays `screenStarMap` while the
   calculation thread waits for the answer.

@@ -2288,6 +2288,9 @@ begin
       EnemyShip := nil;
     if (Order = soFollowShip) and IsHumanInCapsule(OrderTarget) and not IsHumanPlayer(Self) then
       OrderNone(False);
+    // A capsule on a teammate's board is out of reach.
+    if (Order = soFollowShip) and IsHumanInCapsule(OrderTarget) and not IsCapsuleInSpace(OrderTarget) then
+      OrderNone(False);
     // The capsule itself cannot fly.
     if IsHumanInCapsule(Self) and (Order <> soNone) then
       OrderNone(True);

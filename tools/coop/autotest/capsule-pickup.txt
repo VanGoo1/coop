@@ -1,0 +1,68 @@
+# p5-capsule, step 3, hot-seat: both rangers take off; human 1 flies away and loses its ship
+# (cheat hull 0) into a rescue capsule. Human 2 flies to the capsule (as a click on its pod
+# does), takes it on board at a day's end, carries it and lands on a planet: human 1 lands there
+# with its wreck patched up and pays human 2 5% of its money.
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/capsule-pickup.txt -GameArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+click Ok                                   # the intro's arrow, once the galaxy is made
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+assert human == 1
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # the takeoff ends human 1's turn
+waitfor human == 2 timeout=120
+waitfor dialog
+key ENTER
+waitfor nodialog
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # human 2 takes off too
+endturns human == 1 && screen=starmap && nodialog && idle timeout=300
+click 300 600                              # human 1 flies away from the station
+waitfor idle
+set t day + 2
+endturns day >= $t && human == 1 && screen=starmap && nodialog && idle timeout=300
+set e1 equipped 1
+cheat hull 1 0
+endturns capsule 1 > 0 && nodialog && idle timeout=900
+assert equipped 1 == $e1
+assert carrier 1 == 0
+endturns human == 2 && screen=starmap && nodialog && idle timeout=300
+assert docked 2 == 0
+shot pod
+capsulepick 1                              # human 2 flies to the capsule
+waitfor idle
+set d capsule 1 + 9
+endturns carrier 1 == 2 timeout=900
+assert capsule 1 > 0                       # on board, not rescued yet
+assert day <= $d                           # before the rescue service would come
+endturns human == 2 && screen=starmap && nodialog && idle && control=CoopCapsuleText timeout=300
+shot on-board                              # the carrier's panel: whose capsule, the reward
+set m1 money 1
+set m2 money 2
+land gov                                   # human 2 lands on an inhabited planet
+waitfor idle
+endturns capsule 1 == 0 timeout=900
+shot delivered
+assert carrier 1 == 0
+assert planet 1 > 0
+assert planet 1 == planet 2                # set down where the carrier landed
+assert hull 1 > 1                          # the wreck patched up as by the rescue service
+assert equipped 1 == $e1
+assert money 2 > $m2                       # the reward
+assert money 1 < $m1
+assert humans == 2
+end

@@ -99,6 +99,9 @@ unit CoopAutotest;
 //                                  ranger that goes in meets him in its arcade
 //   cheat kellerdefeat             in that arcade: Keller takes his last hit (reward, then his talk)
 //   cheat dematerial <human>       the dematerializer program (Keller's talk offers to finish him)
+//   capsulepick <human>            order the active human to the capsule of that human in its star
+//                                  (as a click on its pod: follow it near); close to it at a day's
+//                                  end it takes it on board (DECISIONS.md 2026-12-07, step 3)
 //   terron                         order the active human to the Terron (--coop-test-terron): a
 //                                  jump to its star, or there the docking that starts its battle
 //   cheat battleresult <n>         while no battle engine is loaded, planetary battles end with n
@@ -194,7 +197,8 @@ unit CoopAutotest;
 // scriptvar:<script>.<variable> (a running script's integer variable), scriptdialogs (the scripts' dialogues at planets' governments), scriptstate
 // (CoopDialogs.ScriptsFingerprint, 31 bits), govexit (1: the open government screen offers its
 // own exit, so no script's dialogue holds it), deadline (days to the deadline of its first quest
-// that fails on its day, -1000 if none), dockdays (its consecutive docked days), capsuledue (1: it
+// that fails on its day, -1000 if none), dockdays (its consecutive docked days), carrier (the
+// number of the human that carries its capsule on board, 0 none), capsuledue (1: it
 // lost an arcade and goes into its capsule once out in a star), dominated (1: the
 // planet where it is landed is the Klissans'), questplanet (the id of the planet of its first text
 // quest, 0 if none), scriptbattle (the GRobotStatus the last script battle gave its script: 2 won,
@@ -1205,6 +1209,8 @@ begin
     Result := Human.CapsuleDay
   else if Field = 'capsuledue' then
     Result := Ord(Human.CapsuleDue)
+  else if Field = 'carrier' then
+    Result := Galaxy.HumanPlayers.IndexOf(Human.CapsuleCarrier) + 1
   else if Field = 'inrange' then
     Result := ShipsInWeaponRange(Human)
   else if Field = 'bosskills' then
@@ -1336,7 +1342,7 @@ begin
   Result := (Field = 'money') or (Field = 'race') or (Field = 'career') or (Field = 'cargo') or (Field = 'items') or (Field = 'exp') or (Field = 'rank')
       or (Field = 'place') or (Field = 'messages') or (Field = 'events') or (Field = 'quests') or (Field = 'questplanet')
       or (Field = 'journal') or (Field = 'news') or (Field = 'star') or (Field = 'docked') or (Field = 'debt') or (Field = 'capsule')
-      or (Field = 'capsuledue')
+      or (Field = 'capsuledue') or (Field = 'carrier')
       or (Field = 'planet') or (Field = 'target') or (Field = 'inrange') or (Field = 'traders') or (Field = 'hull') or (Field = 'fuel')
       or (Field = 'equipped') or (Field = 'artefacts') or (Field = 'shop')
       or (Field = 'stored') or (Field = 'units') or (Field = 'goods') or (Field = 'skills') or (Field = 'freeexp')
@@ -2727,6 +2733,7 @@ var
   Target: TShip;
   Slot: TShopSlot;
   Hole: THole;
+  Human: TPlayer;
 begin
   Words := TStringList.Create;
   try
@@ -3180,6 +3187,18 @@ begin
       GetPlayer.OrderJumpHole(Hole, False);
       GetPlayer.BuildOrderMovementPath(FullPathNodeLimit);
       TestLogW(WideFormat('  into the hole %d to %s', [Hole.Id, Hole.Star2.Name]));
+    end
+    else if Command = 'capsulepick' then
+    begin
+      // The order a click on a teammate's capsule pod in the star map gives (TfStarMap: the
+      // ship under the pod, followed near).
+      Human := HumanAt(Text);
+      if not IsCapsuleInSpace(Human) or (Human.CurrentStar <> GetPlayer.CurrentStar) then
+        raise Exception.CreateFmt('no capsule of human %s in the star', [Text]);
+      GetPlayer.FollowTarget := nil;
+      GetPlayer.OrderFollowShip(Human, fmFollowNear, False);
+      GetPlayer.BuildOrderMovementPath(FullPathNodeLimit);
+      TestLogW(WideFormat('  to the capsule of %s, %.0f away', [Human.Name, PointDistance(GetPlayer.Position, Human.Position)]));
     end
     else if Command = 'terron' then
     begin
