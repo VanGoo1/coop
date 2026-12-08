@@ -1,0 +1,52 @@
+# DECISIONS.md 2026-12-08 "Story lines belong to the team", step 3, host side (with
+# net-takeover-client.txt): the client takes over a line the host's human leads by talking with
+# its character, unless the line's quest item is in the host's human's hold. The host starts the
+# ruler's task PC_pla13 at the client's planet and gives it to its own human (a cheat: the
+# rangers start in different stars), with the task's offer. The client takes the offer in its
+# government: the host repeats the client's dialogue, and the lead passes to the client on the
+# host's galaxy too. Then the host's human leads it again and gets its data disk (as if its text
+# quest was won); the client opens its government again and gets no dialogue of the script.
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-takeover-host.txt -ClientScript tools/coop/autotest/net-takeover-client.txt -HostArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+endturns planet 2 > 0 timeout=900          # the client's ranger is at its government's planet
+cheat script 2 PC_pla13
+cheat scriptowner PC_pla13 1               # the host's human leads it
+cheat scriptvar PC_pla13 max_days 100
+cheat scriptvar PC_pla13 request_dialog 1  # its offer at the client's government
+# The cheat started the script on the host only: the client's planet screen may send its scripts'
+# steps with one script fewer before the next snapshot (refused, as in net-scriptquest).
+endturns scriptowner:PC_pla13 == 2 timeout=900   # the client took the offer; the host repeated it
+assert scriptvar:PC_pla13.request_dialog == 0
+assert teamlogby:2 >= 1
+set r net:refused
+# The host's human leads it again, and its disk comes into the host's hold with the next day.
+cheat scriptowner PC_pla13 1
+cheat scriptvar PC_pla13 quest_status 1
+cheat scriptvar PC_pla13 GQuestStatus 2
+set d day
+endturns day > $d timeout=300
+assert scriptitem:PC_pla13.Disk == 1
+cheat scriptvar PC_pla13 request_dialog 1  # the script would offer a dialogue again
+endturns net:clients == 0 timeout=900      # the client opened its government and left
+assert scriptowner:PC_pla13 == 1           # the lead stayed with the disk's holder
+assert scriptvar:PC_pla13.request_dialog == 1   # the script's dialogue code did not run for the client
+assert scriptitem:PC_pla13.Disk == 1
+assert net:refused == $r
+assert net:mismatched == 0
+teamjournal
+waitfor idle
+shot host-last
+end

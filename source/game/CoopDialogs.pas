@@ -92,7 +92,9 @@ var
 
 // Wrappers for the screens' calls into script code; recorded on a network client. A script owned
 // by another human than the active one (checklist p6-owner, ScriptOwnedByOther) has no dialogue
-// for it: CoopCallDialog starts none (ScriptDialogIndex -1) and CoopRunDialogCode runs nothing.
+// for it: CoopCallDialog starts none (ScriptDialogIndex -1) and CoopRunDialogCode runs nothing;
+// but for a team line's script whose lead the active player may take over (ScriptDialoguesOffered:
+// no quest item of it with another human), which passes to it when its dialogue shows.
 procedure CoopCallDialog(Script: TScript; const Name: WideString);
 procedure CoopCallDialogMessage(Script: TScript; Index: Integer);
 procedure CoopExecuteDialogAnswer(Script: TScript; Index: Integer);
@@ -359,8 +361,9 @@ var
   Index: Integer;
   Cell: TVarEC;
 begin
-  // Checklist p6-owner: another human's script has no dialogue for the active player.
-  if ScriptOwnedByOther(Script) then
+  // Checklist p6-owner: another human's script has no dialogue for the active player, but for a
+  // team line's whose lead it may take over (ScriptDialoguesOffered).
+  if not ScriptDialoguesOffered(Script) then
   begin
     ScriptDialogIndex := -1;
     Exit;
@@ -424,8 +427,9 @@ procedure CoopRunDialogCode(Script: TScript);
 var
   Step: Integer;
 begin
-  // Checklist p6-owner: another human's script offers the active player nothing.
-  if ScriptOwnedByOther(Script) then
+  // Checklist p6-owner: another human's script offers the active player nothing, but a team
+  // line's whose lead it may take over (ScriptDialoguesOffered).
+  if not ScriptDialoguesOffered(Script) then
     Exit;
   if not Tracing then
   begin

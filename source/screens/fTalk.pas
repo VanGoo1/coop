@@ -1806,7 +1806,10 @@ begin
   for I := 0 to Galaxy.Scripts.Count - 1 do
   begin
     Script := Galaxy.Scripts[I];
-    Script.RunDialogCode;
+    // Co-op: another human's script offers nothing, but a team line's whose lead the active
+    // player may take over (as CoopRunDialogCode).
+    if ScriptDialoguesOffered(Script) then
+      Script.RunDialogCode;
   end;
   if ScriptDialogOverrides.Count > 0 then
   begin
@@ -2308,7 +2311,9 @@ begin
     CurrentScript.PublishCurrentShip(TalkShip);
     CurrentScript.CallDialogMessage(ScriptDialogIndex);
   end
-  else if TalkShip.ScriptShip <> nil then
+  // Co-op: a character of another human's script talks as an ordinary ship, but one of a team
+  // line whose lead the active player may take over (ScriptDialoguesOffered).
+  else if (TalkShip.ScriptShip <> nil) and ScriptDialoguesOffered(TScriptShip(TalkShip.ScriptShip).Script) then
   begin
     if (TalkShip = BlazerShip) or (TalkShip = KellerShip) or (TalkShip = TerronShip) then
       if (TalkShip as TKling).IsPlayerCamouflageEffective(GetPlayer) then

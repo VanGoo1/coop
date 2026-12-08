@@ -904,6 +904,37 @@ DECISIONS.md, 2026-12-08 "The team's journal". Protocol version 31 (the same sav
   client's order "hole (5)" became "follow (848)" during day 303 on the host, so the ranger
   never reached Keller's hole; the test waits for the arcade until its timeout. Unexplained.
 
+### Taking over a team line (2026-12-08, step 3 of the team lines)
+
+DECISIONS.md, 2026-12-08 "A teammate takes a line's lead over by talking".
+
+- The screens ask the scripts for dialogues as the ACTIVE player: `TScript.RunDialogCode` (the
+  block that adds `AddDialogOverride`/`AddDialogInject`, e.g. `if(GetShipPlanet(Player())==
+  PlanetNew)`) and the dialogues' code run without `EnterScriptOwner`; only the turn code and the
+  ships' state code run as the owner. So a teammate's own position and hold decide what a line's
+  script offers it. Before step 3, `CoopCallDialog`/`CoopRunDialogCode` (fGov, fRuinsTalk) left
+  another human's script out, but the ship talk (fTalk `BuildStandardChoices`, `CodeMsgOut`)
+  called the scripts directly, with no owner check.
+- Every shown message of a script dialogue goes through `TScript.CallDialogMessage` (fGov, fRuinsTalk,
+  fTalk, and the host's repetition of a client's steps): `TakeOverScriptLead` there. The gate is
+  `ScriptDialoguesOffered` in CoopDialogs' two wrappers and in fTalk's two places.
+- Quest items of the team scripts (`CreateQuestItem` + `LinkItemToScript`, unpacked `scripts.pkg`;
+  NoDrop = `NoDropItem(x,1)`, cannot be thrown out): PC_destroyer AncientCrystal; PC_fem_rangers
+  HybridDroid, BeaconContainer; PC_part1 MemoryModule (NoDrop); PC_part2 Stukach_Capsule; PC_part3
+  SuperBeacon; PC_pla04 ItemBomb; PC_pla07 ItemRecords; PC_pla11 AnimalCase, GoldStatue (NoDrop at
+  times); PC_pla13 Disk; PC_pla16 SecretArchive (NoDrop); PC_pla21 AmuletPiece1..3. They check it
+  with `ItemIn(item, Player())` and take it with `FindItemInShip(Player(), item)`. PC_pla12 counts
+  goods (`GoodsCount(Player(), t_Food / t_Technics)`) into its own variables; PC_pla06 takes Dominator
+  items (`ItemOwner == Kling`) and PC_pla08 unused equipment the player chooses from its own hold;
+  neither is a quest item.
+- `TScriptItem.Item` is nil once the item is destroyed (`TItem.Destroy`); `ScriptItemHolder` looks
+  in each human's `Inventory`, `Artefacts` and `StorageEntries`.
+- Autotest: value `scriptitem:<script>.<item>` (the human holding it, 0 elsewhere, -1 gone), cheat
+  `scriptowner <script> <human>`; tests `team-takeover.txt` (hot-seat) and `net-takeover-*.txt`.
+  The data disk is made by setting `quest_status 1` and the shared `GQuestStatus 2` (and
+  `max_days`, else the task fails the next day): the next day's turn code puts it into the
+  leader's hold.
+
 ### A client's script quests (2026-12-03, after `p6-owner`)
 
 DECISIONS.md, 2026-12-03. Protocol version 25.

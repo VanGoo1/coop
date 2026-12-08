@@ -130,6 +130,7 @@ unit CoopAutotest;
 //                                  player's
 //   cheat script <human> <template>   start the script template (e.g. PC_pla01) at the human's
 //                                  star and planet, with the human as the active player
+//   cheat scriptowner <script> <human>   the running script belongs to that human (0: the galaxy's)
 //   hangarclick tranc              right click on the active human's tranclucator in the hangar
 //                                  (its ship screen)
 //   mapclick <n|loot>              click on trajectory n (1-based) of the open uninhabited planet's
@@ -211,7 +212,9 @@ unit CoopAutotest;
 // another human's too), scriptquests (the same for the scripts' text quests), scriptarcades (and for
 // their arcades), questretries (text quests started again, co-op), medical (deaths in text quests
 // that ended at a medical centre, co-op), scriptowner:<script> (the number of the human a running script belongs to,
-// 0 the whole galaxy's, -1 no such script running; checklist p6-owner), scriptcount:<script> (its running
+// 0 the whole galaxy's, -1 no such script running; checklist p6-owner), scriptitem:<script>.<item> (the
+// number of the human with the script's quest item <item> in its ship or storage, 0 it is elsewhere, -1
+// it does not exist), scriptcount:<script> (its running
 // instances), scriptmine:<script> (1: one of them belongs to the active human), menuwins (the main menu's planetary battles won so far: the "won" of
 // its "won/total", from robotcomplate.dat in the profile), terron (0: no Terron in the galaxy, 1: it is
 // there, 2: beaten, destroyed at the day's end), keller (0: no Keller in the galaxy, 1: he is there,
@@ -1612,6 +1615,32 @@ begin
   raise Exception.CreateFmt('no running script %s', [ScriptName]);
 end;
 
+// scriptitem:<script>.<item>: the number (1..) of the human that has the running script's quest
+// item (LinkItemToScript) in its ship or storage, 0 if it lies elsewhere, -1 if it does not exist.
+function ScriptItemHolderNumber(const Which: string): Integer;
+var
+  I, Dot: Integer;
+  Script: TScript;
+  ScriptItem: TScriptItem;
+begin
+  Dot := Pos('.', Which);
+  if Dot = 0 then
+    raise Exception.CreateFmt('scriptitem:%s: <script>.<item> expected', [Which]);
+  for I := 0 to Galaxy.Scripts.Count - 1 do
+  begin
+    Script := Galaxy.Scripts[I];
+    if Pos(LowerCase(Copy(Which, 1, Dot - 1)), LowerCase(string(Script.ScriptFileName))) = 0 then
+      Continue;
+    ScriptItem := Script.GetItem(WideString(Copy(Which, Dot + 1, MaxInt)));
+    if ScriptItem = nil then
+      raise Exception.CreateFmt('script %s has no item %s', [Script.ScriptFileName, Copy(Which, Dot + 1, MaxInt)]);
+    if ScriptItem.Item = nil then
+      Exit(-1);
+    Exit(Galaxy.HumanPlayers.IndexOf(HumanHoldingItem(ScriptItem.Item)) + 1);
+  end;
+  raise Exception.CreateFmt('no running script %s', [Copy(Which, 1, Dot - 1)]);
+end;
+
 // The team journal's records: all (teamlog), of a script (teamlog:<text in its name>) or of a
 // human's talks (teamlogby:<n>).
 function TeamLogCount(const Word: string): Integer;
@@ -1813,6 +1842,28 @@ begin
   TestLog(Format('  script %s started: %s', [Name, BoolToStr(Started, True)]));
 end;
 
+procedure SetScriptOwner(const Name: string; Number: Integer);
+var
+  I: Integer;
+  Script: TScript;
+begin
+  if (Number < 0) or (Number > Galaxy.HumanPlayers.Count) then
+    raise Exception.CreateFmt('no human %d', [Number]);
+  for I := 0 to Galaxy.Scripts.Count - 1 do
+  begin
+    Script := Galaxy.Scripts[I];
+    if Pos(LowerCase(Name), LowerCase(string(Script.ScriptFileName))) = 0 then
+      Continue;
+    if Number = 0 then
+      Script.CoopOwner := nil
+    else
+      Script.CoopOwner := TPlayer(Galaxy.HumanPlayers[Number - 1]);
+    TestLog(Format('  %s belongs to human %d', [string(Script.ScriptFileName), Number]));
+    Exit;
+  end;
+  raise Exception.CreateFmt('no running script %s', [Name]);
+end;
+
 procedure LogPlanets;
 var
   Star: TStar;
@@ -1976,6 +2027,12 @@ begin
     if (Galaxy = nil) or CoopSnapshotLoadPending then
       raise ENoGalaxy.Create('no galaxy');
     Exit(ScriptOwnerNumber(Copy(Words[Index - 1], 13, MaxInt)));
+  end;
+  if Copy(Word, 1, 11) = 'scriptitem:' then
+  begin
+    if (Galaxy = nil) or CoopSnapshotLoadPending then
+      raise ENoGalaxy.Create('no galaxy');
+    Exit(ScriptItemHolderNumber(Copy(Words[Index - 1], 12, MaxInt)));
   end;
   if (Copy(Word, 1, 12) = 'scriptcount:') or (Copy(Word, 1, 11) = 'scriptmine:') then
   begin
@@ -3116,6 +3173,8 @@ begin
         AddPlanetLoot(HumanAt(Words[2]))
       else if LowerCase(Words[1]) = 'script' then
         StartScriptFor(HumanAt(Words[2]), Words[3])
+      else if LowerCase(Words[1]) = 'scriptowner' then
+        SetScriptOwner(Words[2], StrToInt(Words[3]))
       else if LowerCase(Words[1]) = 'scriptarcade' then
       begin
         if (Words.Count > 4) and (LowerCase(Words[4]) = 'hole') then

@@ -1,0 +1,66 @@
+# DECISIONS.md 2026-12-08 "Story lines belong to the team", step 3, client side (with
+# net-takeover-host.txt): the client's ranger lands at its government's planet, where the host
+# starts PC_pla13 led by the host's human. The client takes its offer in the government and with
+# it the lead. Later, with the task's disk in the host's human's hold, the client opens the
+# government again and gets the government's own dialogue only.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+land gov
+set p target 2
+endturns planet 2 == $p timeout=900
+endturns scriptowner:PC_pla13 == 1 && scriptvar:PC_pla13.request_dialog == 1 timeout=900   # the host's human's task
+waitfor screen=planet timeout=120
+waitfor idle
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+answers
+shot client-offer
+assert govexit == 0                        # the script's dialogue holds the government
+assert scriptowner:PC_pla13 == 2           # the lead is the client's
+answer 1
+waitfor screen=planet timeout=60
+waitfor idle
+wait 1000
+assert scriptowner:PC_pla13 == 2
+set n net:applied
+click PM_EndTurn
+waitfor net:applied > $n timeout=300
+waitfor idle
+assert net:mismatched == 0
+# The disk in the host's human's hold.
+endturns scriptitem:PC_pla13.Disk == 1 && scriptowner:PC_pla13 == 1 && scriptvar:PC_pla13.request_dialog == 1 timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+answers
+shot client-refused
+assert govexit == 1                        # the government's own dialogue
+assert scriptowner:PC_pla13 == 1
+assert scriptvar:PC_pla13.request_dialog == 1
+govanswer exit
+waitfor screen=planet timeout=60
+waitfor idle
+set n net:applied
+click PM_EndTurn
+waitfor net:applied > $n timeout=300
+waitfor idle
+assert net:mismatched == 0
+assert scriptowner:PC_pla13 == 1
+shot client-last
+end

@@ -877,3 +877,23 @@ and the news, no script writes to it, and a line's course is seen only in its di
 - The per-human start scripts (MS_Begin, MS_SB1, MS_SB2, MS_PB) and PC_final stay out.
 - The records belong to the galaxy (host-authoritative, saved in the co-op block); the host
   writes them while it repeats a client's dialogue, the snapshots carry them to the clients.
+
+## 2026-12-08: A teammate takes a line's lead over by talking; never without its quest item (step 3)
+
+The user's rule for "carry the item over or refuse the takeover": a human without the line's quest
+item does not get the line. Its quest goes on only with the item, so the human who has it keeps
+the lead.
+
+- A team line's script (`CoopTeamLineScript`: PC_* but PC_final; the bosses' MS_* belong to
+  nobody and are open to all anyway) that another human of the team leads offers the active human
+  its dialogues as to its leader. The moment one of its dialogues shows, the script is the active
+  human's (`CoopOwner`): its turn code, requests, rewards and `Player()` from then on.
+- Not while one of the script's quest items (`LinkItemToScript`) is in another human's ship or
+  storage: then the script has no dialogue for the active human, its dialogue code does not even
+  run, and the character talks as without the line. An item lying in space or on a planet does
+  not block: whoever picks it up can take the line (the scripts check `ItemIn(item, Player())`).
+- Cargo a script counts (PC_pla12's food and technics) is not an item: any teammate can bring it.
+- The lead passes per script, not per line: a teammate who finishes one ruler's task (PC_pla*)
+  does not take the pirate career (PC_part6) with it.
+- Not done: telling the former leader, a hint for the refused human, ranks and rewards of a team
+  line (still open).

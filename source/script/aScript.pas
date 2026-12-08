@@ -678,6 +678,25 @@ var
 // are not offered (CoopDialogs) and its requests wait for its owner (ScriptRequestIsLocal).
 function ScriptOwnedByOther(Script: TScript): Boolean;
 
+// Co-op (DECISIONS.md 2026-12-08, "Story lines belong to the team", step 3): a team line's script
+// (CoopTeamLineScript) that another human of the team leads passes to the active player when it
+// talks with the line's character, unless one of the script's quest items (LinkItemToScript) is
+// with another human (ScriptItemHolder): its quest goes on only with the item, so its leader keeps
+// it. All humans are one team until the teams of PvP exist.
+// The human (a TPlayer) other than the active player that has one of Script's quest items in its
+// ship (hold, equipment) or its storage; nil if none.
+function ScriptItemHolder(Script: TScript): TObject;
+// The human (a TPlayer) that has Item in its ship or its storage; nil if none.
+function HumanHoldingItem(Item: TObject): TObject;
+// The active player may take Script's lead over: a team line's script another human leads, with
+// no quest item at another human.
+function ScriptLeadTakeable(Script: TScript): Boolean;
+// The active player is offered Script's dialogues: its own script, the galaxy's, or a team line's
+// whose lead it may take over (ScriptLeadTakeable).
+function ScriptDialoguesOffered(Script: TScript): Boolean;
+// Script shows the active player a dialogue: a team line's script another human leads passes to it.
+procedure TakeOverScriptLead(Script: TScript);
+
 // Co-op (checklist p6-owner): a request (a text quest, an arcade or planetary battle, a video) that
 // Script queued is shown on this copy now: the script has no owner, or its owner is the active
 // player. Another human's waits for that human's turn (hot-seat) or goes to its copy (a network
@@ -1117,6 +1136,77 @@ end;
 function ScriptRequestIsLocal(Script: TScript): Boolean;
 begin
   Result := not ScriptOwnedByOther(Script);
+end;
+
+function HumanHoldingItem(Item: TObject): TObject;
+var
+  I, J: Integer;
+  Human: TPlayer;
+begin
+  Result := nil;
+  if (Item = nil) or (Galaxy = nil) then
+    Exit;
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+  begin
+    Human := TPlayer(Galaxy.HumanPlayers[I]);
+    if (Human.Inventory.IndexOf(Item) >= 0) or (Human.Artefacts.IndexOf(Item) >= 0) then
+      Exit(Human);
+    if Human.StorageEntries <> nil then
+      for J := 0 to Human.StorageEntries.Count - 1 do
+        if PStorageEntry(Human.StorageEntries[J]).Item = Item then
+          Exit(Human);
+  end;
+end;
+
+function ScriptItemHolder(Script: TScript): TObject;
+var
+  I: Integer;
+  ScriptItem: TScriptItem;
+begin
+  Result := nil;
+  if (Script = nil) or (Script.Items = nil) then
+    Exit;
+  for I := 0 to Script.Items.Count - 1 do
+  begin
+    ScriptItem := TScriptItem(Script.Items[I]);
+    if ScriptItem.Item = nil then
+      Continue;
+    Result := HumanHoldingItem(ScriptItem.Item);
+    if (Result <> nil) and (Result <> GetPlayer) then
+      Exit;
+    Result := nil;
+  end;
+end;
+
+function ScriptLeadTakeable(Script: TScript): Boolean;
+begin
+  Result := ScriptOwnedByOther(Script) and CoopTeamLineScript(Script.ScriptFileName)
+      and (ScriptItemHolder(Script) = nil);
+end;
+
+function ScriptDialoguesOffered(Script: TScript): Boolean;
+begin
+  Result := not ScriptOwnedByOther(Script) or ScriptLeadTakeable(Script);
+end;
+
+procedure TakeOverScriptLead(Script: TScript);
+var
+  Holder: TObject;
+begin
+  if not ScriptOwnedByOther(Script) or not CoopTeamLineScript(Script.ScriptFileName) then
+    Exit;
+  Holder := ScriptItemHolder(Script);
+  if Holder <> nil then
+  begin
+    // The screens do not offer such a script's dialogues (ScriptDialoguesOffered).
+    LogGameMessage(gllWarning, 'script', Script.ScriptFileName + ' shows ' + GetPlayer.Name
+        + ' a dialogue while its quest item is with ' + TPlayer(Holder).Name + '; its lead stays with '
+        + TPlayer(Script.CoopOwner).Name);
+    Exit;
+  end;
+  LogGameMessage(gllInfo, 'script', Script.ScriptFileName + ': ' + GetPlayer.Name + ' takes the lead over from '
+      + TPlayer(Script.CoopOwner).Name);
+  Script.CoopOwner := GetPlayer;
 end;
 
 procedure ScriptDialogEmit(const Key: WideString; Value: Integer);
@@ -3162,6 +3252,8 @@ procedure TScript.CallDialogMessage(Index: Integer);
 begin
   if (Index < 0) or (Index >= DialogMessages.Count) then
     raise Exception.Create(AnsiString('Error.Script.CallDialogMsg ' + ScriptFileName));
+  // Co-op: a teammate talking with a team line's character takes its lead over.
+  TakeOverScriptLead(Self);
   try
     TScriptDialogMsg(DialogMessages[Index]).Code.Run(ScriptProcess);
   except

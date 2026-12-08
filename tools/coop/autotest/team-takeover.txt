@@ -1,0 +1,113 @@
+# DECISIONS.md 2026-12-08 "Story lines belong to the team", step 3, hot-seat: a teammate takes a
+# line's lead over by talking with its character, unless the line's quest item is in another
+# human's hold. Both humans land at the same government planet; human 1 gets the ruler's task
+# PC_pla13 there (a cheat) and its offer. Human 2 opens the government: the offer is its, and so is
+# the script now. The task's data disk (the script's quest item) comes into human 2's hold as if
+# its text quest was won. Human 1 opens the government: with the disk in human 2's hold it gets no
+# dialogue of the script, whose dialogue code does not even run for it, and the lead stays with
+# human 2. Human 2 turns the disk in: the reward is its.
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/team-takeover.txt -GameArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+click Ok                                   # the intro's arrow, once the galaxy is made
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # the takeoff ends human 1's turn
+waitfor human == 2 timeout=120
+waitfor dialog
+key ENTER
+waitfor nodialog
+waitfor screen=ruinstalk timeout=60
+waitfor idle
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+endturns human == 1 && screen=starmap && nodialog && idle timeout=300
+land gov
+set p target 1
+endturns human == 2 && screen=starmap && nodialog && idle timeout=300
+land gov
+assert target 2 == $p                      # the same planet
+endturns planet 1 == $p && planet 2 == $p && human == 1 && screen=planet && nodialog && idle timeout=900
+# Human 1's task.
+cheat script 1 PC_pla13
+assert scriptowner:PC_pla13 == 1
+cheat scriptvar PC_pla13 max_days 100
+cheat scriptvar PC_pla13 request_dialog 1  # its offer at the planet's government
+assert scriptitem:PC_pla13.Disk == -1
+endturns human == 2 && screen=planet && nodialog && idle timeout=300
+# Human 2 talks with the ruler: no item is held, so the offer is its and the lead passes to it.
+assert scriptowner:PC_pla13 == 1
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+answers
+shot h2-offer
+assert govexit == 0                        # the script's dialogue holds the government
+assert scriptowner:PC_pla13 == 2
+assert scriptvar:PC_pla13.request_dialog == 0
+answer 1
+waitfor screen=planet timeout=60
+waitfor idle
+wait 1000
+assert teamlogby:2 == 1
+assert scriptowner:PC_pla13 == 2
+# The disk, as if its text quest was won: the next day's turn code (run as human 2, its leader)
+# puts it into human 2's hold.
+cheat scriptvar PC_pla13 quest_status 1
+cheat scriptvar PC_pla13 GQuestStatus 2
+set d day
+endturns day > $d && human == 1 && screen=planet && nodialog && idle timeout=300
+assert scriptvar:PC_pla13.quest_status == 2
+assert scriptitem:PC_pla13.Disk == 2
+# Human 1 at the government: the script would offer a dialogue, but its disk is in human 2's hold.
+cheat scriptvar PC_pla13 request_dialog 1
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+answers
+shot h1-refused
+assert govexit == 1                        # the government's own dialogue
+assert scriptowner:PC_pla13 == 2
+assert scriptvar:PC_pla13.request_dialog == 1   # the script's dialogue code did not run for human 1
+govanswer exit
+waitfor screen=planet timeout=60
+waitfor idle
+cheat scriptvar PC_pla13 request_dialog 0
+endturns human == 2 && screen=planet && nodialog && idle timeout=300
+# Human 2, the leader with the disk, turns it in.
+set m money 2
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+answers
+shot h2-complete
+assert govexit == 0
+answer 1
+waitfor screen=planet timeout=60
+waitfor idle
+wait 1000
+assert scriptvar:PC_pla13.quest_status == 4
+assert scriptitem:PC_pla13.Disk == -1      # given away
+assert money 2 > $m                        # the reward
+assert teamlogby:2 == 2
+assert teamlogby:1 == 0
+teamjournal
+end
