@@ -19,14 +19,14 @@ assert humans == 2
 waitfor net:clients >= 1 timeout=120
 waitfor net:acked >= 1 timeout=120
 scripts
-assert scriptvar:MS_Begin.dFlyQuestBegin == 0
-assert scriptvar:MS_Begin.dGoodsQuestBegin == 0
+assert scriptvar:MS_Begin@2.dFlyQuestBegin == 0
+assert scriptvar:MS_Begin@2.dGoodsQuestBegin == 0
 # The host's own ranger stays in the ranger centre's first message (no answer changes the
 # script): only the client's answers move MS_Begin on.
-waitfor scriptvar:MS_Begin.dFlyQuestBegin == 1 timeout=300
+waitfor scriptvar:MS_Begin@2.dFlyQuestBegin == 1 timeout=300
 assert net:refused == 0
 assert net:dialoguediffs == 0
-endturns scriptvar:MS_Begin.dGoodsQuestBegin != 0 timeout=900
+endturns scriptvar:MS_Begin@2.dGoodsQuestBegin != 0 timeout=900
 assert net:refused == 0
 assert net:dialoguediffs == 0
 endturns net:clients == 0 timeout=900      # until the client has checked the next day and left

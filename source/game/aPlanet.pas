@@ -4706,6 +4706,14 @@ begin
   Result := nil;
   if (SelectedShipKind = htKling) and (SelectedKind = ktBoss) then
     Exit;
+  // Co-op: a station cannot be made here (the loop below would never end); the script does not
+  // start then (TScript.LoadFromBuffer). The original never asked for one.
+  if not (SelectedShipKind in [htRanger..htTranclucator]) then
+  begin
+    LogGameMessage(gllWarning, 'script', 'A script group asked for a new ship of kind '
+        + IntToStr(Ord(SelectedShipKind)) + ', which cannot be made; the script does not start');
+    Exit;
+  end;
   OldOwner := OwnerId;
   OwnerId := SelectedOwner;
   OldRace := RaceId;

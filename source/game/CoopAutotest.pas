@@ -125,7 +125,9 @@ unit CoopAutotest;
 //                                  statistics
 //   cheat scriptvar <script> <var> <value>   set a running script's variable to a number, $var or day (e.g. MS_Begin
 //                                  dFlyQuestBegin 1: its dialogue at the start planet), or a variable
-//                                  it shares with other scripts (PC_pla03 request_dialog 1)
+//                                  it shares with other scripts (PC_pla03 request_dialog 1); <script>@<n>:
+//                                  human n's instance of a per-human script (MS_Begin@2), else the active
+//                                  player's
 //   cheat script <human> <template>   start the script template (e.g. PC_pla01) at the human's
 //                                  star and planet, with the human as the active player
 //   hangarclick tranc              right click on the active human's tranclucator in the hangar
@@ -194,7 +196,7 @@ unit CoopAutotest;
 // constellations), station (the id of the station it is docked at, 0 if none), nodes (in the
 // ranger centres), carried (nodes in its hold), loan (its debt to a business centre), deposit,
 // policy (days of its medical policy left), stimulants (active), diseases (it has),
-// scriptvar:<script>.<variable> (a running script's integer variable), scriptdialogs (the scripts' dialogues at planets' governments), scriptstate
+// scriptvar:<script>[@<n>].<variable> (a running script's integer variable; @n: human n's instance of a per-human script, else the active player's), scriptdialogs (the scripts' dialogues at planets' governments), scriptstate
 // (CoopDialogs.ScriptsFingerprint, 31 bits), govexit (1: the open government screen offers its
 // own exit, so no script's dialogue holds it), deadline (days to the deadline of its first quest
 // that fails on its day, -1000 if none), dockdays (its consecutive docked days), carrier (the
@@ -206,7 +208,8 @@ unit CoopAutotest;
 // another human's too), scriptquests (the same for the scripts' text quests), scriptarcades (and for
 // their arcades), questretries (text quests started again, co-op), medical (deaths in text quests
 // that ended at a medical centre, co-op), scriptowner:<script> (the number of the human a running script belongs to,
-// 0 the whole galaxy's, -1 no such script running; checklist p6-owner), menuwins (the main menu's planetary battles won so far: the "won" of
+// 0 the whole galaxy's, -1 no such script running; checklist p6-owner), scriptcount:<script> (its running
+// instances), scriptmine:<script> (1: one of them belongs to the active human), menuwins (the main menu's planetary battles won so far: the "won" of
 // its "won/total", from robotcomplate.dat in the profile), terron (0: no Terron in the galaxy, 1: it is
 // there, 2: beaten, destroyed at the day's end), keller (0: no Keller in the galaxy, 1: he is there,
 // 2: he has left, KellerLeaveTurn), kellerstate (-1 no Keller, else 100 if he is in a script,
@@ -1539,53 +1542,70 @@ begin
   ScriptDialogIndex := -1;
 end;
 
-// A running script's integer variable, Which = <script>.<variable>.
+// The integer variable VarName of the running script ScriptName ("<name>[@<human>]"): of the
+// script's instance of that human (1..) or, without @, of the active player (a per-human script,
+// DECISIONS.md 2026-12-08: each human has one). A variable shared with other scripts (another
+// script declares it, e.g. request_dialog, or MS_Begin_FirstOk) comes from that human's set.
+function FindScriptVar(const ScriptName, VarName: string; out Script: TScript): TVarEC;
+var
+  I, At, Number: Integer;
+  Name: string;
+  Human: TObject;
+  Bank: TVarArrayEC;
+begin
+  Name := ScriptName;
+  Human := GetPlayer;
+  At := Pos('@', Name);
+  if At > 0 then
+  begin
+    Number := StrToInt(Copy(Name, At + 1, MaxInt));
+    if (Number < 1) or (Number > Galaxy.HumanPlayers.Count) then
+      raise Exception.CreateFmt('%s: no human %d', [ScriptName, Number]);
+    Human := Galaxy.HumanPlayers[Number - 1];
+    Name := Copy(Name, 1, At - 1);
+  end;
+  for I := 0 to Galaxy.Scripts.Count - 1 do
+  begin
+    Script := Galaxy.Scripts[I];
+    if Pos(LowerCase(Name), LowerCase(string(Script.ScriptFileName))) = 0 then
+      Continue;
+    if CoopPerHumanScript(Script.ScriptFileName) and (Script.CoopOwner <> nil)
+        and (Script.CoopOwner <> Human) then
+      Continue;
+    Result := Script.InitCode.LocalVar.GetVarNE(WideString(VarName));
+    if Result = nil then
+    begin
+      Bank := TVarArrayEC(TPlayer(Human).CoopScriptVars);
+      if (Human <> CoopVarsHolder) and (Bank <> nil) and CoopPerHumanVariable(WideString(VarName)) then
+        Result := Bank.GetVarNE(WideString(VarName))
+      else
+        Result := SharedScriptVariables.GetVarNE(WideString(VarName));
+    end;
+    if Result = nil then
+      raise Exception.CreateFmt('script %s has no variable %s', [ScriptName, VarName]);
+    Exit;
+  end;
+  raise Exception.CreateFmt('no running script %s', [ScriptName]);
+end;
+
+// A running script's integer variable, Which = <script>[@<human>].<variable>.
 function ScriptVarValue(const Which: string): Integer;
 var
-  I, Dot: Integer;
+  Dot: Integer;
   Script: TScript;
-  Cell: TVarEC;
 begin
   Dot := Pos('.', Which);
   if Dot = 0 then
     raise Exception.CreateFmt('scriptvar:%s: <script>.<variable> expected', [Which]);
-  for I := 0 to Galaxy.Scripts.Count - 1 do
-  begin
-    Script := Galaxy.Scripts[I];
-    if Pos(LowerCase(Copy(Which, 1, Dot - 1)), LowerCase(string(Script.ScriptFileName))) = 0 then
-      Continue;
-    Cell := Script.InitCode.LocalVar.GetVarNE(WideString(Copy(Which, Dot + 1, MaxInt)));
-    if Cell = nil then
-      Cell := SharedScriptVariables.GetVarNE(WideString(Copy(Which, Dot + 1, MaxInt)));
-    if Cell = nil then
-      raise Exception.CreateFmt('script has no variable %s', [Which]);
-    Exit(Cell.AsInteger);
-  end;
-  raise Exception.CreateFmt('no running script for %s', [Which]);
+  Result := FindScriptVar(Copy(Which, 1, Dot - 1), Copy(Which, Dot + 1, MaxInt), Script).AsInteger;
 end;
 
 procedure SetScriptVar(const ScriptName, VarName: string; Value: Integer);
 var
-  I: Integer;
   Script: TScript;
-  Cell: TVarEC;
 begin
-  for I := 0 to Galaxy.Scripts.Count - 1 do
-  begin
-    Script := Galaxy.Scripts[I];
-    if Pos(LowerCase(ScriptName), LowerCase(string(Script.ScriptFileName))) = 0 then
-      Continue;
-    Cell := Script.InitCode.LocalVar.GetVarNE(WideString(VarName));
-    // A variable the script shares with others (another script declares it, e.g. request_dialog).
-    if Cell = nil then
-      Cell := SharedScriptVariables.GetVarNE(WideString(VarName));
-    if Cell = nil then
-      raise Exception.CreateFmt('script %s has no variable %s', [ScriptName, VarName]);
-    Cell.AsInteger := Value;
-    TestLogW('  ' + Script.ScriptFileName + '.' + UnicodeString(VarName) + UnicodeString(Format(' = %d', [Value])));
-    Exit;
-  end;
-  raise Exception.CreateFmt('no running script %s', [ScriptName]);
+  FindScriptVar(ScriptName, VarName, Script).AsInteger := Value;
+  TestLogW('  ' + Script.ScriptFileName + '.' + UnicodeString(VarName) + UnicodeString(Format(' = %d', [Value])));
 end;
 
 // The number (1..) of the human the running script Name belongs to, 0 if it is the galaxy's, -1 if
@@ -1603,6 +1623,24 @@ begin
     Exit(Galaxy.HumanPlayers.IndexOf(Script.CoopOwner) + 1);
   end;
   Result := -1;
+end;
+
+// scriptcount:<script>: running instances; scriptmine:<script>: 1 if one belongs to the active
+// human (DECISIONS.md 2026-12-08: the start scripts, one per human).
+function ScriptInstanceCount(const Name: string; MineOnly: Boolean): Integer;
+var
+  I: Integer;
+  Script: TScript;
+begin
+  Result := 0;
+  for I := 0 to Galaxy.Scripts.Count - 1 do
+  begin
+    Script := Galaxy.Scripts[I];
+    if Pos(LowerCase(Name), LowerCase(string(Script.ScriptFileName))) = 0 then
+      Continue;
+    if not MineOnly or (Script.CoopOwner = GetPlayer) then
+      Inc(Result);
+  end;
 end;
 
 // cheat scriptarcade: the arcade a script of Human's asks for with the script functions themselves.
@@ -1885,6 +1923,14 @@ begin
     if (Galaxy = nil) or CoopSnapshotLoadPending then
       raise ENoGalaxy.Create('no galaxy');
     Exit(ScriptOwnerNumber(Copy(Words[Index - 1], 13, MaxInt)));
+  end;
+  if (Copy(Word, 1, 12) = 'scriptcount:') or (Copy(Word, 1, 11) = 'scriptmine:') then
+  begin
+    if (Galaxy = nil) or CoopSnapshotLoadPending then
+      raise ENoGalaxy.Create('no galaxy');
+    if Copy(Word, 1, 12) = 'scriptcount:' then
+      Exit(ScriptInstanceCount(Copy(Words[Index - 1], 13, MaxInt), False));
+    Exit(ScriptInstanceCount(Copy(Words[Index - 1], 12, MaxInt), True));
   end;
   if Word = 'kellerstate' then
   begin

@@ -1454,7 +1454,7 @@ begin
   av[0].AsInteger := 0;
   Index := FindScriptTemplateIndex(av[1].AsString);
   if Index >= 0 then
-    av[0].AsInteger := Ord(TScriptTemplUnit(ScriptTemplates[Index]).ActiveScriptIndex >= 0);
+    av[0].AsInteger := Ord(ActiveScriptIndexOf(Index) >= 0);
 end;
 
 procedure SF_GetValueFromScript(av: array of TVarEC; code: TCodeEC);
@@ -1477,7 +1477,7 @@ begin
     Index := FindScriptTemplateIndex(av[1].AsString);
     if Index < 0 then
       Exit;
-    Index := TScriptTemplUnit(ScriptTemplates[Index]).ActiveScriptIndex;
+    Index := ActiveScriptIndexOf(Index);
     if Index < 0 then
       Exit;
     Script := Galaxy.Scripts[Index];
@@ -1525,7 +1525,7 @@ begin
   Index := FindScriptTemplateIndex(av[1].AsString);
   if Index < 0 then
     Exit;
-  Index := TScriptTemplUnit(ScriptTemplates[Index]).ActiveScriptIndex;
+  Index := ActiveScriptIndexOf(Index);
   if Index < 0 then
     Exit;
   Script := Galaxy.Scripts[Index];
@@ -4787,8 +4787,7 @@ begin
               + TScriptShip(Ship.ScriptShip).Script.ScriptFileName
               + ')'
       );
-    TScriptShip(Ship.ScriptShip).Script.UnbindShip(Ship);
-    Ship.ScriptShip := nil;
+    TScriptShip(Ship.ScriptShip).Script.UnbindShip(Ship);    // drops that binding
   end;
   ScriptSnap(Snapshot);
   CurrentScript.BindShip(av[1].AsInteger, Ship);
@@ -8304,7 +8303,7 @@ begin
     Index := FindScriptTemplateIndex(ExtractDelimitedPartW(DialogName, 0, ':'));
     if Index < 0 then
       Exit;
-    Index := TScriptTemplUnit(ScriptTemplates[Index]).ActiveScriptIndex;
+    Index := ActiveScriptIndexOf(Index);
     if Index < 0 then
       Exit;
     New(Entry);
@@ -8341,7 +8340,7 @@ begin
     Index := FindScriptTemplateIndex(ExtractDelimitedPartW(DialogName, 0, ':'));
     if Index < 0 then
       Exit;
-    Index := TScriptTemplUnit(ScriptTemplates[Index]).ActiveScriptIndex;
+    Index := ActiveScriptIndexOf(Index);
     if Index < 0 then
       Exit;
     New(Entry);
@@ -8394,7 +8393,7 @@ begin
     Index := FindScriptTemplateIndex(ExtractDelimitedPartW(Text, 0, ':'));
     if Index < 0 then
       Exit;
-    Index := TScriptTemplUnit(ScriptTemplates[Index]).ActiveScriptIndex;
+    Index := ActiveScriptIndexOf(Index);
     if Index < 0 then
       Exit;
     New(Entry);
@@ -8568,9 +8567,16 @@ begin
   Planet := TPlanet(av[2].AsDword);
   Name := av[3].AsString;
   av[0].AsInteger := 0;
+  // Co-op: the new galaxy's start code run again for a further human starts only the scripts each
+  // human has for themself (TGalaxy.RunConfigOnStartHandlers).
+  if ScriptStartPerHumanPass and not CoopPerHumanScript(Name) then
+    Exit;
   for I := 0 to Galaxy.Scripts.Count - 1 do
   begin
     Script := Galaxy.Scripts[I];
+    // Co-op: another human's own instance of a per-human script is not this one.
+    if CoopPerHumanScript(Name) and (Script.CoopOwner <> nil) and (Script.CoopOwner <> GetPlayer) then
+      Continue;
     if Script.ScriptFileName = Name then
     begin
       if Script.Ships.Count > 0 then

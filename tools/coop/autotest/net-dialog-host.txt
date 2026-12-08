@@ -18,14 +18,14 @@ assert humans == 2
 waitfor net:clients >= 1 timeout=120
 waitfor net:acked >= 1 timeout=120
 scripts
-cheat scriptvar MS_Begin dFlyQuestBegin 1  # as after the ranger centre's talk: the start
+cheat scriptvar MS_Begin@2 dFlyQuestBegin 1  # as after the ranger centre's talk: the start
                                            # planet's government has the script's dialogue
 endturns planet 2 != 0 timeout=900
 set s0 scriptdialogs
-endturns scriptvar:MS_Begin.dGoodsQuestBegin != 0 timeout=900   # the client's answer, repeated
+endturns scriptvar:MS_Begin@2.dGoodsQuestBegin != 0 timeout=900   # the client's answer, repeated
 assert net:refused == 0
 assert net:dialoguediffs == 0
-assert scriptvar:MS_Begin.dGoodsQuestBegin != 0
+assert scriptvar:MS_Begin@2.dGoodsQuestBegin != 0
 endturns net:clients == 0 timeout=900      # until the client has checked the next day and left
 assert net:refused == 0
 assert net:mismatched == 0

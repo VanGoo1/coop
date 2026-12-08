@@ -188,6 +188,10 @@ type
     // board, nil if none. The capsule goes along with it (TGalaxy.MoveCarriedCapsules) and lands
     // where it lands or docks. Saved, after CapsuleDue.
     CapsuleCarrier: TPlayer;
+    // Co-op (DECISIONS.md 2026-12-08): this human's values of the per-human scripts' global
+    // variables (a TVarArrayEC, aScript.SwitchPerHumanScriptVariables) while another human's are
+    // in SharedScriptVariables; nil until needed.
+    CoopScriptVars: TObject;
     // Not saved: InHyperspace when the day's computation began (TGalaxy.NoteHyperspaceEntries).
     CoopInHyperspaceAtDayStart: Boolean;
     procedure ClearOldQuests;
@@ -497,7 +501,10 @@ begin
     // SetPlayer(nil) only clears the active player; a human leaves the list when its
     // ship is destroyed (TRanger.Destroy, TShip.Destroy).
     if Player <> nil then
+    begin
       Galaxy.AddHuman(Player);
+      SwitchPerHumanScriptVariables(Player, Galaxy.HumanPlayers);
+    end;
   end;
 end;
 
@@ -507,6 +514,9 @@ begin
     raise Exception.Create('SetActivePlayer: not a human player of the current galaxy');
   CurrentPlayer := Player;
   SelectPlayerMessages(Player);
+  // Co-op (DECISIONS.md 2026-12-08): the per-human scripts' globals are the new player's.
+  if Galaxy <> nil then
+    SwitchPerHumanScriptVariables(Player, Galaxy.HumanPlayers);
 end;
 
 function IsHumanPlayer(Ship: TObject): Boolean;
@@ -871,6 +881,7 @@ var
 begin
   ClearOldQuests;
   FreeAndNil(OldQuests);
+  FreeAndNil(CoopScriptVars);
   if ScriptShipBindings <> nil then
   begin
     while ScriptShipBindings.Count > 0 do

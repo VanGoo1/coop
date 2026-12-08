@@ -633,6 +633,46 @@ procedure AddScriptCallHistory(E: Exception);
 // owner; ScriptUiMuted shows nothing). Returns what LeaveScriptOwner must be given back.
 function EnterScriptOwner(Script: TScript): TObject;
 procedure LeaveScriptOwner(Saved: TObject);
+// The same for a human given directly (Player: a TPlayer); nil or the active player does nothing.
+function EnterScriptPlayer(Player: TObject): TObject;
+
+// Co-op (DECISIONS.md 2026-12-08): a script every human of a co-op galaxy runs for themself, one
+// instance each (the start's MS_Begin and the science base's and the bar's tales: MS_SB1,
+// MS_SB2, MS_PB). Other scripts have one instance per galaxy, as in the original.
+function CoopPerHumanScript(const TemplateName: WideString): Boolean;
+
+// The running instance of the template TemplateIndex that script code means, as an index into
+// Galaxy.Scripts, or -1: the template's active one (ActiveScriptIndex); for a per-human
+// script the instance of the human the code runs for (GetPlayer), or an unowned one.
+function ActiveScriptIndexOf(TemplateIndex: Integer): Integer;
+
+// After an instance of the template TemplateIndex left Galaxy.Scripts: the index of another
+// human's instance of a per-human script to keep as the active one, else -1 (the original).
+function OtherScriptInstanceIndex(TemplateIndex: Integer): Integer;
+
+// Co-op: set while the new galaxy's start code (Main.dat BV.OnStart) runs again for each further
+// human (TGalaxy.RunConfigOnStartHandlers): ScriptRun starts only the per-human scripts then.
+// Co-op (DECISIONS.md 2026-12-08): a global script variable of the per-human scripts (MS_Begin_*,
+// MS_SB1_*, MS_SB2_*, MS_PB_*), such as MS_Begin_FirstOk, the start dialogue done. Each human has
+// their own value.
+function CoopPerHumanVariable(const Name: WideString): Boolean;
+
+// Co-op: SharedScriptVariables gets Human's values of the per-human variables, and the values
+// there now are kept as the previous holder's (CoopVarsHolder; nil: Humans[0], the first human,
+// whose they are in a new galaxy). Humans: the galaxy's HumanPlayers. Nothing with one human.
+procedure SwitchPerHumanScriptVariables(Human: TObject; Humans: TList);
+
+// Co-op save block: whose values SharedScriptVariables holds, then every other human's.
+procedure SavePerHumanScriptVariables(Buffer: TBufEC; Humans: TList);
+procedure LoadPerHumanScriptVariables(Buffer: TBufEC; Humans: TList);
+// No human's values are kept (a new or loaded galaxy starts from here).
+procedure ResetPerHumanScriptVariables(Humans: TList);
+
+var
+  CoopVarsHolder: TObject = nil;
+  ScriptStartPerHumanPass: Boolean = False;
+  // The script whose ships are being chosen (TScript.LoadFromBuffer).
+  ScriptLoadingInstance: TScript = nil;
 
 // Co-op (checklist p6-owner): Script belongs to a human other than the active one. Its dialogues
 // are not offered (CoopDialogs) and its requests wait for its owner (ScriptRequestIsLocal).
@@ -894,15 +934,164 @@ end;
 
 function EnterScriptOwner(Script: TScript): TObject;
 begin
+  if Script = nil then
+    Result := EnterScriptPlayer(nil)
+  else
+    Result := EnterScriptPlayer(Script.CoopOwner);
+end;
+
+function EnterScriptPlayer(Player: TObject): TObject;
+begin
   Result := nil;
   if (CoopScriptPlayerUsers > 0) then
     Result := CoopScriptPlayer;
-  if (Script = nil) or (Script.CoopOwner = nil) or (Script.CoopOwner = GetPlayer)
-      or not IsHumanPlayer(Script.CoopOwner) then
+  if (Player = nil) or (Player = GetPlayer) or not IsHumanPlayer(Player) then
     Exit;
   if Result = nil then
     InterlockedIncrement(CoopScriptPlayerUsers);
-  CoopScriptPlayer := Script.CoopOwner;
+  CoopScriptPlayer := Player;
+  if Galaxy <> nil then
+    SwitchPerHumanScriptVariables(Player, Galaxy.HumanPlayers);
+end;
+
+function CoopPerHumanScript(const TemplateName: WideString): Boolean;
+var
+  Name: WideString;
+begin
+  // A template's name (MS_Begin) or a running script's file name (Script.MS_Begin).
+  Name := TemplateName;
+  if Copy(Name, 1, 7) = 'Script.' then
+    Name := Copy(Name, 8, MaxInt);
+  Result := (Galaxy <> nil) and (Galaxy.HumanPlayers.Count > 1)
+      and ((Name = 'MS_Begin') or (Name = 'MS_SB1') or (Name = 'MS_SB2') or (Name = 'MS_PB'));
+end;
+
+function ActiveScriptIndexOf(TemplateIndex: Integer): Integer;
+var
+  Template: TScriptTemplUnit;
+  Script: TScript;
+  I: Integer;
+begin
+  Template := ScriptTemplates[TemplateIndex];
+  Result := Template.ActiveScriptIndex;
+  if (Result < 0) or not CoopPerHumanScript(Template.Name) then
+    Exit;
+  for I := 0 to Galaxy.Scripts.Count - 1 do
+  begin
+    Script := Galaxy.Scripts[I];
+    if (Script.ScriptFileName = Template.FileName)
+        and ((Script.CoopOwner = nil) or (Script.CoopOwner = GetPlayer)) then
+      Exit(I);
+  end;
+  Result := -1;
+end;
+
+function CoopPerHumanVariable(const Name: WideString): Boolean;
+begin
+  Result := (Copy(Name, 1, 9) = 'MS_Begin_') or (Copy(Name, 1, 7) = 'MS_SB1_')
+      or (Copy(Name, 1, 7) = 'MS_SB2_') or (Copy(Name, 1, 6) = 'MS_PB_');
+end;
+
+function PerHumanBank(Human: TObject; CreateIt: Boolean): TVarArrayEC;
+begin
+  Result := TVarArrayEC(TPlayer(Human).CoopScriptVars);
+  if (Result = nil) and CreateIt then
+  begin
+    Result := TVarArrayEC.Create;
+    TPlayer(Human).CoopScriptVars := Result;
+  end;
+end;
+
+procedure SwitchPerHumanScriptVariables(Human: TObject; Humans: TList);
+var
+  I: Integer;
+  Cell, Kept: TVarEC;
+  Bank: TVarArrayEC;
+begin
+  if (Human = nil) or (Humans = nil) or (Humans.Count < 2) or (Humans.IndexOf(Human) < 0)
+      or (SharedScriptVariables = nil) then
+    Exit;
+  if (CoopVarsHolder = nil) or (Humans.IndexOf(CoopVarsHolder) < 0) then
+    CoopVarsHolder := Humans[0];
+  if CoopVarsHolder = Human then
+    Exit;
+  Bank := PerHumanBank(CoopVarsHolder, True);
+  Bank.Clear;
+  for I := 0 to SharedScriptVariables.Count - 1 do
+  begin
+    Cell := SharedScriptVariables.GetItemNE(I);
+    if (Cell <> nil) and CoopPerHumanVariable(Cell.Name) then
+      Bank.Add(Cell.Name, Cell.Kind).AssignFrom(Cell, True);
+  end;
+  Bank := PerHumanBank(Human, False);
+  for I := 0 to SharedScriptVariables.Count - 1 do
+  begin
+    Cell := SharedScriptVariables.GetItemNE(I);
+    if (Cell = nil) or not CoopPerHumanVariable(Cell.Name) then
+      Continue;
+    Kept := nil;
+    if Bank <> nil then
+      Kept := Bank.GetVarNE(Cell.Name);
+    if Kept = nil then
+      Kept := GlobalScriptVariables.GetVarNE(Cell.Name);
+    if Kept <> nil then
+      Cell.AssignFrom(Kept, True);
+  end;
+  CoopVarsHolder := Human;
+end;
+
+procedure SavePerHumanScriptVariables(Buffer: TBufEC; Humans: TList);
+var
+  I: Integer;
+  Bank: TVarArrayEC;
+begin
+  Buffer.AddByte(Byte(Humans.IndexOf(CoopVarsHolder) + 1));
+  for I := 0 to Humans.Count - 1 do
+  begin
+    Bank := PerHumanBank(Humans[I], False);
+    Buffer.AddBoolean((Humans[I] <> CoopVarsHolder) and (Bank <> nil));
+    if (Humans[I] <> CoopVarsHolder) and (Bank <> nil) then
+      Bank.SaveToBuffer(Buffer);
+  end;
+end;
+
+procedure ResetPerHumanScriptVariables(Humans: TList);
+var
+  I: Integer;
+begin
+  CoopVarsHolder := nil;
+  if Humans <> nil then
+    for I := 0 to Humans.Count - 1 do
+      FreeAndNil(TPlayer(Humans[I]).CoopScriptVars);
+end;
+
+procedure LoadPerHumanScriptVariables(Buffer: TBufEC; Humans: TList);
+var
+  I, Holder: Integer;
+begin
+  ResetPerHumanScriptVariables(Humans);
+  Holder := Buffer.GetByte;
+  if Holder > Humans.Count then
+    raise EAbort.Create('Err in human players load: script variables holder');
+  if Holder > 0 then
+    CoopVarsHolder := Humans[Holder - 1];
+  for I := 0 to Humans.Count - 1 do
+    if Buffer.GetBoolean then
+      PerHumanBank(Humans[I], True).LoadFromBuffer(Buffer);
+end;
+
+function OtherScriptInstanceIndex(TemplateIndex: Integer): Integer;
+var
+  Template: TScriptTemplUnit;
+  I: Integer;
+begin
+  Result := -1;
+  Template := ScriptTemplates[TemplateIndex];
+  if not CoopPerHumanScript(Template.Name) then
+    Exit;
+  for I := 0 to Galaxy.Scripts.Count - 1 do
+    if TScript(Galaxy.Scripts[I]).ScriptFileName = Template.FileName then
+      Exit(I);
 end;
 
 procedure LeaveScriptOwner(Saved: TObject);
@@ -914,6 +1103,8 @@ begin
   end
   else if Saved <> nil then
     CoopScriptPlayer := Saved;
+  if Galaxy <> nil then
+    SwitchPerHumanScriptVariables(GetPlayer, Galaxy.HumanPlayers);
 end;
 
 function ScriptOwnedByOther(Script: TScript): Boolean;
@@ -1639,6 +1830,12 @@ begin
   SharedScriptVariables.NamedItems['GRunStar'].AsDword := PtrUInt(Star);
   Candidates := TList.Create;
   CollectInactiveScriptTemplates(Candidates);
+  // Co-op: a per-human script another human runs is still inactive for this one (GetPlayer).
+  for I := 0 to ScriptTemplates.Count - 1 do
+    if (Candidates.IndexOf(ScriptTemplates[I]) < 0)
+        and CoopPerHumanScript(TScriptTemplUnit(ScriptTemplates[I]).Name)
+        and (ActiveScriptIndexOf(I) < 0) then
+      Candidates.Add(ScriptTemplates[I]);
   for I := 0 to Candidates.Count - 1 do
   begin
     Template := Candidates[I];
@@ -1685,7 +1882,7 @@ begin
   Script.ClassId := Template.ClassId;
   // Co-op (checklist p6-owner): the human it starts for (a government's quest given, a star
   // entered); a new galaxy's own scripts belong to nobody.
-  if not ScriptsStartUnowned then
+  if not ScriptsStartUnowned or CoopPerHumanScript(Template.Name) then
     Script.CoopOwner := GetPlayer;
   if Script.LoadFromFile(Template.FileName, AnchorStar, AnchorPlanet, True) then
   begin
@@ -2109,6 +2306,28 @@ begin
   Result := True;
 end;
 
+// Co-op: a ship that only other humans' per-human scripts bind (the ranger centre of their
+// MS_Begin, the science base their MS_SB1 took over) can be bound again by the per-human script
+// being loaded (ScriptLoadingInstance).
+function ShipSharableWithLoadingScript(Ship: TShip): Boolean;
+var
+  I: Integer;
+  Other: TScript;
+begin
+  Result := False;
+  if (ScriptLoadingInstance = nil) or (ScriptLoadingInstance.CoopOwner = nil)
+      or not CoopPerHumanScript(ScriptLoadingInstance.ScriptFileName) then
+    Exit;
+  for I := 0 to Ship.ScriptShipCount - 1 do
+  begin
+    Other := TScriptShip(Ship.ScriptShipAt(I)).Script;
+    if (Other = nil) or not CoopPerHumanScript(Other.ScriptFileName) or (Other.CoopOwner = nil)
+        or (Other.CoopOwner = ScriptLoadingInstance.CoopOwner) then
+      Exit;
+  end;
+  Result := True;
+end;
+
 function CollectScriptCandidateShips(Star: TStar): TList;
 var
   Ship, OtherShip: TShip;
@@ -2125,7 +2344,7 @@ begin
     if Ship.LiberationGroup <> nil then
       Continue;
     Strict := (GetPlayer <> Ship) and (not (Ship is TKling) or ((Ship as TKling).KlingType <> ktBoss));
-    if Ship.ScriptShip <> nil then
+    if (Ship.ScriptShip <> nil) and not ShipSharableWithLoadingScript(Ship) then
       Continue;
     if Ship.AbsoluteScriptOrder > 0 then
       Continue;
@@ -2305,7 +2524,7 @@ destructor TScriptShip.Destroy;
 begin
   if Ship <> nil then
   begin
-    Ship.ScriptShip := nil;
+    Ship.ReleaseScriptShip(Self);
     Ship := nil;
   end;
   inherited Destroy;
@@ -3037,14 +3256,19 @@ begin
   end
   else
   begin
-    Index := Ships.IndexOf(Ship.ScriptShip);
+    // Co-op: this script's own binding of the ship; another human's instance of a per-human
+    // script may bind it too (TShip.CoopExtraScriptShips).
+    Index := Ships.Count - 1;
+    while (Index >= 0) and (TScriptShip(Ships[Index]).Ship <> Ship) do
+      Dec(Index);
     if Index >= 0 then
     begin
       Binding := Ships[Index];
-      Binding.Free;
       Ships.Delete(Index);
-    end;
-    Ship.ScriptShip := nil;
+      Binding.Free;
+    end
+    else
+      Ship.ScriptShip := nil;
   end;
 end;
 
@@ -3069,9 +3293,10 @@ begin
   begin
     Binding := Ships[I];
     Ship := Binding.Ship;
-    Binding.Free;
+    Binding.Free;    // drops its own binding of Ship (TScriptShip.Destroy)
     Ships.Delete(I);
-    Ship.ScriptShip := nil;
+    if Ship <> nil then
+      Ship.ReleaseScriptShip(Binding);
   end;
 end;
 
@@ -3777,7 +4002,12 @@ begin
       Group := Groups[I];
       Group.Ships := TList.Create;
       Group.Planet := TPlanet(InitCode.LocalVar.NamedItems[Group.PlanetVarName].AsDword);
-      Candidates := CollectScriptCandidateShips(Group.Planet.CurrentStar);
+      ScriptLoadingInstance := Self;
+      try
+        Candidates := CollectScriptCandidateShips(Group.Planet.CurrentStar);
+      finally
+        ScriptLoadingInstance := nil;
+      end;
       SubCount := Group.MinCount;
       if Group.IncludePlayer then
         Dec(SubCount);

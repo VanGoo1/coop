@@ -2785,8 +2785,9 @@ end;
 procedure TGalaxy.RunConfigOnStartHandlers;
 var
   Block, Handler: TBlockParEC;
-  I, Count: Integer;
+  I, Count, H: Integer;
   Text: WideString;
+  Saved: TObject;
 begin
   Block := MainDataConfig.GetBlock('BV').FindBlockByPath('OnStart');
   if Block <> nil then
@@ -2797,6 +2798,26 @@ begin
       Handler := Block.GetBlockByIndex(I);
       Text := Handler.ConcatenateValues;
       ExecuteScriptText(Text, nil);
+    end;
+    // Co-op (DECISIONS.md 2026-12-08): the start code again as each further human, where it
+    // starts only the scripts every human has for themself (MS_Begin, MS_SB1), anchored at that
+    // human's star and planet as Player() means it.
+    for H := 1 to HumanPlayers.Count - 1 do
+    begin
+      LogGameMessage(gllInfo, 'script', 'The start code runs again for ' + TPlayer(HumanPlayers[H]).Name);
+      Saved := EnterScriptPlayer(HumanPlayers[H]);
+      ScriptStartPerHumanPass := True;
+      try
+        for I := 0 to Count - 1 do
+        begin
+          Handler := Block.GetBlockByIndex(I);
+          Text := Handler.ConcatenateValues;
+          ExecuteScriptText(Text, nil);
+        end;
+      finally
+        ScriptStartPerHumanPass := False;
+        LeaveScriptOwner(Saved);
+      end;
     end;
   end;
 end;
@@ -2985,7 +3006,9 @@ begin
           Stage := 7;
           for J := 0 to ScriptTemplates.Count - 1 do
             if TScriptTemplUnit(ScriptTemplates[J]).ActiveScriptIndex = I then
-              TScriptTemplUnit(ScriptTemplates[J]).ActiveScriptIndex := -1
+              // Co-op: another human's instance of a per-human script stays the active one.
+              TScriptTemplUnit(ScriptTemplates[J]).ActiveScriptIndex :=
+                  OtherScriptInstanceIndex(J)
             else if TScriptTemplUnit(ScriptTemplates[J]).ActiveScriptIndex > I then
               Dec(TScriptTemplUnit(ScriptTemplates[J]).ActiveScriptIndex);
         end
@@ -3682,6 +3705,8 @@ begin
   // The teammate carrying each human's capsule: its index in HumanPlayers + 1, 0 none.
   for I := 0 to HumanPlayers.Count - 1 do
     Buffer.AddByte(Byte(HumanPlayers.IndexOf(TPlayer(HumanPlayers[I]).CapsuleCarrier) + 1));
+  // DECISIONS.md 2026-12-08: each human's values of the per-human scripts' global variables.
+  SavePerHumanScriptVariables(Buffer, HumanPlayers);
 end;
 
 // Checklist p6-owner: each script's owner in Scripts order (the human's ship id, 0 for a script
@@ -4459,6 +4484,12 @@ begin
       if Count > 0 then
         TPlayer(HumanPlayers[I]).CapsuleCarrier := TPlayer(HumanPlayers[Count - 1]);
     end;
+  // DECISIONS.md 2026-12-08: the per-human scripts' globals, then the active human's in place.
+  ResetPerHumanScriptVariables(HumanPlayers);
+  if not Buffer.IsAtEnd then
+    LoadPerHumanScriptVariables(Buffer, HumanPlayers);
+  if HumanPlayers.IndexOf(Active) >= 0 then
+    SwitchPerHumanScriptVariables(Active, HumanPlayers);
   // Stage 48 refreshed only the active player's star (the global Galaxy is not set during
   // the load, so TStar.RefreshMovementStepParameters cannot see the other humans).
   for I := 0 to HumanPlayers.Count - 1 do

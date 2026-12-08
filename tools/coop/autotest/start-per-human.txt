@@ -1,0 +1,49 @@
+# p6, DECISIONS.md 2026-12-08, hot-seat: every human has their own start scripts (MS_Begin,
+# MS_SB1), so the second human also gets the ranger centre's start dialogue and its first quest.
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/start-per-human.txt -GameArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+click Ok                                   # the intro's arrow, once the galaxy is made
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+assert human == 1
+assert scriptcount:MS_Begin == 2           # one per human
+assert scriptcount:MS_SB1 == 2
+assert scriptmine:MS_Begin == 1
+assert scriptmine:MS_SB1 == 1
+assert scriptcount:MS_Blazer == 1          # the bosses' scripts stay one per galaxy
+assert scriptowner:MS_Blazer == 0
+shot human1-start
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+assert scriptvar:MS_Begin.MS_Begin_FirstOk != 0
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # the takeoff ends human 1's turn
+waitfor human == 2 timeout=120
+waitfor dialog
+key ENTER
+waitfor nodialog
+waitfor idle
+assert scriptmine:MS_Begin == 1
+assert scriptmine:MS_SB1 == 1
+assert scriptvar:MS_Begin.MS_Begin_FirstOk == 0   # human 1's done start dialogue is not human 2's
+waitfor screen=ruinstalk timeout=60
+shot human2-start
+answeruntil "вылетаю|first" screen!=ruinstalk   # human 2's own start dialogue
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+endturns human == 1 && screen=starmap && nodialog && idle timeout=300
+assert scriptcount:MS_Begin == 2
+assert scriptvar:MS_Begin.MS_Begin_FirstOk != 0   # each human's own value
+end

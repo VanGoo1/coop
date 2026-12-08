@@ -841,6 +841,38 @@ DECISIONS.md, 2026-12-02. Protocol version 24.
   pirate line's step 6; MS_Begin names MS_SB1 (`MS_Begin_GoSB`), MS_PB and MS_SB2 name
   MS_SB1_DialogOk (they follow the first briefing).
 
+### Start scripts for each human (2026-12-08, first step of the team story lines)
+
+DECISIONS.md, 2026-12-08 "Each human has their own start scripts". Protocol version 31.
+
+- `Main.dat` block `BV.OnStart.0DayScripts` holds the start code
+  (`ScriptRun(ShipStar(Player()),GetShipPlanet(Player()),'MS_Begin')`, `'MS_SB1'`, MS_Blazer,
+  MS_Keller, MS_Terron). `TGalaxy.RunConfigOnStartHandlers` runs it during generation (thread
+  `generation#10`, fGameSettings), when every human is at its home planet.
+- A template has one instance per galaxy in the original: `TScriptTemplUnit.ActiveScriptIndex`.
+  `SF_ScriptRun` compares the template's `FileName` (`Script.MS_Begin`) with the bare name, so it
+  never matches and always starts a new instance; `aScriptFun` reads ActiveScriptIndex in six
+  places (IsScriptActive, GetValueFromScript, RunFunctionFromScript, AddDialogOverride,
+  AddDialogInject, InjectAnswer). These now use `ActiveScriptIndexOf`: for a per-human template
+  the instance of the human `GetPlayer` (or without an owner).
+- A script binds ships of its groups when it loads (`CollectScriptCandidateShips`); a ship had one
+  `ScriptShip`, and a station already bound is skipped. With none left, `GenerateShipForScriptGroup`
+  looped forever for a station (kind 8: it tries to make one); it now refuses kinds outside
+  htRanger..htTranclucator with a warning. MS_Begin binds the ranger centre, the science base and
+  the medical centre of the start star; human 1's MS_SB1 had taken the science base. A ship now
+  holds one binding per human for the per-human scripts (`TShip.CoopExtraScriptShips`); the
+  property `ScriptShip` returns the binding of `GetPlayer`, so each human's station dialogue is
+  their own script's (fRuinsTalk reads `DockedTo.ScriptShip`).
+- The scripts' global variables (`SharedScriptVariables`, e.g. `MS_Begin_FirstOk`: 0 before the
+  start dialogue, 2 after it; `MS_Begin_GoSB`, `MS_SB1_DialogOk`) were one set: human 2's
+  ranger centre showed the usual menu once human 1 had done its dialogue. Variables named
+  `MS_Begin_*`, `MS_SB1_*`, `MS_SB2_*`, `MS_PB_*` now have a set per human
+  (`TPlayer.CoopScriptVars`); `SwitchPerHumanScriptVariables` swaps them in on SetPlayer,
+  SetActivePlayer, EnterScriptPlayer and LeaveScriptOwner. Saved at the end of the co-op block
+  (holder's index + 1, then for each human a flag and its set).
+- Second human's MS_Begin init runs with `ScriptUiMuted` (as any script run as a non-active
+  human): its Tips and similar UI calls are not shown.
+
 ### A client's script quests (2026-12-03, after `p6-owner`)
 
 DECISIONS.md, 2026-12-03. Protocol version 25.

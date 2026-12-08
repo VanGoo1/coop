@@ -156,7 +156,12 @@ type
     GuaranteedDeathDropItems: TObjectList;
     StatBonuses: TList;
     CombatStatusEffects: TList;
-    ScriptShip: TObject;
+    // The ship's binding in a script (TScriptShip). Co-op (DECISIONS.md 2026-12-08): a station
+    // that each human's own instance of a per-human script binds (MS_Begin's ranger centre) keeps
+    // the further humans' bindings in CoopExtraScriptShips; ScriptShip reads the binding of the
+    // human the code runs for (GetPlayer), else the first one.
+    FScriptShip: TObject;
+    CoopExtraScriptShips: TList;
     LiberationGroup: TObject;
     LiberationGroupRouteIndex: Integer;
     PickupTargets: TList;
@@ -285,6 +290,16 @@ type
     function CheckDockingPermission(Ship: TShip; var Response: WideString): Boolean; virtual;
     constructor Create;
     destructor Destroy; override;
+    function GetScriptShip: TObject;
+    // Value nil drops the binding ScriptShip reads; a binding of another human's instance of the
+    // same per-human script is kept beside the first; any other replaces it (the original).
+    procedure SetScriptShip(Value: TObject);
+    // Drops exactly Binding, wherever it is kept.
+    procedure ReleaseScriptShip(Binding: TObject);
+    // Every binding of the ship (TScriptShip), the first one first.
+    function ScriptShipCount: Integer;
+    function ScriptShipAt(Index: Integer): TObject;
+    property ScriptShip: TObject read GetScriptShip write SetScriptShip;
     procedure SetMoney(Value: Integer);
     procedure ProcessBrokenFuelTankLeak;
     procedure RefreshTechKnowledgeAtLocation;
@@ -918,6 +933,119 @@ begin
   EquipmentPriceSensitivity := 1.0;
 end;
 
+function ScriptShipOwner(Binding: TObject): TObject;
+begin
+  Result := nil;
+  if (Binding <> nil) and (TScriptShip(Binding).Script <> nil) then
+    Result := TScriptShip(Binding).Script.CoopOwner;
+end;
+
+function TShip.GetScriptShip: TObject;
+var
+  I: Integer;
+  Player: TObject;
+begin
+  Result := FScriptShip;
+  if (CoopExtraScriptShips = nil) or (CoopExtraScriptShips.Count = 0) then
+    Exit;
+  Player := GetPlayer;
+  if ScriptShipOwner(FScriptShip) = Player then
+    Exit;
+  for I := 0 to CoopExtraScriptShips.Count - 1 do
+    if ScriptShipOwner(CoopExtraScriptShips[I]) = Player then
+      Exit(TObject(CoopExtraScriptShips[I]));
+end;
+
+// A per-human script's binding that has a human owner (else nil).
+function PerHumanBindingOwner(Binding: TObject): TObject;
+begin
+  Result := nil;
+  if (Binding <> nil) and (TScriptShip(Binding).Script <> nil)
+      and CoopPerHumanScript(TScriptShip(Binding).Script.ScriptFileName) then
+    Result := TScriptShip(Binding).Script.CoopOwner;
+end;
+
+procedure TShip.SetScriptShip(Value: TObject);
+var
+  Owner: TObject;
+  I: Integer;
+  AllOthers: Boolean;
+begin
+  if Value = nil then
+  begin
+    ReleaseScriptShip(GetScriptShip);
+    Exit;
+  end;
+  if (FScriptShip = nil) or (FScriptShip = Value) then
+  begin
+    FScriptShip := Value;
+    Exit;
+  end;
+  if (CoopExtraScriptShips <> nil) and (CoopExtraScriptShips.IndexOf(Value) >= 0) then
+    Exit;
+  // Co-op: a human's per-human script binds a station other humans' per-human scripts bind:
+  // it takes that human's place (one binding per human), or one beside the others.
+  Owner := PerHumanBindingOwner(Value);
+  if Owner <> nil then
+  begin
+    AllOthers := True;
+    for I := 0 to ScriptShipCount - 1 do
+      if PerHumanBindingOwner(ScriptShipAt(I)) = nil then
+        AllOthers := False;
+    if AllOthers then
+    begin
+      if PerHumanBindingOwner(FScriptShip) = Owner then
+      begin
+        FScriptShip := Value;
+        Exit;
+      end;
+      if CoopExtraScriptShips = nil then
+        CoopExtraScriptShips := TList.Create;
+      for I := 0 to CoopExtraScriptShips.Count - 1 do
+        if PerHumanBindingOwner(CoopExtraScriptShips[I]) = Owner then
+        begin
+          CoopExtraScriptShips[I] := Value;
+          Exit;
+        end;
+      CoopExtraScriptShips.Add(Value);
+      Exit;
+    end;
+  end;
+  FScriptShip := Value;
+end;
+
+procedure TShip.ReleaseScriptShip(Binding: TObject);
+begin
+  if Binding = nil then
+    Exit;
+  if FScriptShip = Binding then
+  begin
+    FScriptShip := nil;
+    if (CoopExtraScriptShips <> nil) and (CoopExtraScriptShips.Count > 0) then
+    begin
+      FScriptShip := CoopExtraScriptShips[0];
+      CoopExtraScriptShips.Delete(0);
+    end;
+  end
+  else if CoopExtraScriptShips <> nil then
+    CoopExtraScriptShips.Remove(Binding);
+end;
+
+function TShip.ScriptShipCount: Integer;
+begin
+  Result := Ord(FScriptShip <> nil);
+  if CoopExtraScriptShips <> nil then
+    Inc(Result, CoopExtraScriptShips.Count);
+end;
+
+function TShip.ScriptShipAt(Index: Integer): TObject;
+begin
+  if Index = 0 then
+    Result := FScriptShip
+  else
+    Result := CoopExtraScriptShips[Index - 1];
+end;
+
 destructor TShip.Destroy;
 var
   I, J, PartnerIndex: Integer;
@@ -936,11 +1064,15 @@ begin
         TPlayer(Galaxy.HumanPlayers[I]).FollowTarget := nil;
   if (TerronShip = Self) and not DestroyQueued then
     Galaxy.TerronLandingLockTurn := 0;
-  if ScriptShip <> nil then
+  // Co-op: every script that binds the ship (each human's instance of a per-human script).
+  while FScriptShip <> nil do
   begin
-    Binding := ScriptShip as TScriptShip;
+    Binding := FScriptShip as TScriptShip;
     Binding.Script.UnbindShip(Self);
+    if FScriptShip = Binding then
+      ReleaseScriptShip(Binding);
   end;
+  FreeAndNil(CoopExtraScriptShips);
   if LiberationGroup <> nil then
     LeaveLiberationGroup;
   // Co-op: every human's storage at this ship (a station) goes with it.

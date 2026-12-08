@@ -849,3 +849,16 @@ the shared day for everyone.
 - Still per human: MS_Begin, MS_SB1, MS_SB2, MS_PB. Shared world: MS_Blazer, MS_Keller,
   MS_Terron. Endings: as decided above.
 - Estimate without eavesdropping and votes: 3-5 weeks.
+
+## 2026-12-08: Each human has their own start scripts (step 1 of the team lines)
+
+The order agreed with the user: 1) per-human start scripts, 2) a shared team journal, 3) the
+lead taken over by a teammate, 4) endings and a PC_final scene for each human.
+
+- With 2+ humans the start code runs again for each further human, starting only MS_Begin,
+  MS_SB1, MS_SB2 and MS_PB (owned by that human). The bosses' scripts stay one per galaxy.
+- A station bound by several humans' start scripts keeps a binding per human; each sees their
+  own dialogue there.
+- The global variables of these scripts (`MS_Begin_*` and so on) are per human, saved in the
+  co-op block (protocol 31). With one human nothing changes.
+- Test: `tools/coop/autotest/start-per-human.txt`.
