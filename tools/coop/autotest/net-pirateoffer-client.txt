@@ -1,6 +1,7 @@
 # DECISIONS.md 2026-12-08 "Every human may join the pirates", client side (with
 # net-pirateoffer-host.txt): the client's ranger docks at the pirate base of the start star, takes
-# its own pirates' offer and joins the clan; the gift hull is in its storage there.
+# its own pirates' offer and joins the clan; the gift hull is in its storage there, and it has the
+# team's pirate rank (3, the host's ranger's) at once.
 waitfor net:connected == 1 timeout=180
 waitfor net:applied >= 1 timeout=400
 waitfor screen=ruinstalk timeout=120
@@ -27,6 +28,8 @@ wait 1500
 answers
 shot client-pb
 assert pirateclan 2 == 0
+assert piraterank 1 == 3                   # the host's ranger's rank came with the snapshots
+assert piraterank 2 == 0
 set s stored 2
 answer Вступить
 wait 1000
@@ -37,12 +40,14 @@ answers
 shot client-joined
 assert pirateclan 2 == 1
 assert stored 2 > $s
+assert piraterank 2 == 3                   # the team's rank as it joins
 set n net:applied
 endturns net:applied > $n timeout=300      # the day ends; the host's snapshot agrees
 waitfor idle
 assert net:mismatched == 0
 assert pirateclan 2 == 1
 assert stored 2 > $s
+assert piraterank 2 == 3
 assert scriptmine:PC_part0 == 0            # its offer ended with it in the clan
 assert scriptcount:PC_part0 == 1
 shot client-last

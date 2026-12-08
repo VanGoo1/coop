@@ -1,0 +1,84 @@
+# DECISIONS.md 2026-12-08 "A team line's pirate rank is the team's", hot-seat: the pirate career is
+# the team's line, so the rank one of its steps gives (RaisePirateRank) goes to every pirate of the
+# team, and a human who joins the clan later gets the team's rank at once. Money, items and
+# relations stay with the human who did the step (nothing to do for them).
+# Both humans, of a pirate career (a cheat: the offer needs it), dock at the test pirate base of the
+# start star. Human 1 joins the clan through the pirates' offer (PC_part0) and is raised to rank 3
+# by the script function (cheat raisepiraterank); human 2, outside the clan, keeps rank 0. Human 2
+# joins through its own offer and gets rank 3 at once. Human 2 is raised to 4: human 1 too.
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/team-rank.txt -GameArgs '--coop-players=2','--coop-test-stations','--coop-test-pirate-base'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+click Ok                                   # the intro's arrow, once the galaxy is made
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # the takeoff ends human 1's turn
+waitfor human == 2 timeout=120
+waitfor dialog
+key ENTER
+waitfor nodialog
+waitfor screen=ruinstalk timeout=60
+waitfor idle
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+endturns human == 1 && screen=starmap && nodialog && idle timeout=300
+cheat career 1 pirate
+dock pb
+endturns human == 2 && screen=starmap && nodialog && idle timeout=300
+cheat career 2 pirate
+dock pb
+endturns docked 1 == 1 && docked 2 == 1 && human == 1 && screen=ruinstalk && nodialog && idle timeout=900
+# Human 1 joins the clan: the team has no rank yet.
+wait 1500
+assert piraterank 1 == 0
+assert piraterank 2 == 0
+answer Вступить
+wait 1000
+answer уверен
+wait 1000
+assert pirateclan 1 == 1
+assert piraterank 1 == 0
+# Three steps of the career: rank 3 for human 1; human 2 is not in the clan and stays at 0.
+cheat raisepiraterank 1
+assert piraterank 1 == 1
+assert piraterank 2 == 0
+cheat raisepiraterank 1
+cheat raisepiraterank 1
+assert piraterank 1 == 3
+assert piraterank 2 == 0
+assert pirateclan 2 == 0
+endturns human == 2 && screen=ruinstalk && nodialog && idle timeout=300
+# Human 2 joins late: the team's rank at once.
+wait 1500
+answer Вступить
+wait 1000
+answer уверен
+wait 1000
+shot h2-joined
+assert pirateclan 2 == 1
+assert piraterank 2 == 3
+assert piraterank 1 == 3
+# A step done by human 2 raises human 1 as well.
+cheat raisepiraterank 2
+assert piraterank 2 == 4
+assert piraterank 1 == 4
+set d day
+endturns day > $d && human == 1 && idle timeout=300
+assert piraterank 1 == 4
+assert piraterank 2 == 4
+end

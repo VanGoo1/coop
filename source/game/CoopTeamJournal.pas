@@ -50,6 +50,13 @@ function CoopTeamLineOpenTo(const FileName: WideString; Human: TObject): Boolean
 // dialogue: PC_* but PC_part0 and PC_final. The bosses' MS_* stay open to all.
 function CoopTeamLineClaimable(const FileName: WideString): Boolean;
 
+// Co-op (DECISIONS.md 2026-12-08, "A team line's pirate rank is the team's"): the pirate career is
+// the team's line, so its rank is too. The team's rank is the highest pirate rank of its humans
+// (only the career's scripts raise a human's rank); every human of the team in the pirate clan below
+// it is raised to it. Called when a script raises a human's rank (RaisePirateRank) and when a human
+// joins the clan (ShipJoinsClan), so a late member gets the team's rank at once. One human: nothing.
+procedure CoopShareTeamPirateRank;
+
 // The script function DText (Append False) or DAddText (True) of Script (a TScript) gives the
 // dialogue Text, as the screen shows it.
 procedure TeamJournalText(Script: TObject; const Text: WideString; Append: Boolean);
@@ -75,6 +82,7 @@ uses
   aPlayer,
   aScript,
   EC_Str,
+  GameDiagnostics,
   GlobalsV;
 
 type
@@ -150,6 +158,29 @@ var
 begin
   Name := BareName(FileName);
   Result := CoopTeamLineScript(Name) and (Copy(Name, 1, 3) = 'PC_') and (Name <> 'PC_part0');
+end;
+
+procedure CoopShareTeamPirateRank;
+var
+  I, TeamRank: Integer;
+  Human: TPlayer;
+begin
+  if (Galaxy = nil) or (Galaxy.HumanPlayers.Count < 2) then
+    Exit;
+  // All humans are one team until the teams of PvP exist.
+  TeamRank := 0;
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+    if Integer(TPlayer(Galaxy.HumanPlayers[I]).PirateRank) > TeamRank then
+      TeamRank := TPlayer(Galaxy.HumanPlayers[I]).PirateRank;
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+  begin
+    Human := TPlayer(Galaxy.HumanPlayers[I]);
+    if Human.CoopEnded or not Human.PirateClanReal or (Integer(Human.PirateRank) >= TeamRank) then
+      Continue;
+    LogGameMessage(gllInfo, 'script', Human.Name + ': the team''s pirate rank ' + IntToStr(TeamRank)
+        + ' (was ' + IntToStr(Human.PirateRank) + ')');
+    Human.PirateRank := TeamRank;
+  end;
 end;
 
 function TeamLineTitle(const Group: WideString): WideString;

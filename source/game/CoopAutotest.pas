@@ -76,6 +76,8 @@ unit CoopAutotest;
 //   cheat nodes <human> <n>        the nodes it has in the ranger centres
 //   cheat rankpoints <human> <n>   its military rank's points
 //   cheat piraterank <human> <0..7>   its pirate rank
+//   cheat raisepiraterank <human>  the script function RaisePirateRank for it, as the pirate career's
+//                                  steps call it (the team's rank goes to every pirate of the team)
 //   cheat pirateclan <human>       in the pirate clan (a pirate base offers to change sides)
 //   cheat career <human> <trader|pirate|warrior>   its dominant career (CareerStatus 100, the
 //                                  others 0), as the scripts' StatusPlayer reads it
@@ -1183,6 +1185,8 @@ begin
     Result := Ord(Human.PreferredCareer)
   else if Field = 'pirateclan' then
     Result := Ord(Human.PirateClanReal)
+  else if Field = 'piraterank' then
+    Result := Human.PirateRank
   else if Field = 'ended' then
   begin
     if Human.CoopEnded then
@@ -1367,7 +1371,7 @@ end;
 
 function IsHumanField(const Field: string): Boolean;
 begin
-  Result := (Field = 'money') or (Field = 'race') or (Field = 'career') or (Field = 'pirateclan') or (Field = 'ended') or (Field = 'cargo') or (Field = 'items') or (Field = 'exp') or (Field = 'rank')
+  Result := (Field = 'money') or (Field = 'race') or (Field = 'career') or (Field = 'pirateclan') or (Field = 'piraterank') or (Field = 'ended') or (Field = 'cargo') or (Field = 'items') or (Field = 'exp') or (Field = 'rank')
       or (Field = 'place') or (Field = 'messages') or (Field = 'events') or (Field = 'quests') or (Field = 'questplanet')
       or (Field = 'journal') or (Field = 'news') or (Field = 'star') or (Field = 'docked') or (Field = 'debt') or (Field = 'capsule')
       or (Field = 'capsuledue') or (Field = 'carrier')
@@ -1736,6 +1740,28 @@ begin
     if not MineOnly or (Script.CoopOwner = GetPlayer) then
       Inc(Result);
   end;
+end;
+
+// cheat raisepiraterank: the script function RaisePirateRank(Player()) for Human, as a step of the
+// pirate career calls it (the team's rank goes to the others; DECISIONS.md 2026-12-08).
+procedure ScriptRaisePirateRank(Human: TPlayer);
+var
+  Active: TPlayer;
+  Args: array[0..1] of TVarEC;
+begin
+  Args[0] := TVarEC.Create(vkInt);
+  Args[1] := TVarEC.Create(vkDword);
+  Active := GetPlayer;
+  SetActivePlayer(Human);
+  try
+    Args[1].AsDword := PtrUInt(Human);
+    SF_RaisePirateRank(Args, nil);
+  finally
+    SetActivePlayer(Active);
+    Args[0].Free;
+    Args[1].Free;
+  end;
+  TestLogW(WideFormat('  RaisePirateRank(%s): rank %d', [Human.Name, Integer(Human.PirateRank)]));
 end;
 
 // cheat scriptarcade: the arcade a script of Human's asks for with the script functions themselves.
@@ -3158,6 +3184,8 @@ begin
       end
       else if LowerCase(Words[1]) = 'piraterank' then
         HumanAt(Words[2]).PirateRank := StrToInt(Words[3])
+      else if LowerCase(Words[1]) = 'raisepiraterank' then
+        ScriptRaisePirateRank(HumanAt(Words[2]))
       else if LowerCase(Words[1]) = 'dominionage' then
       begin
         // The energy (RelocationAge) of the dominion in the human's star.

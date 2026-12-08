@@ -1010,6 +1010,33 @@ DECISIONS.md, 2026-12-08 "Endings one human chooses; a victory scene for each". 
   crashed in `TfPopUpController.Destroy` (its MessageLoop a screen freed before it). Globals now
   frees the popups before the screens.
 
+### A team line's rewards (2026-12-08, checklist `p6-teamranks`)
+
+DECISIONS.md, 2026-12-08 "A team line's pirate rank is the team's". No protocol change.
+
+- What the team lines' scripts give the human they run for (unpacked `scripts.pkg`, the bytes
+  without zeros): pirate rank `while (GetShipPirateRank(Player())<N){RaisePirateRank(Player());}`
+  (PC_part1 to 1, also when the rank is bought for `money_for_rank` at a pirate base, text 126;
+  PC_part2 to 2, PC_part4 to 4, PC_part7 to 7; PC_part5 and PC_fem_rangers raise another ship,
+  `quest_ship`); money `ShipMoney(Player(),ShipMoney(Player())+X)` (PC_part2 `money_offer`,
+  PC_part4/5 `temp_money`, PC_pla16 `reward_money`); items `AddItemToShip(Player(),...)` (PC_part1
+  a micromodule of three, PC_part2, PC_part4, PC_pla07/11/13/16); relations
+  `RelationToRanger(planet or ship, Player(), value)`. A ruler's task ends with
+  `array_quest_statuses[script_num]=2`, PC_part6's shared array.
+- A human's `PirateRank` (`TNormalShip`, `TShipRank` 0..7) is set only by `SF_RaisePirateRank`
+  (the script function; with a second argument it sets that rank), the load and the autotest cheat
+  `piraterank`; NPC pirates take a random rank up to `HighestHumanPirateRank` (aPirate). Clan
+  membership `TPlayer.PirateClanReal` only by `SF_ShipJoinsClan` (for `GetPlayer`, the script's
+  `Player()`).
+- `CoopShareTeamPirateRank` (CoopTeamJournal), called from both script functions when their ship is
+  a human: every human in the clan, not ended, below the highest human rank is raised to it (log
+  "<human>: the team's pirate rank N (was M)"). On a network client its own dialogue runs it too,
+  and the host's repetition of the dialogue gives the same result.
+- Autotest: cheat `raisepiraterank <human>` (calls `SF_RaisePirateRank` as the human, as a step
+  does), value `piraterank <human>`. Runs (Win64, one PC): `team-rank.txt`
+  (`20261208-232422-autotest-team-rank`), `net-pirateoffer-*.txt` (`20261208-232807-net`);
+  regressions `pirate-offer`, `team-takeover`, `net-takeover` passed.
+
 ### A client's script quests (2026-12-03, after `p6-owner`)
 
 DECISIONS.md, 2026-12-03. Protocol version 25.

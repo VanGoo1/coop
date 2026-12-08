@@ -6677,6 +6677,10 @@ begin
   end;
   if GetPlayer = Ship then
     GetPlayer.AchievementStats.CheckBaronAchievement;
+  // Co-op (DECISIONS.md 2026-12-08): the rank of the team's pirate career goes to every pirate of
+  // the team.
+  if (Galaxy <> nil) and (Galaxy.HumanPlayers.IndexOf(Ship) >= 0) then
+    CoopShareTeamPirateRank;
 end;
 
 procedure SF_ItemType(av: array of TVarEC; code: TCodeEC);
@@ -7625,6 +7629,9 @@ begin
   Ship.OwnerId := oiPirate;
   if GetPlayer = Ship then
     GetPlayer.PirateClanReal := True;
+  // Co-op (DECISIONS.md 2026-12-08): a human joining the clan late gets the team's pirate rank.
+  if (Galaxy <> nil) and (Galaxy.HumanPlayers.IndexOf(Ship) >= 0) then
+    CoopShareTeamPirateRank;
 end;
 
 procedure SF_AddItemToShip(av: array of TVarEC; code: TCodeEC);

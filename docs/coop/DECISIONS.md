@@ -953,3 +953,26 @@ The user's wish: every human can join the clan through the pirates' offer and ge
 - It is no team line any more: not in the team's journal, nobody takes it over. The career that
   follows (PC_part1..7) stays the team's.
 - Tests: `pirate-offer.txt` (hot-seat, both join), `net-pirateoffer-*.txt` (the client joins).
+
+## 2026-12-08: A team line's pirate rank is the team's; money, items and relations the doer's
+
+The user's answers to "Ranks and rewards of a team line" (checklist `p6-teamranks`):
+
+- The pirate rank a step of the pirate career gives (`RaisePirateRank`) goes to every human of the
+  team in the pirate clan: all are raised to the team's rank, the highest pirate rank of its
+  humans. So a teammate meets the condition of the next step (`CoopTeamLineOpenTo`) and can take
+  the line over.
+- A human who joins the clan later (`ShipJoinsClan`: the pirates' offer PC_part0) gets the team's
+  rank at once.
+- Money a step pays (PC_part2, PC_part4/5, PC_pla16), items into the hold (`AddItemToShip`:
+  PC_part1/2/4, PC_pla07/11/13/16) and relations (`RelationToRanger`) stay with the human who did
+  the step, as in the original: an item is one thing, a relation belongs to whoever talked.
+- The rulers' tasks already count for the line, not the human: PC_pla* write their result into
+  PC_part6's shared `array_quest_statuses`.
+
+How (`CoopTeamJournal.CoopShareTeamPirateRank`): only the career's scripts raise a human's rank
+(and the autotest cheat), so the team's rank needs no saved field; a human who left the clan keeps
+its rank and is not raised; an ended human is left out. The achievement BARON (rank 7) is checked
+only for the human the script raised: rank 7 is PC_part7's, which ends the game for all anyway.
+Tests: `team-rank.txt` (hot-seat), `net-pirateoffer-*.txt` (a client joins late and gets the
+host's rank).

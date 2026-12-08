@@ -3,7 +3,8 @@
 # the offer needs it), takes its own pirates' offer (PC_part0) at the test pirate base of the start
 # star and joins the clan. The host repeats the client's dialogue: the client's ranger in the clan
 # and the hull in its storage there on the host's galaxy too; the client's offer ends with the
-# next day, the host's own goes on.
+# next day, the host's own goes on. DECISIONS.md 2026-12-08 "A team line's pirate rank is the
+# team's": the host's ranger has pirate rank 3 (a cheat), so the client's ranger gets it as it joins.
 # ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-pirateoffer-host.txt -ClientScript tools/coop/autotest/net-pirateoffer-client.txt -HostArgs '--coop-players=2','--coop-test-stations','--coop-test-pirate-base' -ClientArgs '--coop-test-stations','--coop-test-pirate-base'
 waitfor screen=mainmenu timeout=120
 waitfor idle
@@ -21,9 +22,11 @@ assert scriptcount:PC_part0 == 2           # one for each human
 waitfor net:clients >= 1 timeout=120
 waitfor net:acked >= 1 timeout=120
 cheat career 2 pirate
+cheat piraterank 1 3                       # the team's rank
 endturns pirateclan 2 == 1 timeout=1800    # the client joined; the host repeated its dialogue
 assert stored 2 >= 1                       # the gift hull in its storage at the base
 assert pirateclan 1 == 0
+assert piraterank 2 == 3                   # the team's rank for the late member
 assert net:refused == 0
 set d day
 endturns day > $d timeout=600
