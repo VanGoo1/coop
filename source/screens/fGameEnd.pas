@@ -56,6 +56,10 @@ uses
   aPlayer,
   aGalaxy,
   aGalaxyEvent,
+  CoopEndings,
+  CoopHotSeat,
+  CoopSession,
+  fStarMap,
   fScore,
   fAbout,
   fSaveManager,
@@ -286,7 +290,8 @@ begin
       Control := Control.NextSibling;
     end;
   end;
-  (GetByName('Load') as TGraphButtonGI).SetDisabled(GameEndReason > 4);
+  // Co-op (CoopEndings): another human's game, or the session's, is not this copy's to load.
+  (GetByName('Load') as TGraphButtonGI).SetDisabled((GameEndReason > 4) or (CoopEndingShown <> cesNone));
   if GameEndReason > 4 then
   begin
     with GetByName('Load') do
@@ -458,7 +463,37 @@ begin
 end;
 
 procedure TfGameEnd.ContinueClicked(Sender: TObjectGI);
+var
+  Target: TGameScreenId;
 begin
+  // Co-op (DECISIONS.md 2026-12-08, CoopEndings): a human left with its own ending; the others play
+  // on. In hot-seat the next one takes the turn; otherwise the human's screen opens again and its
+  // days pass by themselves (a network host computes them for its clients).
+  if CoopContinueAfterEnding then
+  begin
+    LogGameMessage(gllInfo, 'coop', WideFormat('%s left the game; %d humans play on',
+        [GetPlayer.Name, CoopHumansPlaying]));
+    if HotSeatTurnPasses then
+      HotSeatPassTurn(True)
+    else
+    begin
+      Target := PlayerScreen(GetPlayer);
+      if Target = screenStarMap then
+      begin
+        StarMapScreen.ResumeMode := smrNormal;
+        ScreenLoadMode := 2;
+        PostLoadScreenId := screenStarMap;
+        RequestedScreenId := screenLoad;
+      end
+      else
+        RequestedScreenId := Target;
+      RequestClose(1);
+    end;
+    BreakUiMessage;
+    Exit;
+  end;
+  // The game is over on this copy: a network client or host leaves the session.
+  CoopLeaveSessionAfterEnding;
   if MemorySnapshotBuffer <> nil then
     MemorySnapshotBuffer.Free;
   MemorySnapshotBuffer := nil;

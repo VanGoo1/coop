@@ -1311,6 +1311,7 @@ implementation
 
 uses
   GameDiagnostics,
+  CoopEndings,
 {$IFDEF NATIVE_UTILITY_FUNCTIONS_PACK}
   UtilityFunctionsPack,
 {$ENDIF}
@@ -12740,6 +12741,9 @@ begin
     Exit;
   if High(av) > 0 then
   begin
+    // Co-op (DECISIONS.md 2026-12-08, CoopEndings): only this human leaves, or the game ends for all.
+    if CoopEndGame(av[1].AsInteger, CoopEndingIsWorld(CurrentScript)) then
+      Exit;
     GameEndReason := av[1].AsInteger;
     RequestedScreenId := screenGameEnd;
     TMessageLoopGI(RegisteredScreens[CurrentScreenId]).RequestClose(1);

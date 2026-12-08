@@ -194,6 +194,11 @@ type
     CoopScriptVars: TObject;
     // Not saved: InHyperspace when the day's computation began (TGalaxy.NoteHyperspaceEntries).
     CoopInHyperspaceAtDayStart: Boolean;
+    // Co-op (DECISIONS.md 2026-12-08, CoopEndings): the human chose an ending of its own (PC_final's
+    // scene) and left the game, which goes on for the others; CoopEndReason is its EndGame number.
+    // Busy for good (TGalaxy.IsHumanBusy). Saved at the end of the co-op block.
+    CoopEnded: Boolean;
+    CoopEndReason: Integer;
     procedure ClearOldQuests;
     procedure SaveToBuffer(Buffer: TBufEC); override;
     procedure LoadFromBuffer(Buffer: TBufEC; Galaxy: TGalaxy); override;

@@ -975,6 +975,41 @@ condition".
 - In hot-seat, the turn message box of the next human may stand over the previous human's station
   screen (the offer text with the other's name); it is rebuilt once the box is closed.
 
+### Endings and PC_final (2026-12-08, step 4)
+
+DECISIONS.md, 2026-12-08 "Endings one human chooses; a victory scene for each". Protocol 32.
+
+- `SF_EndGame(n)`: `GameEndReason := n`, `RequestedScreenId := screenGameEnd`, the current screen
+  closed; without an argument the credits. `fGameEnd.OnOpen` records the result for the menu's
+  scores (`ScoreScreen.RecordPlayerResult`), shows the pictures by reason (5..18 the pirates' and
+  the Coalition's, 15 retired, 16/17 a post, 18 the pirates' fishing) and disables Load above 4;
+  its Continue frees the galaxy and goes to the scores (reason <= 4) or the credits.
+- Who calls EndGame (unpacked `scripts.pkg`): PC_final (5/6/11/13 the clan's leader or
+  "Наливай", 7, 9/10 and 16/17 after the concert, 13/14 at the pirate base's retirement, 15 the
+  retirement at the ranger centre, 18), PC_part6 (8, an honourable ataman), PC_part7 (11/12, the
+  Coalition destroyed). The Terron's conversion is MS_Terron's answer `exit_end`: `SF_DAnswer`
+  sets `GameEndReason := gerTerronConversion` (4) when it builds the answer, and the star map
+  opens the game end screen when it opens next (`fStarMap` OnOpen and the resume after a film).
+- PC_final's victory at a ranger centre: with `DomiksDefeated()` (the Blazer, Keller and Terron
+  series resolved: `TGalaxy.*SeriesResolvedTurn <> 0`) and no `PirateWin()`, docking adds the
+  override `DialogRCWin1` (message 9): "Благодарю за доверие!..." -> message 14 -> the concert
+  (`restart~`, domic_win_choice 1, the video, the game goes on), "...Я ухожу в отставку." -> message
+  15 -> the concert (domic_win_choice 2, `StartVideo('data/outro.vdo')`); its turn code, run when
+  the video ends (`CompleteQueuedVideo`: `GVideoStatus` 2 or 3), calls EndGame(15). A key or click
+  stops the video (`TfRuinsTalk.StopScriptVideo`, status 2); the test copy has no xvidcore.dll, so
+  the video fails to open and completes at once (status 3).
+- The host repeating a client's dialogue leaves StartVideo out (`ScriptUiMuted`), so the client's
+  EndGame runs only on its copy: it sends `ckGameEnd`.
+- `CoopEndings`: `CoopEndGame` (from SF_EndGame, the Terron's conversion, autotest cheat
+  `endgame <n> [world]`), `CoopApplyEnding`, `CoopContinueAfterEnding`. The host's day loop
+  (`TfPanelMain.EndTurnClicked`) sits out the days while its human is busy; the panel's status
+  timer presses End Turn for an ended human (not on a client, not on a host without a connected
+  client). `ApplyRemoteCommands` recomputes who owes orders while the day waits (a client's ending
+  arrives then). Autotest: cheat `domiksdefeated`, values `ended <human>`, `gameover`, `videos`.
+- A port bug found on the way: closing the game after a popup shown on the game end screen
+  crashed in `TfPopUpController.Destroy` (its MessageLoop a screen freed before it). Globals now
+  frees the popups before the screens.
+
 ### A client's script quests (2026-12-03, after `p6-owner`)
 
 DECISIONS.md, 2026-12-03. Protocol version 25.

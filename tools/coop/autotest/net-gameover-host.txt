@@ -1,0 +1,28 @@
+# DECISIONS.md 2026-12-08 "Endings one human chooses", host side (with net-gameover-client.txt): an
+# ending of the world (a cheat, as PC_part7's EndGame(11) or the Terron's conversion give it) ends the
+# game for every human: the host's game end screen, and the client's from the snapshot sent at once.
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-gameover-host.txt -ClientScript tools/coop/autotest/net-gameover-client.txt -HostArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+set n net:acked
+cheat endgame 11 world
+waitfor screen=gameend timeout=60
+waitfor idle
+shot host-ending
+assert gameover == 11
+waitfor net:acked > $n timeout=120         # the client loaded the galaxy where the game is over
+wait 15000
+click Ok
+waitfor screen!=gameend timeout=60
+end

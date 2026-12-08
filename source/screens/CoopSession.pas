@@ -96,6 +96,11 @@ procedure StartCoopSession;
 
 // Closes every connection (end of the game).
 procedure StopCoopSession;
+// CoopEndings: the game end screen's Continue when the game does not go on on this copy (a client
+// whose human left, or the game over for all): the session ends, the copy is a single game's.
+procedure CoopLeaveSessionAfterEnding;
+// CoopEndings: a network host has a client connected to play for (its own human left the game).
+function CoopHostHasClients: Boolean;
 
 function CoopIsNetworkClient: Boolean;
 
@@ -321,6 +326,7 @@ uses
   CoopDialogs,
   CoopFilms,
   CoopHotSeat,
+  CoopEndings,
   CoopNet,
   CoopOrders,
   fCoopChat,
@@ -449,6 +455,8 @@ var
   AckSequence, AckFingerprint, AckMs: Cardinal;
   AckTurn: Integer;
   Applied, AppliedTurn, Matched, Mismatched: Integer;
+  // CoopEndings: the clients were sent the galaxy where the game is over for all.
+  GameOverSent: Boolean = False;
   OrdersSent, OrdersTaken: Integer;
   SubmittedTurn: Integer = -1;
   // Client, turn timer and taking orders back (p4-timer, p4-ui).
@@ -1127,11 +1135,35 @@ begin
   PublishTurnStatus(True);
 end;
 
+// CoopEndings: the game ended for every human; each client gets the galaxy that says so now, or
+// (the galaxy being computed) at the host's next chance.
+procedure PublishNow;
+var
+  I: Integer;
+begin
+  if (CoopRole <> crHost) or (Peers = nil) or (Galaxy = nil) then
+    Exit;
+  GameOverSent := Galaxy.CoopGameOver;
+  for I := 0 to Peers.Count - 1 do
+    if TCoopPeer(Peers[I]).Welcomed then
+      TCoopPeer(Peers[I]).NeedsSnapshot := True;
+  if (GetCurrentThreadId = MainThreadID) and not IsTurnCalculationRunning and not MemorySnapshotActive then
+    Publish(False);
+end;
+
 procedure HostTick;
 var
   I: Integer;
   Waiting, Welcomed: Boolean;
 begin
+  // CoopEndings: the game is over for all (a client's world ending): every client gets it.
+  if (Galaxy <> nil) and Galaxy.CoopGameOver and not GameOverSent then
+  begin
+    GameOverSent := True;
+    for I := 0 to Peers.Count - 1 do
+      if TCoopPeer(Peers[I]).Welcomed then
+        TCoopPeer(Peers[I]).NeedsSnapshot := True;
+  end;
   Welcomed := False;
   Waiting := False;
   for I := 0 to Peers.Count - 1 do
@@ -1229,7 +1261,7 @@ begin
   Human := PeerHuman(Peer);
   Result := (Human <> nil) and not Peer.IsClosed and (Peer.SentTurn = Galaxy.CurrentTurn)
       and (Peer.OrdersTurn <> Galaxy.CurrentTurn) and not Galaxy.IsHumanBusy(Human)
-      and (Peer.Parked = ParkNone) and (CutTurn <> Galaxy.CurrentTurn);
+      and (Peer.Parked = ParkNone) and (CutTurn <> Galaxy.CurrentTurn) and not Galaxy.CoopGameOver;
 end;
 
 // Host: the slots in a minigame, the host's own (slot 0) too.
@@ -1836,6 +1868,10 @@ begin
       end;
     end;
   end;
+  // A command can leave a human owing no orders (CoopEndings: it left the game); the day that
+  // waits for them goes on then.
+  if AwaitingOrders then
+    PublishTurnStatus;
 end;
 
 // CoopBeforePlayerStarTurn on the host: the day starts when every client that owes orders
@@ -2272,6 +2308,24 @@ begin
   finally
     Command.Free;
   end;
+end;
+
+// CoopEndings: this client's human chose an ending; in a dialogue the command goes with its steps.
+procedure SendGameEnd(Reason: Integer; World: Boolean);
+var
+  Command: TBufEC;
+begin
+  if not CanSendCommand then
+    Exit;
+  Command := TBufEC.Create;
+  try
+    WriteGameEnd(Command, GetPlayer, Reason, World);
+    SendCommand(Command, WideFormat('ending %d', [Reason]));
+  finally
+    Command.Free;
+  end;
+  // The game end screen comes next: the dialogue's steps go now.
+  FlushDialogTrace;
 end;
 
 procedure CoopSendCapsuleCall;
@@ -3623,6 +3677,14 @@ begin
   if not ScreenAtRest then Exit;
   Screen := GetInnermostScreenLoop;
   if (Screen.ExitCode <> 0) or (Screen.RootUiObject = nil) then Exit;
+  // CoopEndings: the game ended for every human (a world's ending, or nobody plays on), on the host
+  // or in the snapshot that carried it to this client.
+  if Galaxy.CoopGameOver and (CoopEndingShown = cesNone) and OrdersAtRest then
+  begin
+    LogGameMessage(gllInfo, 'net', WideFormat('The game is over for every human: ending %d', [Galaxy.CoopGameOverReason]));
+    CoopShowEnding(Galaxy.CoopGameOverReason, True);
+    Exit;
+  end;
   if NotifyHostLost or (Length(PendingRefusals) > 0) then
   begin
     if NotifyHostLost then
@@ -3726,6 +3788,8 @@ begin
   GameNetworkTick := Tick;
   GameKeyPreview := ChatKey;
   RobotBattleIdleHook := BattleIdle;
+  CoopSendGameEndHook := SendGameEnd;
+  CoopPublishNowHook := PublishNow;
 end;
 
 procedure StopCoopSession;
@@ -3737,6 +3801,8 @@ begin
   GameNetworkTick := nil;
   GameKeyPreview := nil;
   RobotBattleIdleHook := nil;
+  CoopSendGameEndHook := nil;
+  CoopPublishNowHook := nil;
   for Id := Low(RegisteredScreens) to High(RegisteredScreens) do
     if RegisteredScreens[Id] is TMessageLoopGI then
     begin
@@ -3786,8 +3852,28 @@ begin
   HostLost := False;
   NotifyHostLost := False;
   Applied := 0;
+  GameOverSent := False;
   Started := False;
   LogGameMessage(gllInfo, 'net', 'Co-op session stopped');
+end;
+
+function CoopHostHasClients: Boolean;
+begin
+  Result := (CoopRole = crHost) and (Peers <> nil) and AnyClientWelcomed;
+end;
+
+procedure CoopLeaveSessionAfterEnding;
+begin
+  if CoopRole = crNone then
+    Exit;
+  LogGameMessage(gllInfo, 'net', 'The game is over on this copy: it leaves the co-op session');
+  if MenuRoom then
+    LeaveCoopRoom
+  else
+  begin
+    StopCoopSession;
+    CoopRole := crNone;
+  end;
 end;
 
 function CoopSessionValue(const Name: string; out Value: Int64): Boolean;

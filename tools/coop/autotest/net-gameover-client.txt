@@ -1,0 +1,16 @@
+# DECISIONS.md 2026-12-08 "Endings one human chooses", client side (with net-gameover-host.txt): the
+# host's world ending reaches the client: its game end screen with the same ending.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+waitfor screen=gameend timeout=300
+waitfor idle
+shot client-ending
+assert gameover == 11
+assert ended 2 == 0
+click Ok
+waitfor screen!=gameend timeout=60
+wait 2000
+assert net:connected == 0
+end

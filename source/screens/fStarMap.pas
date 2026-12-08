@@ -327,6 +327,7 @@ implementation
 
 uses
   CoopDialogs,
+  CoopEndings,
   CoopHotSeat,
   fCoopCapsule,
   CoopSession,
@@ -2961,9 +2962,15 @@ begin
   ResumeMode := smrNormal;
   if GameEndReason = gerTerronConversion then
   begin
-    RequestedScreenId := screenGameEnd;
-    ReleaseAllTextureSurfaces;
-    RequestClose(1);
+    // Co-op (DECISIONS.md 2026-12-08, CoopEndings): the conversion ends the game for every human.
+    if CoopEndGame(gerTerronConversion, True) then
+      ReleaseAllTextureSurfaces
+    else
+    begin
+      RequestedScreenId := screenGameEnd;
+      ReleaseAllTextureSurfaces;
+      RequestClose(1);
+    end;
   end;
 end;
 
@@ -3140,9 +3147,15 @@ begin
   end;
   if GameEndReason = gerTerronConversion then
   begin
-    RequestedScreenId := screenGameEnd;
-    ReleaseAllTextureSurfaces;
-    RequestClose(1);
+    // Co-op (DECISIONS.md 2026-12-08, CoopEndings): the conversion ends the game for every human.
+    if CoopEndGame(gerTerronConversion, True) then
+      ReleaseAllTextureSurfaces
+    else
+    begin
+      RequestedScreenId := screenGameEnd;
+      ReleaseAllTextureSurfaces;
+      RequestClose(1);
+    end;
   end;
   // Co-op: the rescue capsules' wrecks with pulsing rings, the camera on the active human's own,
   // and its panel.

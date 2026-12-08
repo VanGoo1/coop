@@ -1,0 +1,39 @@
+# DECISIONS.md 2026-12-08 "Endings one human chooses", host side (with net-ending-client.txt): with
+# the Dominators beaten (a cheat on the host: the snapshot carries it), the client's ranger gets its
+# own victory dialogue (PC_final) at the ranger centre, retires and leaves the game (ending 15). The
+# host takes its ending (ckGameEnd) and plays on: days pass without waiting for the client, which
+# is still on its game end screen; then the client leaves the session.
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-ending-host.txt -ClientScript tools/coop/autotest/net-ending-client.txt -HostArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+assert scriptcount:PC_final == 2           # one for each human
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+cheat domiksdefeated
+endturns ended 2 == 15 timeout=1800        # the client retired
+assert ended 1 == 0
+assert gameover == 0
+assert net:refused == 0
+assert net:clients == 1                    # still there, on its game end screen
+set d day
+endturns day > $d timeout=300              # its orders are not waited for
+set d day
+endturns day > $d timeout=300
+assert net:clients == 1
+assert ended 2 == 15
+endturns net:clients == 0 timeout=1800     # the client left the session
+assert gameover == 0
+assert net:mismatched == 0
+waitfor idle
+shot host-last
+end

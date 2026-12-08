@@ -1748,6 +1748,14 @@ begin
       end;
     end;
   end;
+  // The port frees the popups (achievements, PopUp.pas) while the screen they were last shown on
+  // is alive: the original freed them after the screens, which crashed when the game was closed
+  // after a popup on a screen freed meanwhile (the game end screen, then the credits).
+  if PopupController <> nil then
+  begin
+    PopupController.Free;
+    PopupController := nil;
+  end;
   if MainMenuScreen <> nil then
   begin
     MainMenuScreen.Free;

@@ -48,6 +48,9 @@ type
     DateSlideProgress: Single;
     TargetTurn: Integer;
     DateTimer: PCallbackTimerGI;
+    // Co-op (CoopEndings): End Turn pressed for a human who left the game runs.
+    EndedTurnRunning: Boolean;
+    EndedTurnLogged: Integer;
     DateTimerIntervalMs: Integer;
     AuxiliaryItems: TList;
     MoneyWarningActive: Boolean;
@@ -609,6 +612,10 @@ begin
       // can act, the days pass by themselves.
       if (GetPlayer = nil) or not Galaxy.HotSeatActiveWaits then
         Break;
+      // CoopEndings: the game is over for all (the session shows it at rest), or a host whose human
+      // left has no client to compute the days for (one may join again).
+      if Galaxy.CoopGameOver or (GetPlayer.CoopEnded and CoopNetworkHost and not CoopHostHasClients) then
+        Break;
       if HotSeatTurnPasses then
       begin
         LogGameMessage(gllInfo, 'hotseat', WideFormat('%s sits out the turn (time debt %d) and hands it over',
@@ -912,6 +919,24 @@ end;
 procedure TfPanelMain.RefreshStatusTimer(Timer: PCallbackTimerGI; UserData: PtrInt);
 begin
   RefreshEndTurnButton;
+  // Co-op (CoopEndings): a human who left the game ends its turns by itself. End Turn hands the
+  // turn over (hot-seat) or sits the days out for the others (a network host: its clients).
+  if not EndedTurnRunning and (Galaxy <> nil) and (GetPlayer <> nil) and GetPlayer.CoopEnded
+      and (Galaxy.HumanPlayers.Count > 1) and not Galaxy.CoopGameOver and not CoopIsNetworkClient
+      and (not CoopNetworkHost or CoopHostHasClients)
+      and (Screen.ChildLoop = nil) and (Screen.ExitCode = 0) and not IsTurnCalculationRunningUI then
+  begin
+    if EndedTurnLogged <> Galaxy.CurrentTurn then
+      LogGameMessage(gllInfo, 'coop', WideFormat('%s left the game: End Turn of day %d by itself',
+          [GetPlayer.Name, Galaxy.CurrentTurn]));
+    EndedTurnLogged := Galaxy.CurrentTurn;
+    EndedTurnRunning := True;
+    try
+      EndTurnClicked(nil);
+    finally
+      EndedTurnRunning := False;
+    end;
+  end;
 end;
 
 procedure TfPanelMain.PulseUnreadMessages(Timer: PCallbackTimerGI; UserData: PtrInt);

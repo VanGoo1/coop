@@ -100,6 +100,11 @@ unit CoopAutotest;
 //                                  there (as his mission leaves them, KellerMissionState 5): a
 //                                  ranger that goes in meets him in its arcade
 //   cheat kellerdefeat             in that arcade: Keller takes his last hit (reward, then his talk)
+//   cheat domiksdefeated           the Blazer, Keller and Terron series resolved today: the
+//                                  Dominators are beaten (PC_final's victory dialogue at a ranger centre)
+//   cheat endgame <n> [world]      the active human chooses ending n as a script's EndGame would
+//                                  (CoopEndings): its own, or with world the game's for every human;
+//                                  in single play the game ends as in the original
 //   cheat dematerial <human>       the dematerializer program (Keller's talk offers to finish him)
 //   capsulepick <human>            order the active human to the capsule of that human in its star
 //                                  (as a click on its pod: follow it near); close to it at a day's
@@ -194,6 +199,9 @@ unit CoopAutotest;
 // where it is, 0 if none), trancgoods (goods units in that one's hold), trancskills (its skills),
 // or label:<control>, the number a label on the screen shows, or net:<name>, a value of the
 // network session (CoopSessionValue: clients, sent, acked, connected, applied, day, ...).
+// More human fields: ended (the ending it left the game with, CoopEndings; 0 plays on); global:
+// gameover (the ending of the game for every human, 0 none), videos (a script's videos queued or
+// playing).
 // More human fields: pirateclan (1: in the pirate clan), relation (of the planet where it is landed to it, -1 if none), battles
 // (planetary battles in its history, declined ones too), nobattles (1: it declined them all),
 // closed (its old quests, closed ones too), prison (1: in prison); global: maps (visible
@@ -236,7 +244,7 @@ implementation
 
 uses
   Classes, SysUtils, Types, EC_Buf, ab_MainForm, ab_Ship, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
-  GI_MessageBox, GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, CoopTeamJournal, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
+  GI_MessageBox, GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, CoopTeamJournal, CoopEndings, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
   fRuinsTalk, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot, aScriptFun, ab_Hit, EC_Struct;
 
 type
@@ -1175,6 +1183,13 @@ begin
     Result := Ord(Human.PreferredCareer)
   else if Field = 'pirateclan' then
     Result := Ord(Human.PirateClanReal)
+  else if Field = 'ended' then
+  begin
+    if Human.CoopEnded then
+      Result := Human.CoopEndReason
+    else
+      Result := 0;
+  end
   else if Field = 'cargo' then
     Result := Human.GetCargoFreeSpace
   else if Field = 'items' then
@@ -1352,7 +1367,7 @@ end;
 
 function IsHumanField(const Field: string): Boolean;
 begin
-  Result := (Field = 'money') or (Field = 'race') or (Field = 'career') or (Field = 'pirateclan') or (Field = 'cargo') or (Field = 'items') or (Field = 'exp') or (Field = 'rank')
+  Result := (Field = 'money') or (Field = 'race') or (Field = 'career') or (Field = 'pirateclan') or (Field = 'ended') or (Field = 'cargo') or (Field = 'items') or (Field = 'exp') or (Field = 'rank')
       or (Field = 'place') or (Field = 'messages') or (Field = 'events') or (Field = 'quests') or (Field = 'questplanet')
       or (Field = 'journal') or (Field = 'news') or (Field = 'star') or (Field = 'docked') or (Field = 'debt') or (Field = 'capsule')
       or (Field = 'capsuledue') or (Field = 'carrier')
@@ -2090,6 +2105,14 @@ begin
     Exit(VisibleConstellations);
   if Word = 'screen' then
     Exit(Ord(CurrentScreenId));
+  if Word = 'videos' then
+    Exit(QueuedVideos.Count);
+  if Word = 'gameover' then
+  begin
+    if (Galaxy <> nil) and Galaxy.CoopGameOver then
+      Exit(Galaxy.CoopGameOverReason);
+    Exit(0);
+  end;
   if Copy(Word, 1, 6) = 'label:' then
     Exit(LabelNumber(Copy(Words[Index - 1], 7, MaxInt)));
   if Copy(Word, 1, 4) = 'net:' then
@@ -3234,6 +3257,23 @@ begin
         OpenKellerHole(HumanAt(Words[2]))
       else if LowerCase(Words[1]) = 'kellerdefeat' then
         DefeatArcadeKeller
+      else if LowerCase(Words[1]) = 'endgame' then
+      begin
+        if not CoopEndGame(StrToInt(Words[2]), (Words.Count > 3) and (LowerCase(Words[3]) = 'world')) then
+        begin
+          // Single play: as the original EndGame.
+          GameEndReason := StrToInt(Words[2]);
+          RequestedScreenId := screenGameEnd;
+          TMessageLoopGI(RegisteredScreens[CurrentScreenId]).RequestClose(1);
+        end;
+      end
+      else if LowerCase(Words[1]) = 'domiksdefeated' then
+      begin
+        Galaxy.BlazerSeriesResolvedTurn := Galaxy.CurrentTurn;
+        Galaxy.KellerSeriesResolvedTurn := Galaxy.CurrentTurn;
+        Galaxy.TerronSeriesResolvedTurn := Galaxy.CurrentTurn;
+        TestLog('  the Dominators'' series resolved');
+      end
       else if LowerCase(Words[1]) = 'dematerial' then
       begin
         HumanAt(Words[2]).ProgramCounts[prgDematerial] := 1;

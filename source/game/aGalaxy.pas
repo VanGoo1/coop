@@ -248,6 +248,10 @@ type
     // Co-op (DECISIONS.md 2026-12-08): the talks of the team's story lines (TTeamJournalEntry,
     // owned; CoopTeamJournal). Saved at the end of the co-op block.
     CoopTeamJournal: TList;
+    // Co-op (DECISIONS.md 2026-12-08, CoopEndings): an ending of the world (the Coalition destroyed,
+    // the Terron's conversion) ended the game for every human; its EndGame number. Saved.
+    CoopGameOver: Boolean;
+    CoopGameOverReason: Integer;
     // Co-op: stars that the last Galaxy.NextDay left out because a human other than the
     // active player is there (TStar, not owned). Like the player's star they are simulated
     // after the orders: ProcessPlayerStarTurn calls RunDeferredHumanStars. Saved in the
@@ -3716,6 +3720,15 @@ begin
   SavePerHumanScriptVariables(Buffer, HumanPlayers);
   // DECISIONS.md 2026-12-08: the team's journal.
   SaveTeamJournal(Buffer, CoopTeamJournal, HumanPlayers);
+  // DECISIONS.md 2026-12-08 (CoopEndings): the humans who left with an ending of their own, and
+  // the ending of the whole game.
+  for I := 0 to HumanPlayers.Count - 1 do
+  begin
+    Buffer.AddBoolean(TPlayer(HumanPlayers[I]).CoopEnded);
+    Buffer.AddInt32(TPlayer(HumanPlayers[I]).CoopEndReason);
+  end;
+  Buffer.AddBoolean(CoopGameOver);
+  Buffer.AddInt32(CoopGameOverReason);
 end;
 
 // Checklist p6-owner: each script's owner in Scripts order (the human's ship id, 0 for a script
@@ -4111,7 +4124,8 @@ end;
 function TGalaxy.IsHumanBusy(Human: TObject): Boolean;
 begin
   Result := (Human <> nil)
-      and ((TPlayer(Human).InHyperspace and not TPlayer(Human).CoopEnteredHyperspace) or (TPlayer(Human).TimeDebt > 0));
+      and ((TPlayer(Human).InHyperspace and not TPlayer(Human).CoopEnteredHyperspace) or (TPlayer(Human).TimeDebt > 0)
+      or TPlayer(Human).CoopEnded);
 end;
 
 function TGalaxy.IsRemoteHuman(Human: TObject): Boolean;
@@ -4502,6 +4516,23 @@ begin
   ClearTeamJournal(CoopTeamJournal);
   if not Buffer.IsAtEnd then
     LoadTeamJournal(Buffer, CoopTeamJournal, HumanPlayers);
+  for I := 0 to HumanPlayers.Count - 1 do
+  begin
+    TPlayer(HumanPlayers[I]).CoopEnded := False;
+    TPlayer(HumanPlayers[I]).CoopEndReason := 0;
+  end;
+  CoopGameOver := False;
+  CoopGameOverReason := 0;
+  if not Buffer.IsAtEnd then
+  begin
+    for I := 0 to HumanPlayers.Count - 1 do
+    begin
+      TPlayer(HumanPlayers[I]).CoopEnded := Buffer.GetBoolean;
+      TPlayer(HumanPlayers[I]).CoopEndReason := Buffer.GetInt32;
+    end;
+    CoopGameOver := Buffer.GetBoolean;
+    CoopGameOverReason := Buffer.GetInt32;
+  end;
   // Stage 48 refreshed only the active player's star (the global Galaxy is not set during
   // the load, so TStar.RefreshMovementStepParameters cannot see the other humans).
   for I := 0 to HumanPlayers.Count - 1 do

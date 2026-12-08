@@ -1,0 +1,97 @@
+# DECISIONS.md 2026-12-08 "Endings one human chooses", hot-seat: the victory's scene (PC_final) is
+# each human's own. With the Dominators beaten (a cheat), both humans dock at the ranger centre of
+# the start star. Human 1 retires (the concert, then ending 15): the game end screen, then the game
+# goes on for human 2, who gets its own victory dialogue and takes the post instead. Human 1 never
+# gets the turn again; the game is not over.
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/ending-hotseat.txt -GameArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+click Ok                                   # the intro's arrow, once the galaxy is made
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+assert scriptcount:PC_final == 2           # one for each human from the start
+assert scriptmine:PC_final == 1
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # the takeoff ends human 1's turn
+waitfor human == 2 timeout=120
+waitfor dialog
+key ENTER
+waitfor nodialog
+waitfor screen=ruinstalk timeout=60
+waitfor idle
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+endturns human == 1 && screen=starmap && nodialog && idle timeout=300
+cheat domiksdefeated
+dock rc
+endturns human == 2 && screen=starmap && nodialog && idle timeout=300
+dock rc
+endturns docked 1 == 1 && docked 2 == 1 && human == 1 && screen=ruinstalk && nodialog && idle timeout=900
+# Human 1: the victory dialogue, retirement, the concert.
+wait 1500
+answers
+shot h1-victory
+answer отставку
+wait 1000
+answers
+shot h1-retire
+answer концерт
+wait 1000
+clickuntil 20 20 videos == 0
+waitfor screen=gameend timeout=60
+waitfor idle
+shot h1-ending
+assert ended 1 == 15
+assert ended 2 == 0
+assert gameover == 0
+click Ok                                   # Continue: human 2 plays on
+waitfor human == 2 timeout=120
+waitfor dialog
+key ENTER
+waitfor nodialog
+waitfor screen=ruinstalk timeout=60
+waitfor idle
+# Human 2: its own victory dialogue; it takes the post.
+wait 1500
+assert scriptmine:PC_final == 1
+answers
+shot h2-victory
+answer Благодарю
+wait 1000
+answers
+answer концерт
+wait 1000
+clickuntil 20 20 videos == 0
+wait 1500
+shot h2-after
+assert screen=ruinstalk
+assert ended 2 == 0
+assert gameover == 0
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+set d day
+click ButTakeOff
+waitfor day > $d timeout=300
+waitfor screen=starmap && nodialog && idle timeout=300
+assert human == 2                          # human 1 left: the round has only human 2
+set d day
+endturns day > $d && screen=starmap && nodialog && idle timeout=300
+assert human == 2
+assert ended 1 == 15
+assert gameover == 0
+end

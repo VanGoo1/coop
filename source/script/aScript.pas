@@ -638,8 +638,9 @@ function EnterScriptPlayer(Player: TObject): TObject;
 
 // Co-op (DECISIONS.md 2026-12-08): a script every human of a co-op galaxy runs for themself, one
 // instance each (the start's MS_Begin and the science base's and the bar's tales: MS_SB1,
-// MS_SB2, MS_PB; the pirates' offer to join the clan with a hull as a gift, PC_part0). Other
-// scripts have one instance per galaxy, as in the original.
+// MS_SB2, MS_PB; the pirates' offer to join the clan with a hull as a gift, PC_part0; the
+// victory's scene and choice, PC_final, CoopEndings). Other scripts have one instance per galaxy,
+// as in the original.
 function CoopPerHumanScript(const TemplateName: WideString): Boolean;
 
 // The running instance of the template TemplateIndex that script code means, as an index into
@@ -988,7 +989,7 @@ begin
     Name := Copy(Name, 8, MaxInt);
   Result := (Galaxy <> nil) and (Galaxy.HumanPlayers.Count > 1)
       and ((Name = 'MS_Begin') or (Name = 'MS_SB1') or (Name = 'MS_SB2') or (Name = 'MS_PB')
-      or (Name = 'PC_part0'));
+      or (Name = 'PC_part0') or (Name = 'PC_final'));
 end;
 
 function ActiveScriptIndexOf(TemplateIndex: Integer): Integer;
@@ -1196,6 +1197,9 @@ end;
 
 function ScriptDialoguesOffered(Script: TScript): Boolean;
 begin
+  // Co-op (CoopEndings): a human who left the game with its own ending talks with nobody.
+  if (GetPlayer <> nil) and GetPlayer.CoopEnded and CoopSeveralHumans then
+    Exit(False);
   if ScriptOwnedByOther(Script) then
     Result := ScriptLeadTakeable(Script)
   else

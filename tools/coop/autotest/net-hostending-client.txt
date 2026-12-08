@@ -1,0 +1,27 @@
+# DECISIONS.md 2026-12-08 "Endings one human chooses", client side (with net-hostending-host.txt):
+# the host's ranger retires; the client plays on, its days computed by the host.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+assert human == 2
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+endturns ended 1 == 15 timeout=1800        # the host's ranger left the game
+assert ended 2 == 0
+assert gameover == 0
+set d day
+endturns day > $d timeout=300
+set d day
+endturns day > $d timeout=300
+set d day
+endturns day > $d timeout=300
+assert net:mismatched == 0
+assert ended 2 == 0
+shot client-last
+end

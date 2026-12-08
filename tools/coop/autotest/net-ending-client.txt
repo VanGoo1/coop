@@ -1,0 +1,43 @@
+# DECISIONS.md 2026-12-08 "Endings one human chooses", client side (with net-ending-host.txt): the
+# client's ranger docks at the ranger centre, takes its own victory dialogue, retires (the concert,
+# ending 15): its game end screen while the host plays on; Continue leaves the session.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+assert scriptmine:PC_final == 1
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor idle
+assert net:mismatched == 0
+dock rc
+endturns docked 2 == 1 timeout=900
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+wait 1500
+answers
+shot client-victory
+answer отставку
+wait 1000
+answers
+answer концерт
+wait 1000
+clickuntil 20 20 videos == 0
+waitfor screen=gameend timeout=60
+waitfor idle
+shot client-ending
+assert ended 2 == 15
+wait 30000                                 # the host plays days meanwhile
+click Ok                                   # Continue: the game is over here
+waitfor screen!=gameend timeout=60
+wait 2000
+assert net:connected == 0
+end

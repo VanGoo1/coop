@@ -825,6 +825,27 @@ and one PC_final scene for each human.
 - The victory over the last boss is shared, but every human gets their own PC_final scene and
   makes their own choice there.
 
+How it works (step 4, `CoopEndings.pas`), with 2+ humans:
+
+- PC_final is a per-human script (`CoopPerHumanScript`), like MS_Begin: every human has their own
+  victory dialogue at a ranger centre or the pirate base and their own choice.
+- A script's `EndGame` is that human's own ending (`TPlayer.CoopEnded`, `CoopEndReason`): every
+  scene of PC_final, PC_part6's honourable retirement (8). The human sees the game end screen; its
+  Continue goes on with the others (hot-seat: the next human's turn; a network host: the host's
+  screen, where End Turn is pressed by itself each day while a client is connected). A network
+  client leaves the session there. The ended human counts as busy for good
+  (`TGalaxy.IsHumanBusy`): never gets the turn, nobody waits for its orders, it is offered no
+  dialogues; its team lines go back to the galaxy for the next taker.
+- The world's endings end the game for every human (`TGalaxy.CoopGameOver`): PC_part7's EndGame
+  (the Coalition destroyed) and the Terron's conversion (`exit_end`). Also when the last human who
+  played ends their game. The host sends its galaxy to the clients at once; each copy shows the same
+  game end screen, and Continue leaves the session, as the original goes to the credits or scores.
+- No vote yet for the world's endings: the human who chooses one ends the game for all.
+- Saved at the end of the co-op block; protocol 32. A client tells the host by the command
+  `ckGameEnd`.
+- Tests: `ending-hotseat.txt`, `net-ending-*.txt` (a client retires), `net-hostending-*.txt` (the
+  host retires, the client plays on), `net-gameover-*.txt` (a world's ending reaches the client).
+
 ## 2026-12-08: Story lines belong to the team (as in Baldur's Gate 3)
 
 Replaces "The pirate story line stays one per galaxy" of the same day. The user weighed two

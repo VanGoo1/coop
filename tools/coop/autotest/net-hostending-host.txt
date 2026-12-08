@@ -1,0 +1,60 @@
+# DECISIONS.md 2026-12-08 "Endings one human chooses", host side (with net-hostending-client.txt):
+# the host's own ranger retires in its victory dialogue (PC_final, ending 15). After its game end
+# screen the host goes on computing the days for the client, its own End Turn pressed by itself;
+# when the client has left, the days stop.
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-hostending-host.txt -ClientScript tools/coop/autotest/net-hostending-client.txt -HostArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+cheat domiksdefeated
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the host's turn
+waitfor screen=starmap && nodialog && idle timeout=300
+dock rc
+endturns docked 1 == 1 && screen=ruinstalk && nodialog && idle timeout=900
+wait 1500
+answers
+shot host-victory
+answer отставку
+wait 1000
+answers
+answer концерт
+wait 1000
+clickuntil 20 20 videos == 0
+waitfor screen=gameend timeout=60
+waitfor idle
+shot host-ending
+assert ended 1 == 15
+assert gameover == 0
+click Ok                                   # Continue: the client plays on
+waitfor screen=ruinstalk timeout=60
+set d day
+waitfor day > $d timeout=300               # the host's End Turn by itself, the client's orders
+set d day
+waitfor day > $d timeout=300
+assert ended 1 == 15
+assert ended 2 == 0
+assert gameover == 0
+assert net:refused == 0
+assert net:mismatched == 0
+waitfor net:clients == 0 timeout=1800      # the client checked its days and left
+wait 3000
+set d day
+wait 5000
+assert day == $d                           # no client: the days stop
+shot host-last
+end

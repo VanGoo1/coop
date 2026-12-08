@@ -124,6 +124,7 @@ const
   ckStation = 19;
   ckMinigameResult = 20;
   ckCapsuleCall = 21;
+  ckGameEnd = 22;
 
   // Minigames whose result is a command (ckMinigameResult).
   mgTextQuest = 1;
@@ -266,6 +267,10 @@ procedure WriteItemSale(Buffer: TBufEC; Human: TPlayer; Item: TItem; Count, Pric
 // ckCapsuleCall: Human in its rescue capsule calls the rescue service now (TPlayer.CallRescueNow).
 procedure WriteCapsuleCall(Buffer: TBufEC; Human: TPlayer);
 
+// ckGameEnd (DECISIONS.md 2026-12-08, CoopEndings): Human chose the ending Reason in a script of its
+// copy: its own (it leaves the game) or, World, the game's for every human.
+procedure WriteGameEnd(Buffer: TBufEC; Human: TPlayer; Reason: Integer; World: Boolean);
+
 // The hangar's hull repair (Repair) or refuelling, Price paid.
 procedure WriteHangarService(Buffer: TBufEC; Human: TPlayer; Repair: Boolean; Price: Integer);
 
@@ -397,6 +402,7 @@ uses
   SysUtils,
   EC_Expression,
   GameDiagnostics,
+  CoopEndings,
   aMyFunction,
   Globals,
   GlobalsV,
@@ -558,6 +564,14 @@ procedure WriteCapsuleCall(Buffer: TBufEC; Human: TPlayer);
 begin
   Buffer.AddByte(ckCapsuleCall);
   Buffer.AddDWord(Human.Id);
+end;
+
+procedure WriteGameEnd(Buffer: TBufEC; Human: TPlayer; Reason: Integer; World: Boolean);
+begin
+  Buffer.AddByte(ckGameEnd);
+  Buffer.AddDWord(Human.Id);
+  Buffer.AddInt32(Reason);
+  Buffer.AddBoolean(World);
 end;
 
 procedure WriteHangarService(Buffer: TBufEC; Human: TPlayer; Repair: Boolean; Price: Integer);
@@ -4921,6 +4935,8 @@ var
   Count, UnitPrice, Price: Integer;
   Key, Note: WideString;
   Buy, Repair, InSpace: Boolean;
+  Reason: Integer;
+  World: Boolean;
 begin
   Result := False;
   case Kind of
@@ -5043,6 +5059,19 @@ begin
           Text := 'the rescue service called'
         else
           Text := 'no rescue capsule to call for';
+      end;
+    ckGameEnd:
+      begin
+        Reason := Buffer.GetInt32;
+        World := Buffer.GetBoolean;
+        CoopApplyEnding(Human, Reason, World);
+        Result := True;
+        // A world's ending: the session sends the galaxy to the clients and shows it on the host's
+        // screen once it is at rest (CoopSession.Tick).
+        if World then
+          Text := WideFormat('the game ends for every human: ending %d', [Reason])
+        else
+          Text := WideFormat('the human leaves the game: ending %d', [Reason]);
       end;
   else
     raise Exception.CreateFmt('unknown command %d', [Kind]);
