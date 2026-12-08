@@ -2,7 +2,8 @@
 # net-takeover-client.txt): the client takes over a line the host's human leads by talking with
 # its character, unless the line's quest item is in the host's human's hold. The host starts the
 # ruler's task PC_pla13 at the client's planet and gives it to its own human (a cheat: the
-# rangers start in different stars), with the task's offer. The client takes the offer in its
+# rangers start in different stars), with the task's offer, and makes the client's ranger a pirate
+# of rank 5 (the line's condition, CoopTeamLineOpenTo). The client takes the offer in its
 # government: the host repeats the client's dialogue, and the lead passes to the client on the
 # host's galaxy too. Then the host's human leads it again and gets its data disk (as if its text
 # quest was won); the client opens its government again and gets no dialogue of the script.
@@ -24,6 +25,8 @@ waitfor net:acked >= 1 timeout=120
 endturns planet 2 > 0 timeout=900          # the client's ranger is at its government's planet
 cheat script 2 PC_pla13
 cheat scriptowner PC_pla13 1               # the host's human leads it
+cheat pirateclan 2                         # the client meets the line's condition: a pirate
+cheat piraterank 2 5                       # of the rank PC_part6 gives the rulers' tasks at
 cheat scriptvar PC_pla13 max_days 100
 cheat scriptvar PC_pla13 request_dialog 1  # its offer at the client's government
 # The cheat started the script on the host only: the client's planet screen may send its scripts'

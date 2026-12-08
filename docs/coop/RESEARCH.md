@@ -935,6 +935,32 @@ DECISIONS.md, 2026-12-08 "A teammate takes a line's lead over by talking".
   `max_days`, else the task fails the next day): the next day's turn code puts it into the
   leader's hold.
 
+### A team line's condition (2026-12-08, after step 3)
+
+DECISIONS.md, 2026-12-08 "No leader to tell, no hint; a line only for a human who meets its
+condition".
+
+- The pirate career's scripts (unpacked `scripts.pkg`) start with `if(GetShipPirateRank(Player())<N)
+  GRun();` (PC_part1: `==0`, PC_part7 also `!PirateWin()`), offer their step at a pirate base when
+  `GetShipPirateRank(Player())==N-1` and the rank points are reached (PC_part1, PC_part6 and
+  PC_part7 also `ShipInPirateClan(Player())`), and raise the rank with
+  `while (GetShipPirateRank(Player())<N) RaisePirateRank(Player())` when it is done. PC_part0 offers
+  the clan (`ShipJoinsClan`, a hull into the base's storage) to a ranger not in it
+  (`!ShipInPirateClan`, `StatusPlayer()==-1`) and ends itself (`ShipOut`) in its turn code once its
+  `Player()` is in the clan. PC_part6's own dialogues at its ruler need rank 5.
+- The rulers' tasks PC_pla* check no rank or clan: PC_pla13 offers itself to whoever is at its
+  planet with `request_dialog` set, and takes the disk from whoever has it (`ItemIn(Disk,Player())`).
+- `ShipInPirateClan(Player())` reads `TPlayer.PirateClanReal`, another ship's `OwnerId = oiPirate`;
+  the rank is `TNormalShip.PirateRank`. Autotest cheats `pirateclan <human>`, `piraterank <human> <n>`.
+- The scripts of context 0 a new galaxy starts are unowned (`ScriptsStartUnowned`); their turn
+  code ran as the active human (`GetPlayer` without `CoopScriptPlayer`). `TakeOverScriptLead` now
+  gives a claimable one (`CoopTeamLineClaimable`) to the first human it shows a dialogue to (log
+  "<script>: <human> takes the lead (the first)"); `ScriptDialoguesOffered` checks the condition
+  for an unowned team line and for another human's.
+- Tests: `team-takeover.txt` (a human outside the clan and a pirate of rank 4 get no dialogue of
+  PC_pla13, a pirate of rank 5 takes it unowned), `net-takeover-*.txt` (the client a pirate of
+  rank 5).
+
 ### A client's script quests (2026-12-03, after `p6-owner`)
 
 DECISIONS.md, 2026-12-03. Protocol version 25.

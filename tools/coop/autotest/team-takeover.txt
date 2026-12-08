@@ -1,11 +1,15 @@
 # DECISIONS.md 2026-12-08 "Story lines belong to the team", step 3, hot-seat: a teammate takes a
-# line's lead over by talking with its character, unless the line's quest item is in another
-# human's hold. Both humans land at the same government planet; human 1 gets the ruler's task
-# PC_pla13 there (a cheat) and its offer. Human 2 opens the government: the offer is its, and so is
-# the script now. The task's data disk (the script's quest item) comes into human 2's hold as if
-# its text quest was won. Human 1 opens the government: with the disk in human 2's hold it gets no
-# dialogue of the script, whose dialogue code does not even run for it, and the lead stays with
-# human 2. Human 2 turns the disk in: the reward is its.
+# line's lead over by talking with its character if it meets the line's condition (a ruler's task
+# of the pirate career: a pirate of rank 5), unless the line's quest item is in another human's
+# hold. Both humans land at the same government planet; human 1, a pirate of rank 5 (cheats), gets
+# the ruler's task PC_pla13 there (a cheat) and its offer. Human 2 opens the government outside the
+# clan, then as a pirate of rank 4: no dialogue of the script either time. Its owner cleared, the
+# task is the galaxy's: human 2, now of rank 5, opens the government, the offer is its and so is
+# the script, the first to take it. The task's data disk (the script's quest item) comes into
+# human 2's hold as if its text quest was won. Human 1 opens the government: with the disk in
+# human 2's hold it gets no dialogue of the script, whose dialogue code does not even run for it,
+# and the lead stays with human 2. Human 2 turns the disk in: the reward is its. (Taking the lead
+# from another human with the condition met: net-takeover.)
 # ./tools/coop/autotest.ps1 -Script tools/coop/autotest/team-takeover.txt -GameArgs '--coop-players=2'
 waitfor screen=mainmenu timeout=120
 waitfor idle
@@ -44,14 +48,47 @@ land gov
 assert target 2 == $p                      # the same planet
 endturns planet 1 == $p && planet 2 == $p && human == 1 && screen=planet && nodialog && idle timeout=900
 # Human 1's task.
+cheat pirateclan 1
+cheat piraterank 1 5
 cheat script 1 PC_pla13
 assert scriptowner:PC_pla13 == 1
 cheat scriptvar PC_pla13 max_days 100
 cheat scriptvar PC_pla13 request_dialog 1  # its offer at the planet's government
 assert scriptitem:PC_pla13.Disk == -1
 endturns human == 2 && screen=planet && nodialog && idle timeout=300
-# Human 2 talks with the ruler: no item is held, so the offer is its and the lead passes to it.
+# Human 2 outside the pirate clan: the ruler's task of the pirate career is not for it.
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+answers
+shot h2-not-pirate
+assert govexit == 1                        # the government's own dialogue
 assert scriptowner:PC_pla13 == 1
+assert scriptvar:PC_pla13.request_dialog == 1   # the script's dialogue code did not run for human 2
+govanswer exit
+waitfor screen=planet timeout=60
+waitfor idle
+# A pirate below the rank the rulers' tasks come at.
+cheat pirateclan 2
+cheat piraterank 2 4
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+answers
+shot h2-rank4
+assert govexit == 1
+assert scriptowner:PC_pla13 == 1
+assert scriptvar:PC_pla13.request_dialog == 1
+govanswer exit
+waitfor screen=planet timeout=60
+waitfor idle
+# Rank 5, and the task the galaxy's (as the pirate career's scripts are at the start): human 2
+# talks with the ruler, no item is held, so the offer is its and the script too, the first to take it.
+cheat piraterank 2 5
+cheat scriptowner PC_pla13 0
+assert scriptowner:PC_pla13 == 0
 click PP_Gov
 waitfor screen=government timeout=60
 waitfor idle

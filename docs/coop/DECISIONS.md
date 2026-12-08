@@ -895,5 +895,26 @@ the lead.
 - Cargo a script counts (PC_pla12's food and technics) is not an item: any teammate can bring it.
 - The lead passes per script, not per line: a teammate who finishes one ruler's task (PC_pla*)
   does not take the pirate career (PC_part6) with it.
-- Not done: telling the former leader, a hint for the refused human, ranks and rewards of a team
-  line (still open).
+- Ranks and rewards of a team line: still open.
+
+## 2026-12-08: No leader to tell, no hint; a line only for a human who meets its condition
+
+The user's answers to the open points of step 3:
+
+- The former leader is not told anything special: the team has no leader, only the human the
+  line's script runs for now. It learns of the takeover as every other human does (the team's
+  journal, the news the scripts send).
+- A human refused for the quest item gets no hint who has it: the players work it out themselves.
+- A human gets a line, or takes it over, only if it meets the condition the line's own script
+  sets for its step (`CoopTeamLineOpenTo`). The pirate career's step PC_partN (N >= 1): in the
+  pirate clan, with at least the rank the step starts at (N - 1). The rulers' tasks PC_pla*
+  (PC_part6 gives them at rank 5): a pirate of rank 5 or more; their scripts check nothing of
+  the kind themselves, so before this a ranger outside the clan could take one over. No
+  condition for PC_part0 (the offer to a ranger outside the clan checks that itself),
+  PC_fem_rangers (its trust is computed from whoever leads it), PC_destroyer, the bosses' MS_*.
+- The team lines a new galaxy starts unowned (PC_part1..7, PC_fem_rangers, PC_destroyer) go to
+  the first human they show a dialogue to and who meets the condition. Before this they stayed
+  the galaxy's, so their turn code ran for whichever human was active (the host's on a network):
+  a client's pirate career would have counted the host's rank points. PC_part0 and the bosses'
+  MS_* stay the galaxy's. With one human nothing changes.
+- A leader's own line is not checked: one that leaves the clan keeps it, as in the original.

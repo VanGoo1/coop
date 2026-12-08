@@ -39,6 +39,18 @@ function TeamLineGroup(const FileName: WideString): WideString;
 // The line's title for the journal (localized).
 function TeamLineTitle(const Group: WideString): WideString;
 
+// Co-op (DECISIONS.md 2026-12-08, "A teammate takes a line's lead over"): Human (a TPlayer) meets
+// the line's own condition, the one the original's script sets for its step: the pirate career's
+// step PC_partN (N >= 1) only for a human in the pirate clan with at least the rank the step starts
+// at (N - 1); a ruler's task PC_pla* (PC_part6 gives them at rank 5) for a pirate of rank 5 or more.
+// The other lines have none: PC_part0 (the pirates' offer to a ranger outside the clan, which checks
+// that itself), PC_fem_rangers, PC_destroyer, the bosses' MS_*.
+function CoopTeamLineOpenTo(const FileName: WideString; Human: TObject): Boolean;
+// A team line's script that a new galaxy starts unowned and that goes to the first human it shows a
+// dialogue: PC_* but PC_part0 and PC_final. The bosses' MS_* stay open to all, PC_part0 too (its
+// turn code ends it once "its" human is a pirate, so it stays the galaxy's as before).
+function CoopTeamLineClaimable(const FileName: WideString): Boolean;
+
 // The script function DText (Append False) or DAddText (True) of Script (a TScript) gives the
 // dialogue Text, as the screen shows it.
 procedure TeamJournalText(Script: TObject; const Text: WideString; Append: Boolean);
@@ -108,6 +120,37 @@ begin
     Result := 'ruler'
   else
     Result := Name;
+end;
+
+function CoopTeamLineOpenTo(const FileName: WideString; Human: TObject): Boolean;
+var
+  Name: WideString;
+  Step, NeededRank: Integer;
+begin
+  Result := True;
+  if not (Human is TPlayer) then
+    Exit;
+  Name := BareName(FileName);
+  if Copy(Name, 1, 7) = 'PC_part' then
+  begin
+    Step := StrToIntDef(string(Copy(Name, 8, MaxInt)), 0);
+    if Step < 1 then
+      Exit;
+    NeededRank := Step - 1;
+  end
+  else if Copy(Name, 1, 6) = 'PC_pla' then
+    NeededRank := 5
+  else
+    Exit;
+  Result := TPlayer(Human).PirateClanReal and (Integer(TPlayer(Human).PirateRank) >= NeededRank);
+end;
+
+function CoopTeamLineClaimable(const FileName: WideString): Boolean;
+var
+  Name: WideString;
+begin
+  Name := BareName(FileName);
+  Result := CoopTeamLineScript(Name) and (Copy(Name, 1, 3) = 'PC_') and (Name <> 'PC_part0');
 end;
 
 function TeamLineTitle(const Group: WideString): WideString;
