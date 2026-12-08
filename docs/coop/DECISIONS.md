@@ -862,3 +862,18 @@ lead taken over by a teammate, 4) endings and a PC_final scene for each human.
 - The global variables of these scripts (`MS_Begin_*` and so on) are per human, saved in the
   co-op block (protocol 31). With one human nothing changes.
 - Test: `tools/coop/autotest/start-per-human.txt`.
+
+## 2026-12-08: The team's journal is a new tab with the whole talks (step 2, chosen by the user)
+
+The original has no journal of the story lines: the journal (F1) holds the player's own notes
+and the news, no script writes to it, and a line's course is seen only in its dialogues.
+
+- With 2+ humans the journal gets a third tab "Команда" / "Team" beside the notes and the news.
+  It lists the team's lines (the pirate career PC_part*, the rulers' tasks PC_pla*, the women's
+  corps PC_fem_rangers, PC_destroyer, and the talks with the bosses MS_Blazer, MS_Keller,
+  MS_Terron), the newest first, each with who leads it now.
+- Under a line, one record per talk (the line, the human talking and the day): every text the
+  character said and each answer the human chose, with the day, the human and the place.
+- The per-human start scripts (MS_Begin, MS_SB1, MS_SB2, MS_PB) and PC_final stay out.
+- The records belong to the galaxy (host-authoritative, saved in the co-op block); the host
+  writes them while it repeats a client's dialogue, the snapshots carry them to the clients.

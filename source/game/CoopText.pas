@@ -82,6 +82,17 @@ const
     '    BattleHostFailed=Внимание! Планетарное сражение прервано: его программа завершилась с ошибкой. Данные игры не пострадали, сражение не засчитано. Начать его заново?' + #13#10 +
     '    BattleHostFailedScript=Внимание! Планетарное сражение прервано: его программа завершилась с ошибкой. Данные игры не пострадали. Начать сражение заново? При отказе оно будет засчитано как проигранное.' + #13#10 +
     '    BattleHostFailedMenu=Внимание! Планетарное сражение прервано: его программа завершилась с ошибкой. Данные игры не пострадали.' + #13#10 +
+    '    TeamTab=Команда' + #13#10 +
+    '    TeamTitle=Журнал команды' + #13#10 +
+    '    TeamEmpty=Рейнджеры вашей команды ещё не брались за особые поручения. Здесь будут записаны их разговоры.' + #13#10 +
+    '    TeamLeads=ведёт <Name>' + #13#10 +
+    '    LinePirate=Пиратская карьера' + #13#10 +
+    '    LineRuler=Поручения правителей' + #13#10 +
+    '    LineWomen=Тайный женский корпус' + #13#10 +
+    '    LineDestroyer=«Тень империи»' + #13#10 +
+    '    LineBlazer=Блазер' + #13#10 +
+    '    LineKeller=Келлер' + #13#10 +
+    '    LineTerron=Террон' + #13#10 +
     '    HotSeat ^{' + #13#10 +
     '        Turn=Ход рейнджера <Player>.' + #13#10 +
     '    }' + #13#10 +
@@ -147,6 +158,17 @@ const
     '    BattleHostFailed=Attention! The planetary battle was interrupted: its program ended with an error. Game data is intact, and the battle does not count. Start it again?' + #13#10 +
     '    BattleHostFailedScript=Attention! The planetary battle was interrupted: its program ended with an error. Game data is intact. Start the battle again? If you refuse, it will count as lost.' + #13#10 +
     '    BattleHostFailedMenu=Attention! The planetary battle was interrupted: its program ended with an error. Game data is intact.' + #13#10 +
+    '    TeamTab=Team' + #13#10 +
+    '    TeamTitle=Team log' + #13#10 +
+    '    TeamEmpty=The rangers of your team have not taken on any special assignment yet. Their talks will be recorded here.' + #13#10 +
+    '    TeamLeads=led by <Name>' + #13#10 +
+    '    LinePirate=Pirate career' + #13#10 +
+    '    LineRuler=Rulers'' assignments' + #13#10 +
+    '    LineWomen=The secret women''s corps' + #13#10 +
+    '    LineDestroyer=Shadow of the Empire' + #13#10 +
+    '    LineBlazer=Blazer' + #13#10 +
+    '    LineKeller=Keller' + #13#10 +
+    '    LineTerron=Terron' + #13#10 +
     '    HotSeat ^{' + #13#10 +
     '        Turn=Ranger <Player>''s turn.' + #13#10 +
     '    }' + #13#10 +

@@ -1394,7 +1394,8 @@ uses
   fPanelMain,
   fGoodsShop2,
   fGalaxy2,
-  GI_GraphBuf;
+  GI_GraphBuf,
+  CoopTeamJournal;
 
 procedure SF_GRun(av: array of TVarEC; code: TCodeEC);
 begin
@@ -3938,10 +3939,14 @@ end;
 
 procedure SF_DText(av: array of TVarEC; code: TCodeEC);
 begin
-  if ScriptReplayActive then
-    Exit;
   if High(av) < 1 then
     raise Exception.Create('Error.Script DText');
+  // Co-op (DECISIONS.md 2026-12-08): the team's journal, also while the host repeats it.
+  TeamJournalText(CurrentScript,
+      ReplaceAllWideString(ReplaceAllWideString(av[1].AsString, '<clr>', TextHighlightColorTag), '<clrEnd>', EndColorTag),
+      False);
+  if ScriptReplayActive then
+    Exit;
   if GetPlayer.IsDockedToShip then
     RuinsTalkScreen.DialogText :=
         ReplaceAllWideString(ReplaceAllWideString(av[1].AsString, '<clr>', TextHighlightColorTag), '<clrEnd>', EndColorTag)
@@ -3955,10 +3960,13 @@ end;
 
 procedure SF_DAddText(av: array of TVarEC; code: TCodeEC);
 begin
-  if ScriptReplayActive then
-    Exit;
   if High(av) < 1 then
     raise Exception.Create('Error.Script DAddText');
+  TeamJournalText(CurrentScript,
+      ReplaceAllWideString(ReplaceAllWideString(av[1].AsString, '<clr>', TextHighlightColorTag), '<clrEnd>', EndColorTag),
+      True);
+  if ScriptReplayActive then
+    Exit;
   if GetPlayer.IsDockedToShip then
     RuinsTalkScreen.DialogText :=
         RuinsTalkScreen.DialogText
@@ -4004,6 +4012,7 @@ begin
   if High(av) < 1 then
     raise Exception.Create('Error.Script DAnswer');
   ScriptDialogEmit('answer:' + DialogAnswerKind(av[1].AsString), CurrentScript.CurrentAnswer);
+  TeamJournalAnswerBuilt(CurrentScript, CurrentScript.CurrentAnswer, av[1].AsString);
   if ScriptReplayActive then
     Exit;
   if GetPlayer.IsDockedToShip then

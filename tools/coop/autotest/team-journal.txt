@@ -1,0 +1,85 @@
+# DECISIONS.md 2026-12-08 "The team's journal", hot-seat: human 1 talks with PC_pla03's ruler (a
+# team line, started by a cheat at its government's planet) and declines the task; the talk is
+# one record of the team's journal, by human 1. The journal's third tab "Team" shows it to human 1
+# and, after the hand-over, to human 2. The start dialogues (MS_Begin) are not recorded.
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/team-journal.txt -GameArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+click Ok                                   # the intro's arrow, once the galaxy is made
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+assert teamlog == 0
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+assert teamlog == 0                        # the start script is each human's own, not a team line
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # the takeoff ends human 1's turn
+waitfor human == 2 timeout=120
+waitfor dialog
+key ENTER
+waitfor nodialog
+waitfor screen=ruinstalk timeout=60
+waitfor idle
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+endturns human == 1 && screen=starmap && nodialog && idle timeout=300
+land gov
+set p target 1
+endturns planet 1 == $p && human == 1 && screen=planet && nodialog && idle timeout=900
+cheat script 1 PC_pla03
+assert scriptowner:PC_pla03 == 1
+cheat scriptvar PC_pla03 request_dialog 1  # its dialogue at the planet's government
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+answers
+assert govexit == 0                        # the script's dialogue holds the government
+shot h1-dialogue
+answer 2                                   # "Нет, как-нибудь в другой раз."
+wait 1500
+answers
+teamjournal
+assert teamlog == 1
+assert teamlog:pc_pla03 == 1
+assert teamlogby:1 == 1
+assert teamlogby:2 == 0
+key F1
+waitfor idle
+wait 1000
+click ButTeam
+wait 1500
+dumpui
+shot h1-team
+click ButNews                              # and back: the original tabs still work
+wait 1000
+shot h1-news
+click ButTeam
+wait 1000
+click ButJournal
+wait 1000
+shot h1-notes
+key ESC
+waitfor idle
+endturns human == 2 && nodialog && idle timeout=300
+key F1
+waitfor idle
+wait 1000
+click ButTeam
+wait 1500
+shot h2-team
+assert teamlogby:1 == 1
+key ESC
+end

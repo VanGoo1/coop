@@ -69,5 +69,8 @@ waitfor net:applied > $n timeout=300
 waitfor idle
 assert net:mismatched == 0
 assert scriptowner:PC_pla03 == -1          # the script ended with its last dialogue
+teamjournal
+assert teamlog:pc_pla03 >= 1               # the team journal came with the host's snapshots
+assert teamlogby:2 == teamlog
 shot client-last
 end

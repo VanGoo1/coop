@@ -158,6 +158,7 @@ unit CoopAutotest;
 //                                  go on when there is none
 //   scripts                        log the script templates and the running scripts, with the
 //                                  planets whose government a script has a dialogue at
+//   teamjournal                    log the team journal's records (CoopTeamJournal), their texts
 //   dialogues                      log the scripts' dialogues that start now for the active human
 //                                  (runs every dialogue's code: for finding test cases)
 //   land <n|name|empty|gov|script|far|quest>   order the active human to land there (as a click
@@ -196,6 +197,8 @@ unit CoopAutotest;
 // constellations), station (the id of the station it is docked at, 0 if none), nodes (in the
 // ranger centres), carried (nodes in its hold), loan (its debt to a business centre), deposit,
 // policy (days of its medical policy left), stimulants (active), diseases (it has),
+// teamlog (the team journal's records, CoopTeamJournal), teamlog:<script> (those of a line's
+// script whose name has that text, e.g. pc_pla03), teamlogby:<n> (those of human n's talks),
 // scriptvar:<script>[@<n>].<variable> (a running script's integer variable; @n: human n's instance of a per-human script, else the active player's), scriptdialogs (the scripts' dialogues at planets' governments), scriptstate
 // (CoopDialogs.ScriptsFingerprint, 31 bits), govexit (1: the open government screen offers its
 // own exit, so no script's dialogue holds it), deadline (days to the deadline of its first quest
@@ -228,7 +231,7 @@ implementation
 
 uses
   Classes, SysUtils, Types, EC_Buf, ab_MainForm, ab_Ship, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
-  GI_MessageBox, GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
+  GI_MessageBox, GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, CoopTeamJournal, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
   fRuinsTalk, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot, aScriptFun, ab_Hit, EC_Struct;
 
 type
@@ -1487,6 +1490,27 @@ begin
       Exit(TPlanet(Star.Planets[I]));
 end;
 
+procedure LogTeamJournal;
+var
+  I: Integer;
+  Entry: TTeamJournalEntry;
+  Leader: UnicodeString;
+begin
+  if Galaxy = nil then
+    raise Exception.Create('no galaxy');
+  TestLog(Format('%d team journal records', [Galaxy.CoopTeamJournal.Count]));
+  for I := 0 to Galaxy.CoopTeamJournal.Count - 1 do
+  begin
+    Entry := TTeamJournalEntry(Galaxy.CoopTeamJournal[I]);
+    Leader := '';
+    if Entry.Leader is TPlayer then
+      Leader := TPlayer(Entry.Leader).Name;
+    TestLogW(UnicodeString(Format('  %d. ', [I + 1])) + Entry.Template + ', ' + Leader + ', day '
+        + UnicodeString(IntToStr(Entry.Turn)) + ', ' + Entry.Place + ':');
+    TestLogW('    ' + UnicodeStringReplace(Entry.Text, #13#10, ' | ', [rfReplaceAll]));
+  end;
+end;
+
 procedure LogScripts;
 var
   I, J, K: Integer;
@@ -1586,6 +1610,29 @@ begin
     Exit;
   end;
   raise Exception.CreateFmt('no running script %s', [ScriptName]);
+end;
+
+// The team journal's records: all (teamlog), of a script (teamlog:<text in its name>) or of a
+// human's talks (teamlogby:<n>).
+function TeamLogCount(const Word: string): Integer;
+var
+  I, Number: Integer;
+  Entry: TTeamJournalEntry;
+begin
+  Result := 0;
+  Number := 0;
+  if Copy(Word, 1, 10) = 'teamlogby:' then
+    Number := StrToInt(Copy(Word, 11, MaxInt));
+  for I := 0 to Galaxy.CoopTeamJournal.Count - 1 do
+  begin
+    Entry := TTeamJournalEntry(Galaxy.CoopTeamJournal[I]);
+    if (Copy(Word, 1, 8) = 'teamlog:')
+        and (Pos(Copy(Word, 9, MaxInt), LowerCase(string(Entry.Template))) = 0) then
+      Continue;
+    if (Number > 0) and (Galaxy.HumanPlayers.IndexOf(Entry.Leader) + 1 <> Number) then
+      Continue;
+    Inc(Result);
+  end;
 end;
 
 // A running script's integer variable, Which = <script>[@<human>].<variable>.
@@ -1898,6 +1945,12 @@ begin
     raise ENoGalaxy.Create('no galaxy');
   if Word = 'scriptdialogs' then
     Exit(ScriptDialogueCount(nil));
+  if (Word = 'teamlog') or (Copy(Word, 1, 8) = 'teamlog:') or (Copy(Word, 1, 10) = 'teamlogby:') then
+  begin
+    if (Galaxy = nil) or CoopSnapshotLoadPending then
+      raise ENoGalaxy.Create('no galaxy');
+    Exit(TeamLogCount(Word));
+  end;
   if Copy(Word, 1, 10) = 'scriptvar:' then
   begin
     if (Galaxy = nil) or CoopSnapshotLoadPending then
@@ -3192,6 +3245,8 @@ begin
       LogStations
     else if Command = 'scripts' then
       LogScripts
+    else if Command = 'teamjournal' then
+      LogTeamJournal
     else if Command = 'dialogues' then
       LogStartingDialogues
     else if Command = 'shopbuy' then

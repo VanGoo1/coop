@@ -245,6 +245,9 @@ type
     // Replaces the original PlayerRangerIndex, an index into Rangers kept for the single
     // player. GetPlayer is the local/active one of them; IsHumanPlayer asks this list.
     HumanPlayers: TList;
+    // Co-op (DECISIONS.md 2026-12-08): the talks of the team's story lines (TTeamJournalEntry,
+    // owned; CoopTeamJournal). Saved at the end of the co-op block.
+    CoopTeamJournal: TList;
     // Co-op: stars that the last Galaxy.NextDay left out because a human other than the
     // active player is there (TStar, not owned). Like the player's star they are simulated
     // after the orders: ProcessPlayerStarTurn calls RunDeferredHumanStars. Saved in the
@@ -979,6 +982,7 @@ uses
   EC_CacheBuf,
   fPlanetQuest,
   aScript,
+  CoopTeamJournal,
   aItem,
   aKling,
   aMissile,
@@ -1100,6 +1104,7 @@ begin
 {$ENDIF}
   GameEndReason := gerDefault;
   HumanPlayers := TList.Create;
+  CoopTeamJournal := TList.Create;
   DeferredHumanStars := TList.Create;
   PreparedDeferredStars := TList.Create;
   for I := 0 to 8 do
@@ -1336,6 +1341,8 @@ begin
   PreparedDeferredStars.Free;
   HumanPlayers.Free;
   HumanPlayers := nil;
+  ClearTeamJournal(CoopTeamJournal);
+  FreeAndNil(CoopTeamJournal);
   inherited Destroy;
 end;
 
@@ -3707,6 +3714,8 @@ begin
     Buffer.AddByte(Byte(HumanPlayers.IndexOf(TPlayer(HumanPlayers[I]).CapsuleCarrier) + 1));
   // DECISIONS.md 2026-12-08: each human's values of the per-human scripts' global variables.
   SavePerHumanScriptVariables(Buffer, HumanPlayers);
+  // DECISIONS.md 2026-12-08: the team's journal.
+  SaveTeamJournal(Buffer, CoopTeamJournal, HumanPlayers);
 end;
 
 // Checklist p6-owner: each script's owner in Scripts order (the human's ship id, 0 for a script
@@ -4490,6 +4499,9 @@ begin
     LoadPerHumanScriptVariables(Buffer, HumanPlayers);
   if HumanPlayers.IndexOf(Active) >= 0 then
     SwitchPerHumanScriptVariables(Active, HumanPlayers);
+  ClearTeamJournal(CoopTeamJournal);
+  if not Buffer.IsAtEnd then
+    LoadTeamJournal(Buffer, CoopTeamJournal, HumanPlayers);
   // Stage 48 refreshed only the active player's star (the global Galaxy is not set during
   // the load, so TStar.RefreshMovementStepParameters cannot see the other humans).
   for I := 0 to HumanPlayers.Count - 1 do

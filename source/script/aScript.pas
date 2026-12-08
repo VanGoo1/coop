@@ -865,7 +865,8 @@ uses
   aTranclucator,
   aWarrior,
   CoopCommands,
-  CoopSession;
+  CoopSession,
+  CoopTeamJournal;
 
 procedure AddScriptCallHistory(E: Exception);
 var
@@ -3201,6 +3202,8 @@ begin
     Exit;
   if (Index < 0) or (Index >= DialogAnswers.Count) then
     raise Exception.Create(AnsiString('Error.Script.CallDialogAnswerCode ' + ScriptFileName));
+  // Co-op (DECISIONS.md 2026-12-08): the chosen answer into the team's journal.
+  TeamJournalAnswerChosen(Self, Index);
   try
     TScriptDialogAnswer(DialogAnswers[Index]).ActionCode.Run(ScriptProcess);
   except

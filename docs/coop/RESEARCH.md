@@ -872,6 +872,37 @@ DECISIONS.md, 2026-12-08 "Each human has their own start scripts". Protocol vers
   (holder's index + 1, then for each human a flag and its set).
 - Second human's MS_Begin init runs with `ScriptUiMuted` (as any script run as a non-active
   human): its Tips and similar UI calls are not shown.
+- Autotest: `scriptvar:<script>@<n>.<var>` and `cheat scriptvar <script>@<n> ...` reach human n's
+  instance of a per-human script; without `@` the active player's.
+
+### The team's journal (2026-12-08, step 2 of the team lines)
+
+DECISIONS.md, 2026-12-08 "The team's journal". Protocol version 31 (the same save block).
+
+- The original has no quest log of the story lines. The journal screen (`TfJournal`, F1) shows
+  the player's notes (`JournalRecords`) and news (`NewsEntries`); no script of `scripts.pkg`
+  calls `AddJournalRecord` (all 50 streams checked). Government quests (`TRanger.Quests`) are
+  shown only at the planets. A line's course is seen only in its dialogues.
+- A dialogue's texts come from the script functions `DText` (replaces the text) and `DAddText`
+  (appends) in the message code; the answers from `DAnswer` in each answer's `AnswerCode`
+  (`BuildDialogAnswer`), its argument the shown text, or a keyword with `~` and the text
+  (`planet~Приступим прямо сейчас.`, `hangar~`, `exit`...). A chosen answer runs
+  `TScript.ExecuteDialogAnswer(Index)` on every screen, keyword answers of the government too
+  (fGov `RunScriptAnswer*` -> `CoopExecuteDialogAnswer`).
+- Their arguments are computed also while the host repeats a client's dialogue
+  (`ScriptReplayActive`), only the screen part is skipped; so `CoopTeamJournal` records there:
+  the host's galaxy gets the client's talks, the snapshots carry them (checked in
+  `net-scriptdialogquest`: two talks of the client's PC_pla03, the same on both copies).
+- Journal screen layout (1024x768): `ButJournal` 331,598 92x42, `ButNews` 412,603 97x45,
+  `ButFormClose` 686,598, `AddRecord` 67x21 (its caption is a label, so its images take any
+  text). The new `ButTeam` (a copy of AddRecord, caption `Coop.TeamTab`) sits at 554,603.
+- Save: at the end of the co-op block, after the per-human script variables: i32 count, each
+  wide-Z template, byte leader (index in HumanPlayers + 1), i32 turn, wide-Z place, wide-Z text.
+- Autotest values `teamlog`, `teamlog:<text in the script's name>`, `teamlogby:<n>`; command
+  `teamjournal` logs the records.
+- `net-keller` failed once (run 20261208-131526-net, not reproduced in the next run): the
+  client's order "hole (5)" became "follow (848)" during day 303 on the host, so the ranger
+  never reached Keller's hole; the test waits for the arcade until its timeout. Unexplained.
 
 ### A client's script quests (2026-12-03, after `p6-owner`)
 

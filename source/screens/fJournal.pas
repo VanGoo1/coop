@@ -9,6 +9,7 @@ uses
   EC_BlockPar,
   GI_MessageLoop,
   GI_PanelScrollBar,
+  GI_GraphButton,
   Types,
   fPanelMain;
 
@@ -20,6 +21,9 @@ type
     InfoPanel: TPanelScrollBarGI;
     ContentHeight: Integer;
     JournalSelected: Boolean;
+    // Co-op (DECISIONS.md 2026-12-08): the third tab, the team's journal (2+ humans only).
+    TeamSelected: Boolean;
+    TeamButton: TGraphButtonGI;
     procedure OnOpen; override;
     procedure OnClose; override;
     procedure ProcessCallbackTimers; override;
@@ -51,6 +55,10 @@ type
     procedure ClearInputClicked(Sender: TObjectGI);
     procedure CopyInputClicked(Sender: TObjectGI);
     procedure PasteInputClicked(Sender: TObjectGI);
+    procedure EnsureTeamButton;
+    procedure TeamClicked(Sender: TObjectGI);
+    procedure ShowCurrentTab;
+    procedure RebuildTeamEntries;
   end;
 
 function RunJournal(ParentLoop: TMessageLoopGI): Boolean;
@@ -74,7 +82,6 @@ uses
   GI_Edit,
   GI_Image,
   GI_GraphBuf,
-  GI_GraphButton,
   GI_Label,
   GI_GAI,
   GI_MessageBox,
@@ -85,6 +92,7 @@ uses
   aGalaxyStruct,
   aConst,
   aMyFunction,
+  CoopTeamJournal,
   fStarMap,
   fGov,
   GlobalsV,
@@ -166,8 +174,8 @@ begin
     AutoScrollText := True;
     ClearFocusOnEnter := False;
   end;
-  JournalSelected := not JournalSelected;
-  ToggleJournalNews(nil);
+  EnsureTeamButton;
+  ShowCurrentTab;
   if GetPlayer <> nil then
     GetPlayer.ScriptItemsAct(satOnEnteringForm, nil, nil, 0);
   Galaxy.PrimeIntegrityChecksum(201);
@@ -392,19 +400,173 @@ end;
 
 procedure TfJournal.ToggleJournalNews(Sender: TObjectGI);
 begin
-  JournalSelected := not JournalSelected;
+  // Co-op: from the team's tab a button opens its own tab; without it the original toggle.
+  if TeamSelected and (Sender <> nil) then
+    JournalSelected := Sender = GetByName('ButJournal')
+  else
+    JournalSelected := not JournalSelected;
+  TeamSelected := False;
+  ShowCurrentTab;
+end;
+
+procedure TfJournal.ShowCurrentTab;
+var
+  Notes: Boolean;
+begin
+  if (TeamButton = nil) or not TeamButton.Active then
+    TeamSelected := False;
+  Notes := JournalSelected and not TeamSelected;
   RefreshTelevisionAnimation(nil);
-  (GetByName('ButJournal') as TGraphButtonGI).SetDisabled(JournalSelected);
-  (GetByName('ButNews') as TGraphButtonGI).SetDisabled(not JournalSelected);
-  GetByName('PanelJournal').SetActive(JournalSelected);
-  if JournalSelected then
+  (GetByName('ButJournal') as TGraphButtonGI).SetDisabled(Notes);
+  (GetByName('ButNews') as TGraphButtonGI).SetDisabled(not JournalSelected and not TeamSelected);
+  if TeamButton <> nil then
+    TeamButton.SetDisabled(TeamSelected);
+  GetByName('PanelJournal').SetActive(Notes);
+  if Notes then
     SetFocusedControl(GetByName('TextRecord'))
   else
     SetFocusedControl(nil);
-  if not JournalSelected then
+  if TeamSelected then
+    RebuildTeamEntries
+  else if not JournalSelected then
     RebuildNewsEntries
   else
     RebuildJournalEntries;
+end;
+
+procedure TfJournal.TeamClicked(Sender: TObjectGI);
+begin
+  TeamSelected := True;
+  ShowCurrentTab;
+end;
+
+// Co-op: the "Team" button between the news button and the close button, made like the add
+// button of the notes (its images, its caption's font and colours); only with 2+ humans.
+procedure TfJournal.EnsureTeamButton;
+var
+  Model, News, CloseButton: TGraphButtonGI;
+  Size: Types.TPoint;
+  Left, Right: Integer;
+begin
+  if TeamButton = nil then
+  begin
+    Model := GetByName('AddRecord') as TGraphButtonGI;
+    News := GetByName('ButNews') as TGraphButtonGI;
+    TeamButton := TGraphButtonGI.Create(News.Parent);
+    TeamButton.SetName('ButTeam');
+    if Model.ImageNormal <> nil then
+      TeamButton.SetImageNormalPath(Model.ImageNormal.GetImagePath);
+    if Model.ImageNormalActive <> nil then
+      TeamButton.SetImageNormalActivePath(Model.ImageNormalActive.GetImagePath);
+    if Model.ImageDown <> nil then
+      TeamButton.SetImageDownPath(Model.ImageDown.GetImagePath);
+    if Model.ImageDisabled <> nil then
+      TeamButton.SetImageDisabledPath(Model.ImageDisabled.GetImagePath)
+    else if Model.ImageDown <> nil then
+      TeamButton.SetImageDisabledPath(Model.ImageDown.GetImagePath);
+    TeamButton.SetSize(TeamButton.GetMaxStateImageSize);
+    TeamButton.HitKind := gbhRect;
+    TeamButton.UpOnlyDown := True;
+    TeamButton.ClickSound := Model.ClickSound;
+    TeamButton.SetKind(gbkDisable);
+    TeamButton.CaptionAlignX := taxCenter;
+    TeamButton.CaptionAlignY := tayCenterEx;
+    if Model.CaptionLabel <> nil then
+      TeamButton.SetCaptionFontName(Model.CaptionLabel.FontCache.CacheKey)
+    else
+      TeamButton.SetCaptionFontName(SmallFontName);
+    TeamButton.CaptionColors := Model.CaptionColors;
+    TeamButton.CaptionShadowColors := Model.CaptionShadowColors;
+    TeamButton.SetCaption(LocalizedText('Coop.TeamTab'));
+    TeamButton.SetCaptionColor(Model.CaptionColors[0]);
+    TeamButton.UpdateStateImagePlacement;
+    TeamButton.UpdateStateVisuals;
+    TeamButton.UpCallback := TeamClicked;
+    LogGameMessage(gllInfo, 'coop', 'Journal: the team tab button made like AddRecord (its caption: '
+        + BoolToStr(Model.CaptionLabel <> nil, True) + ')');
+  end;
+  // Between the news button and the close button, at the news button's height.
+  News := GetByName('ButNews') as TGraphButtonGI;
+  CloseButton := GetByName('ButFormClose') as TGraphButtonGI;
+  News.UpdateAbsolutePosition;
+  CloseButton.UpdateAbsolutePosition;
+  News.Parent.UpdateAbsolutePosition;
+  Size := TeamButton.ClientSize;
+  Left := News.AbsolutePosition.X + News.ClientSize.X;
+  Right := CloseButton.AbsolutePosition.X;
+  TeamButton.SetPosition(Types.Point((Left + Right - Size.X) div 2 - News.Parent.AbsolutePosition.X,
+      News.LocalPosition.Y + (News.ClientSize.Y - Size.Y) div 2));
+  TeamButton.SetActive((Galaxy <> nil) and (Galaxy.HumanPlayers.Count > 1));
+end;
+
+procedure TfJournal.RebuildTeamEntries;
+var
+  Entries: TList;
+  I, J, K: Integer;
+  Entry: TTeamJournalEntry;
+  Group, Title, Leader: WideString;
+  Names: array of WideString;
+  Script: TScript;
+begin
+  ClearEntries;
+  AddEntrySpacing(10);
+  AddEntryText(LocalizedText('Coop.TeamTitle'), taxCenter, NormalBoldFontName);
+  AddEntrySpacing(10);
+  Entries := TeamJournalEntries;
+  if (Entries = nil) or (Entries.Count = 0) then
+  begin
+    AddEntryText(LocalizedText('Coop.TeamEmpty'), taxCenter, '');
+    FinishEntries;
+    Exit;
+  end;
+  // The lines, the one talked about last first.
+  SetLength(Names, 0);
+  for I := Entries.Count - 1 downto 0 do
+  begin
+    Group := TeamLineGroup(TTeamJournalEntry(Entries[I]).Template);
+    K := -1;
+    for J := 0 to High(Names) do
+      if Names[J] = Group then
+        K := J;
+    if K < 0 then
+    begin
+      SetLength(Names, Length(Names) + 1);
+      Names[High(Names)] := Group;
+    end;
+  end;
+  for J := 0 to High(Names) do
+  begin
+    // Who leads the line now: the owner of its last running script.
+    Leader := '';
+    for I := 0 to Galaxy.Scripts.Count - 1 do
+    begin
+      Script := TScript(Galaxy.Scripts[I]);
+      if (TeamLineGroup(Script.ScriptFileName) = Names[J]) and (Script.CoopOwner is TPlayer) then
+        Leader := TPlayer(Script.CoopOwner).Name;
+    end;
+    Title := TeamLineTitle(Names[J]);
+    if Leader <> '' then
+      Title := Title + ' - ' + ReplaceAllWideString(LocalizedText('Coop.TeamLeads'), '<Name>', Leader);
+    AddEntryHeading(WrapTextInColor(Title, TextHighlightColorTag), '', 0, 0);
+    AddEntrySpacing(6);
+    for I := Entries.Count - 1 downto 0 do
+    begin
+      Entry := TTeamJournalEntry(Entries[I]);
+      if TeamLineGroup(Entry.Template) <> Names[J] then
+        Continue;
+      Leader := '';
+      if Entry.Leader is TPlayer then
+        Leader := TPlayer(Entry.Leader).Name;
+      AddEntryText(WrapTextInColor(Galaxy.FormatTurnDate(Entry.Turn), TextHighlightColorTag) + ', '
+          + Leader + ', ' + Entry.Place, taxLeft, SmallFontName);
+      AddEntryText(Entry.Text, taxAuto, '');
+      AddEntrySpacing(12);
+    end;
+    AddEntrySpacing(10);
+  end;
+  for I := 1 to 12 do
+    AddEntryText(' .', taxCenter, '');
+  FinishEntries;
 end;
 
 procedure TfJournal.MainPanelMouseDown(Sender: TObjectGI; KeyState: Cardinal; Point: TPoint);
@@ -428,9 +590,15 @@ begin
   if not IsVirtualKeyDown(VK_SHIFT) and not IsVirtualKeyDown(VK_MENU) then
   begin
     if IsVirtualKeyDown(VK_CONTROL) and (Key = VK_DELETE) then
-      ClearEntriesConfirmed
+    begin
+      if not TeamSelected then
+        ClearEntriesConfirmed;
+    end
     else if IsVirtualKeyDown(VK_CONTROL) and (Key = VK_INSERT) then
-      ExportEntriesConfirmed
+    begin
+      if not TeamSelected then
+        ExportEntriesConfirmed;
+    end
     else if not IsVirtualKeyDown(VK_CONTROL) then
     begin
       Position := InfoPanel.VerticalScrollBar.Position;
@@ -452,7 +620,7 @@ begin
         if not JournalSelected then
           InfoPanel.SetScrollOffset(Types.Point(0, 0));
       end
-      else if (Key = VK_RETURN) and JournalSelected then
+      else if (Key = VK_RETURN) and JournalSelected and not TeamSelected then
         AddRecordClicked(nil)
       else if (Key = VK_ESCAPE) or (Key = VK_F1) then
         CloseClicked(nil);
