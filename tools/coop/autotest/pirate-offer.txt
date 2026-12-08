@@ -1,0 +1,83 @@
+# DECISIONS.md 2026-12-08 "Every human may join the pirates", hot-seat: the pirates' offer to join
+# the clan (PC_part0, with a hull into the base's storage as a gift) is each human's own. Both
+# humans have their instance from the new galaxy on. Both, of a pirate career (a cheat: the offer
+# needs it), dock at the test pirate base of the start star. Human 1 joins: its instance ends with
+# the next day, human 2's goes on. Human 2 joins too and gets its own hull.
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/pirate-offer.txt -GameArgs '--coop-players=2','--coop-test-stations','--coop-test-pirate-base'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+click Ok                                   # the intro's arrow, once the galaxy is made
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+assert scriptcount:PC_part0 == 2           # one for each human from the start
+assert scriptmine:PC_part0 == 1
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # the takeoff ends human 1's turn
+waitfor human == 2 timeout=120
+waitfor dialog
+key ENTER
+waitfor nodialog
+waitfor screen=ruinstalk timeout=60
+waitfor idle
+assert scriptmine:PC_part0 == 1
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+endturns human == 1 && screen=starmap && nodialog && idle timeout=300
+cheat career 1 pirate
+dock pb
+endturns human == 2 && screen=starmap && nodialog && idle timeout=300
+cheat career 2 pirate
+dock pb
+endturns docked 1 == 1 && docked 2 == 1 && human == 1 && screen=ruinstalk && nodialog && idle timeout=900
+# Human 1 joins.
+wait 1500
+assert pirateclan 1 == 0
+set s1 stored 1
+answers
+shot h1-pb
+answer Вступить
+wait 1000
+answers
+answer уверен
+wait 1000
+answers
+shot h1-joined
+assert pirateclan 1 == 1
+assert stored 1 > $s1                      # the hull in the base's storage
+assert pirateclan 2 == 0
+assert scriptcount:PC_part0 == 2
+endturns human == 2 && screen=ruinstalk && nodialog && idle timeout=300
+# Human 2: its own offer.
+wait 1500
+assert pirateclan 2 == 0
+assert scriptmine:PC_part0 == 1
+set s2 stored 2
+answers
+shot h2-pb
+answer Вступить
+wait 1000
+answers
+answer уверен
+wait 1000
+answers
+shot h2-joined
+assert pirateclan 2 == 1
+assert stored 2 > $s2
+set d day
+endturns day > $d && human == 1 && idle timeout=300
+assert scriptcount:PC_part0 == 0           # both offers ended with their humans in the clan
+end

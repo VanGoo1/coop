@@ -97,6 +97,7 @@ var
   Item: TEquipment;
   Player: TPlayer;
   Stage, Value: Integer;
+  Saved: TObject;
   Center: TPointF;
   StartStar: TStar;
   OwnerId: TOwnerId;
@@ -1021,6 +1022,19 @@ begin
       end;
     end;
     RunGlobalScriptsForContext(GetPlayer.CurrentStar, 0);
+    // Co-op (DECISIONS.md 2026-12-08): the global scripts again for each further human, where they
+    // start only the ones every human has for themself (PC_part0, the pirates' offer).
+    for I := 1 to Galaxy.HumanPlayers.Count - 1 do
+    begin
+      Saved := EnterScriptPlayer(Galaxy.HumanPlayers[I]);
+      ScriptStartPerHumanPass := True;
+      try
+        RunGlobalScriptsForContext(TPlayer(Galaxy.HumanPlayers[I]).CurrentStar, 0);
+      finally
+        ScriptStartPerHumanPass := False;
+        LeaveScriptOwner(Saved);
+      end;
+    end;
     NewGameGenerationStage := 8;
     LogGameMessage(
         gllInfo,

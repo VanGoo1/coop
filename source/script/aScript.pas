@@ -638,7 +638,8 @@ function EnterScriptPlayer(Player: TObject): TObject;
 
 // Co-op (DECISIONS.md 2026-12-08): a script every human of a co-op galaxy runs for themself, one
 // instance each (the start's MS_Begin and the science base's and the bar's tales: MS_SB1,
-// MS_SB2, MS_PB). Other scripts have one instance per galaxy, as in the original.
+// MS_SB2, MS_PB; the pirates' offer to join the clan with a hull as a gift, PC_part0). Other
+// scripts have one instance per galaxy, as in the original.
 function CoopPerHumanScript(const TemplateName: WideString): Boolean;
 
 // The running instance of the template TemplateIndex that script code means, as an index into
@@ -986,7 +987,8 @@ begin
   if Copy(Name, 1, 7) = 'Script.' then
     Name := Copy(Name, 8, MaxInt);
   Result := (Galaxy <> nil) and (Galaxy.HumanPlayers.Count > 1)
-      and ((Name = 'MS_Begin') or (Name = 'MS_SB1') or (Name = 'MS_SB2') or (Name = 'MS_PB'));
+      and ((Name = 'MS_Begin') or (Name = 'MS_SB1') or (Name = 'MS_SB2') or (Name = 'MS_PB')
+      or (Name = 'PC_part0'));
 end;
 
 function ActiveScriptIndexOf(TemplateIndex: Integer): Integer;
@@ -1961,6 +1963,11 @@ begin
         and CoopPerHumanScript(TScriptTemplUnit(ScriptTemplates[I]).Name)
         and (ActiveScriptIndexOf(I) < 0) then
       Candidates.Add(ScriptTemplates[I]);
+  // Co-op: the new galaxy's global scripts again for a further human start only the per-human ones.
+  if ScriptStartPerHumanPass then
+    for I := Candidates.Count - 1 downto 0 do
+      if not CoopPerHumanScript(TScriptTemplUnit(Candidates[I]).Name) then
+        Candidates.Delete(I);
   for I := 0 to Candidates.Count - 1 do
   begin
     Template := Candidates[I];

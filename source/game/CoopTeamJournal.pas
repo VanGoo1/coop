@@ -31,8 +31,9 @@ const
   MaxTeamJournalEntries = 2000;
   MaxTeamJournalEntryLength = 60000;
 
-// A script of the team's lines: PC_* but PC_final, and the bosses' MS_Blazer, MS_Keller and
-// MS_Terron. FileName with or without the 'Script.' prefix.
+// A script of the team's lines: PC_* but PC_final and PC_part0 (the pirates' offer, each human's
+// own), and the bosses' MS_Blazer, MS_Keller and MS_Terron. FileName with or without the 'Script.'
+// prefix.
 function CoopTeamLineScript(const FileName: WideString): Boolean;
 // The line a team script belongs to: 'pirate' (PC_part*), 'ruler' (PC_pla*), else its bare name.
 function TeamLineGroup(const FileName: WideString): WideString;
@@ -43,12 +44,10 @@ function TeamLineTitle(const Group: WideString): WideString;
 // the line's own condition, the one the original's script sets for its step: the pirate career's
 // step PC_partN (N >= 1) only for a human in the pirate clan with at least the rank the step starts
 // at (N - 1); a ruler's task PC_pla* (PC_part6 gives them at rank 5) for a pirate of rank 5 or more.
-// The other lines have none: PC_part0 (the pirates' offer to a ranger outside the clan, which checks
-// that itself), PC_fem_rangers, PC_destroyer, the bosses' MS_*.
+// The other lines have none: PC_fem_rangers, PC_destroyer, the bosses' MS_*.
 function CoopTeamLineOpenTo(const FileName: WideString; Human: TObject): Boolean;
 // A team line's script that a new galaxy starts unowned and that goes to the first human it shows a
-// dialogue: PC_* but PC_part0 and PC_final. The bosses' MS_* stay open to all, PC_part0 too (its
-// turn code ends it once "its" human is a pirate, so it stays the galaxy's as before).
+// dialogue: PC_* but PC_part0 and PC_final. The bosses' MS_* stay open to all.
 function CoopTeamLineClaimable(const FileName: WideString): Boolean;
 
 // The script function DText (Append False) or DAddText (True) of Script (a TScript) gives the
@@ -105,7 +104,7 @@ var
   Name: WideString;
 begin
   Name := BareName(FileName);
-  Result := ((Copy(Name, 1, 3) = 'PC_') and (Name <> 'PC_final'))
+  Result := ((Copy(Name, 1, 3) = 'PC_') and (Name <> 'PC_final') and (Name <> 'PC_part0'))
       or (Name = 'MS_Blazer') or (Name = 'MS_Keller') or (Name = 'MS_Terron');
 end;
 

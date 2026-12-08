@@ -1,0 +1,37 @@
+# DECISIONS.md 2026-12-08 "Every human may join the pirates", host side (with
+# net-pirateoffer-client.txt): the client's ranger, of a pirate career (a cheat on both copies:
+# the offer needs it), takes its own pirates' offer (PC_part0) at the test pirate base of the start
+# star and joins the clan. The host repeats the client's dialogue: the client's ranger in the clan
+# and the hull in its storage there on the host's galaxy too; the client's offer ends with the
+# next day, the host's own goes on.
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-pirateoffer-host.txt -ClientScript tools/coop/autotest/net-pirateoffer-client.txt -HostArgs '--coop-players=2','--coop-test-stations','--coop-test-pirate-base' -ClientArgs '--coop-test-stations','--coop-test-pirate-base'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+assert scriptcount:PC_part0 == 2           # one for each human
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+cheat career 2 pirate
+endturns pirateclan 2 == 1 timeout=1800    # the client joined; the host repeated its dialogue
+assert stored 2 >= 1                       # the gift hull in its storage at the base
+assert pirateclan 1 == 0
+assert net:refused == 0
+set d day
+endturns day > $d timeout=600
+assert scriptcount:PC_part0 == 1           # the client's offer ended, the host's goes on
+assert scriptmine:PC_part0 == 1
+endturns net:clients == 0 timeout=1800     # until the client has checked the next day and left
+assert net:refused == 0
+assert net:mismatched == 0
+waitfor idle
+shot host-last
+end

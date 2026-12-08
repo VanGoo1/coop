@@ -910,11 +910,25 @@ The user's answers to the open points of step 3:
   pirate clan, with at least the rank the step starts at (N - 1). The rulers' tasks PC_pla*
   (PC_part6 gives them at rank 5): a pirate of rank 5 or more; their scripts check nothing of
   the kind themselves, so before this a ranger outside the clan could take one over. No
-  condition for PC_part0 (the offer to a ranger outside the clan checks that itself),
-  PC_fem_rangers (its trust is computed from whoever leads it), PC_destroyer, the bosses' MS_*.
+  condition for PC_fem_rangers (its trust is computed from whoever leads it), PC_destroyer, the
+  bosses' MS_*.
 - The team lines a new galaxy starts unowned (PC_part1..7, PC_fem_rangers, PC_destroyer) go to
   the first human they show a dialogue to and who meets the condition. Before this they stayed
   the galaxy's, so their turn code ran for whichever human was active (the host's on a network):
-  a client's pirate career would have counted the host's rank points. PC_part0 and the bosses'
-  MS_* stay the galaxy's. With one human nothing changes.
+  a client's pirate career would have counted the host's rank points. The bosses' MS_* stay the
+  galaxy's. With one human nothing changes.
 - A leader's own line is not checked: one that leaves the clan keeps it, as in the original.
+
+## 2026-12-08: Every human may join the pirates and get the gift hull
+
+The user's wish: every human can join the clan through the pirates' offer and get its hull.
+
+- The offer (PC_part0: a pirate base offers a ranger of a pirate career outside the clan to join,
+  with a hull into the base's storage as a gift) is each human's own script, like MS_Begin
+  (`CoopPerHumanScript`). It ends for a human once that human is in the clan; the others' go on.
+- A new galaxy starts it for every human: the global scripts of context 0 run again for each
+  further human, where they start only the per-human ones. As in the original it starts again at
+  a take-off and the like for a human who has left the clan.
+- It is no team line any more: not in the team's journal, nobody takes it over. The career that
+  follows (PC_part1..7) stays the team's.
+- Tests: `pirate-offer.txt` (hot-seat, both join), `net-pirateoffer-*.txt` (the client joins).

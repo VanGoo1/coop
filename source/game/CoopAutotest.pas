@@ -77,6 +77,8 @@ unit CoopAutotest;
 //   cheat rankpoints <human> <n>   its military rank's points
 //   cheat piraterank <human> <0..7>   its pirate rank
 //   cheat pirateclan <human>       in the pirate clan (a pirate base offers to change sides)
+//   cheat career <human> <trader|pirate|warrior>   its dominant career (CareerStatus 100, the
+//                                  others 0), as the scripts' StatusPlayer reads it
 //   cheat dominionage <human> <n>  the energy (RelocationAge) of the dominion in its star
 //   cheat disease <human> <1..12>  the captain catches that disease
 //   dock <rc|pb|wb|sb|bk|mc|cb>    order the active human to dock at the first station of that kind
@@ -192,7 +194,7 @@ unit CoopAutotest;
 // where it is, 0 if none), trancgoods (goods units in that one's hold), trancskills (its skills),
 // or label:<control>, the number a label on the screen shows, or net:<name>, a value of the
 // network session (CoopSessionValue: clients, sent, acked, connected, applied, day, ...).
-// More human fields: relation (of the planet where it is landed to it, -1 if none), battles
+// More human fields: pirateclan (1: in the pirate clan), relation (of the planet where it is landed to it, -1 if none), battles
 // (planetary battles in its history, declined ones too), nobattles (1: it declined them all),
 // closed (its old quests, closed ones too), prison (1: in prison); global: maps (visible
 // constellations), station (the id of the station it is docked at, 0 if none), nodes (in the
@@ -1171,6 +1173,8 @@ begin
     Result := Ord(Human.PilotRace)
   else if Field = 'career' then
     Result := Ord(Human.PreferredCareer)
+  else if Field = 'pirateclan' then
+    Result := Ord(Human.PirateClanReal)
   else if Field = 'cargo' then
     Result := Human.GetCargoFreeSpace
   else if Field = 'items' then
@@ -1348,7 +1352,7 @@ end;
 
 function IsHumanField(const Field: string): Boolean;
 begin
-  Result := (Field = 'money') or (Field = 'race') or (Field = 'career') or (Field = 'cargo') or (Field = 'items') or (Field = 'exp') or (Field = 'rank')
+  Result := (Field = 'money') or (Field = 'race') or (Field = 'career') or (Field = 'pirateclan') or (Field = 'cargo') or (Field = 'items') or (Field = 'exp') or (Field = 'rank')
       or (Field = 'place') or (Field = 'messages') or (Field = 'events') or (Field = 'quests') or (Field = 'questplanet')
       or (Field = 'journal') or (Field = 'news') or (Field = 'star') or (Field = 'docked') or (Field = 'debt') or (Field = 'capsule')
       or (Field = 'capsuledue') or (Field = 'carrier')
@@ -3114,6 +3118,21 @@ begin
       else if LowerCase(Words[1]) = 'pirateclan' then
         // In the pirate clan: a pirate base offers it to change sides.
         HumanAt(Words[2]).PirateClanReal := True
+      else if LowerCase(Words[1]) = 'career' then
+      begin
+        Human := HumanAt(Words[2]);
+        Human.CareerStatus[rcTrader] := 0;
+        Human.CareerStatus[rcPirate] := 0;
+        Human.CareerStatus[rcWarrior] := 0;
+        if LowerCase(Words[3]) = 'trader' then
+          Human.CareerStatus[rcTrader] := 100
+        else if LowerCase(Words[3]) = 'pirate' then
+          Human.CareerStatus[rcPirate] := 100
+        else if LowerCase(Words[3]) = 'warrior' then
+          Human.CareerStatus[rcWarrior] := 100
+        else
+          raise Exception.Create('career: trader, pirate or warrior');
+      end
       else if LowerCase(Words[1]) = 'piraterank' then
         HumanAt(Words[2]).PirateRank := StrToInt(Words[3])
       else if LowerCase(Words[1]) = 'dominionage' then

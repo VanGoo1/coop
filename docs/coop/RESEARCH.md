@@ -960,6 +960,20 @@ condition".
 - Tests: `team-takeover.txt` (a human outside the clan and a pirate of rank 4 get no dialogue of
   PC_pla13, a pirate of rank 5 takes it unowned), `net-takeover-*.txt` (the client a pirate of
   rank 5).
+- PC_part0 per human (DECISIONS.md "Every human may join the pirates"): a template's condition
+  code (`ConditionCode`, PC_part0's `if(!ShipInPirateClan(Player())) GRun();`) runs at every
+  `RunGlobalScriptsForContext` (0 new galaxy, 1 take-off, 2 jump, 3 arrival) while the template
+  has no running instance (`CollectInactiveScriptTemplates`), so the original restarts the offer
+  for a ranger that left the clan. A per-human template counts as inactive for a human without its
+  own instance. fGameSettings now runs context 0 again for each further human with
+  `ScriptStartPerHumanPass` (only per-human templates; log "Script PC_part0 started for ...").
+- The offer's inject needs `StatusPlayer()==-1`: `GetDominantCareer` = rcPirate, the largest of
+  `TRanger.CareerStatus` (trader wins a tie, then pirate). Its answers: the inject "Вступить в
+  братство пиратов" -> message 9 "...ты уверен...?" -> "Да, уверен!" (`ShipJoinsClan`, the hull
+  `CreateHull(2, 100+150*tech, tech, 2)` at half price into `GetPlayer`'s storage at the base) or
+  "Ой! Начальник...". Autotest: cheat `career <human> <trader|pirate|warrior>`, value `pirateclan`.
+- In hot-seat, the turn message box of the next human may stand over the previous human's station
+  screen (the offer text with the other's name); it is rebuilt once the box is closed.
 
 ### A client's script quests (2026-12-03, after `p6-owner`)
 

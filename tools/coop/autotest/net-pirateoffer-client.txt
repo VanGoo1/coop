@@ -1,0 +1,49 @@
+# DECISIONS.md 2026-12-08 "Every human may join the pirates", client side (with
+# net-pirateoffer-host.txt): the client's ranger docks at the pirate base of the start star, takes
+# its own pirates' offer and joins the clan; the gift hull is in its storage there.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+assert scriptmine:PC_part0 == 1
+cheat career 2 pirate
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor idle
+assert net:mismatched == 0
+dock pb
+endturns docked 2 == 1 timeout=900
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+wait 1500
+answers
+shot client-pb
+assert pirateclan 2 == 0
+set s stored 2
+answer Вступить
+wait 1000
+answers
+answer уверен
+wait 1000
+answers
+shot client-joined
+assert pirateclan 2 == 1
+assert stored 2 > $s
+set n net:applied
+endturns net:applied > $n timeout=300      # the day ends; the host's snapshot agrees
+waitfor idle
+assert net:mismatched == 0
+assert pirateclan 2 == 1
+assert stored 2 > $s
+assert scriptmine:PC_part0 == 0            # its offer ended with it in the clan
+assert scriptcount:PC_part0 == 1
+shot client-last
+end
