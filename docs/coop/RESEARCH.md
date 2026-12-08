@@ -1037,6 +1037,35 @@ DECISIONS.md, 2026-12-08 "A team line's pirate rank is the team's". No protocol 
   (`20261208-232422-autotest-team-rank`), `net-pirateoffer-*.txt` (`20261208-232807-net`);
   regressions `pirate-offer`, `team-takeover`, `net-takeover` passed.
 
+### Government quests per human (2026-12-09, checklist `p6-gov`)
+
+No protocol change. What a government's quest keeps per human, checked again for this item
+(most of it since stage 1, see the p1-logic notes further on):
+
+- The quest list `TRanger.Quests` and the history `TPlayer.OldQuests` (saved per human), the
+  relations it changes (`SetRelationLevelToRanger(Self)`), the failure news, status bubbles and
+  archive (`ProcessQuestTimersAndOutcomes`, `ProcessShipDestructionQuests`, `PublishQuestStatus`
+  for its owner), the cowardice award (its own history), the quest targets
+  (`RefreshPlayerQuestTargets` for every human), the offer (`GenerateQuestOffer` on the human,
+  never to kill or guard another human; the text quest lock of `p5-lock`), taking, closing and
+  turning in on a client (`CoopCommands` `gaAcceptQuest`, `gaCloseQuest`, `gaTurnInQuest`, the
+  host repeats them as that human). A kill quest is done whoever kills the ship, as in the
+  original; two humans with the same target both succeed.
+- Fixed now (`aRanger.ProcessQuestTimersAndOutcomes`): a guard quest (`qtDefendSystem`,
+  `qtDefendShip`) held to its day posted its news to the active player's bubbles with the
+  active player's name (`GetPlayer.Name`); in hot-seat the day is computed while the last human
+  of the round is active, on a network host while the host's human is. Now a human's quest posts
+  to that human with its name (an AI ranger's as the original). The text quest spared on its day
+  while "the player" plays it on its planet checked the active player for any ranger; for a human
+  it is now only that human.
+- Left: the achievements `POSTMAN` and `GUARD` (`TryAddAchievementProgress`) and the galaxy
+  event `PlayerFinishesQuest` count on this copy, whoever's quest it was (`p6-ratings`).
+- Autotest: cheat `govquest <human> <days>` (a guard quest of its star from the government that
+  `land gov` lands at, through `TakeGovernmentQuest`), values `questsdone <human>` (quests done,
+  not turned in) and `questnews <human>` (galaxy news in its messages naming the highlighted
+  planet of any human's quest). Run `gov-quest.txt` (`20261209-011316-autotest-gov-quest`); without
+  the fix it fails at `questnews 1 >= 1` (0). Regressions `quest-retry`, `net-gov` passed.
+
 ### A client's script quests (2026-12-03, after `p6-owner`)
 
 DECISIONS.md, 2026-12-03. Protocol version 25.

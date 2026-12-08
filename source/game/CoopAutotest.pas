@@ -78,6 +78,7 @@ unit CoopAutotest;
 //   cheat piraterank <human> <0..7>   its pirate rank
 //   cheat raisepiraterank <human>  the script function RaisePirateRank for it, as the pirate career's
 //                                  steps call it (the team's rank goes to every pirate of the team)
+//   cheat govquest <human> <days>  it takes a government's quest to guard its star for that many days
 //   cheat pirateclan <human>       in the pirate clan (a pirate base offers to change sides)
 //   cheat career <human> <trader|pirate|warrior>   its dominant career (CareerStatus 100, the
 //                                  others 0), as the scripts' StatusPlayer reads it
@@ -204,6 +205,9 @@ unit CoopAutotest;
 // More human fields: ended (the ending it left the game with, CoopEndings; 0 plays on); global:
 // gameover (the ending of the game for every human, 0 none), videos (a script's videos queued or
 // playing).
+// More human fields: piraterank (its pirate rank, 0..7), questsdone (its government quests done and
+// not yet turned in), questnews (galaxy news in its messages naming the planet of a government quest
+// any human has or had).
 // More human fields: pirateclan (1: in the pirate clan), relation (of the planet where it is landed to it, -1 if none), battles
 // (planetary battles in its history, declined ones too), nobattles (1: it declined them all),
 // closed (its old quests, closed ones too), prison (1: in prison); global: maps (visible
@@ -1113,6 +1117,92 @@ begin
       Inc(Result);
 end;
 
+// questnews: the galaxy news in Human's messages that name (highlighted, as the news do) the
+// planet of a government quest any human has or had.
+function QuestNewsCount(Human: TPlayer): Integer;
+var
+  I, J: Integer;
+  Other: TPlayer;
+  Names: TStringList;
+  Entry: TMessagePlayer;
+  Needle, Text: WideString;
+
+  procedure AddPlanet(Planet: TPlanet);
+  begin
+    if (Planet <> nil) and (Names.IndexOf(UTF8Encode(Planet.Name)) < 0) then
+      Names.Add(UTF8Encode(Planet.Name));
+  end;
+
+begin
+  Result := 0;
+  Names := TStringList.Create;
+  try
+    for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+    begin
+      Other := TPlayer(Galaxy.HumanPlayers[I]);
+      for J := 0 to Other.Quests.Count - 1 do
+        AddPlanet(PQuest(Other.Quests[J]).Planet);
+      for J := 0 to Other.OldQuests.Count - 1 do
+        AddPlanet(PPlayerOldQuest(Other.OldQuests[J]).Planet);
+    end;
+    Entry := PlayerMessageBox(Human).First;
+    while Entry <> nil do
+    begin
+      if Entry.Kind = pmGalaxyNews then
+        for J := 0 to Names.Count - 1 do
+        begin
+          Needle := TextHighlightColorTag + UTF8Decode(Names[J]) + EndColorTag;
+          Text := Entry.Text;
+          if Pos(Needle, Text) > 0 then
+          begin
+            Inc(Result);
+            Break;
+          end;
+        end;
+      Entry := Entry.Next;
+    end;
+  finally
+    Names.Free;
+  end;
+end;
+
+// cheat govquest: Human takes, as from a government (TakeGovernmentQuest), the quest to guard
+// its star's ships for Days days, from the government 'land gov' lands at (the first landable one of
+// the coalition in its star).
+procedure GiveDefendSystemQuest(Human: TPlayer; Days: Integer);
+var
+  I: Integer;
+  Offer: TQuest;
+  Planet: TPlanet;
+  Active: TPlayer;
+begin
+  Planet := nil;
+  for I := 0 to Human.CurrentStar.Planets.Count - 1 do
+    if (TPlanet(Human.CurrentStar.Planets[I]).OwnerId in [oiMaloc..oiGaal])
+        and not TPlanet(Human.CurrentStar.Planets[I]).NoLanding then
+    begin
+      Planet := Human.CurrentStar.Planets[I];
+      Break;
+    end;
+  if Planet = nil then
+    raise Exception.CreateFmt('no inhabited planet in the star of %s', [Human.Name]);
+  FillChar(Offer, SizeOf(Offer), 0);
+  Offer.QuestType := qtDefendSystem;
+  Offer.Planet := Planet;
+  Offer.ObjectiveTarget := Human.CurrentStar;
+  Offer.DeadlineTurn := Galaxy.CurrentTurn + Days;
+  Offer.RewardMoney := 1000;
+  Active := GetPlayer;
+  SetActivePlayer(Human);
+  try
+    TakeGovernmentQuest(Offer);
+  finally
+    SetActivePlayer(Active);
+  end;
+  TestLogW(WideFormat('  %s guards %s for %s until day %d', [Human.Name, Human.CurrentStar.Name, Planet.Name,
+      Offer.DeadlineTurn]));
+end;
+
 // Days to the deadline of the first quest that fails on its day (a letter, a kill, a text quest
 // not done yet); -1000 without one.
 function DeadlineDaysLeft(Human: TPlayer): Integer;
@@ -1210,6 +1300,16 @@ begin
     Result := EventsAbout(Human)
   else if Field = 'quests' then
     Result := Human.Quests.Count
+  else if Field = 'questsdone' then
+  begin
+    // Its quests done and not yet turned in (a defence held to its day, a ship killed).
+    Result := 0;
+    for I := 0 to Human.Quests.Count - 1 do
+      if PQuest(Human.Quests[I]).Successful then
+        Inc(Result);
+  end
+  else if Field = 'questnews' then
+    Result := QuestNewsCount(Human)
   else if Field = 'questplanet' then
   begin
     // The id of the planet of its first text quest, 0 if none.
@@ -1372,7 +1472,7 @@ end;
 function IsHumanField(const Field: string): Boolean;
 begin
   Result := (Field = 'money') or (Field = 'race') or (Field = 'career') or (Field = 'pirateclan') or (Field = 'piraterank') or (Field = 'ended') or (Field = 'cargo') or (Field = 'items') or (Field = 'exp') or (Field = 'rank')
-      or (Field = 'place') or (Field = 'messages') or (Field = 'events') or (Field = 'quests') or (Field = 'questplanet')
+      or (Field = 'place') or (Field = 'messages') or (Field = 'events') or (Field = 'quests') or (Field = 'questsdone') or (Field = 'questnews') or (Field = 'questplanet')
       or (Field = 'journal') or (Field = 'news') or (Field = 'star') or (Field = 'docked') or (Field = 'debt') or (Field = 'capsule')
       or (Field = 'capsuledue') or (Field = 'carrier')
       or (Field = 'planet') or (Field = 'target') or (Field = 'inrange') or (Field = 'traders') or (Field = 'hull') or (Field = 'fuel')
@@ -3186,6 +3286,8 @@ begin
         HumanAt(Words[2]).PirateRank := StrToInt(Words[3])
       else if LowerCase(Words[1]) = 'raisepiraterank' then
         ScriptRaisePirateRank(HumanAt(Words[2]))
+      else if LowerCase(Words[1]) = 'govquest' then
+        GiveDefendSystemQuest(HumanAt(Words[2]), StrToInt(Words[3]))
       else if LowerCase(Words[1]) = 'dominionage' then
       begin
         // The energy (RelocationAge) of the dominion in the human's star.

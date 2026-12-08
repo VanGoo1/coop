@@ -4119,9 +4119,12 @@ begin
     begin
       if (Quest.QuestType in [qtSendLetter, qtKillShip, qtPlanetQuest]) and not Quest.Successful then
       begin
+        // Co-op (checklist p6-gov): a human's text quest is spared while that human, not the
+        // active one, plays it on its planet; an AI ranger's as the original (the player's planet).
         if (Quest.QuestType = qtPlanetQuest)
             and (CurrentScreenId = screenPlanetQuest)
             and (Quest.ObjectiveTarget is TPlanet)
+            and (not IsHumanPlayer(Self) or (GetPlayer = Self))
             and (GetPlayer.CurrentPlanet = (Quest.ObjectiveTarget as TPlanet)) then
           Continue;
         PublishQuestStatus(Quest, -1);
@@ -4192,10 +4195,19 @@ begin
             ReplaceTextToken(Text, '<Ship>', (Quest.ObjectiveTarget as TShip).GetName, TextHighlightColorTag);
           end;
         end;
-        ReplaceTextToken(Text, '<Player>', GetPlayer.Name, TextHighlightColorTag);
+        // Co-op (checklist p6-gov): a human's quest done is news for that human, with its name;
+        // in hot-seat the day is computed while another human may be active. An AI ranger's
+        // quest as the original (the player's name and bubbles).
+        if IsHumanPlayer(Self) then
+          ReplaceTextToken(Text, '<Player>', Name, TextHighlightColorTag)
+        else
+          ReplaceTextToken(Text, '<Player>', GetPlayer.Name, TextHighlightColorTag);
         { Native code still dereferences Planet after the nil-planet text branches. }
         ReplaceTextToken(Text, '<Planet>', Quest.Planet.Name, TextHighlightColorTag);
-        AddOrUpdatePlayerBubble(pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
+        if IsHumanPlayer(Self) then
+          AddOrUpdatePlayerBubbleFor(Self, pmGalaxyNews, Galaxy.CurrentTurn, Text, '')
+        else
+          AddOrUpdatePlayerBubble(pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
         Quest.Successful := True;
         PublishQuestStatus(Quest, 0);
       end

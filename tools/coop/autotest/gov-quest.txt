@@ -1,0 +1,64 @@
+# Checklist p6-gov, hot-seat: a government's quest belongs to the human who took it. Human 1 takes
+# a quest to guard the ships of its start star for 2 days (a cheat, as from the government that
+# `land gov` lands at). Human 2 has none. In hot-seat the day is computed while the last human of
+# the round is active; still the quest held to its day is human 1's: done, the galaxy news of it
+# in human 1's messages only (the original posted it to the active player's, with its name). Human 1
+# lands at that government and is paid; human 2 is not.
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/gov-quest.txt -GameArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+click Ok                                   # the intro's arrow, once the galaxy is made
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # the takeoff ends human 1's turn
+waitfor human == 2 timeout=120
+waitfor dialog
+key ENTER
+waitfor nodialog
+waitfor screen=ruinstalk timeout=60
+waitfor idle
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+endturns human == 1 && screen=starmap && nodialog && idle timeout=300
+cheat govquest 1 2
+assert quests 1 == 1
+assert questsdone 1 == 0
+assert quests 2 == 0
+assert questnews 1 == 0
+assert questnews 2 == 0
+endturns questsdone 1 == 1 && human == 1 && screen=starmap && nodialog && idle timeout=600
+assert quests 1 == 1
+assert questnews 1 >= 1                    # the news of its quest done is its own
+assert questnews 2 == 0                    # not the other human's
+set m2 money 2
+land gov
+endturns human == 1 && planet 1 > 0 && nodialog && idle timeout=600
+assert screen=planet
+set m1 money 1
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+shot paid
+assert quests 1 == 0                       # turned in
+assert money 1 > $m1                       # paid to the human who did it
+assert money 2 == $m2
+govanswer exit
+waitfor screen=planet timeout=60
+waitfor idle
+end

@@ -976,3 +976,13 @@ its rank and is not raised; an ended human is left out. The achievement BARON (r
 only for the human the script raised: rank 7 is PC_part7's, which ends the game for all anyway.
 Tests: `team-rank.txt` (hot-seat), `net-pirateoffer-*.txt` (a client joins late and gets the
 host's rank).
+
+## 2026-12-09: A government's quest is the taker's, not the team's
+
+Checklist `p6-gov`. Unlike a story line (2026-12-08), a government's quest stays with the human who
+took it: its deadline, the news of it, its reward money and items, the relations it changes and
+its place in the quest history. A teammate cannot take it over or turn it in; it may help (guard
+the same star, kill the same ship: a kill counts whoever makes it, as in the original). Each
+human negotiates its own offers at a government. What was left of "the player" in the day's code
+(the news of a guard quest held to its day) now goes to the quest's human (RESEARCH.md,
+"Government quests per human"). Achievements for quests stay with `p6-ratings`.
