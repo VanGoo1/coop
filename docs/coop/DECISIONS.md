@@ -1108,3 +1108,26 @@ continuous-time direction is therefore possible without new serialization. Its c
 freeze of about 0.1 s each day, plus the image loading the first time a ranger enters a star;
 that one keeps a short load screen. For now the in-place path stays behind the test switch
 `--coop-inplace-day`, to become the default when continuous time (plan part 9) is built.
+
+## 2026-12-10: After stage 7: a built-in server, then the lobby, then continuous time
+
+The user chose three next stages (plan, part 9, stages 8-10) and the cheaper server. The server
+is the same `Rangers.exe` started with `--coop-server`: a hidden window, no sound, no ranger of
+its own; the host's player runs a second copy that joins it on localhost like any guest. A
+server that computes days without the game's screens was rejected: untangling the day from the
+films, talks and battles is months of work and gives nothing the cheap server does not.
+
+Why the server comes first: today the host's galaxy is also its player's game, so a day starts
+from the host's star map, its film plays on the host's screen and a snapshot goes only when the
+host is at rest in its orders. With days passing by themselves somebody is always in a shop or a
+talk, and without a server the next day would be computed under the host's open screen. With
+the server every human, the host's too, plays on a copy and applies a new day at a safe moment
+(proved by `p7-delta`). It also removes the host's special rules (its minigames holding everyone,
+no take-back of its End Turn, a talk mid-film holding the day, the host always the save's first
+ranger), so every human takes one code path. Cost: two copies in the host PC's memory and two
+processes to debug. Single play and hot-seat do not change.
+
+The lobby window depends on the room protocol, not on the server: it reads the room only from
+messages, on the host as on a guest, so it can be built alongside the server's later steps.
+Stage 8 starts with an experiment (`p8-spike`) that lists what breaks in the host's code without
+a local human.
