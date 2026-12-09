@@ -350,6 +350,51 @@ DECISIONS.md, 2026-12-09 "Saving and continuing a LAN game". Protocol 34.
 - Not done: a guest hosting a save keeps no ranger of its own (the host is always humans[0]); the
   host cannot load another save without leaving the session.
 
+### A lost connection and the way back (2026-12-09, checklist `p7-reconnect`)
+
+DECISIONS.md, 2026-12-09 "A lost connection and the way back". Protocol 35.
+
+- Before: a client tried to connect again every second once its connection closed, and a host gave
+  a returning CLI client the first free slot. Nothing noticed a connection that went silent: with
+  a pulled cable TCP keeps it open, so the host waited for that client's orders (or the turn timer)
+  and the client for the host's galaxy.
+- `CoopNet`: the writer sends an empty `cmPing` (5) after 2 s with nothing to send
+  (`PingIntervalMs`); the reader drops pings and reads with `CoopWaitReadable` (250 ms steps,
+  `CoopSocket.CoopReceiveSome`), and closes the peer with `LinkLost` after `CoopLinkTimeoutMs`
+  (10 s; `--coop-link-timeout=<s>`, 0 off) with no byte heard. Pings come from the network threads,
+  so a busy UI thread (loading, a battle in robot_host) does not count as silent.
+- Hello ends with u8 the slot the process had (`LastSlot`, set at Welcome; 0 a fresh join). CLI: the
+  host gives that slot; lobby: the slot asked as before. If that slot's old peer is still welcomed
+  (the client noticed first), `ReleaseSlotForReconnect` unwelcomes and closes it. A fresh join
+  clears the slot's `SlotResultSequence`.
+- TurnStatus ends with u8 `OfflineMask`: slots that had a guest in the session (`SlotWasJoined`),
+  have none now, and whose human has not left the game. The banner adds "Нет связи: <names>"
+  (`Coop.Offline`); the host's chat says "Потеряна связь с рейнджером: <name>" and "Снова на связи".
+  The host's days do not wait for it (its peer is gone, so `PeerOwesOrders` skips it).
+- Client: `Coop.HostLost` now says the game reconnects by itself. When the first galaxy after the
+  loss is loaded, the chat says "Связь с ведущим восстановлена" and, if commands were left unanswered
+  (`UnansweredLost`) or made offline (`OfflineDropped`), that they were undone.
+- A minigame's result (`ckMinigameResult`): `SendCommandNow` keeps its cmCommand payload in
+  `ResultPayload` until `CommandResult` answers it, and builds it even with no connection
+  (`NoteResultSent` no longer needs one). `OrderWaitCaption` checks `ResultWait` before
+  `HostLost`, so the ranger keeps waiting (the text shows the loss). On Welcome after a loss
+  (`LastSlot > 0`) the payload goes again with its own sequence. The host records each slot's last
+  result (`SlotResultSequence`/`SlotResultDone`); the same sequence again is answered as before
+  without applying (`ResultsRepeated`), and still gets a snapshot.
+- Autotest: `netcut on|in|off` (`CoopNetCut`: 1 nothing sent or taken, no connection made or
+  accepted; 2 only incoming frames lost). Values `net:reconnects`, `linkslost`, `offline` (mask),
+  `resultresent` (client: sent again; host: taken again without applying), `lostactions`.
+- Runs (Win64, one PC): `net-reconnect` (`20261209-193313-net`): the client unplugged at the
+  ranger centre, the host closed it after 10 s (link lost), showed slot 1 offline, played day 301
+  alone; the client came back by itself as slot 1 (before: 1), loaded day 302 (fingerprints matched),
+  was still docked and took off on day 302. `net-reconnectquestin` (`20261209-193659-net`): the
+  result reached the host, the answer was lost, the client's link check closed it; back, the result
+  went again and the host answered "taken before the connection was lost"; money and quests as the
+  quest left them. `net-reconnectqueston` (`20261209-193918-net`): the quest ended with no
+  connection, the result waited and was taken after the reconnect; money as the quest left it.
+- Not done: the host's own connection loss is the same for every client (each reconnects); a host
+  process that restarts continues through the lobby's "Load game" (`p7-save`). Days a guest
+  missed come with no films.
 ### Network day films (2026-11-26, checklist `p4-film`, part of `p3-msgs`)
 
 Protocol 17 adds `cmFilm` (12). With every new day's snapshot the host first sends each

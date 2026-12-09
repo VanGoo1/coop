@@ -1,0 +1,46 @@
+# p7-reconnect, host side: a new game with two humans. The client's network is "unplugged"
+# (netcut): no frame comes from it, and the link check closes its connection after 10 s. The host
+# says so in its chat and its turn banner, and plays a day without it (its take-off). The client
+# comes back by itself once its network is on again, gets its own slot and the host's galaxy, and
+# takes off. Runs with net-reconnect-client.txt:
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-reconnect-host.txt -ClientScript tools/coop/autotest/net-reconnect-client.txt -HostArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+assert net:offline == 0
+waitfor net:linkslost >= 1 timeout=120     # the client went silent: closed by the link check
+assert net:clients == 0
+waitfor net:offline == 2 timeout=30        # slot 1 out of reach
+shot host-offline
+set d day
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # the day goes on without the client's orders
+waitfor screen=starmap timeout=300
+waitfor idle timeout=300
+assert day > $d
+assert docked 1 == 0
+assert docked 2 == 1                       # the client's ranger stays where it was
+waitfor net:reconnects >= 1 timeout=300    # the client is back, on its own slot
+waitfor net:offline == 0 timeout=30
+assert net:clients == 1
+waitfor net:acked >= 2 timeout=300         # the host's galaxy loaded on the client again
+shot host-back
+endturns docked 2 == 0 timeout=600         # the client takes off
+assert net:mismatched == 0
+assert net:reconnects == 1
+endturns net:clients == 0 timeout=900
+assert net:mismatched == 0
+end

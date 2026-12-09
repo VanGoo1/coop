@@ -183,6 +183,9 @@ unit CoopAutotest;
 //   aim                            every weapon of the active human at the nearest ship (not a
 //                                  station) in its range, as selecting weapons and clicking a
 //                                  ship does
+//   netcut <on|in|off>             the network as unplugged (on: no frame sent or taken, no connection;
+//                                  the link check closes the peers), only what comes in lost (in), or
+//                                  back (off); p7-reconnect
 //   save <name>                    save the game as F2 does, to <user dir>\Save\<name>.sav
 //   loadsave <name>                in the save list opened for loading: select that save, press Load
 //   log <text>
@@ -264,7 +267,7 @@ implementation
 uses
   Classes, SysUtils, Types, EC_Buf, ab_MainForm, ab_Ship, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
   GI_MessageBox, GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, CoopTeamJournal, CoopEndings, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
-  fRuinsTalk, fSaveManager, aSaveLoad, EC_Str, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot, aScriptFun, ab_Hit, EC_Struct, Achievements, CoopTeamSummary;
+  fRuinsTalk, fSaveManager, aSaveLoad, EC_Str, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot, aScriptFun, ab_Hit, EC_Struct, Achievements, CoopTeamSummary, CoopNet;
 
 type
   // cheat questend: the quest ends a moment later on the quest screen's own timer, as a click on
@@ -3612,6 +3615,19 @@ begin
       RoamLastTarget := nil;
       RoamActive := True;
       LastSignature := '';
+    end
+    else if Command = 'netcut' then
+    begin
+      // The network 'unplugged' (on) or back (off), as a pulled cable (p7-reconnect).
+      if SameText(Words[1], 'on') then
+        CoopNetCut := 1
+      else if SameText(Words[1], 'in') then
+        CoopNetCut := 2
+      else if SameText(Words[1], 'off') then
+        CoopNetCut := 0
+      else
+        raise Exception.Create('netcut on|in|off');
+      LogGameMessage(gllInfo, 'autotest', 'Network ' + Words[1]);
     end
     else if Command = 'save' then
     begin

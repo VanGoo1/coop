@@ -24,7 +24,10 @@ unit CoopSession;
 //
 // Messages (CoopNet frames, little-endian; strings are UTF-16 with a zero terminator):
 //   Hello     client -> host  u16 protocol, str game version, u32 save version, u8 pointer size,
-//                             u8 slot (0: automatic CLI slot; otherwise str name, u8 race, u8 preset)
+//                             u8 slot (0: automatic CLI slot; otherwise str name, u8 race, u8 preset),
+//                             u8 the slot this process had before its connection was lost (0: a
+//                             fresh join; p7-reconnect): the host gives it the same slot, and closes
+//                             the old connection of that slot if it has not noticed the loss yet
 //   LobbyRoster host -> client  u8 players, str name per guest slot (empty: available)
 //   Welcome   host -> client  u16 protocol, u8 slot, u8 host pointer size
 //   Reject    host -> client  u16 reason, str text; the client stops trying
@@ -35,7 +38,9 @@ unit CoopSession;
 //   TurnStatus host -> client  u32 day, u8 mask of slots whose order is still needed, u32 ms left
 //                             of the turn timer ($FFFFFFFF: no timer runs this day; checklist p4-timer),
 //                             u8 mask of slots in a minigame (p5-parked); for each of them in slot
-//                             order u8 its minigame (Park*), u32 the planet's id or 0 (p5-lock)
+//                             order u8 its minigame (Park*), u32 the planet's id or 0 (p5-lock);
+//                             u8 mask of guests' slots out of reach (they were in; p7-reconnect)
+//   Ping      both ways, empty: the link check (CoopNet), never reaches the session
 //   Withdraw  client -> host  u32 day: take back the orders sent for the day (checklist p4-ui)
 //   Withdrawn host -> client  u32 day, u8 1 taken back / 0 too late (the day started, time is up)
 //   Command   client -> host  u32 day, u32 sequence, the command (CoopCommands); a minigame's result
@@ -436,6 +441,24 @@ var
   ResultWait: Boolean = False;
   ResultAnswered: Boolean = False;
   ResultSequence: Cardinal;
+  // Reconnects (p7-reconnect). Client: the result's cmCommand as sent (or made while the host
+  // was out of reach), kept until the host answers it, so it goes again after a reconnect; the
+  // slot this process had (0 none: a fresh join); results sent again; commands dropped or left
+  // unanswered by a lost connection, told once the host's galaxy is back. Host: the last result
+  // taken from each slot and whether it was done (a result sent again is not applied twice);
+  // the slots that had a guest in this session; reconnects and links lost.
+  ResultPayload: TBufEC = nil;
+  LastSlot: Integer = 0;
+  ResultsResent: Integer;
+  // Client: commands the host never answered before a connection was lost (the most at once),
+  // made while there was no connection, and the sum already told to the player.
+  UnansweredLost, OfflineDropped, LostTold: Integer;
+  SlotResultSequence: array[0..MaxHumanPlayers - 1] of Cardinal;
+  SlotResultDone: array[0..MaxHumanPlayers - 1] of Boolean;
+  SlotWasJoined: array[0..MaxHumanPlayers - 1] of Boolean;
+  Reconnects, LinksLost, ResultsRepeated: Integer;
+  // Both: the slots of guests that were in and are out of reach now (TurnStatus).
+  OfflineMask: Byte;
   WaitParent: TMessageLoopGI;
   WaitCaption: UnicodeString;
   // Host, turn timer (p4-timer): the day it runs for and when it ends; the day the late clients
@@ -556,6 +579,9 @@ begin
 end;
 
 function SlotOccupied(Index: Integer): Boolean; forward;
+procedure PublishTurnStatus(Force: Boolean = False); forward;
+procedure AddChatLine(const Text: UnicodeString); forward;
+function ChatSpeaker(Index: Integer; const Fallback: UnicodeString): UnicodeString; forward;
 
 function CoopRoomFull: Boolean;
 var
@@ -651,6 +677,9 @@ begin
   end
   else if Copy(Argument, 1, 18) = '--coop-turn-timer=' then
     CoopTurnTimerSeconds := StrToIntDef(Copy(Argument, 19, MaxInt), 0)
+  // Seconds of silence after which a connection counts as lost (p7-reconnect); 0: never.
+  else if Copy(Argument, 1, 20) = '--coop-link-timeout=' then
+    CoopLinkTimeoutMs := StrToIntDef(Copy(Argument, 21, MaxInt), 10) * 1000
   else
     Result := False;
 end;
@@ -894,13 +923,33 @@ begin
   end;
 end;
 
+// Host: a guest back after a lost connection whose old connection the host still holds (the
+// guest noticed the loss first): the old one goes, the slot is the guest's again (p7-reconnect).
+procedure ReleaseSlotForReconnect(Peer: TCoopPeer; Index: Integer);
+var
+  J: Integer;
+  Old: TCoopPeer;
+begin
+  for J := 0 to Peers.Count - 1 do
+  begin
+    Old := TCoopPeer(Peers[J]);
+    if (Old <> Peer) and Old.Welcomed and (Old.Slot = Index) then
+    begin
+      LogGameMessage(gllInfo, 'net', Format('Peer %d (%s) comes back as slot %d: peer %d (%s) is closed',
+          [Peer.Id, Peer.Address, Index, Old.Id, Old.Address]));
+      Old.Welcomed := False;
+      Old.Close;
+    end;
+  end;
+end;
+
 procedure HostHello(Peer: TCoopPeer; Payload: TBufEC);
 var
   Protocol: Word;
   Version: UnicodeString;
   SaveVersion: Cardinal;
   Bits: Byte;
-  Wanted, Race, Preset, I: Integer;
+  Wanted, Race, Preset, I, Previous: Integer;
   Name: UnicodeString;
   Reply: TBufEC;
 begin
@@ -931,11 +980,14 @@ begin
     Name := Payload.ReadWideString;
     Race := Payload.GetByte;
     Preset := Payload.GetByte;
+    Previous := Payload.GetByte;
     // A loaded save's room: the guest takes the ranger of its name, if the save has one.
     if ContinueRoom then
       for I := 1 to RoomPlayers - 1 do
         if WideSameText(RoomChoices[I].Name, Name) then
           Wanted := I;
+    if (Previous > 0) and (Previous = Wanted) and SlotOccupied(Wanted) then
+      ReleaseSlotForReconnect(Peer, Wanted);
     if (Wanted < 1) or (Wanted >= RoomPlayers) or SlotOccupied(Wanted) or (ContinueRoom and RoomEnded[Wanted]) then
     begin
       SendReject(Peer, RejectSlot, 'ranger slot unavailable');
@@ -961,7 +1013,17 @@ begin
     end;
   end
   else
-    Peer.Slot := FreeSlot;
+  begin
+    // The command line's join: back after a lost connection, the same slot.
+    Previous := Payload.GetByte;
+    if (Previous > 0) and (Previous < MaxHumanPlayers) then
+    begin
+      ReleaseSlotForReconnect(Peer, Previous);
+      Peer.Slot := Previous;
+    end
+    else
+      Peer.Slot := FreeSlot;
+  end;
   if Peer.Slot < 0 then
   begin
     SendReject(Peer, RejectFull, 'no free ranger');
@@ -969,7 +1031,22 @@ begin
   end;
   Peer.Welcomed := True;
   Peer.NeedsSnapshot := True;
-  LogGameMessage(gllInfo, 'net', Format('Peer %d (%s, %d-bit) joined as slot %d', [Peer.Id, Peer.Address, Bits, Peer.Slot]));
+  if (Peer.Slot < MaxHumanPlayers) then
+  begin
+    // A fresh process counts its commands from 1 again: no result of it was taken yet.
+    if Previous = 0 then
+      SlotResultSequence[Peer.Slot] := 0;
+    if SlotWasJoined[Peer.Slot] then
+    begin
+      Inc(Reconnects);
+      if Galaxy <> nil then
+        AddChatLine(LocalizedText('Coop.GuestBack') + ': ' + ChatSpeaker(Peer.Slot, ''));
+    end;
+    SlotWasJoined[Peer.Slot] := True;
+  end;
+  LogGameMessage(gllInfo, 'net', Format('Peer %d (%s, %d-bit) joined as slot %d (before: %d)',
+      [Peer.Id, Peer.Address, Bits, Peer.Slot, Previous]));
+  PublishTurnStatus(True);
   Reply := TBufEC.Create;
   try
     Reply.AddWord(CoopProtocolVersion);
@@ -1014,7 +1091,6 @@ begin
 end;
 
 function PeerHuman(Peer: TCoopPeer): TPlayer; forward;
-procedure PublishTurnStatus(Force: Boolean = False); forward;
 
 { turn timer (checklist p4-timer) }
 
@@ -1470,11 +1546,25 @@ begin
   end;
 end;
 
+// Host: the guests that were in this session and are out of reach now (p7-reconnect); a human
+// that has left the game (its ending) is not missed.
+function HostOfflineMask: Byte;
+var
+  I: Integer;
+begin
+  Result := 0;
+  if Galaxy = nil then Exit;
+  for I := 1 to Galaxy.HumanPlayers.Count - 1 do
+    if (I < MaxHumanPlayers) and SlotWasJoined[I] and not SlotOccupied(I)
+        and not TPlayer(Galaxy.HumanPlayers[I]).CoopEnded then
+      Result := Result or (1 shl I);
+end;
+
 procedure PublishTurnStatus(Force: Boolean);
 var
   I: Integer;
   Left: Int64;
-  Mask, Parked: Byte;
+  Mask, Parked, Offline: Byte;
   Peer: TCoopPeer;
   Payload: TBufEC;
   Kinds: array[0..MaxHumanPlayers - 1] of Byte;
@@ -1498,12 +1588,14 @@ begin
     end;
   end;
   Parked := HostParkedMask;
+  Offline := HostOfflineMask;
   if not Force and (StatusTurn = PublishedTurn) and (Mask = MissingMask) and (StatusTimerTurn = TimerTurn)
-      and (Parked = ParkedMask) and CompareMem(@Kinds, @SlotParkKind, SizeOf(Kinds))
+      and (Parked = ParkedMask) and (Offline = OfflineMask) and CompareMem(@Kinds, @SlotParkKind, SizeOf(Kinds))
       and CompareMem(@Planets, @SlotParkPlanet, SizeOf(Planets)) then Exit;
   StatusTurn := PublishedTurn;
   MissingMask := Mask;
   ParkedMask := Parked;
+  OfflineMask := Offline;
   Move(Kinds, SlotParkKind, SizeOf(Kinds));
   Move(Planets, SlotParkPlanet, SizeOf(Planets));
   StatusTimerTurn := TimerTurn;
@@ -1522,6 +1614,7 @@ begin
         Payload.AddByte(SlotParkKind[I]);
         Payload.AddDWord(SlotParkPlanet[I]);
       end;
+    Payload.AddByte(OfflineMask);
     for I := 0 to Peers.Count - 1 do
       if TCoopPeer(Peers[I]).Welcomed then TCoopPeer(Peers[I]).Send(cmTurnStatus, Payload);
   finally
@@ -1773,6 +1866,14 @@ begin
     end;
 end;
 
+// The other guests out of reach (p7-reconnect).
+function OthersOffline: Byte;
+begin
+  Result := OfflineMask;
+  if (CoopRole = crClient) and (Slot >= 0) then
+    Result := Result and not (1 shl Slot);
+end;
+
 // The other rangers in a minigame (p5-parked).
 function OthersParked: Byte;
 begin
@@ -1799,6 +1900,8 @@ begin
     Result := LocalizedText('Coop.AwaitOrders') + ': ' + SlotNames(Mask);
   if OthersParked <> 0 then
     Result := Result + #13#10 + LocalizedText('Coop.InMinigame') + ': ' + SlotNames(OthersParked);
+  if OthersOffline <> 0 then
+    Result := Result + #13#10 + LocalizedText('Coop.Offline') + ': ' + SlotNames(OthersOffline);
 end;
 
 // Client: the orders sent for this day can still be taken back (p4-ui).
@@ -1818,10 +1921,12 @@ begin
   begin
     if MissingMask = 0 then Exit('');
   end
-  else if HostLost or (Server = nil) then Exit('')
+  // A minigame's result waits for the host even with no connection: it goes again once the host
+  // is back (p7-reconnect), and the ranger does nothing on the old galaxy meanwhile.
   else if ResultWait and (ResultKind = rkBattle) then Exit(LocalizedText('Coop.BattleResultSent') + #13#10 + TurnStatusText)
   else if ResultWait and (ResultKind = rkArcade) then Exit(LocalizedText('Coop.ArcadeResultSent') + #13#10 + TurnStatusText)
   else if ResultWait then Exit(LocalizedText('Coop.QuestResultSent') + #13#10 + TurnStatusText)
+  else if HostLost or (Server = nil) then Exit('')
   else if (Pending <> nil) or Withdrawn then Exit('')
   else if WithdrawTurn >= 0 then Exit(LocalizedText('Coop.Withdrawing'));
   Result := LocalizedText('Coop.OrdersSent') + #13#10 + TurnStatusText;
@@ -2023,7 +2128,7 @@ var
   Command: TBufEC;
   Turn: Integer;
   Sequence: Cardinal;
-  Done, Later, IsDialogue, IsResult: Boolean;
+  Done, Later, IsDialogue, IsResult, Repeated: Boolean;
   Text: UnicodeString;
 begin
   if (Peers = nil) or not CommandsCanApply then
@@ -2046,10 +2151,18 @@ begin
         IsDialogue := (Command.Position < Command.DataSize) and (Command.GetByteAt(Command.Position) = ckDialog);
         IsResult := (Command.Position < Command.DataSize) and (Command.GetByteAt(Command.Position) = ckMinigameResult);
         Human := PeerHuman(Peer);
+        Repeated := IsResult and (Peer.Slot >= 0) and (Peer.Slot < MaxHumanPlayers) and (Sequence <> 0)
+            and (SlotResultSequence[Peer.Slot] = Sequence);
         if Human = nil then
         begin
           Done := False;
           Text := 'no ranger for this client';
+        end
+        // The same result again after a lost connection (p7-reconnect): taken once already.
+        else if Repeated then
+        begin
+          Done := SlotResultDone[Peer.Slot];
+          Text := 'the minigame''s result was taken before the connection was lost';
         end
         // A minigame's result is made on the copy the minigame began on (p5-questres); so are the
         // commands the client's screen sends after it until it has loaded the host's galaxy again
@@ -2075,8 +2188,18 @@ begin
           // The client waits for a snapshot with the result in it.
           Peer.NeedsSnapshot := True;
           Peer.ResultTurn := Turn;
-          if Done then
-            Inc(ResultsApplied);
+          if Repeated then
+            Inc(ResultsRepeated)
+          else
+          begin
+            if Done then
+              Inc(ResultsApplied);
+            if (Human <> nil) and (Peer.Slot >= 0) and (Peer.Slot < MaxHumanPlayers) then
+            begin
+              SlotResultSequence[Peer.Slot] := Sequence;
+              SlotResultDone[Peer.Slot] := Done;
+            end;
+          end;
         end;
         if Done then
         begin
@@ -2232,6 +2355,7 @@ begin
       Payload.AddByte(Ord(RoomChoices[RequestedSlot].Race));
       Payload.AddByte(RoomChoices[RequestedSlot].Preset);
     end;
+    Payload.AddByte(LastSlot);
     Server.Send(cmHello, Payload);
   finally
     Payload.Free;
@@ -2385,9 +2509,15 @@ end;
 procedure SendCommandNow(Command: TBufEC; const What: UnicodeString);
 var
   Payload: TBufEC;
+  IsResult, Online: Boolean;
 begin
-  if (Server = nil) or (Slot < 0) then
+  IsResult := (Command.DataSize > 0) and (PByte(Command.Data)^ = ckMinigameResult);
+  Online := (Server <> nil) and (Slot >= 0);
+  // A minigame's result is kept even with no connection: it goes once the host is back
+  // (p7-reconnect). Anything else made then the host's next galaxy undoes.
+  if not Online and not IsResult then
   begin
+    Inc(OfflineDropped);
     LogGameMessage(gllWarning, 'net', WideFormat('No connection to the host; command not sent: %s', [What]));
     Exit;
   end;
@@ -2397,11 +2527,24 @@ begin
     Payload.AddInt32(Galaxy.CurrentTurn);
     Payload.AddDWord(CommandSequence);
     Payload.AddBytes(Command.Data, Command.DataSize);
-    Server.Send(cmCommand, Payload);
+    if Online then
+      Server.Send(cmCommand, Payload);
+    if IsResult then
+    begin
+      FreeAndNil(ResultPayload);
+      ResultPayload := Payload;
+      Payload := nil;
+    end;
   finally
     Payload.Free;
   end;
   Inc(CommandsIssued);
+  if not Online then
+  begin
+    LogGameMessage(gllInfo, 'net', WideFormat('No connection to the host; command %d kept until it is back: %s',
+        [CommandSequence, What]));
+    Exit;
+  end;
   LogGameMessage(gllInfo, 'net', WideFormat('Command %d sent: %s', [CommandSequence, What]));
 end;
 
@@ -2792,7 +2935,8 @@ end;
 // screen until a snapshot with it comes, and drops the one that waits.
 procedure NoteResultSent(Kind: Byte);
 begin
-  if (Server = nil) or (Slot < 0) then
+  // Made with no connection, the result waits in ResultPayload for the host (p7-reconnect).
+  if (CoopRole <> crClient) or (ResultPayload = nil) then
     Exit;
   Inc(ResultsSent);
   ResultSequence := CommandSequence;
@@ -3057,6 +3201,7 @@ begin
   begin
     // Every snapshot from now on has the result in it; one is on its way.
     ResultAnswered := True;
+    FreeAndNil(ResultPayload);
     if Pending <> nil then
     begin
       Inc(StaleDropped);
@@ -3127,6 +3272,17 @@ begin
     if Server <> nil then
     begin
       SubmittedTurn := -1;
+      // Back with the host's galaxy after a lost connection (p7-reconnect): said in the chat, with
+      // what it undid of this copy's actions the host never had.
+      if HostLost then
+      begin
+        AddChatLine(LocalizedText('Coop.HostBack'));
+        if UnansweredLost + OfflineDropped > LostTold then
+        begin
+          AddChatLine(LocalizedText('Coop.ActionsUndone'));
+          LostTold := UnansweredLost + OfflineDropped;
+        end;
+      end;
       HostLost := False;
       NotifyHostLost := False;
       SendAck;
@@ -3492,7 +3648,7 @@ var
   Text: UnicodeString;
   Reason: Word;
   TimerLeft: Cardinal;
-  I: Integer;
+  I, Unanswered: Integer;
 begin
   repeat
     Message := CoopTakeMessage;
@@ -3512,8 +3668,17 @@ begin
           end;
         cmDisconnected:
           begin
-            LogGameMessage(gllInfo, 'net', Format('Peer %d (%s) disconnected', [Peer.Id, Peer.Address]));
+            if Peer.LinkLost then
+              LogGameMessage(gllInfo, 'net', Format('Peer %d (%s) disconnected (link lost)', [Peer.Id, Peer.Address]))
+            else
+              LogGameMessage(gllInfo, 'net', Format('Peer %d (%s) disconnected', [Peer.Id, Peer.Address]));
             Peers.Remove(Peer);
+            if Peer.LinkLost then
+              Inc(LinksLost);
+            // Host: a guest out of reach during the game (p7-reconnect); its ranger waits for it.
+            if (CoopRole = crHost) and Peer.Welcomed and (Galaxy <> nil) and (Peer.Slot > 0)
+                and not SlotOccupied(Peer.Slot) then
+              AddChatLine(LocalizedText('Coop.GuestLost') + ': ' + ChatSpeaker(Peer.Slot, ''));
             if (CoopRole = crHost) and Peer.Welcomed and not IsTurnCalculationRunning then
               PublishTurnStatus;
             if MenuRoom and (CoopRole = crHost) and (ContinueRoom or not RoomLocked) and Peer.Welcomed then
@@ -3529,6 +3694,13 @@ begin
               begin
                 HostLost := True;
                 NotifyHostLost := True;
+                // What the host has not answered may never have reached it (p7-reconnect); the
+                // result of a minigame goes again (ResultPayload), the rest the next galaxy undoes.
+                Unanswered := CommandsIssued - CommandsDone - CommandsDenied;
+                if ResultWait and not ResultAnswered and (ResultPayload <> nil) then
+                  Dec(Unanswered);
+                if Unanswered > UnansweredLost then
+                  UnansweredLost := Unanswered;
               end;
               Server := nil;
               Slot := -1;
@@ -3554,6 +3726,19 @@ begin
             // Back after a lost connection while in a minigame: the host has to know again.
             if LocalParked <> ParkNone then
               SendPark;
+            if LastSlot > 0 then
+            begin
+              Inc(Reconnects);
+              // A minigame's result the host has not answered goes again with its own sequence;
+              // the host does not take the same result twice (p7-reconnect).
+              if ResultWait and not ResultAnswered and (ResultPayload <> nil) then
+              begin
+                Server.Send(cmCommand, ResultPayload);
+                Inc(ResultsResent);
+                LogGameMessage(gllInfo, 'net', Format('The minigame''s result (command %d) sent again', [ResultSequence]));
+              end;
+            end;
+            LastSlot := Slot;
           end;
         cmReject:
           if CoopRole = crClient then
@@ -3609,6 +3794,7 @@ begin
                 SlotParkKind[I] := Message.Payload.GetByte;
                 SlotParkPlanet[I] := Message.Payload.GetUInt32;
               end;
+            OfflineMask := Message.Payload.GetByte;
           end;
         cmPark:
           if CoopRole = crHost then
@@ -3975,7 +4161,7 @@ begin
     if not HostLost then
       Timer := TurnTimerText;
     if HostLost or (Timer <> '') or ((MissingMask <> 0) and (MissingMask <> (1 shl Galaxy.HumanPlayers.Count) - 1))
-        or (OthersParked <> 0) then
+        or (OthersParked <> 0) or (OthersOffline <> 0) then
       Text := TurnStatusText;
     if Timer <> '' then
       if Text = '' then
@@ -4113,6 +4299,12 @@ begin
   ForgetHeldDeadlines;
   HeldDaysMax := 0;
   ResultWait := False;
+  FreeAndNil(ResultPayload);
+  LastSlot := 0;
+  OfflineMask := 0;
+  FillChar(SlotResultSequence, SizeOf(SlotResultSequence), 0);
+  FillChar(SlotResultDone, SizeOf(SlotResultDone), 0);
+  FillChar(SlotWasJoined, SizeOf(SlotWasJoined), 0);
   QuestStartTurn := -1;
   BattleStartTurn := -1;
   ArcadeHoleId := 0;
@@ -4280,6 +4472,24 @@ begin
   end
   else if Name = 'filmsdone' then
     Value := FilmsFinished
+  // p7-reconnect: connections back after a loss, links closed by the link check, guests out of
+  // reach (mask), results sent again (client) or taken again without applying (host), actions
+  // the next galaxy undid (client).
+  else if Name = 'reconnects' then
+    Value := Reconnects
+  else if Name = 'linkslost' then
+    Value := LinksLost
+  else if Name = 'offline' then
+    Value := OfflineMask
+  else if Name = 'resultresent' then
+  begin
+    if CoopRole = crHost then
+      Value := ResultsRepeated
+    else
+      Value := ResultsResent;
+  end
+  else if Name = 'lostactions' then
+    Value := UnansweredLost + OfflineDropped
   else if Name = 'autotravel' then
     Value := AutoTravelDays
   else if Name = 'timer' then

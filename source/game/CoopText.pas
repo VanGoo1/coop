@@ -57,7 +57,12 @@ const
     '    AwaitOrders=Ждём приказов от рейнджеров' + #13#10 +
     '    OrdersSent=Ваш приказ отправлен' + #13#10 +
     '    Calculating=Ведущий рассчитывает ход…' + #13#10 +
-    '    HostLost=Связь с ведущим потеряна. Ход приостановлен.' + #13#10 +
+    '    HostLost=Связь с ведущим потеряна. Игра переподключится сама, когда связь вернётся.' + #13#10 +
+    '    HostBack=Связь с ведущим восстановлена.' + #13#10 +
+    '    ActionsUndone=Действия, о которых ведущий не узнал до обрыва связи, отменены.' + #13#10 +
+    '    GuestLost=Потеряна связь с рейнджером' + #13#10 +
+    '    GuestBack=Снова на связи' + #13#10 +
+    '    Offline=Нет связи' + #13#10 +
     '    Chat=Связь с рейнджерами' + #13#10 +
     '    ChatEmpty=Сообщений пока нет. Наберите текст и нажмите Enter.' + #13#10 +
     '    TurnTime=Время хода' + #13#10 +
@@ -151,7 +156,12 @@ const
     '    AwaitOrders=Waiting for orders from' + #13#10 +
     '    OrdersSent=Your order is in' + #13#10 +
     '    Calculating=The host is calculating the turn…' + #13#10 +
-    '    HostLost=Connection to the host lost. The turn is paused.' + #13#10 +
+    '    HostLost=Connection to the host lost. The game will reconnect by itself once the link is back.' + #13#10 +
+    '    HostBack=Connection to the host restored.' + #13#10 +
+    '    ActionsUndone=Actions the host had not received before the link was lost were undone.' + #13#10 +
+    '    GuestLost=Lost contact with ranger' + #13#10 +
+    '    GuestBack=Back in contact' + #13#10 +
+    '    Offline=No contact' + #13#10 +
     '    Chat=Ranger comms' + #13#10 +
     '    ChatEmpty=No messages yet. Type a message and press Enter.' + #13#10 +
     '    TurnTime=Turn time' + #13#10 +

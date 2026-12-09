@@ -32,6 +32,9 @@ function CoopConnect(const Host: string; Port: Word; out Error: string): TCoopSo
 // Sends or receives exactly Size bytes; False when the connection failed or was closed.
 function CoopSendAll(Socket: TCoopSocket; Data: Pointer; Size: Integer): Boolean;
 function CoopReceiveAll(Socket: TCoopSocket; Data: Pointer; Size: Integer): Boolean;
+// Receives what has come, up to Size bytes (blocks until something has); 0 or less when the
+// connection failed or was closed.
+function CoopReceiveSome(Socket: TCoopSocket; Data: Pointer; Size: Integer): Integer;
 
 // Shuts the connection down both ways: blocked sends and receives on other threads fail.
 procedure CoopShutdownSocket(Socket: TCoopSocket);
@@ -418,6 +421,11 @@ begin
   Result := True;
 end;
 
+function CoopReceiveSome(Socket: TCoopSocket; Data: Pointer; Size: Integer): Integer;
+begin
+  Result := sock_recv(Socket, Data, Size, 0);
+end;
+
 procedure CoopShutdownSocket(Socket: TCoopSocket);
 begin
   if Socket <> CoopNoSocket then
@@ -527,6 +535,11 @@ end;
 function CoopReceiveAll(Socket: TCoopSocket; Data: Pointer; Size: Integer): Boolean;
 begin
   Result := False;
+end;
+
+function CoopReceiveSome(Socket: TCoopSocket; Data: Pointer; Size: Integer): Integer;
+begin
+  Result := -1;
 end;
 
 procedure CoopShutdownSocket(Socket: TCoopSocket);

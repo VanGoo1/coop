@@ -1,0 +1,39 @@
+# p7-reconnect, client side (with net-reconnect-host.txt): the second human's network is
+# "unplugged" at the ranger centre. Its link check closes the connection after 10 s: the game says
+# the host is lost. With the network back the client connects by itself, gets its slot again and
+# the host's galaxy, a day later than it left, its ranger still docked; then it takes off.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+assert docked 2 == 1
+set d day
+set n net:applied
+netcut on
+waitfor net:connected == 0 timeout=60      # the link check (here or on the host, whichever is first)
+waitfor dialog timeout=60                  # "connection to the host lost"
+shot client-lost
+key ENTER
+waitfor nodialog timeout=30
+wait 25000                                 # the host plays a day meanwhile
+assert net:applied == $n
+netcut off
+waitfor net:connected == 1 timeout=60      # back by itself
+waitfor net:applied > $n timeout=300       # the host's galaxy again
+waitfor idle
+assert net:reconnects == 1
+assert net:mismatched == 0
+assert day > $d
+assert docked 2 == 1
+shot client-back
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+set n net:applied
+click ButTakeOff                           # ends the turn: the take-off goes to the host
+waitfor net:applied > $n timeout=300
+waitfor idle
+assert docked 2 == 0
+assert net:mismatched == 0
+wait 3000
+end

@@ -13,6 +13,11 @@ unit CoopNet;
 // cmDisconnected as its last message, whether the other side left, a send failed or Close
 // was called, and the UI thread frees the peer when it takes that message. CoopStopNetwork
 // frees everything at once (end of the game).
+//
+// Link check (checklist p7-reconnect): a writer with nothing to send for PingIntervalMs sends
+// an empty cmPing frame, which the other side's reader drops. A reader that has heard nothing for
+// CoopLinkTimeoutMs closes its peer with LinkLost set: a pulled cable or a peer that froze is
+// noticed by both sides, as TCP alone may wait for many minutes.
 
 interface
 
@@ -24,8 +29,9 @@ uses
   CoopSocket;
 
 const
-  CoopProtocolVersion = 34;
+  CoopProtocolVersion = 35;
   CoopDefaultPort = 47100;
+  PingIntervalMs = 2000;
   CoopFrameMagic = $50435253;   // "SRCP"
   CoopFrameHeaderSize = 12;
   CoopMaxPayload = 128 * 1024 * 1024;
@@ -35,6 +41,7 @@ const
   cmWelcome = 2;
   cmReject = 3;
   cmLobbyRoster = 4;
+  cmPing = 5;           // empty; the reader drops it (link check)
   cmSnapshot = 10;
   cmSnapshotAck = 11;
   cmFilm = 12;
@@ -53,6 +60,14 @@ const
   // Inbox events, never sent.
   cmConnected = $FF00;
   cmDisconnected = $FF01;
+
+var
+  // Nothing heard from a peer for this long closes it (LinkLost); 0: never. --coop-link-timeout.
+  CoopLinkTimeoutMs: Integer = 10000;
+  // Autotest (netcut): 1, the network is "unplugged": frames are neither sent nor taken, no
+  // connection is made or accepted; the link check then closes the peers on both sides. 2, only what
+  // comes in is lost (answers that never arrive); no connection is made either.
+  CoopNetCut: LongInt = 0;
 
 type
   TCoopPeer = class;
@@ -78,6 +93,8 @@ type
   public
     Id: Integer;
     Address: string;
+    // Set by the reader before its cmDisconnected when nothing came for CoopLinkTimeoutMs.
+    LinkLost: Boolean;
     // Session state (CoopSession), UI thread only.
     Welcomed: Boolean;
     Slot: Integer;
@@ -314,13 +331,54 @@ var
   Header: TFrameHeader;
   Payload: TBufEC;
   Reason: string;
+  LastHeard: QWord;
+  TimedOut: Boolean;
+
+  // Exactly Size bytes, waiting at most CoopLinkTimeoutMs for the first byte since the last
+  // ones heard. Bytes taken while the network is cut (autotest) do not count as heard.
+  function ReadExact(Data: PByte; Size: Integer): Boolean;
+  var
+    Ready, Got: Integer;
+  begin
+    Result := False;
+    while Size > 0 do
+    begin
+      if Peer.IsClosed then
+        Exit;
+      if (CoopLinkTimeoutMs > 0) and (GetTickCount64 - LastHeard > QWord(CoopLinkTimeoutMs)) then
+      begin
+        TimedOut := True;
+        Exit;
+      end;
+      Ready := CoopWaitReadable(Peer.FSocket, 250);
+      if Ready < 0 then
+        Exit;
+      if Ready = 0 then
+        Continue;
+      Got := CoopReceiveSome(Peer.FSocket, Data, Size);
+      if Got <= 0 then
+        Exit;
+      if CoopNetCut = 0 then
+        LastHeard := GetTickCount64;
+      Inc(Data, Got);
+      Dec(Size, Got);
+    end;
+    Result := True;
+  end;
+
 begin
   Reason := 'connection closed';
+  LastHeard := GetTickCount64;
+  TimedOut := False;
   try
     while not Peer.IsClosed do
     begin
-      if not CoopReceiveAll(Peer.FSocket, @Header, SizeOf(Header)) then
+      if not ReadExact(@Header, SizeOf(Header)) then
+      begin
+        if TimedOut then
+          Reason := Format('nothing heard for %d ms: link lost', [CoopLinkTimeoutMs]);
         Break;
+      end;
       if Header.Magic <> CoopFrameMagic then
       begin
         Reason := Format('bad frame magic %.8x', [Header.Magic]);
@@ -336,19 +394,25 @@ begin
       begin
         Payload := TBufEC.Create;
         Payload.SetSize(Header.Size);
-        if not CoopReceiveAll(Peer.FSocket, Payload.Data, Header.Size) then
+        if not ReadExact(Payload.Data, Header.Size) then
         begin
           Payload.Free;
+          if TimedOut then
+            Reason := Format('nothing heard for %d ms: link lost', [CoopLinkTimeoutMs]);
           Break;
         end;
         Payload.SetPosition(0);
       end;
-      Post(Peer, Header.Kind, Payload);
+      if (Header.Kind = cmPing) or (CoopNetCut <> 0) then
+        Payload.Free
+      else
+        Post(Peer, Header.Kind, Payload);
     end;
   except
     on E: Exception do
       Reason := E.ClassName + ': ' + E.Message;
   end;
+  Peer.LinkLost := TimedOut;
   if not Peer.IsClosed then
     LogGameMessage(gllInfo, 'net', Format('Peer %d (%s): %s', [Peer.Id, Peer.Address, Reason]));
   Peer.Close;
@@ -359,14 +423,40 @@ procedure TWriterThread.Execute;
 var
   Frame: TBufEC;
   Failed: Boolean;
+  LastSent: QWord;
+  Header: TFrameHeader;
 begin
   Failed := False;
+  LastSent := GetTickCount64;
   while not Peer.FStopWriter do
   begin
     Frame := Peer.TakeFrame;
     if Frame = nil then
     begin
-      Peer.FWake.WaitFor(1000);
+      Peer.FWake.WaitFor(500);
+      if (GetTickCount64 - LastSent >= PingIntervalMs) and not Failed and not Peer.IsClosed
+          and not Peer.FStopWriter then
+      begin
+        LastSent := GetTickCount64;
+        if CoopNetCut <> 1 then
+        begin
+          Header.Magic := CoopFrameMagic;
+          Header.Size := 0;
+          Header.Kind := cmPing;
+          Header.Reserved := 0;
+          if not CoopSendAll(Peer.FSocket, @Header, SizeOf(Header)) then
+          begin
+            Failed := True;
+            Peer.Close;
+          end;
+        end;
+      end;
+      Continue;
+    end;
+    LastSent := GetTickCount64;
+    if CoopNetCut = 1 then
+    begin
+      Frame.Free;
       Continue;
     end;
     if not Failed and not Peer.IsClosed then
@@ -397,6 +487,11 @@ begin
       CoopCloseSocket(Socket);
       Break;
     end;
+    if CoopNetCut <> 0 then
+    begin
+      CoopCloseSocket(Socket);
+      Continue;
+    end;
     // The reader must not post a greeting or disconnect before the UI owns this peer.
     InboxLock.Enter;
     try
@@ -421,6 +516,11 @@ begin
   try
     while ConnectorGeneration = Generation do
     begin
+      if CoopNetCut <> 0 then
+      begin
+        Sleep(50);
+        Continue;
+      end;
       Inc(Attempts);
       Socket := CoopConnect(Host, Port, Error);
       if Socket <> CoopNoSocket then

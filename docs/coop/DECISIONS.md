@@ -1055,3 +1055,25 @@ Checklist `p7-save`, first step.
 Revisit if a former guest should host a save and keep its own ranger (the host is always slot 0:
 reordering humans touches script owners, the journal and achievements), or if the host should
 load another save without leaving the session.
+
+## 2026-12-09: A lost connection and the way back
+
+Checklist `p7-reconnect`.
+
+- Both sides check the link: a connection that sends nothing pings every 2 s, and 10 s with nothing
+  heard counts as lost (`--coop-link-timeout=<s>`, 0 off). A pulled cable or a frozen copy is
+  noticed within seconds; TCP alone may keep a dead connection for minutes.
+- The host does not wait for a guest out of reach: the days go on, its ranger keeps its last
+  orders (as when the turn timer runs out). Everyone sees "Нет связи: <name>" in the turn banner,
+  and the host's chat says when it was lost and when the guest is back.
+- The guest connects again by itself and takes its own slot: it names the slot it had, and the
+  host closes that slot's old connection if it has not noticed the loss yet. It gets the host's
+  current galaxy, as after a minigame; no film of the days it missed.
+- What the guest did that the host never answered (or did with no connection) the next galaxy
+  undoes; the chat says so once it is back.
+- A minigame's result is never lost: the guest keeps it until the host answers, sends it again
+  after a reconnect, and waits for the host meanwhile (its ranger does nothing on the old galaxy).
+  The host takes the same result once.
+
+Revisit if players want the host to wait for a lost guest for a while (a short grace before the
+day), or the days a guest missed to be replayed as films.

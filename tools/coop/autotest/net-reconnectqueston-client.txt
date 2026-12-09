@@ -1,0 +1,96 @@
+# p7-reconnect, client side (with net-reconnectquest-host.txt): as in net-questres-client.txt the
+# second human takes its government's text quest and plays it. The network is unplugged (netcut on)
+# while the quest runs, and the quest ends with no connection: its result is kept, and the ranger
+# waits for the host. Back, the client sends it; the galaxy that loads has what the quest left.
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-reconnectquest-host.txt -ClientScript tools/coop/autotest/net-reconnectqueston-client.txt -HostArgs '--coop-players=2','--coop-test-battles','--coop-test-quests' -ClientArgs '--coop-test-battles','--coop-test-quests'
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+assert docked 2 == 1
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+planets
+land gov
+set p target 2
+endturns planet 2 == $p timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+answers
+govanswer quest                            # a planetary battle first (--coop-test-battles)
+wait 1500
+govanswer declineall
+wait 1500
+govanswer declineallyes
+wait 1500
+waitfor idle
+assert nobattles 2 == 1
+govanswer quest                            # a text quest (--coop-test-quests)
+wait 1500
+shot client-offer
+govanswer accept
+wait 1500
+waitfor idle
+assert quests 2 == 1
+waitfor net:actions >= 2 timeout=60
+assert net:refused == 0
+govanswer exit
+waitfor screen=planet timeout=60
+waitfor idle
+click PP_Hangar
+waitfor screen=hangar
+waitfor idle
+set n net:applied
+click ButTakeOff                           # ends the turn
+waitfor net:applied > $n timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+assert quests 2 == 1
+land quest
+set q target 2
+endturns planet 2 == $q timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+assert net:mismatched == 0
+set d day
+set n net:applied
+waitfor control=QuestInfo_Run timeout=30
+shot client-quest-prompt
+click QuestInfo_Run
+wait 3000
+questplay screen=quest timeout=60          # ENTER if the game asks first
+assert net:parked == 1
+netcut on
+waitfor net:connected == 0 timeout=60      # the link check
+cheat questend success
+questplay screen=planet timeout=300        # the result is kept for the host
+set m money 2                              # what the quest left
+set k quests 2
+assert net:results == 1
+wait 5000
+assert net:applied == $n
+netcut off
+waitfor net:connected == 1 timeout=60      # back by itself
+waitfor net:applied > $n timeout=300       # a snapshot with the result in it
+waitfor idle timeout=120
+assert net:resultresent == 1
+assert net:reconnects == 1
+assert net:parked == 0
+assert net:refused == 0
+assert net:mismatched == 0
+assert money 2 == $m
+assert quests 2 == $k
+shot client-back
+wait 3000
+end
