@@ -3155,6 +3155,27 @@ run, 1870 texts with `<Player>`) and the test below.
   (`20261209-172649-net`). `gov-quest.txt` checks that human 1's quest
   news names no other human (of the two variants, only one has `<Player>`).
 
+### The team's results on the game end screen
+
+Checklist `p6-ratings`, step 3 (DECISIONS.md 2026-12-09 "The team's results on the game end
+screen").
+
+- `TfGameEnd.OnOpen` records the viewer's result in the high-score table
+  (`ScoreScreen.RecordPlayerResult`, `TfScoreUnit.CapturePlayer`) and scrolls the ending text in
+  `GBText`, rendered with colour tags. The score is `TfScoreUnit.RecalculateTotalScore`: 0 unless the
+  game was won; 3/4 or 1/2 when the Dominators or the pirates were not all resolved.
+- `TfScoreUnit.CaptureHuman(Human, Victory)` captures any human with no achievements;
+  `CapturePlayer` is it for `GetPlayer` plus the victory achievements.
+- `CoopTeamSummary.CoopTeamSummaryText` builds the results (texts `Coop.ResultsTitle`,
+  `ResultsLine`, `ResultsBest`, `NomLine`, `Nom*` in `CoopText`; `Coop.TeamTitle` is the team
+  journal's) and logs them ("Team results:"); `fGameEnd` appends it to the ending text when the
+  galaxy has 2+ humans. A line starting with a highlighted name shows the name in the plain colour.
+- Values: `ExperienceByTraderCareer`, `PirateKillCount`, `LiberatedSystemCount`,
+  `DominatorKillCount`, successful `OldQuests`, `PlanetBattles` (won), `Money`, `AwardIds.Count`.
+- Test: `ending-hotseat.txt` (human 2 given 9 000 000 cr is the wealthiest; the screen's results
+  have both humans; shot `h1-team`; run `20261209-174958`; `net-ending`, `net-gameover`,
+  `net-hostending` passed). Autotest globals `teamlines`, `nominations`, `nominee:<key>`.
+
 ### Planetary battles in the port
 
 - (Network part of `p5-robots`: section 3, "Planetary battles in a network game".)

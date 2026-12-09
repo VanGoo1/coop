@@ -1014,3 +1014,21 @@ the wrong human. Now each award names its human (`TryUnlockAchievementFor` and t
 
 Revisit if a team should earn a story line's achievement together, or a client that misses a
 message (it was not connected) should get it from the save's list on its next join.
+
+## 2026-12-09: The team's results on the game end screen
+
+Checklist `p6-ratings`, step 3. The user's answers to "Final screen of the co-op": all eight
+nominations, shown on the game end screen (not the high-score table, not a new screen).
+
+- With 2+ humans the game end screen's text ends with the team's results on the day: every
+  human's score by the original formula (experience x difficulty / years^1.3, 0 without the
+  victory, as the high-score table) and experience, highest first; then "The best of the team".
+- Nominations, each for the human with the highest value; nobody for a value of 0; a tie names
+  everyone tied: best trader (trader career experience), scourge of pirates (pirates destroyed),
+  liberator of systems, Dominator slayer (Dominators destroyed), most reliable contractor
+  (government quests done), planetary battle commander (battles won), wealthiest ranger (money),
+  most decorated ranger (awards).
+- The high-score table still records only the viewer's own result, as the original.
+- A human who retires sees the team as it stands that day; the others play on.
+
+Revisit if players want the results again at the very end of the session, or more nominations.

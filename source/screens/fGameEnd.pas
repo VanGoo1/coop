@@ -57,6 +57,7 @@ uses
   aGalaxy,
   aGalaxyEvent,
   CoopEndings,
+  CoopTeamSummary,
   CoopHotSeat,
   CoopSession,
   fStarMap,
@@ -395,6 +396,8 @@ begin
       TryUnlockAchievement('INSURANCE');
     end;
   ReplaceTextToken(Text, '<br>', #13#10, '');
+  // Co-op (checklist p6-ratings): every human's score and the team's nominations.
+  Text := Text + CoopTeamSummaryText((GetPlayer <> nil) and (GameEndReason <> gerPlayerDeath) and not CustomLoss);
   with GetByName('GBText') as TGraphBufGI do
   begin
     SourceHasPerPixelAlpha := True;

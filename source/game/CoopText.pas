@@ -93,6 +93,18 @@ const
     '    LineBlazer=Блазер' + #13#10 +
     '    LineKeller=Келлер' + #13#10 +
     '    LineTerron=Террон' + #13#10 +
+    '    ResultsTitle=Итоги команды на <Date>' + #13#10 +
+    '    ResultsLine=<Name>: <Score> очков, опыт <Exp>' + #13#10 +
+    '    ResultsBest=Лучшие в команде' + #13#10 +
+    '    NomLine=<Nomination>: <Names> (<Value>)' + #13#10 +
+    '    NomTrader=Лучший торговец' + #13#10 +
+    '    NomPirateHunter=Гроза пиратов' + #13#10 +
+    '    NomLiberator=Освободитель систем' + #13#10 +
+    '    NomDominatorSlayer=Истребитель доминаторов' + #13#10 +
+    '    NomQuests=Лучший исполнитель заданий' + #13#10 +
+    '    NomBattles=Полководец планетарных сражений' + #13#10 +
+    '    NomRich=Самый богатый рейнджер' + #13#10 +
+    '    NomAwards=Кавалер наград' + #13#10 +
     '    HotSeat ^{' + #13#10 +
     '        Turn=Ход рейнджера <Player>.' + #13#10 +
     '    }' + #13#10 +
@@ -169,6 +181,18 @@ const
     '    LineBlazer=Blazer' + #13#10 +
     '    LineKeller=Keller' + #13#10 +
     '    LineTerron=Terron' + #13#10 +
+    '    ResultsTitle=The team''s results on <Date>' + #13#10 +
+    '    ResultsLine=<Name>: <Score> points, experience <Exp>' + #13#10 +
+    '    ResultsBest=The best of the team' + #13#10 +
+    '    NomLine=<Nomination>: <Names> (<Value>)' + #13#10 +
+    '    NomTrader=Best trader' + #13#10 +
+    '    NomPirateHunter=Scourge of pirates' + #13#10 +
+    '    NomLiberator=Liberator of systems' + #13#10 +
+    '    NomDominatorSlayer=Dominator slayer' + #13#10 +
+    '    NomQuests=Most reliable contractor' + #13#10 +
+    '    NomBattles=Planetary battle commander' + #13#10 +
+    '    NomRich=Wealthiest ranger' + #13#10 +
+    '    NomAwards=Most decorated ranger' + #13#10 +
     '    HotSeat ^{' + #13#10 +
     '        Turn=Ranger <Player>''s turn.' + #13#10 +
     '    }' + #13#10 +

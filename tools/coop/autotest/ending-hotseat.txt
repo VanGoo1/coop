@@ -2,7 +2,8 @@
 # each human's own. With the Dominators beaten (a cheat), both humans dock at the ranger centre of
 # the start star. Human 1 retires (the concert, then ending 15): the game end screen, then the game
 # goes on for human 2, who gets its own victory dialogue and takes the post instead. Human 1 never
-# gets the turn again; the game is not over.
+# gets the turn again; the game is not over. The game end screen shows the team's results
+# (p6-ratings): both humans' scores and the nominations; human 2 is the richest.
 # ./tools/coop/autotest.ps1 -Script tools/coop/autotest/ending-hotseat.txt -GameArgs '--coop-players=2'
 waitfor screen=mainmenu timeout=120
 waitfor idle
@@ -41,6 +42,9 @@ dock rc
 endturns human == 2 && screen=starmap && nodialog && idle timeout=300
 dock rc
 endturns docked 1 == 1 && docked 2 == 1 && human == 1 && screen=ruinstalk && nodialog && idle timeout=900
+cheat money 2 9000000                      # p6-ratings: human 2 the richest of the team
+assert nominee:rich == 2
+assert teamlines == 0
 # Human 1: the victory dialogue, retirement, the concert.
 wait 1500
 answers
@@ -55,6 +59,10 @@ clickuntil 20 20 videos == 0
 waitfor screen=gameend timeout=60
 waitfor idle
 shot h1-ending
+assert teamlines >= 5                      # the team's results: title, 2 humans, best of the team
+assert nominations >= 1                    # at least the richest
+wait 25000                                 # the ending text scrolls up to them
+shot h1-team
 assert ended 1 == 15
 assert ended 2 == 0
 assert gameover == 0

@@ -241,6 +241,10 @@ unit CoopAutotest;
 // achievement:<KEY> (its progress there), awarded:<KEY>@<n> (1: in human n's list of the game's
 // achievements, AwardedAchievementKeys);
 // cheat policy <human> <days>: days left of its medical policy;
+// globals teamlines (line breaks in the team's results the game end screen showed last, 0 none),
+// nominations (the team's nominations in them), nominee:<key> (the number of the first human with
+// the highest value of that nomination: trader, piratehunter, liberator, dominatorslayer, quests,
+// battles, rich, awards; 0 nobody);
 // human fields ownnews, othernews (galaxy news in its messages that name it, or another human,
 // as <Player> does: the highlighted name); cheat achievement <human> <unlock|add|set> <KEY> [n]
 // gives it to the human as the game's code would (TryUnlockAchievementFor, ...).
@@ -258,7 +262,7 @@ implementation
 uses
   Classes, SysUtils, Types, EC_Buf, ab_MainForm, ab_Ship, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
   GI_MessageBox, GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, CoopTeamJournal, CoopEndings, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
-  fRuinsTalk, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot, aScriptFun, ab_Hit, EC_Struct, Achievements;
+  fRuinsTalk, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot, aScriptFun, ab_Hit, EC_Struct, Achievements, CoopTeamSummary;
 
 type
   // cheat questend: the quest ends a moment later on the quest screen's own timer, as a click on
@@ -1824,6 +1828,32 @@ begin
   end;
 end;
 
+// The number of the first human (join order) with the highest value of the nomination Key (trader,
+// piratehunter, ..., CoopNominationKeys), 0 if all have 0.
+function NomineeNumber(const Key: string): Integer;
+var
+  Kind, I: Integer;
+  Best, Value: Int64;
+begin
+  Kind := -1;
+  for I := 0 to CoopNominationCount - 1 do
+    if LowerCase(CoopNominationKeys[I]) = LowerCase(Key) then
+      Kind := I;
+  if Kind < 0 then
+    raise Exception.CreateFmt('no nomination %s', [Key]);
+  Result := 0;
+  Best := 0;
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+  begin
+    Value := CoopNominationValue(Kind, TObject(Galaxy.HumanPlayers[I]));
+    if Value > Best then
+    begin
+      Best := Value;
+      Result := I + 1;
+    end;
+  end;
+end;
+
 // achieved:<KEY> or achievement:<KEY> of this copy's profile; awarded:<KEY>@<n>.
 function AchievementValue(const Word: string): Int64;
 var
@@ -2253,6 +2283,17 @@ begin
   end;
   if (Copy(Word, 1, 9) = 'achieved:') or (Copy(Word, 1, 12) = 'achievement:') or (Copy(Word, 1, 8) = 'awarded:') then
     Exit(AchievementValue(Words[Index - 1]));
+  if Word = 'teamlines' then
+    // Lines of the team's results the game end screen showed last (p6-ratings), 0 none.
+    Exit(CoopTeamSummaryLines);
+  if Word = 'nominations' then
+    Exit(LastCoopNominations);
+  if Copy(Word, 1, 8) = 'nominee:' then
+  begin
+    if (Galaxy = nil) or CoopSnapshotLoadPending then
+      raise ENoGalaxy.Create('no galaxy');
+    Exit(NomineeNumber(Copy(Word, 9, MaxInt)));
+  end;
   if Word = 'kellerstate' then
   begin
     // 100 if Keller is in a script, + 10 * KellerMissionState, + 1 in hyperspace (151: as his

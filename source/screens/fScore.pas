@@ -62,6 +62,8 @@ type
     constructor Create;
     destructor Destroy; override;
     procedure CapturePlayer(Victory: Boolean);
+    // Co-op (checklist p6-ratings): the same for any human (a TPlayer), with no achievements.
+    procedure CaptureHuman(HumanObject: TObject; Victory: Boolean);
     procedure RecalculateDifficultyPercent;
     procedure RecalculateTotalScore;
     procedure SaveToBuffer(Buffer: TBufEC);
@@ -145,16 +147,18 @@ begin
   inherited Destroy;
 end;
 
-procedure TfScoreUnit.CapturePlayer(Victory: Boolean);
+procedure TfScoreUnit.CaptureHuman(HumanObject: TObject; Victory: Boolean);
 var
+  Human: TPlayer;
   Skill: TPilotSkill;
   I: Integer;
   Quest: PPlayerOldQuest;
   Difficulty, Award: Byte;
 begin
-  PlayerName := GetPlayer.Name;
-  PortraitFaceId := GetPlayer.PortraitFaceId;
-  PilotRace := GetPlayer.PilotRace;
+  Human := TPlayer(HumanObject);
+  PlayerName := Human.Name;
+  PortraitFaceId := Human.PortraitFaceId;
+  PilotRace := Human.PilotRace;
   for Difficulty := Low(DifficultyLevels) to High(DifficultyLevels) do
     DifficultyLevels[Difficulty] := Galaxy.DifficultyLevels[Difficulty];
   Disqualified :=
@@ -165,50 +169,50 @@ begin
           or (GR_Main.CCInterface.GetIntegrityError <> 0)
           or (Galaxy.GetCheatPoints <> 0);
   FinishedTurn := Galaxy.CurrentTurn;
-  Rank := GetPlayer.Rank;
-  PirateRank := GetPlayer.PirateRank;
+  Rank := Human.Rank;
+  PirateRank := Human.PirateRank;
   // Native copies these seven counters as one block. Named fields avoid
   // embedding Win32 object offsets in the score and player views.
-  OtherShipKillCount := GetPlayer.TotalShipKillCount;
-  PirateKillCount := GetPlayer.PirateKillCount;
-  DominatorKillCount := GetPlayer.DominatorKillCount;
-  LiberatedSystemCount := GetPlayer.LiberatedSystemCount;
-  CivilianKillCount := GetPlayer.CivilianKillCount;
-  MilitaryKillCount := GetPlayer.MilitaryKillCount;
-  RangerKillCount := GetPlayer.RangerKillCount;
+  OtherShipKillCount := Human.TotalShipKillCount;
+  PirateKillCount := Human.PirateKillCount;
+  DominatorKillCount := Human.DominatorKillCount;
+  LiberatedSystemCount := Human.LiberatedSystemCount;
+  CivilianKillCount := Human.CivilianKillCount;
+  MilitaryKillCount := Human.MilitaryKillCount;
+  RangerKillCount := Human.RangerKillCount;
   OtherShipKillCount := OtherShipKillCount - PirateKillCount - DominatorKillCount;
-  ArcadeKillCount := GetPlayer.HyperspaceKillCount + GetPlayer.BlackHoleKillCount;
-  if GetPlayer.AwardIds = nil then
+  ArcadeKillCount := Human.HyperspaceKillCount + Human.BlackHoleKillCount;
+  if Human.AwardIds = nil then
     AwardCount := 0
   else
   begin
-    AwardCount := GetPlayer.AwardIds.Count;
+    AwardCount := Human.AwardIds.Count;
     SetLength(AwardIds, AwardCount);
     for I := 0 to AwardCount - 1 do
     begin
-      Award := Byte(GetPlayer.AwardIds[I]);
+      Award := Byte(Human.AwardIds[I]);
       AwardIds[I] := Award;
     end;
   end;
-  TotalExperience := GetPlayer.TotalExperience;
+  TotalExperience := Human.TotalExperience;
   for Skill := Low(TPilotSkill) to High(TPilotSkill) do
-    SkillLevels[Skill] := GetPlayer.GetBaseSkillLevel(Skill);
+    SkillLevels[Skill] := Human.GetBaseSkillLevel(Skill);
   ScoreTags.Clear;
   if GR_Main.CCInterface.Buffer.DataSize > 0 then
     ScoreTags.AddBytes(GR_Main.CCInterface.Buffer.Data, GR_Main.CCInterface.Buffer.DataSize);
   GenerationSeed := Galaxy.GenerationSeed;
-  SetLength(QuestResults, GetPlayer.OldQuests.Count);
-  for I := 0 to GetPlayer.OldQuests.Count - 1 do
+  SetLength(QuestResults, Human.OldQuests.Count);
+  for I := 0 to Human.OldQuests.Count - 1 do
   begin
-    Quest := GetPlayer.OldQuests[I];
+    Quest := Human.OldQuests[I];
     QuestResults[I].Successful := Quest.Successful;
     QuestResults[I].QuestType := Quest.QuestType;
     QuestResults[I].QuestNumber := Quest.QuestNumber;
   end;
-  PlanetBattles := GetPlayer.PlanetBattles;
-  SetLength(PlanetBattleHistory, High(GetPlayer.PlanetBattleHistory) + 1);
-  for I := 0 to High(GetPlayer.PlanetBattleHistory) do
-    PlanetBattleHistory[I] := GetPlayer.PlanetBattleHistory[I];
+  PlanetBattles := Human.PlanetBattles;
+  SetLength(PlanetBattleHistory, High(Human.PlanetBattleHistory) + 1);
+  for I := 0 to High(Human.PlanetBattleHistory) do
+    PlanetBattleHistory[I] := Human.PlanetBattleHistory[I];
   if Galaxy.BlazerSeriesResolvedTurn = 0 then
     BlazerEndingState := 0
   else if (Galaxy.BlazerLandingPlanetId <> 0) and (BlazerShip <> nil) then
@@ -251,6 +255,11 @@ begin
     PirateEndingState := Byte(Galaxy.PirateWinType);
   VictoryAchieved := Victory;
   RecalculateTotalScore;
+end;
+
+procedure TfScoreUnit.CapturePlayer(Victory: Boolean);
+begin
+  CaptureHuman(GetPlayer, Victory);
   if VictoryAchieved
       and not GR_Main.CCInterface.GetTamperDetected
       and not GR_Main.CCInterface.GetFlag0A
