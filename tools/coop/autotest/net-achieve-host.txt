@@ -1,0 +1,44 @@
+# Checklist p6-ratings, host side: the achievements of the client's human, earned in the host's
+# game, go to the client's profile (cmAchievement), not to the host's. The host gives the client's
+# human 10 000 000 cr (MONEY) and the experience for first place in the rating (OLDFAG progress);
+# the rating is sorted in the host's day (RATING); then the three operations of the cheat. Runs with:
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-achieve-host.txt -ClientScript tools/coop/autotest/net-achieve-client.txt -HostArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+assert achieved:MONEY == 0
+cheat money 2 10000000
+cheat exp 2 1000000
+assert achieved:MONEY == 0                 # not the host's
+assert awarded:MONEY@2 == 1                # the game remembers it was given
+assert awarded:MONEY@1 == 0
+waitfor net:achievementssent >= 2 timeout=30
+set d day
+endturns day > $d && net:acked >= 2 timeout=600
+waitfor awarded:RATING@2 == 1 timeout=30
+waitfor net:achievementssent >= 3 timeout=30
+assert achieved:RATING == 0
+assert achieved:MONEY == 0
+assert awarded:RATING@1 == 0
+set s net:achievementssent + 3
+cheat achievement 2 add JUMPER 3
+cheat achievement 2 set ARCHEOLOGY 40
+cheat achievement 2 unlock SPEED
+waitfor net:achievementssent >= $s timeout=30
+assert achievement:JUMPER == 0
+assert achievement:ARCHEOLOGY == 0
+assert achieved:SPEED == 0
+assert net:mismatched == 0
+waitfor net:clients == 0 timeout=300       # the client has checked its profile
+end

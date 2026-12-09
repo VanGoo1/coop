@@ -856,6 +856,7 @@ begin
   NewsEntries := TList.Create;
   PirateClanReal := False;
   AchievementStats := TAchievementStats.Create;
+  AchievementStats.Owner := Self;
   RuinsMode := 0;
   RuinsProxy := nil;
   RuinsSavedDockedTo := nil;

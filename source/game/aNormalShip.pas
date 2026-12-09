@@ -578,8 +578,8 @@ var
         if Victim.OwnerId <> oiPirate then
         begin
           Inc(Ship.CivilianKillCount);
-          if GetPlayer = Ship then
-            TryAddAchievementProgress('BLACKHEAD', 1);
+          if IsHumanPlayer(Ship) then
+            TryAddAchievementProgressFor(Ship, 'BLACKHEAD', 1);
           Ship.CheckKillCountAwards(Victim);
         end;
       stWarrior:
@@ -767,8 +767,8 @@ begin
         Inc(TNormalShip(PartnerShip).CurrentSystemKills.Pirate);
     end;
     Inc(PirateKillCount);
-    if GetPlayer = Self then
-      TryAddAchievementProgress('SHIELD', 1);
+    if IsHumanPlayer(Self) then
+      TryAddAchievementProgressFor(Self, 'SHIELD', 1);
     Experience := Round(NextRandomIntRange(250, 500, Galaxy.RandomState) * (Ord(TNormalShip(Victim).PirateRank) * 0.1 + 1));
     RankReward := 10;
     if OwnerId = oiPirate then
@@ -962,8 +962,8 @@ begin
       if Victim.TypeId = rstMilitaryBase then
         Inc(TPlayer(Self).PirateLicenseCash, Round(Galaxy.AverageRangerCapital / 2000));
     end;
-    if (GetPlayer = Self) and (CurrentStar.ControlFaction = sfCoalition) then
-      GetPlayer.AchievementStats.CheckHaterAchievement;
+    if IsHumanPlayer(Self) and (CurrentStar.ControlFaction = sfCoalition) then
+      TPlayer(Self).AchievementStats.CheckHaterAchievement;
     RecordShipKillCategory(Self, Victim);
   end;
   if Self is TPirate then
@@ -1121,8 +1121,8 @@ begin
         if (Victim.OwnerId = oiPirate) and not QuestTargetKill then
           IncrementWordSaturating(OtherNormal.CurrentSystemKills.Pirate);
         Inc(OtherNormal.PirateKillCount);
-        if (GetPlayer = OtherShip) and (Victim is TPirate) then
-          TryAddAchievementProgress('SHIELD', 1);
+        if IsHumanPlayer(OtherShip) and (Victim is TPirate) then
+          TryAddAchievementProgressFor(OtherShip, 'SHIELD', 1);
       end
       else if (Victim is TNormalShip) and (Victim.OwnerId in PlanetOwnerMasks.Coalition) then
       begin
@@ -1305,8 +1305,7 @@ begin
           if IsHumanPlayer(Ship) then
           begin
             Inc(TPlayer(Ship).AchievementStats.SystemsCapturedForPirates);
-            if GetPlayer = Ship then
-              TrySetAchievementProgress('PIRATE', TPlayer(Ship).AchievementStats.SystemsCapturedForPirates);
+            TrySetAchievementProgressFor(Ship, 'PIRATE', TPlayer(Ship).AchievementStats.SystemsCapturedForPirates);
           end;
         end;
       end;
@@ -1594,8 +1593,8 @@ begin
   if (PirateRank < 7) and (GetPirateRankPointsToNextRank = 0) then
   begin
     Inc(PirateRank);
-    if GetPlayer = Self then
-      GetPlayer.AchievementStats.CheckBaronAchievement;
+    if IsHumanPlayer(Self) then
+      TPlayer(Self).AchievementStats.CheckBaronAchievement;
     PirateRankPoints := 0;
     Result := True;
   end

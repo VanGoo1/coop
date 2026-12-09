@@ -126,6 +126,9 @@ type
 
   TAchievementStats = class;
 
+  // A TPlayer (aPlayer uses this unit).
+  TPlayerRef = TObject;
+
   TAchievementStats = class(TObject)
     AsteroidsDestroyed: Integer;
     EnemiesDestroyedByStarHeat: Integer;
@@ -138,7 +141,10 @@ type
     StarFuelCollected: Cardinal;
     StarFuelTankId: Cardinal;
     UninhabitedPlanetsVisited: Integer;
+    // Co-op (checklist p6-ratings): the human (TPlayer) these stats are of; its checks count for it.
+    Owner: TObject;
     constructor Create;
+    function Human: TPlayerRef;
     destructor Destroy; override;
     procedure LoadFromBuffer(Buffer: TBufEC);
     procedure SaveToBuffer(Buffer: TBufEC);
@@ -187,11 +193,41 @@ function GetAvailableAchievementCount: Integer;
 var
   LocalAchievementsSuspended: Boolean = False;
 
+// Co-op (checklist p6-ratings): an achievement belongs to the human whose deed it is. Where it goes:
+const
+  arLocal = 0;    // this machine's profile (single play, hot-seat, a network copy's own human)
+  arRemote = 1;   // the human plays on another machine: the host sends it there
+  arNowhere = 2;  // a network client: another human's machine counts it
+  aoUnlock = 0;
+  aoAdd = 1;
+  aoSet = 2;
+
+var
+  // CoopSession sets both for a network game; nil means arLocal for every human. AchievementSend
+  // may be called on the day's thread.
+  AchievementRoute: function(Human: TObject): Integer = nil;
+  AchievementSend: procedure(Human: TObject; Op: Byte; const Key: WideString; Value: Integer) = nil;
+
+// For the active player (GetPlayer), as the original did.
 function TryUnlockAchievement(Key: WideString): Boolean;
 
 function TryAddAchievementProgress(Key: WideString; Amount: Integer): Boolean;
 
 function TrySetAchievementProgress(Key: WideString; Value: Integer): Boolean;
+
+// For Human (a TPlayer): nothing for an AI ship; nil counts as the original did with no player.
+function TryUnlockAchievementFor(Human: TObject; Key: WideString): Boolean;
+
+function TryAddAchievementProgressFor(Human: TObject; Key: WideString; Amount: Integer): Boolean;
+
+function TrySetAchievementProgressFor(Human: TObject; Key: WideString; Value: Integer): Boolean;
+
+// A galaxy-wide deed (the shared war): for every human of the galaxy.
+procedure TryUnlockAchievementForEveryHuman(Key: WideString);
+
+// Co-op client: the host sent an achievement of this copy's human (aoUnlock, aoAdd, aoSet with
+// Value), counted in the local profile. The host checked it may be counted; no galaxy needed.
+function ApplyAchievementFromHost(Op: Byte; const Key: WideString; Value: Integer): Boolean;
 
 function GetAchievementData(Key: WideString): PAchievementData;
 
@@ -264,6 +300,14 @@ begin
   UninhabitedPlanetsVisited := 0;
 end;
 
+function TAchievementStats.Human: TPlayerRef;
+begin
+  if Owner <> nil then
+    Result := Owner
+  else
+    Result := GetPlayer;
+end;
+
 destructor TAchievementStats.Destroy;
 begin
   inherited Destroy;
@@ -326,12 +370,12 @@ end;
 
 procedure TAchievementStats.CheckBomberAchievement(KillsThisTurn: Integer);
 begin
-  if GetPlayer = nil then
+  if Human = nil then
     Exit;
   if Galaxy = nil then
     Exit;
   if KillsThisTurn >= 5 then
-    TryUnlockAchievement('BOMBER');
+    TryUnlockAchievementFor(Human, 'BOMBER');
 end;
 
 procedure TAchievementStats.CheckAllAwardsAchievement;
@@ -345,17 +389,17 @@ begin
   FillChar(Present, 0, SizeOf(Present));
   LastAward := StrToInt(LookupLocalizedTextByKey('Reward.Count')) - 1;
   AllPresent := True;
-  if (GetPlayer <> nil) and (GetPlayer.AwardIds <> nil) then
+  if (Human <> nil) and (TPlayer(Human).AwardIds <> nil) then
   begin
-    for I := 0 to GetPlayer.AwardIds.Count - 1 do
+    for I := 0 to TPlayer(Human).AwardIds.Count - 1 do
     begin
-      AwardId := Byte(GetPlayer.AwardIds[I]);
+      AwardId := Byte(TPlayer(Human).AwardIds[I]);
       Present[AwardId] := True;
     end;
     for I := 0 to LastAward do
       AllPresent := AllPresent and Present[I];
     if AllPresent then
-      TryUnlockAchievement('BREZHNEV');
+      TryUnlockAchievementFor(Human, 'BREZHNEV');
   end;
 end;
 
@@ -364,63 +408,63 @@ var
   I: Integer;
   Quest: PPlayerOldQuest;
 begin
-  if GetPlayer <> nil then
-    if GetPlayer.OldQuests <> nil then
-      for I := 0 to GetPlayer.OldQuests.Count - 1 do
+  if Human <> nil then
+    if TPlayer(Human).OldQuests <> nil then
+      for I := 0 to TPlayer(Human).OldQuests.Count - 1 do
       begin
-        Quest := GetPlayer.OldQuests[I];
+        Quest := TPlayer(Human).OldQuests[I];
         if Quest.Successful then
           Exit;
       end;
-  TryUnlockAchievement('BUMMER');
+  TryUnlockAchievementFor(Human, 'BUMMER');
 end;
 
 procedure TAchievementStats.CheckChampionVictoryAchievement(Score: Integer);
 begin
-  if (GetPlayer <> nil) and (Galaxy <> nil) and (Score >= 50000) then
-    TryUnlockAchievement('CHAMPION');
+  if (Human <> nil) and (Galaxy <> nil) and (Score >= 50000) then
+    TryUnlockAchievementFor(Human, 'CHAMPION');
 end;
 
 procedure TAchievementStats.CheckNoLoadVictoryAchievement;
 begin
   if (Galaxy <> nil) and (Galaxy.LoadCount = 0) then
-    TryUnlockAchievement('KIBERMAN');
+    TryUnlockAchievementFor(Human, 'KIBERMAN');
 end;
 
 procedure TAchievementStats.CheckNoShotsArcadeVictoryAchievement;
 begin
-  if (GetPlayer <> nil) and (Galaxy <> nil) then
-    TryUnlockAchievement('HOLEPEACE');
+  if (Human <> nil) and (Galaxy <> nil) then
+    TryUnlockAchievementFor(Human, 'HOLEPEACE');
 end;
 
 procedure TAchievementStats.CheckMoneyAchievement;
 begin
-  if (GetPlayer <> nil) and (Galaxy <> nil) and (GetPlayer.Money >= 10000000) then
-    TryUnlockAchievement('MONEY');
+  if (Human <> nil) and (Galaxy <> nil) and (TPlayer(Human).Money >= 10000000) then
+    TryUnlockAchievementFor(Human, 'MONEY');
 end;
 
 procedure TAchievementStats.CheckMasterAchievement;
 begin
-  if (GetPlayer <> nil) and (Galaxy <> nil) and (GetPlayer.CountWingmen >= 6) then
-    TryUnlockAchievement('MASTER');
+  if (Human <> nil) and (Galaxy <> nil) and (TPlayer(Human).CountWingmen >= 6) then
+    TryUnlockAchievementFor(Human, 'MASTER');
 end;
 
 procedure TAchievementStats.CheckNodesAchievement;
 begin
-  if (GetPlayer <> nil) and (Galaxy <> nil) and (GetPlayer.BaseNodes >= 25000) then
-    TryUnlockAchievement('NODES');
+  if (Human <> nil) and (Galaxy <> nil) and (TPlayer(Human).BaseNodes >= 25000) then
+    TryUnlockAchievementFor(Human, 'NODES');
 end;
 
 procedure TAchievementStats.CheckLongGameVictoryAchievement(Score, FinishedTurn: Integer);
 begin
-  if (GetPlayer <> nil) and (Score >= 20000) and (FinishedTurn >= 36800) then
-    TryUnlockAchievement('DOLGOZHID');
+  if (Human <> nil) and (Score >= 20000) and (FinishedTurn >= 36800) then
+    TryUnlockAchievementFor(Human, 'DOLGOZHID');
 end;
 
 procedure TAchievementStats.CheckPacifistVictoryAchievement;
 begin
-  if (GetPlayer <> nil) and (Galaxy <> nil) and (GetPlayer.TotalShipKillCount = 0) then
-    TryUnlockAchievement('PEACELOVER');
+  if (Human <> nil) and (Galaxy <> nil) and (TPlayer(Human).TotalShipKillCount = 0) then
+    TryUnlockAchievementFor(Human, 'PEACELOVER');
 end;
 
 procedure TAchievementStats.CheckAllPirateSystemsAchievement;
@@ -440,13 +484,13 @@ begin
     end;
   end;
   if AllPirateSystems then
-    TryUnlockAchievement('PIRATESYSTEMS');
+    TryUnlockAchievementFor(Human, 'PIRATESYSTEMS');
 end;
 
 procedure TAchievementStats.CheckFirstPlaceRatingAchievement;
 begin
-  if (GetPlayer <> nil) and (Galaxy <> nil) and (Galaxy.CurrentTurn >= GalaxyWarmupTurns) and (GetPlayer.PlaceInRating = 1) then
-    TryUnlockAchievement('RATING');
+  if (Human <> nil) and (Galaxy <> nil) and (Galaxy.CurrentTurn >= GalaxyWarmupTurns) and (TPlayer(Human).PlaceInRating = 1) then
+    TryUnlockAchievementFor(Human, 'RATING');
 end;
 
 procedure TAchievementStats.CheckAllSkillsAchievement;
@@ -455,20 +499,20 @@ var
   Complete: Boolean;
 begin
   Complete := True;
-  if (GetPlayer <> nil) and (Galaxy <> nil) then
+  if (Human <> nil) and (Galaxy <> nil) then
   begin
     for Skill := Low(TPilotSkill) to High(TPilotSkill) do
-      if GetPlayer.GetBaseSkillLevel(Skill) < High(TPilotSkillLevel) then
+      if TPlayer(Human).GetBaseSkillLevel(Skill) < High(TPilotSkillLevel) then
         Complete := False;
     if Complete then
-      TryUnlockAchievement('SKILL');
+      TryUnlockAchievementFor(Human, 'SKILL');
   end;
 end;
 
 procedure TAchievementStats.CheckSpeedAchievement;
 begin
-  if (GetPlayer <> nil) and (Galaxy <> nil) and (GetPlayer.CalculateSpeed >= 2300) then
-    TryUnlockAchievement('SPEED');
+  if (Human <> nil) and (Galaxy <> nil) and (TPlayer(Human).CalculateSpeed >= 2300) then
+    TryUnlockAchievementFor(Human, 'SPEED');
 end;
 
 procedure TAchievementStats.CheckFastVictoryAchievement;
@@ -479,26 +523,26 @@ begin
   begin
     Elapsed := Galaxy.CurrentTurn - GalaxyWarmupTurns;
     if Elapsed / 365.0 < 7.0 then
-      TryUnlockAchievement('SPRINTER');
+      TryUnlockAchievementFor(Human, 'SPRINTER');
   end;
 end;
 
 procedure TAchievementStats.CheckScienceAchievement;
 begin
-  if (GetPlayer <> nil) and (Galaxy <> nil) and (CompletedResearchPrograms >= 3) then
-    TryUnlockAchievement('SCIENCE');
+  if (Human <> nil) and (Galaxy <> nil) and (CompletedResearchPrograms >= 3) then
+    TryUnlockAchievementFor(Human, 'SCIENCE');
 end;
 
 procedure TAchievementStats.CheckBaronAchievement;
 begin
-  if (GetPlayer <> nil) and (Galaxy <> nil) and (GetPlayer.PirateRank = High(TShipRank)) then
-    TryUnlockAchievement('BARON');
+  if (Human <> nil) and (Galaxy <> nil) and (TPlayer(Human).PirateRank = High(TShipRank)) then
+    TryUnlockAchievementFor(Human, 'BARON');
 end;
 
 procedure TAchievementStats.CheckCommanderAchievement;
 begin
-  if (GetPlayer <> nil) and (Galaxy <> nil) and (GetPlayer.Rank = High(TShipRank)) then
-    TryUnlockAchievement('COMMANDOR');
+  if (Human <> nil) and (Galaxy <> nil) and (TPlayer(Human).Rank = High(TShipRank)) then
+    TryUnlockAchievementFor(Human, 'COMMANDOR');
 end;
 
 procedure TAchievementStats.CheckHaterAchievement;
@@ -508,7 +552,7 @@ var
   Planet: TPlanet;
 begin
   Count := 0;
-  if (GetPlayer = nil) or (Galaxy = nil) then
+  if (Human = nil) or (Galaxy = nil) then
     Exit;
   for I := 0 to Galaxy.Stars.Count - 1 do
   begin
@@ -520,55 +564,55 @@ begin
         if Planet.OwnerId <> oiUninhabited then
         begin
           Inc(Count);
-          if Planet.GetRelationLevelToShip(GetPlayer) > rlHostile then
+          if Planet.GetRelationLevelToShip(TPlayer(Human)) > rlHostile then
             Exit;
         end;
       end;
   end;
   if Count > 0 then
-    TryUnlockAchievement('HATER');
+    TryUnlockAchievementFor(Human, 'HATER');
 end;
 
 procedure TAchievementStats.CheckBestEquipmentAchievement;
 var
   I: Integer;
 begin
-  if (GetPlayer = nil) or (Galaxy = nil) then
+  if (Human = nil) or (Galaxy = nil) then
     Exit;
-  if GetPlayer.GetHull.HasStandardStats then
+  if TPlayer(Human).GetHull.HasStandardStats then
     Exit;
-  if (GetPlayer.GetFuelTanks = nil) or GetPlayer.GetFuelTanks.HasStandardStats then
+  if (TPlayer(Human).GetFuelTanks = nil) or TPlayer(Human).GetFuelTanks.HasStandardStats then
     Exit;
-  if (GetPlayer.GetEngine = nil) or GetPlayer.GetEngine.HasStandardStats then
+  if (TPlayer(Human).GetEngine = nil) or TPlayer(Human).GetEngine.HasStandardStats then
     Exit;
-  if (GetPlayer.GetRadar = nil) or GetPlayer.GetRadar.HasStandardStats then
+  if (TPlayer(Human).GetRadar = nil) or TPlayer(Human).GetRadar.HasStandardStats then
     Exit;
-  if (GetPlayer.GetScanner = nil) or GetPlayer.GetScanner.HasStandardStats then
+  if (TPlayer(Human).GetScanner = nil) or TPlayer(Human).GetScanner.HasStandardStats then
     Exit;
-  if (GetPlayer.GetRepairRobot = nil) or GetPlayer.GetRepairRobot.HasStandardStats then
+  if (TPlayer(Human).GetRepairRobot = nil) or TPlayer(Human).GetRepairRobot.HasStandardStats then
     Exit;
-  if (GetPlayer.GetCargoHook = nil) or GetPlayer.GetCargoHook.HasStandardStats then
+  if (TPlayer(Human).GetCargoHook = nil) or TPlayer(Human).GetCargoHook.HasStandardStats then
     Exit;
-  if (GetPlayer.GetDefGenerator = nil) or GetPlayer.GetDefGenerator.HasStandardStats then
+  if (TPlayer(Human).GetDefGenerator = nil) or TPlayer(Human).GetDefGenerator.HasStandardStats then
     Exit;
-  if GetPlayer.CountEquippedWeapons < 5 then
+  if TPlayer(Human).CountEquippedWeapons < 5 then
     Exit;
-  for I := Low(GetPlayer.Weapons) to High(GetPlayer.Weapons) do
-    if GetPlayer.Weapons[I].HasStandardStats then
+  for I := Low(TPlayer(Human).Weapons) to High(TPlayer(Human).Weapons) do
+    if TPlayer(Human).Weapons[I].HasStandardStats then
       Exit;
-  TryUnlockAchievement('BEST');
+  TryUnlockAchievementFor(Human, 'BEST');
 end;
 
 procedure TAchievementStats.CheckAllDiseasesAchievement;
 var
   I: TCaptainHealthEffect;
 begin
-  if (GetPlayer <> nil) and (Galaxy <> nil) then
+  if (Human <> nil) and (Galaxy <> nil) then
   begin
     for I := Low(TCaptainDisease) to High(TCaptainDisease) do
-      if GetPlayer.CaptainHealth[I].ApplicationCount = 0 then
+      if TPlayer(Human).CaptainHealth[I].ApplicationCount = 0 then
         Exit;
-    TryUnlockAchievement('ILL');
+    TryUnlockAchievementFor(Human, 'ILL');
   end;
 end;
 
@@ -576,25 +620,25 @@ procedure TAchievementStats.CheckAllDrugsAchievement;
 var
   I: TCaptainHealthEffect;
 begin
-  if (GetPlayer <> nil) and (Galaxy <> nil) then
+  if (Human <> nil) and (Galaxy <> nil) then
   begin
     for I := Low(TCaptainStimulant) to High(TCaptainStimulant) do
-      if GetPlayer.CaptainHealth[I].ApplicationCount = 0 then
+      if TPlayer(Human).CaptainHealth[I].ApplicationCount = 0 then
         Exit;
-    TryUnlockAchievement('NARKOMAN');
+    TryUnlockAchievementFor(Human, 'NARKOMAN');
   end;
 end;
 
 procedure TAchievementStats.CheckScratchDamageAchievement(HitsReceived: Integer);
 begin
-  if (GetPlayer <> nil) and (Galaxy <> nil) and (HitsReceived >= 20) then
-    TryUnlockAchievement('SCRATCHDAMAGE');
+  if (Human <> nil) and (Galaxy <> nil) and (HitsReceived >= 20) then
+    TryUnlockAchievementFor(Human, 'SCRATCHDAMAGE');
 end;
 
 procedure TAchievementStats.CheckStarFuelAchievement;
 begin
-  if (GetPlayer <> nil) and (Galaxy <> nil) and (StarFuelCollected >= 40) then
-    TryUnlockAchievement('SUNFUEL');
+  if (Human <> nil) and (Galaxy <> nil) and (StarFuelCollected >= 40) then
+    TryUnlockAchievementFor(Human, 'SUNFUEL');
 end;
 
 procedure TAchievementStats.CheckMapBuilderAchievement;
@@ -603,7 +647,7 @@ var
   Constellation: TConstellation;
   Year, Month, Day: Word;
 begin
-  if (GetPlayer <> nil) and (Galaxy <> nil) then
+  if (Human <> nil) and (Galaxy <> nil) then
   begin
     DecodeDate(GameTurnToDateTime(Galaxy.CurrentTurn - GalaxyWarmupTurns), Year, Month, Day);
     if Year > 3304 then
@@ -616,14 +660,14 @@ begin
       if (not Constellation.Visible) and (Constellation.Id <> 20) then
         Exit;
     end;
-    TryUnlockAchievement('MAPBUILDER');
+    TryUnlockAchievementFor(Human, 'MAPBUILDER');
   end;
 end;
 
 procedure TAchievementStats.CheckInvestorAchievement(Amount: Integer);
 begin
-  if (GetPlayer <> nil) and (Galaxy <> nil) and (Amount >= 300000) then
-    TryUnlockAchievement('INVESTOR');
+  if (Human <> nil) and (Galaxy <> nil) and (Amount >= 300000) then
+    TryUnlockAchievementFor(Human, 'INVESTOR');
 end;
 
 procedure TAchievementStats.CheckTranclucatorFleetAchievement;
@@ -632,20 +676,20 @@ var
   Ship: TShip;
   Star: TStar;
 begin
-  if GetPlayer = nil then
+  if Human = nil then
     Exit;
   if Galaxy = nil then
     Exit;
   Count := 0;
-  Star := GetPlayer.CurrentStar;
+  Star := TPlayer(Human).CurrentStar;
   for I := 0 to Star.Ships.Count - 1 do
   begin
     Ship := Star.Ships[I];
-    if Ship.InNormalSpace and not Ship.IsHullDestroyed and (Ship is TTranclucator) and ((Ship as TTranclucator).OwnerShip = GetPlayer) then
+    if Ship.InNormalSpace and not Ship.IsHullDestroyed and (Ship is TTranclucator) and ((Ship as TTranclucator).OwnerShip = Human) then
       Inc(Count);
   end;
   if Count >= 10 then
-    TryUnlockAchievement('TRANCLUCATORS');
+    TryUnlockAchievementFor(Human, 'TRANCLUCATORS');
 end;
 
 procedure InitializeAchievementDefinitions;
@@ -672,76 +716,109 @@ begin
   Result := High(AchievementDefinitionTable);
 end;
 
-function TryUnlockAchievement(Key: WideString): Boolean;
-var
-  Block: TBlockParEC;
+// Where Human's achievement goes; False when it goes nowhere or was awarded to Human in this
+// game already (the save's list).
+function AchievementTarget(Human: TObject; const Key: WideString; out Player: TPlayer; out Route: Integer): Boolean;
 begin
   Result := False;
+  Player := nil;
+  Route := arLocal;
   if (Galaxy = nil) or LocalAchievementsSuspended then
     Exit;
   if not Galaxy.CanRecordAchievements then
     Exit;
-  if (GetPlayer <> nil) and (GetPlayer.AwardedAchievementKeys.CountBlocks(Key) > 0) then
-    Exit;
+  if Human <> nil then
+  begin
+    // An AI ship's deed is nobody's achievement.
+    if not IsHumanPlayer(Human) then
+      Exit;
+    Player := TPlayer(Human);
+    if Player.AwardedAchievementKeys.CountBlocks(Key) > 0 then
+      Exit;
+    if Assigned(AchievementRoute) then
+      Route := AchievementRoute(Human);
+    if Route = arNowhere then
+      Exit;
+  end;
   if GetAvailableAchievementCount <= 0 then
     Exit;
-  Block := AchievementDefinitions.FindBlock(Key);
-  if Block = nil then
-    Exit;
-  Result := UnlockLocalAchievement(Block);
-  if Result and (GetPlayer <> nil) then
-    GetPlayer.AwardedAchievementKeys.AddChildBlock(Key);
+  Result := AchievementDefinitions.FindBlock(Key) <> nil;
 end;
 
-function TryAddAchievementProgress(Key: WideString; Amount: Integer): Boolean;
+function TryUnlockAchievementFor(Human: TObject; Key: WideString): Boolean;
+var
+  Player: TPlayer;
+  Route: Integer;
+begin
+  Result := False;
+  if not AchievementTarget(Human, Key, Player, Route) then
+    Exit;
+  if Route = arRemote then
+  begin
+    // The human's machine unlocks it; the save remembers it was sent.
+    if Assigned(AchievementSend) then
+      AchievementSend(Player, aoUnlock, Key, 0);
+    Player.AwardedAchievementKeys.AddChildBlock(Key);
+    Exit(True);
+  end;
+  Result := UnlockLocalAchievement(AchievementDefinitions.FindBlock(Key));
+  if Result and (Player <> nil) then
+    Player.AwardedAchievementKeys.AddChildBlock(Key);
+end;
+
+// Notes in Player's save that the local profile completed Key.
+procedure NoteLocalAchievement(Player: TPlayer; const Key: WideString);
+var
+  Data: PAchievementData;
+begin
+  Data := GetAchievementData(Key);
+  if (Player <> nil) and Data.Achieved then
+    Player.AwardedAchievementKeys.AddChildBlock(Key);
+  FreeAchievementData(Data);
+end;
+
+function TryAddAchievementProgressFor(Human: TObject; Key: WideString; Amount: Integer): Boolean;
 var
   Data: PAchievementData;
   Increment: Integer;
-  Block: TBlockParEC;
+  Player: TPlayer;
+  Route: Integer;
 begin
   Result := False;
-  if (Galaxy = nil) or LocalAchievementsSuspended then
+  if not AchievementTarget(Human, Key, Player, Route) then
     Exit;
-  if not Galaxy.CanRecordAchievements then
-    Exit;
-  if (GetPlayer <> nil) and (GetPlayer.AwardedAchievementKeys.CountBlocks(Key) > 0) then
-    Exit;
-  if GetAvailableAchievementCount <= 0 then
-    Exit;
-  Block := AchievementDefinitions.FindBlock(Key);
-  if Block = nil then
-    Exit;
+  if Route = arRemote then
+  begin
+    if Assigned(AchievementSend) then
+      AchievementSend(Player, aoAdd, Key, Amount);
+    Exit(True);
+  end;
   Data := GetAchievementData(Key);
   if Amount + Data.Value <= Data.MaxValue then
     Increment := Amount
   else
     Increment := Data.MaxValue - Data.Value;
-  Result := IncreaseLocalAchievementProgress(Block, Increment);
   FreeAchievementData(Data);
-  Data := GetAchievementData(Key);
-  if (GetPlayer <> nil) and Data.Achieved then
-    GetPlayer.AwardedAchievementKeys.AddChildBlock(Key);
-  FreeAchievementData(Data);
+  Result := IncreaseLocalAchievementProgress(AchievementDefinitions.FindBlock(Key), Increment);
+  NoteLocalAchievement(Player, Key);
 end;
 
-function TrySetAchievementProgress(Key: WideString; Value: Integer): Boolean;
+function TrySetAchievementProgressFor(Human: TObject; Key: WideString; Value: Integer): Boolean;
 var
   Data: PAchievementData;
   Increment: Integer;
-  Block: TBlockParEC;
+  Player: TPlayer;
+  Route: Integer;
 begin
   Result := False;
-  if (Galaxy = nil) or LocalAchievementsSuspended then
+  if not AchievementTarget(Human, Key, Player, Route) then
     Exit;
-  if not Galaxy.CanRecordAchievements then
-    Exit;
-  if (GetPlayer <> nil) and (GetPlayer.AwardedAchievementKeys.CountBlocks(Key) > 0) then
-    Exit;
-  if GetAvailableAchievementCount <= 0 then
-    Exit;
-  Block := AchievementDefinitions.FindBlock(Key);
-  if Block = nil then
-    Exit;
+  if Route = arRemote then
+  begin
+    if Assigned(AchievementSend) then
+      AchievementSend(Player, aoSet, Key, Value);
+    Exit(True);
+  end;
   Data := GetAchievementData(Key);
   if (Value > Data.Value) and (Value <= Data.MaxValue) then
     Increment := Value - Data.Value
@@ -752,12 +829,56 @@ begin
     FreeAchievementData(Data);
     Exit;
   end;
-  Result := IncreaseLocalAchievementProgress(Block, Increment);
   FreeAchievementData(Data);
+  Result := IncreaseLocalAchievementProgress(AchievementDefinitions.FindBlock(Key), Increment);
+  NoteLocalAchievement(Player, Key);
+end;
+
+function TryUnlockAchievement(Key: WideString): Boolean;
+begin
+  Result := TryUnlockAchievementFor(GetPlayer, Key);
+end;
+
+function TryAddAchievementProgress(Key: WideString; Amount: Integer): Boolean;
+begin
+  Result := TryAddAchievementProgressFor(GetPlayer, Key, Amount);
+end;
+
+function TrySetAchievementProgress(Key: WideString; Value: Integer): Boolean;
+begin
+  Result := TrySetAchievementProgressFor(GetPlayer, Key, Value);
+end;
+
+procedure TryUnlockAchievementForEveryHuman(Key: WideString);
+var
+  I: Integer;
+begin
+  if Galaxy = nil then
+    Exit;
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+    TryUnlockAchievementFor(TObject(Galaxy.HumanPlayers[I]), Key);
+end;
+
+function ApplyAchievementFromHost(Op: Byte; const Key: WideString; Value: Integer): Boolean;
+var
+  Block: TBlockParEC;
+  Data: PAchievementData;
+  Increment: Integer;
+begin
+  Result := False;
+  Block := AchievementDefinitions.FindBlock(Key);
+  if Block = nil then
+    Exit;
+  if Op = aoUnlock then
+    Exit(UnlockLocalAchievement(Block));
   Data := GetAchievementData(Key);
-  if (GetPlayer <> nil) and Data.Achieved then
-    GetPlayer.AwardedAchievementKeys.AddChildBlock(Key);
+  if Op = aoAdd then
+    Increment := Min(Value, Data.MaxValue - Data.Value)
+  else
+    Increment := Min(Value, Data.MaxValue) - Data.Value;
   FreeAchievementData(Data);
+  if Increment > 0 then
+    Result := IncreaseLocalAchievementProgress(Block, Increment);
 end;
 
 function GetAchievementData(Key: WideString): PAchievementData;

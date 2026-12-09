@@ -2412,26 +2412,27 @@ var
   Planet: TPlanet;
   Ship: TShip;
 begin
-  if (GetPlayer = Self) and (Victim.CurrentStanding <> ssCustom) then
+  // Co-op (checklist p6-ratings): the attacking human's achievements.
+  if IsHumanPlayer(Self) and (Victim.CurrentStanding <> ssCustom) then
   begin
     if Victim is TKling then
     begin
       if (Victim as TKling).KlingType = ktBertor then
-        TrySetAchievementProgress('BERTORSLAYER', GetPlayer.DominatorKillsByType[ktBertor]);
+        TrySetAchievementProgressFor(Self, 'BERTORSLAYER', TPlayer(Self).DominatorKillsByType[ktBertor]);
       case (Victim as TKling).DominatorSeries of
-        dsBlazer: TryAddAchievementProgress('REDKILLS', 1);
-        dsTerron: TryAddAchievementProgress('GREENKILLS', 1);
-        dsKeller: TryAddAchievementProgress('BLUEKILLS', 1);
+        dsBlazer: TryAddAchievementProgressFor(Self, 'REDKILLS', 1);
+        dsTerron: TryAddAchievementProgressFor(Self, 'GREENKILLS', 1);
+        dsKeller: TryAddAchievementProgressFor(Self, 'BLUEKILLS', 1);
       end;
     end;
     if Victim.TypeId = stWarrior then
-      TryAddAchievementProgress('WARRIORKILLS', 1);
+      TryAddAchievementProgressFor(Self, 'WARRIORKILLS', 1);
     if Victim.TypeId = rstPirateBase then
-      TryAddAchievementProgress('COUNTERTERRORIST', 1)
+      TryAddAchievementProgressFor(Self, 'COUNTERTERRORIST', 1)
     else if (Victim.TypeId = rstMedicalBase) and (CurrentStar.ControlFaction <> sfPirates) then
-      TryAddAchievementProgress('TERRORIST', 1)
+      TryAddAchievementProgressFor(Self, 'TERRORIST', 1)
     else if Victim.TypeId in [rstRangerCenter, rstMilitaryBase..rstBusinessCenter] then
-      TryAddAchievementProgress('TERRORIST', 1);
+      TryAddAchievementProgressFor(Self, 'TERRORIST', 1);
   end;
   if Self = Victim then
     Exit;
@@ -2867,9 +2868,10 @@ begin
       end;
     end;
   end;
+  if IsHumanPlayer(Self) then
+    TPlayer(Self).AchievementStats.CheckHaterAchievement;
   if GetPlayer = Self then
   begin
-    GetPlayer.AchievementStats.CheckHaterAchievement;
     if Scope = nil then
     begin
       Event := AddGalaxyEvent('GlobalChangeToPlayerReputation');
@@ -3650,8 +3652,8 @@ begin
     Result := True;
     SetMoney(Money + PaymentAmount);
     OtherShip.SetMoney(OtherShip.Money - PaymentAmount);
-    if GetPlayer = OtherShip then
-      GetPlayer.AchievementStats.CheckMasterAchievement;
+    if IsHumanPlayer(OtherShip) then
+      TPlayer(OtherShip).AchievementStats.CheckMasterAchievement;
   end
   else
     Result := False;
@@ -4144,8 +4146,8 @@ begin
         ReplaceTextToken(Text, '<Planet>', Quest.Planet.Name, TextHighlightColorTag);
         ReplaceTextToken(Text, '<Star>', Quest.Planet.CurrentStar.Name, TextHighlightColorTag);
         ReplaceTextToken(Text, '<Relation>', Quest.Planet.GetRelationLevelTextToShip(Self), TextHighlightColorTag);
-        if Quest.QuestType = qtSendLetter then
-          TryAddAchievementProgress('POSTMAN', 1);
+        if (Quest.QuestType = qtSendLetter) and IsHumanPlayer(Self) then
+          TryAddAchievementProgressFor(Self, 'POSTMAN', 1);
         // Co-op: a human's failed quest is news for that human.
         if IsHumanPlayer(Self) then
           AddOrUpdatePlayerBubbleFor(Self, pmGalaxyNews, Galaxy.CurrentTurn, Text, '')
@@ -4418,10 +4420,13 @@ var
       ReplaceTextToken(ResponseText, '<Ranger>', Name, TextHighlightColorTag);
       ReplaceTextToken(ResponseText, '<Money>', IntToStr(Quest.RewardMoney), TextHighlightColorTag);
     end;
-    if Quest.QuestType = qtDefendSystem then
-      TryAddAchievementProgress('GUARD', 1);
-    if Quest.QuestType = qtSendLetter then
-      TryAddAchievementProgress('DELIVERY', 1);
+    if IsHumanPlayer(Self) then
+    begin
+      if Quest.QuestType = qtDefendSystem then
+        TryAddAchievementProgressFor(Self, 'GUARD', 1);
+      if Quest.QuestType = qtSendLetter then
+        TryAddAchievementProgressFor(Self, 'DELIVERY', 1);
+    end;
     ArchiveQuest(Index);
     RefreshPlayerQuestTargets;
     if CurrentPlanet <> nil then
@@ -4440,7 +4445,8 @@ var
       if MainPiratePlanet.GetRelationLevelToShip(Self) >= rlExcellent then
         ChangeRelationToRanger(Self, Max(0, 100 - MainPiratePlanet.RelationToShip(Self)));
     end;
-    TryAddAchievementProgress('AGENT', 1);
+    if IsHumanPlayer(Self) then
+      TryAddAchievementProgressFor(Self, 'AGENT', 1);
   end;
 begin
   GenerationSeed := 0;

@@ -2285,9 +2285,10 @@ begin
   if (Integer(EncodedMoney xor $A4A576AD) <> Money) and not GR_Main.CCInterface.GetTamperDetected then
     GR_Main.CCInterface.SetTamperDetected(True);
   Money := Value;
-  if GetPlayer = Self then
+  // Co-op (checklist p6-ratings): every human's achievements, each for that human.
+  if IsHumanPlayer(Self) then
   begin
-    GetPlayer.AchievementStats.CheckMoneyAchievement;
+    TPlayer(Self).AchievementStats.CheckMoneyAchievement;
     SysUtils.Sleep(1);
     if (Money <> Value) and not GR_Main.CCInterface.GetTamperDetected then
       GR_Main.CCInterface.SetTamperDetected(True);
@@ -4564,10 +4565,10 @@ begin
     if ((KellerShip = Self) or (dkNonLethal in DamageFlags)) and (GetHull.HullPoints < 1) then
       GetHull.HullPoints := 1;
     ExpectedHullPoints := GetHull.HullPoints;
-    if (AdjustedDamage = 1) and (GetPlayer = Attacker) and (Attacker <> nil) then
+    if (AdjustedDamage = 1) and (Attacker <> nil) and IsHumanPlayer(Attacker) then
     begin
       Inc(PlayerScratchHitsReceived);
-      GetPlayer.AchievementStats.CheckScratchDamageAchievement(PlayerScratchHitsReceived);
+      TPlayer(Attacker).AchievementStats.CheckScratchDamageAchievement(PlayerScratchHitsReceived);
     end;
     EngineLoss := NextRandomIntRange(0, 2, RandomState);
     if dkDecelerate in DamageFlags then
@@ -4682,10 +4683,10 @@ begin
   Result := AdjustedDamage;
   if (dkDrain in DamageFlags) and (Attacker <> nil) then
   begin
-    if (GetPlayer = Attacker) and (AdjustedDamage > 0) and (Attacker.GetHull.Weight > Attacker.GetHull.HullPoints) then
+    if IsHumanPlayer(Attacker) and (AdjustedDamage > 0) and (Attacker.GetHull.Weight > Attacker.GetHull.HullPoints) then
     begin
-      Inc(GetPlayer.AchievementStats.DrainedHullPoints, Min(Attacker.GetHull.Weight - Attacker.GetHull.HullPoints, AdjustedDamage));
-      TrySetAchievementProgress('DRAIN', GetPlayer.AchievementStats.DrainedHullPoints);
+      Inc(TPlayer(Attacker).AchievementStats.DrainedHullPoints, Min(Attacker.GetHull.Weight - Attacker.GetHull.HullPoints, AdjustedDamage));
+      TrySetAchievementProgressFor(Attacker, 'DRAIN', TPlayer(Attacker).AchievementStats.DrainedHullPoints);
     end;
     Attacker.GetHull.HullPoints := Min(Attacker.GetHull.Weight, AdjustedDamage + Attacker.GetHull.HullPoints);
   end;
@@ -4799,12 +4800,12 @@ begin
   Flags := TDamageFlagSet(ScriptFlags);
   DamageFlags := Flags;
   Result := ApplyDamage(Source, Damage, HitRange, DamageColor, Flags);
-  if (GetHull.HullPoints < 1) and (GetPlayer = Source) then
+  if (GetHull.HullPoints < 1) and IsHumanPlayer(Source) then
   begin
     if dkSplinter in Weapon.GetWeaponInfo.DamageFlags then
-      TryAddAchievementProgress('SPLINTER', 1);
+      TryAddAchievementProgressFor(Source, 'SPLINTER', 1);
     if dkEnergy in Weapon.GetWeaponInfo.DamageFlags then
-      TryAddAchievementProgress('ENERGY', 1);
+      TryAddAchievementProgressFor(Source, 'ENERGY', 1);
   end;
   if (GetPlayer = Self) and (GetHull.HullPoints < 1) and not IsHumanCapsuleCandidate(Self) then
   begin
@@ -4862,8 +4863,8 @@ begin
     HitRange := 0;
   Damage := Round(AdjustedDamage);
   Result := ApplyDamage(Shot, Damage, HitRange, DamageColor, DamageFlags);
-  if (GetHull.HullPoints < 1) and (Shot.OwnerShip <> nil) and (GetPlayer = Shot.OwnerShip) then
-    TryAddAchievementProgress('ROCKET', 1);
+  if (GetHull.HullPoints < 1) and (Shot.OwnerShip <> nil) and IsHumanPlayer(Shot.OwnerShip) then
+    TryAddAchievementProgressFor(Shot.OwnerShip, 'ROCKET', 1);
   if (GetPlayer = Self) and (GetHull.HullPoints < 1) and not IsHumanCapsuleCandidate(Self) then
   begin
     ScoreScreen.RecordPlayerResult(False);
@@ -5782,6 +5783,7 @@ var
   Damage, DistanceSquared: Single;
   Event: TGalaxyEvent;
   FuelAdded, I: Integer;
+  Human: TPlayer;
 begin
   Result := 0;
   if (CurrentStar = nil) or IsHumanInCapsule(Self) then
@@ -5806,14 +5808,19 @@ begin
     begin
       ScriptItemsAct(satOnDeath, nil, CurrentStar, 0);
       GetPlayer.ProcessShipDestructionQuests(Self);
-      if GetRelationLevelToShip(GetPlayer) <= rlHostile then
-        if (GetPlayer = OrderTarget)
-            or ((GetPlayer = EnemyShip) and (Order in [soNone, soLand, soJump]))
-            or GetPlayer.IsAttackingShip(Self) then
-        begin
-          Inc(GetPlayer.AchievementStats.EnemiesDestroyedByStarHeat);
-          TrySetAchievementProgress('FRY', GetPlayer.AchievementStats.EnemiesDestroyedByStarHeat);
-        end;
+      // Co-op (checklist p6-ratings): every human that drove its enemy into the star.
+      for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+      begin
+        Human := TPlayer(Galaxy.HumanPlayers[I]);
+        if (Human <> Self) and (GetRelationLevelToShip(Human) <= rlHostile) then
+          if (Human = OrderTarget)
+              or ((Human = EnemyShip) and (Order in [soNone, soLand, soJump]))
+              or Human.IsAttackingShip(Self) then
+          begin
+            Inc(Human.AchievementStats.EnemiesDestroyedByStarHeat);
+            TrySetAchievementProgressFor(Human, 'FRY', Human.AchievementStats.EnemiesDestroyedByStarHeat);
+          end;
+      end;
       if CompanionHuman <> nil then
         NotifyCompanionDeath(CompanionHuman);
       if (GetPlayer = Self) and not IsHumanCapsuleCandidate(Self) then
@@ -5827,13 +5834,13 @@ begin
     begin
       FuelAdded := Max(0, Min(5, GetFuelTanks.Capacity - GetFuelTanks.Fuel));
       Inc(GetFuelTanks.Fuel, FuelAdded);
-      if (FuelAdded > 0) and (GetPlayer = Self) then
+      if (FuelAdded > 0) and IsHumanPlayer(Self) then
       begin
-        if GetFuelTanks.Id <> GetPlayer.AchievementStats.StarFuelTankId then
-          GetPlayer.AchievementStats.StarFuelCollected := 0;
-        GetPlayer.AchievementStats.StarFuelTankId := GetFuelTanks.Id;
-        Inc(GetPlayer.AchievementStats.StarFuelCollected, FuelAdded);
-        GetPlayer.AchievementStats.CheckStarFuelAchievement;
+        if GetFuelTanks.Id <> TPlayer(Self).AchievementStats.StarFuelTankId then
+          TPlayer(Self).AchievementStats.StarFuelCollected := 0;
+        TPlayer(Self).AchievementStats.StarFuelTankId := GetFuelTanks.Id;
+        Inc(TPlayer(Self).AchievementStats.StarFuelCollected, FuelAdded);
+        TPlayer(Self).AchievementStats.CheckStarFuelAchievement;
       end;
     end;
     RefreshDerivedStats(True);
@@ -6645,8 +6652,9 @@ begin
       Event.AddData(Value);
       Event.AddData(CurrentPlanet.Id);
     end;
-    TryAddAchievementProgress('DEALER', Value);
   end;
+  if IsHumanPlayer(Self) then
+    TryAddAchievementProgressFor(Self, 'DEALER', Value);
   ConsumeCargoGoods(Good, Count);
   Illegal := ScriptItemsAct(satOnShipSellsGoods, TradeGoodsSold, TradeGoodsCostBasis, Ord(Illegal)) <> 0;
   if (GetLocationGoodsEntry(Good).Count <> LocationCount + Count) or (CargoGoods[Good].Count <> ShipCount - Count) then
@@ -6658,8 +6666,8 @@ begin
     if Illegal then
     begin
       TRanger(Self).ApplyIllegalGoodsTradeRelationsPenalty(ShopGoodsSellPrice(Good, nil) * Count);
-      if (GetPlayer = Self) and (Count >= 50) then
-        TryAddAchievementProgress('CONTRABAND', 1);
+      if IsHumanPlayer(Self) and (Count >= 50) then
+        TryAddAchievementProgressFor(Self, 'CONTRABAND', 1);
     end;
     if not IsHumanPlayer(Self) then
       TRanger(Self).AddTraderCareerActivity(2);
@@ -7532,8 +7540,8 @@ begin
   if AwardIds.Count = AwardVisibleCount then
     Inc(AwardVisibleCount);
   AwardIds.Add(Pointer(AwardId));
-  if GetPlayer = Self then
-    GetPlayer.AchievementStats.CheckAllAwardsAchievement;
+  if IsHumanPlayer(Self) then
+    TPlayer(Self).AchievementStats.CheckAllAwardsAchievement;
 end;
 
 procedure TShip.RefreshDerivedStats(UpdateRelativeRatings: Boolean);
@@ -7541,10 +7549,10 @@ begin
   RebuildEquipmentCache;
   CargoFreeSpace := GetCargoFreeSpace;
   Speed := CalculateSpeed;
-  if GetPlayer = Self then
+  if IsHumanPlayer(Self) then
   begin
-    GetPlayer.AchievementStats.CheckSpeedAchievement;
-    GetPlayer.AchievementStats.CheckBestEquipmentAchievement;
+    TPlayer(Self).AchievementStats.CheckSpeedAchievement;
+    TPlayer(Self).AchievementStats.CheckBestEquipmentAchievement;
   end;
   JumpRange := GetFuelLimitedJumpRange;
   DefenseDamageFactor := GetDefenseDamageFactor;
@@ -12263,9 +12271,9 @@ begin
             for K := Low(TDominatorSeries) to High(TDominatorSeries) do
               TPlayer(Self).ChameleonDetected[K] := False;
             TPlayer(Self).ReportIdleSatellites(CurrentStar);
-            // Achievements belong to the local machine: the active human only.
-            if GetPlayer = Self then
-              TryAddAchievementProgress('JUMPER', 1);
+            // Co-op (checklist p6-ratings): the jumping human's achievement.
+            if IsHumanPlayer(Self) then
+              TryAddAchievementProgressFor(Self, 'JUMPER', 1);
           end;
         end;
         if IsHumanPlayer(Self) and (TPlayer(Self).QueuedTravelTarget <> nil) then
@@ -12488,6 +12496,7 @@ var
   Effect: TObjectSE;
   EffectFilm: TEFilmObj;
   Fuel: Integer;
+  LandedBit: Integer;
 
   procedure AdvancePath; { Caller-popped static link; ship -4, node -8, recording flag -9, step index -16. Removes one path node and updates position, heading and film. }
   begin
@@ -12589,14 +12598,16 @@ begin
         begin
           CurrentPlanet := OrderTarget as TPlanet;
           AbductedByPirateClan := False;
-          if (GetPlayer = Self) and not CurrentPlanet.HasPlayerLanded then
+          // Co-op (checklist p6-ratings): each human's own first landings.
+          LandedBit := Galaxy.HumanPlayers.IndexOf(Self);
+          if (LandedBit in [0..7]) and (CurrentPlanet.HumansLandedMask and (1 shl LandedBit) = 0) then
           begin
-            CurrentPlanet.HasPlayerLanded := True;
+            CurrentPlanet.HumansLandedMask := CurrentPlanet.HumansLandedMask or (1 shl LandedBit);
             if CurrentPlanet.OwnerId = oiUninhabited then
             begin
-              TrySetAchievementProgress('EXPLORER', GetPlayer.AchievementStats.UninhabitedPlanetsVisited);
-              TryAddAchievementProgress('EXPLORER', 1);
-              Inc(GetPlayer.AchievementStats.UninhabitedPlanetsVisited);
+              TrySetAchievementProgressFor(Self, 'EXPLORER', TPlayer(Self).AchievementStats.UninhabitedPlanetsVisited);
+              TryAddAchievementProgressFor(Self, 'EXPLORER', 1);
+              Inc(TPlayer(Self).AchievementStats.UninhabitedPlanetsVisited);
             end;
           end;
         end;
@@ -15417,8 +15428,8 @@ begin
     Inc(TotalExperience, Awarded);
     Inc(FreeExperience, Awarded);
   end;
-  if GetPlayer = Self then
-    TryAddAchievementProgress('OLDFAG', Awarded);
+  if IsHumanPlayer(Self) then
+    TryAddAchievementProgressFor(Self, 'OLDFAG', Awarded);
 end;
 
 procedure TShip.RemoveExperience(Amount: Integer);

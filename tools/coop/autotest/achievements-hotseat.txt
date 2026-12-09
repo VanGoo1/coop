@@ -1,0 +1,61 @@
+# Checklist p6-ratings, hot-seat: an achievement is the human's whose deed it is, on this machine's
+# profile, with that human's list of the game's achievements (AwardedAchievementKeys). Human 1 is
+# active: human 2 gets 10 000 000 cr (MONEY; the original checked only the active player's money).
+# Human 1 gets the experience for first place in the rating (OLDFAG progress at once); the rating is
+# sorted in the day, which hot-seat computes while human 2 is active: RATING is still human 1's.
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/achievements-hotseat.txt -GameArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+click Ok                                   # the intro's arrow, once the galaxy is made
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # the takeoff ends human 1's turn
+waitfor human == 2 timeout=120
+waitfor dialog
+key ENTER
+waitfor nodialog
+waitfor screen=ruinstalk timeout=60
+waitfor idle
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+endturns human == 1 && screen=starmap && nodialog && idle timeout=300
+assert achieved:MONEY == 0
+assert achieved:RATING == 0
+assert achievement:OLDFAG == 0
+cheat money 2 10000000                     # human 2 is not the active player
+assert achieved:MONEY == 1
+assert awarded:MONEY@2 == 1
+assert awarded:MONEY@1 == 0
+cheat exp 1 1000000
+assert achievement:OLDFAG > 0
+assert awarded:RATING@1 == 0
+set d day
+endturns day > $d && human == 1 && screen=starmap && nodialog && idle timeout=600
+assert place 1 == 1
+assert achieved:RATING == 1                # sorted in the day, human 2 active then
+assert awarded:RATING@1 == 1
+assert awarded:RATING@2 == 0
+cheat achievement 2 add JUMPER 3           # the three operations, as the game's code calls them
+cheat achievement 1 set ARCHEOLOGY 40
+cheat achievement 1 unlock SPEED
+assert achievement:JUMPER == 3
+assert achievement:ARCHEOLOGY == 40
+assert achieved:SPEED == 1
+assert awarded:SPEED@1 == 1
+shot achievements
+end

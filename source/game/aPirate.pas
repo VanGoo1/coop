@@ -2070,8 +2070,8 @@ begin
     Result := True;
     SetMoney(Money + PaymentAmount);
     OtherShip.SetMoney(OtherShip.Money - PaymentAmount);
-    if GetPlayer = OtherShip then
-      GetPlayer.AchievementStats.CheckMasterAchievement;
+    if IsHumanPlayer(OtherShip) then
+      TPlayer(OtherShip).AchievementStats.CheckMasterAchievement;
   end
   else
     Result := False;

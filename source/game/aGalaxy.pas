@@ -764,6 +764,10 @@ type
     procedure ProcessItemScripts(TurnPhase: Integer);
     procedure RefreshDominatorSeries;
     procedure RefreshDerivedStats;
+    // Co-op (checklist p6-ratings): Ship counts for who controls the star (GetControlPresence).
+    function ShipCountsForControl(ShipObject: TObject): Boolean;
+    // Human's ship or the ship it is partnered with counts there.
+    function HumanPartyPresent(Human: TObject): Boolean;
     procedure GetControlPresence(
         out PlayerPartyPresent: Boolean;
         out CoalitionPresent: Boolean;
@@ -3269,14 +3273,15 @@ begin
     if aKling.TerronShip = nil then
     begin
       Self.TerronSeriesResolvedTurn := Self.CurrentTurn;
+      // Co-op (checklist p6-ratings): the Dominators' series are the team's, every human's.
       if (GetPlayer <> nil) and (Self.TerronLandingLockTurn <> 0) then
-        TryUnlockAchievement('TERRONBATTLE');
+        TryUnlockAchievementForEveryHuman('TERRONBATTLE');
     end
     else if Self.TerronToStarTurn <> 0 then
     begin
       Self.TerronSeriesResolvedTurn := Self.CurrentTurn;
       if GetPlayer <> nil then
-        TryUnlockAchievement('TERRONSTAR');
+        TryUnlockAchievementForEveryHuman('TERRONSTAR');
     end;
     if Self.TerronSeriesResolvedTurn <> 0 then
     begin
@@ -3301,13 +3306,13 @@ begin
     begin
       Self.KellerSeriesResolvedTurn := Self.CurrentTurn;
       if GetPlayer <> nil then
-        TryUnlockAchievement('KELLERDESTROY');
+        TryUnlockAchievementForEveryHuman('KELLERDESTROY');
     end
     else if Self.KellerLeaveTurn <> 0 then
     begin
       Self.KellerSeriesResolvedTurn := Self.CurrentTurn;
       if GetPlayer <> nil then
-        TryUnlockAchievement('KELLERRESEARCH');
+        TryUnlockAchievementForEveryHuman('KELLERRESEARCH');
     end;
     if Self.KellerResearchTargetStarId <> 0 then
       Self.KellerSeriesResolvedTurn := Self.CurrentTurn;
@@ -3336,16 +3341,16 @@ begin
       if GetPlayer <> nil then
       begin
         if Self.BlazerSelfDestructTurn = 0 then
-          TryUnlockAchievement('TERMINATOR')
+          TryUnlockAchievementForEveryHuman('TERMINATOR')
         else
-          TryUnlockAchievement('BLAZERPROGRAM');
+          TryUnlockAchievementForEveryHuman('BLAZERPROGRAM');
       end;
     end
     else if Self.BlazerLandingPlanetId <> 0 then
     begin
       Self.BlazerSeriesResolvedTurn := Self.CurrentTurn;
       if GetPlayer <> nil then
-        TryUnlockAchievement('BLAZERPIECE');
+        TryUnlockAchievementForEveryHuman('BLAZERPIECE');
     end;
     if Self.BlazerSeriesResolvedTurn <> 0 then
     begin
@@ -6887,8 +6892,7 @@ var
 begin
   Player := TPlayer(Human);
   Inc(Player.AchievementStats.AsteroidsDestroyed);
-  if Player = GetPlayer then
-    TrySetAchievementProgress('ASTEROID', Player.AchievementStats.AsteroidsDestroyed);
+  TrySetAchievementProgressFor(Player, 'ASTEROID', Player.AchievementStats.AsteroidsDestroyed);
   if ControlFaction <> sfCoalition then
     Exit;
   if Status.CustomFaction <> '' then
@@ -10275,8 +10279,10 @@ begin
     First := TRanger(Sorted[I]);
     First.PlaceInRating := I + 1;
   end;
+  // Co-op (checklist p6-ratings): every human in first place.
   if (GetPlayer <> nil) and (not Destroying) then
-    GetPlayer.AchievementStats.CheckFirstPlaceRatingAchievement;
+    for I := 0 to HumanPlayers.Count - 1 do
+      TPlayer(HumanPlayers[I]).AchievementStats.CheckFirstPlaceRatingAchievement;
 end;
 
 function TGalaxy.FindStrongestRanger: Pointer;
@@ -11121,8 +11127,7 @@ begin
           HillExplored := Min(HillTiles, HillExplored + Satellite.HillExplorationRate);
           Amount := (WaterExplored - Water) + (LandExplored - Land) + (HillExplored - Hill);
           Inc(Player.SatelliteTilesExplored, Amount);
-          if Player = GetPlayer then
-            TryAddAchievementProgress('ARCHEOLOGY', Amount);
+          TryAddAchievementProgressFor(Player, 'ARCHEOLOGY', Amount);
           if (Water < WaterExplored) or (Land < LandExplored) or (Hill < HillExplored) then
           begin
             Wear := 1;
@@ -11500,6 +11505,7 @@ end;
 
 procedure TGalaxy.ProcessDominatorResearchProgress;
 var
+  HumanIndex: Integer;
   Series: TDominatorSeries;
   Progress: Single;
   News: WideString;
@@ -11530,8 +11536,13 @@ begin
               gnDominatorResearchCompleted,
               PickLocalizedTextVariant(News, GenerationSeed * (Galaxy.CurrentTurn div 10))
           );
-          Inc(GetPlayer.AchievementStats.CompletedResearchPrograms);
-          GetPlayer.AchievementStats.CheckScienceAchievement;
+          // Co-op (checklist p6-ratings): the science bases' programs are the team's.
+          for HumanIndex := 0 to HumanPlayers.Count - 1 do
+            with TPlayer(HumanPlayers[HumanIndex]).AchievementStats do
+            begin
+              Inc(CompletedResearchPrograms);
+              CheckScienceAchievement;
+            end;
         end;
         DominatorResearch[Series].Progress := Min(100, Progress);
       end;
@@ -11668,8 +11679,8 @@ begin
     if (Player.DebtAmount > 0) and (Player.DebtDueTurn <= Galaxy.CurrentTurn) then
     begin
       Inc(Player.DebtDefaultCount);
-      if (Player.DebtDefaultCount = 1) and (Player = GetPlayer) then
-        TryAddAchievementProgress('CREDITOR', 1);
+      if Player.DebtDefaultCount = 1 then
+        TryAddAchievementProgressFor(Player, 'CREDITOR', 1);
       OldDebt := Player.DebtAmount;
       Penalty := RoundAndTruncateToTens(Min(Player.DebtAmount * 0.5 * Player.DebtDefaultCount, Player.Wealth div 8));
       Player.DebtAmount := Min(MaxMonetaryValue, Player.DebtAmount + Penalty);
@@ -12360,7 +12371,7 @@ begin
     CoalitionDefeatedTurn := CurrentTurn;
     Galaxy.PirateWinTurn := Galaxy.CurrentTurn;
     Galaxy.PirateWinType := 5;
-    TryUnlockAchievement('PIRATEWIN');
+    TryUnlockAchievementForEveryHuman('PIRATEWIN');
     Text := PickLocalizedTextVariant('GalaxyNews.Globals.CoalitionDefeated', Galaxy.CurrentTurn div 23);
     for I := 0 to HumanPlayerCount - 1 do
       AddOrUpdatePlayerBubbleFor(HumanPlayerAt(I), pmGalaxyNews, CurrentTurn, Text, '').NotificationSoundKind := 1;
@@ -12798,6 +12809,36 @@ begin
   RefreshDominatorSeries;
 end;
 
+function TStar.ShipCountsForControl(ShipObject: TObject): Boolean;
+var
+  Ship: TShip;
+begin
+  Ship := TShip(ShipObject);
+  Result := not Ship.InHyperspace
+      and ((Ship.CurrentPlanet = nil) or (Ship.CurrentPlanet.OwnerId <> oiUninhabited))
+      and ((Ship.DockedTo = nil) or IsHumanPlayer(Ship))
+      and (not IsHumanPlayer(Ship)
+          or ((Ship.CurrentPlanet = nil) and (Ship.DockedTo = nil))
+          or (Ship.ConsecutiveDockedDays <= 2)
+          or (CurrentScreenId = screenPlanetQuest)
+          // Co-op (p5-conflicts): a human in a minigame on its own computer, as the player in its quest.
+          or IsHumanInMinigame(Ship));
+end;
+
+function TStar.HumanPartyPresent(Human: TObject): Boolean;
+var
+  Index: Integer;
+  Ship: TShip;
+begin
+  for Index := 0 to Ships.Count - 1 do
+  begin
+    Ship := Ships[Index];
+    if ((Ship = Human) or (Ship.PartnerShip = Human)) and ShipCountsForControl(Ship) then
+      Exit(True);
+  end;
+  Result := False;
+end;
+
 procedure TStar.GetControlPresence(out PlayerPartyPresent, CoalitionPresent, DominatorsPresent, PiratesPresent, CustomPresent: Boolean);
 var
   Ship: TShip;
@@ -12837,15 +12878,7 @@ begin
   for Index := 0 to Ships.Count - 1 do
   begin
     Ship := Ships[Index];
-    if not Ship.InHyperspace
-        and ((Ship.CurrentPlanet = nil) or (Ship.CurrentPlanet.OwnerId <> oiUninhabited))
-        and ((Ship.DockedTo = nil) or IsHumanPlayer(Ship))
-        and (not IsHumanPlayer(Ship)
-            or ((Ship.CurrentPlanet = nil) and (Ship.DockedTo = nil))
-            or (Ship.ConsecutiveDockedDays <= 2)
-            or (CurrentScreenId = screenPlanetQuest)
-            // Co-op (p5-conflicts): a human in a minigame on its own computer, as the player in its quest.
-            or IsHumanInMinigame(Ship)) then
+    if ShipCountsForControl(Ship) then
     begin
       AccumulateControlPresence;
       if (GetPlayer = Ship) or (GetPlayer = Ship.PartnerShip) then
@@ -13014,6 +13047,24 @@ var
       Galaxy.WarDeltaWin[Faction] := Galaxy.WarDeltaWin[Faction] div 2;
   end;
 
+  // Co-op (checklist p6-ratings): every human whose party held the star on its side (the
+  // original: the player's party).
+  procedure CountDefenders(Pirates: Boolean);
+  var
+    HumanIndex: Integer;
+    Human: TPlayer;
+  begin
+    for HumanIndex := 0 to Galaxy.HumanPlayers.Count - 1 do
+    begin
+      Human := TPlayer(Galaxy.HumanPlayers[HumanIndex]);
+      if ((Human.OwnerId = oiPirate) = Pirates) and HumanPartyPresent(Human) then
+      begin
+        Inc(Human.AchievementStats.SystemsDefended);
+        TrySetAchievementProgressFor(Human, 'DEFENDER', Human.AchievementStats.SystemsDefended);
+      end;
+    end;
+  end;
+
 begin
   if GetPlayer = nil then
     Exit;
@@ -13130,11 +13181,7 @@ begin
   end;
   if not DominatorsPresent and not PiratesPresent and (ControlFaction = sfCoalition) and (Battle <> 0) then
   begin
-    if PlayerPartyPresent and (GetPlayer.OwnerId <> oiPirate) then
-    begin
-      Inc(GetPlayer.AchievementStats.SystemsDefended);
-      TrySetAchievementProgress('DEFENDER', GetPlayer.AchievementStats.SystemsDefended);
-    end;
+    CountDefenders(False);
     Battle := 0;
     Exit;
   end;
@@ -13145,11 +13192,7 @@ begin
   end;
   if not CoalitionPresent and not DominatorsPresent and (ControlFaction = sfPirates) and (Battle <> 0) then
   begin
-    if PlayerPartyPresent and (GetPlayer.OwnerId = oiPirate) then
-    begin
-      Inc(GetPlayer.AchievementStats.SystemsDefended);
-      TrySetAchievementProgress('DEFENDER', GetPlayer.AchievementStats.SystemsDefended);
-    end;
+    CountDefenders(True);
     Battle := 0;
     Exit;
   end;
@@ -13267,10 +13310,11 @@ begin
       for Index := 0 to Ships.Count - 1 do
         if (TObject(Ships[Index]) is TPirate) and not TShip(Ships[Index]).HasScriptControl then
           TPirate(Ships[Index]).PrisonTermRemaining := 0;
-      if GetPlayer <> nil then
-        GetPlayer.AchievementStats.CheckAllPirateSystemsAchievement;
+      // Co-op (checklist p6-ratings): the galaxy's state, every human's achievement.
+      for Index := 0 to Galaxy.HumanPlayers.Count - 1 do
+        TPlayer(Galaxy.HumanPlayers[Index]).AchievementStats.CheckAllPirateSystemsAchievement;
       if (PieceCreatorTargetStarId = Id) and (GetPlayer <> nil) then
-        TryUnlockAchievement('PIECECREATOR');
+        TryUnlockAchievementForEveryHuman('PIECECREATOR');
     end;
   end
   else if CoalitionPresent and (Galaxy.CoalitionDefeatedTurn = 0) and (ControlFaction <> sfCoalition) then
@@ -13301,7 +13345,7 @@ begin
         if (TObject(Ships[Index]) is TRanger) and not TShip(Ships[Index]).HasScriptControl and not IsHumanPlayer(Ships[Index]) then
           TRanger(Ships[Index]).PrisonTermRemaining := 0;
       if (PieceCreatorTargetStarId = Id) and (GetPlayer <> nil) then
-        TryUnlockAchievement('PIECECREATOR');
+        TryUnlockAchievementForEveryHuman('PIECECREATOR');
     end;
   end;
 end;
@@ -16817,8 +16861,10 @@ begin
         Ship.InterceptorPassesRemaining := 0;
       end;
     end;
-    if GetPlayer <> nil then
-      GetPlayer.AchievementStats.CheckTranclucatorFleetAchievement;
+    // Co-op (checklist p6-ratings): every human's tranclucators in its own star.
+    for EntryIndex := 0 to Galaxy.HumanPlayers.Count - 1 do
+      if TPlayer(Galaxy.HumanPlayers[EntryIndex]).CurrentStar = Self then
+        TPlayer(Galaxy.HumanPlayers[EntryIndex]).AchievementStats.CheckTranclucatorFleetAchievement;
 
     Stage := 32;
     EntryCount := Self.MovingDropItems.Count;
@@ -17215,8 +17261,11 @@ begin
     end;
     Self.RecordingTurnFilm := False;
     CoopFilmStar := nil;
-    if (GetPlayer <> nil) and (GetPlayer.CurrentStar = Self) then
-      GetPlayer.AchievementStats.CheckBomberAchievement(GetPlayer.BombKillsThisTurn);
+    // Co-op (checklist p6-ratings): every human in this star.
+    for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+      if TPlayer(Galaxy.HumanPlayers[I]).CurrentStar = Self then
+        TPlayer(Galaxy.HumanPlayers[I]).AchievementStats.CheckBomberAchievement(
+            TPlayer(Galaxy.HumanPlayers[I]).BombKillsThisTurn);
     aShip.SimulationContext := 0;
   except
     on E: Exception do

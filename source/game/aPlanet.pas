@@ -97,7 +97,9 @@ type
     HillTiles: Integer;
     HillExplored: Integer;
     ProbeOrbitCount: Byte;
-    HasPlayerLanded: Boolean;
+    // Co-op (checklist p6-ratings): bit n, human n (Galaxy.HumanPlayers) has landed here (the
+    // EXPLORER achievement); the save's byte was the player's Boolean, so bit 0 is that player.
+    HumansLandedMask: Byte;
     SurfaceLootEntries: TList;
     GraphicRadius: Integer;
     Graphic: TPlanetSE;
@@ -1228,7 +1230,7 @@ begin
     end;
     NormalizeSurfaceLootEntries;
   end;
-  HasPlayerLanded := False;
+  HumansLandedMask := 0;
   UpdateOwnerFlags;
   for I := 0 to aGalaxy.Galaxy.CustomRules.ExtraInventions do
   begin
@@ -1688,7 +1690,7 @@ begin
     Ranger := aGalaxy.Galaxy.Rangers[I];
     RangerRelations.Add(Pointer(OwnerRelations[RaceToOwner(RaceId), RaceToOwner(Ranger.PilotRace)]));
   end;
-  HasPlayerLanded := False;
+  HumansLandedMask := 0;
   UpdateOwnerFlags;
 end;
 
@@ -1719,7 +1721,7 @@ begin
   Buffer.AddIntegerValue(Self.HillTiles);
   Buffer.AddIntegerValue(Self.HillExplored);
   Buffer.AddAnsiChar(AnsiChar(Self.ProbeOrbitCount));
-  Buffer.AddBoolean(Self.HasPlayerLanded);
+  Buffer.AddByte(Self.HumansLandedMask);
   for Track := Low(TPlanetInvention) to High(TPlanetInvention) do
     Buffer.AddAnsiChar(AnsiChar(Self.InventionLevels[Track]));
   Buffer.AddAnsiChar(AnsiChar(Self.CurrentInvention));
@@ -1845,9 +1847,9 @@ begin
     HillExplored := Buffer.GetInt32;
     ProbeOrbitCount := Buffer.GetByte;
     if GlobalsV.LoadedSaveVersion >= 99 then
-      HasPlayerLanded := Buffer.GetBoolean
+      HumansLandedMask := Buffer.GetByte
     else
-      HasPlayerLanded := False;
+      HumansLandedMask := 0;
     Stage := 1;
     for Track := Low(TPlanetInvention) to High(TPlanetInvention) do
       if GlobalsV.LoadedSaveVersion <= 90 then
@@ -4891,8 +4893,8 @@ begin
   else
     Relation := 0;
   RangerRelations[Index] := Pointer(Relation);
-  if (GetPlayer = Ranger) and (GetRelationLevelToShip(Ranger) <= rlHostile) then
-    GetPlayer.AchievementStats.CheckHaterAchievement;
+  if IsHumanPlayer(TObject(Ranger)) and (GetRelationLevelToShip(Ranger) <= rlHostile) then
+    TPlayer(Ranger).AchievementStats.CheckHaterAchievement;
   if GetPlayer = Ranger then
   begin
     if RandomIntRange(0, 100) = 0 then

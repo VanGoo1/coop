@@ -1,0 +1,21 @@
+# Checklist p6-ratings, client side (with net-achieve-host.txt): the achievements its human earns in
+# the host's game come to this copy's profile.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+waitfor achieved:MONEY == 1 timeout=120
+waitfor achievement:OLDFAG > 0 timeout=60
+assert achieved:RATING == 0
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn: the host computes the day
+waitfor achieved:RATING == 1 timeout=600   # first place, sorted in the host's day
+waitfor achievement:JUMPER == 3 timeout=120
+waitfor achievement:ARCHEOLOGY == 40 timeout=30
+waitfor achieved:SPEED == 1 timeout=30
+assert net:achievementsreceived >= 6
+assert net:mismatched == 0
+shot client-achievements
+end

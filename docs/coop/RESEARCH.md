@@ -5,7 +5,7 @@ rediscovered. Each item says how it was established. The plan, phases and checkl
 live on [the local plan](PLAN.md); decisions and
 their reasons are in [DECISIONS.md](DECISIONS.md).
 
-Last updated: 2026-12-03 (a client's script quests).
+Last updated: 2026-12-09 (achievements per human).
 
 ## 1. Workspace
 
@@ -1058,8 +1058,9 @@ No protocol change. What a government's quest keeps per human, checked again for
   to that human with its name (an AI ranger's as the original). The text quest spared on its day
   while "the player" plays it on its planet checked the active player for any ranger; for a human
   it is now only that human.
-- Left: the achievements `POSTMAN` and `GUARD` (`TryAddAchievementProgress`) and the galaxy
-  event `PlayerFinishesQuest` count on this copy, whoever's quest it was (`p6-ratings`).
+- Left: the galaxy event `PlayerFinishesQuest` counts on this copy, whoever's quest it was
+  (`p6-ratings`). The achievements `POSTMAN` and `GUARD` now go to the quest's human
+  ("Achievements per human").
 - Autotest: cheat `govquest <human> <days>` (a guard quest of its star from the government that
   `land gov` lands at, through `TakeGovernmentQuest`), values `questsdone <human>` (quests done,
   not turned in) and `questnews <human>` (galaxy news in its messages naming the highlighted
@@ -2344,7 +2345,7 @@ PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
     removal and the random hole spawn run while any human exists, and a new hole never opens
     in any human's star. The Dominator series news (`TerronWin`, `KellerWin`, `BlazerWin`) go
     to every human (`AddOrUpdateBubbleForEveryHuman`, `aGalaxy`). Achievements stay as they
-    were (local, active human).
+    were (local, active human). (Later per human: "Achievements per human".)
   - `TGalaxy.NextDay`: equipment cache, artefact analyzer news and the wingmen listed for the
     leadership penalty for every human. That list is filled only there, from the player's
     star, so wingmen in another human's star used to miss the penalty (see hot-seat step A).
@@ -2354,6 +2355,7 @@ PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
     open (section 6).
   - Achievements tied to these events (`CREDITOR`, `ARCHEOLOGY`) count only for the active
     human, as the local machine's; the network phase must send them to the owner's machine.
+    (Done in `p6-ratings`: "Achievements per human".)
   - Not in this pass: `TStar.NextDay` (31 refs), `ShowMessageToPlayer` and the talk texts
     (`param`), the AI scaled to the player, "not in the player's star", and the `GetPlayer
     <> nil` gates in `TGalaxy.NextDay` (the active human's death, the capsule of phase 5).
@@ -3081,6 +3083,48 @@ PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
   calls explicitly); `DELPHIINTEGER32` keeps narrow-operand arithmetic 32-bit (widen first);
   copied `WideString` may share its buffer. Fix FPC/OKGF issues in their own repositories.
 - Logging API: `LogGameMessage(level, subsystem, text)`.
+
+### Achievements per human
+
+Checklist `p6-ratings`, step 1 (DECISIONS.md 2026-12-09 "An achievement is the doer's").
+Established by reading every call site and by the tests below.
+
+- The profile (`achievements.dat` in the user dir, `LocalAchievements`) is the machine's; each
+  human's save has its own list of the game's achievements (`TPlayer.AwardedAchievementKeys`,
+  left out of `StateFingerprint`). `TGalaxy.CanRecordAchievements` is false once the game's cheat
+  points are not 0; the autotest's cheats do not add any.
+- The original called `TryUnlockAchievement` / `TryAddAchievementProgress` /
+  `TrySetAchievementProgress` with no ranger: they counted for `GetPlayer`. About 60 call sites
+  in the logic tested `GetPlayer = Self` (or `= Attacker`, `= Source`, `= OtherShip`) first, and
+  the 28 `TAchievementStats.Check*` methods looked at `GetPlayer`. In the day (calculation thread)
+  `GetPlayer` is the host's human, in hot-seat the round's last one.
+- Now (`Achievements.pas`): `TryUnlockAchievementFor(Human, Key)`, `TryAddAchievementProgressFor`,
+  `TrySetAchievementProgressFor`; the old three call them with `GetPlayer`. An AI ship gives
+  nothing. `TAchievementStats.Owner` (set in `TPlayer.Create`) is the human its checks are for.
+  `TryUnlockAchievementForEveryHuman` for the team's war.
+- Route (`AchievementRoute`, set by `CoopSession` for a network game): `arLocal` (single play,
+  hot-seat, the copy's own human), `arRemote` (host: a human of slot 1..3), `arNowhere` (client:
+  another human). `arRemote` calls `AchievementSend`: the host queues (slot, op, key, value) under
+  a lock, as the day's thread may call it; `HostTick` sends `cmAchievement = 41` (u8 op 0 unlock /
+  1 add / 2 set, widestring key, i32 value) to the welcomed peer of that slot, and keeps it while
+  none is. An unlock sent is added to the human's list on the host. Protocol 33.
+- Client: `ApplyAchievementFromHost` counts it on the profile without a galaxy (during a battle
+  too) and without looking at the save's list (the host's snapshot already has the key).
+- Converted: the kills (`ApplyAttackReputationChanges`, `aNormalShip`'s BLACKHEAD/SHIELD/PIRATE,
+  the weapon kinds SPLINTER/ENERGY/ROCKET, DRAIN, FRY for every human that drove the ship into
+  the star), money, speed, equipment, awards, experience (OLDFAG), jumps, contraband and goods
+  sold, star fuel, scratches, HATER, MASTER, BARON (also the team's pirate rank), quests
+  (POSTMAN, GUARD, DELIVERY, AGENT for the quest's human), CREDITOR, ARCHEOLOGY, ASTEROID,
+  DEFENDER (`TStar.HumanPartyPresent`: every human whose party is counted for the star's control,
+  `ShipCountsForControl`, on its side), BOMBER and TRANCLUCATORS (every human in the star), RATING
+  (every human after the sort), EXPLORER (`TPlanet.HumansLandedMask`, the saved byte that was
+  `HasPlayerLanded`). The screens' achievements (stations, government, talk, arcade, score,
+  text quest) run on the human's own copy with that human active and stay as they were.
+- Tests: `achievements-hotseat.txt` (MONEY of the inactive human 2, RATING of human 1 sorted in
+  the day while human 2 is active; run `20261209-160358`), `net-achieve-*.txt` (MONEY, OLDFAG,
+  RATING from the host's day and the three cheat operations reach the client's profile and not
+  the host's; run `20261209-160521-net`). Autotest values `achieved:`, `achievement:`,
+  `awarded:<KEY>@<n>`, `net:achievementssent` / `achievementsreceived`, cheat `achievement`.
 
 ### Planetary battles in the port
 

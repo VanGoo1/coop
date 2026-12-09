@@ -986,3 +986,31 @@ the same star, kill the same ship: a kill counts whoever makes it, as in the ori
 human negotiates its own offers at a government. What was left of "the player" in the day's code
 (the news of a guard quest held to its day) now goes to the quest's human (RESEARCH.md,
 "Government quests per human"). Achievements for quests stay with `p6-ratings`.
+
+## 2026-12-09: An achievement is the doer's, wherever it is computed
+
+Checklist `p6-ratings`, step 1. Replaces "Achievements count for the active human only"
+(2026-11-22): that left out every deed of a human who was not the active player, and in the day
+(computed with the host's human, or in hot-seat the round's last human, active) it could credit
+the wrong human. Now each award names its human (`TryUnlockAchievementFor` and the like,
+`TAchievementStats.Owner`):
+
+- Single play and hot-seat: every human's deed counts on this machine's profile; hot-seat players
+  share one profile anyway. Each human keeps its own list of the game's achievements.
+- Network: the host's human counts on the host. A client's human's deed in the host's game (its day,
+  a cheat, a script running for it) is sent to that client (`cmAchievement`) and counted on its
+  profile; the host notes it in the human's list so a check that repeats (speed, rating) sends it
+  once. A client counts only its own human; what it does itself it counts at once, and the host,
+  repeating its command, counts nothing (`LocalAchievementsSuspended`, 2026-11-24).
+- The shared war is the team's: the Dominator series (TERRONBATTLE ... BLAZERPIECE), the
+  Coalition's defeat (PIRATEWIN), PIECECREATOR, all stars pirate (PIRATESYSTEMS) and the science
+  bases' programs (SCIENCE) count for every human. A kill, a quest, a landing, a defended star,
+  money, rank, equipment count for the human who has them; a star defended counts for every human
+  whose party held it on its side.
+- BARON is now checked for every human the team's pirate rank raises (2026-12-08 checked only the
+  one the script raised).
+- Landing on a planet for the first time (EXPLORER) is per human: the planet's saved flag became a
+  mask of humans; the old saves' value is the first human's bit.
+
+Revisit if a team should earn a story line's achievement together, or a client that misses a
+message (it was not connected) should get it from the save's list on its next join.

@@ -237,6 +237,10 @@ unit CoopAutotest;
 // 2: he has left, KellerLeaveTurn), kellerstate (-1 no Keller, else 100 if he is in a script,
 // + 10 * KellerMissionState, + 1 in hyperspace); human fields bosskills (DominatorKillsByType[ktBoss]),
 // holekills (BlackHoleKillCount).
+// Achievements (checklist p6-ratings): achieved:<KEY> (1: this copy's profile has it),
+// achievement:<KEY> (its progress there), awarded:<KEY>@<n> (1: in human n's list of the game's
+// achievements, AwardedAchievementKeys); cheat achievement <human> <unlock|add|set> <KEY> [n]
+// gives it to the human as the game's code would (TryUnlockAchievementFor, ...).
 
 interface
 
@@ -251,7 +255,7 @@ implementation
 uses
   Classes, SysUtils, Types, EC_Buf, ab_MainForm, ab_Ship, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
   GI_MessageBox, GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, CoopTeamJournal, CoopEndings, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
-  fRuinsTalk, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot, aScriptFun, ab_Hit, EC_Struct;
+  fRuinsTalk, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot, aScriptFun, ab_Hit, EC_Struct, Achievements;
 
 type
   // cheat questend: the quest ends a moment later on the quest screen's own timer, as a click on
@@ -1787,6 +1791,33 @@ begin
   end;
 end;
 
+// achieved:<KEY> or achievement:<KEY> of this copy's profile; awarded:<KEY>@<n>.
+function AchievementValue(const Word: string): Int64;
+var
+  Colon, At: Integer;
+  Kind, Key: string;
+  Data: PAchievementData;
+begin
+  Colon := Pos(':', Word);
+  Kind := LowerCase(Copy(Word, 1, Colon - 1));
+  Key := UpperCase(Copy(Word, Colon + 1, MaxInt));
+  if Kind = 'awarded' then
+  begin
+    At := Pos('@', Key);
+    if At = 0 then
+      raise Exception.CreateFmt('%s: awarded:<KEY>@<human> expected', [Word]);
+    Exit(Ord(HumanAt(Copy(Key, At + 1, MaxInt)).AwardedAchievementKeys.CountBlocks(WideString(Copy(Key, 1, At - 1))) > 0));
+  end;
+  Data := GetAchievementData(WideString(Key));
+  if Data = nil then
+    raise Exception.CreateFmt('no achievement %s', [Key]);
+  if Kind = 'achieved' then
+    Result := Ord(Data.Achieved)
+  else
+    Result := Data.Value;
+  FreeAchievementData(Data);
+end;
+
 // A running script's integer variable, Which = <script>[@<human>].<variable>.
 function ScriptVarValue(const Which: string): Integer;
 var
@@ -2187,6 +2218,8 @@ begin
       Exit(ScriptInstanceCount(Copy(Words[Index - 1], 13, MaxInt), False));
     Exit(ScriptInstanceCount(Copy(Words[Index - 1], 12, MaxInt), True));
   end;
+  if (Copy(Word, 1, 9) = 'achieved:') or (Copy(Word, 1, 12) = 'achievement:') or (Copy(Word, 1, 8) = 'awarded:') then
+    Exit(AchievementValue(Words[Index - 1]));
   if Word = 'kellerstate' then
   begin
     // 100 if Keller is in a script, + 10 * KellerMissionState, + 1 in hyperspace (151: as his
@@ -3256,6 +3289,17 @@ begin
         AutotestNewGameSeed := StrToInt(Words[2])
       else if LowerCase(Words[1]) = 'money' then
         HumanAt(Words[2]).SetMoney(StrToInt(Words[3]))
+      else if LowerCase(Words[1]) = 'achievement' then
+      begin
+        if LowerCase(Words[3]) = 'unlock' then
+          TryUnlockAchievementFor(HumanAt(Words[2]), WideString(UpperCase(Words[4])))
+        else if LowerCase(Words[3]) = 'add' then
+          TryAddAchievementProgressFor(HumanAt(Words[2]), WideString(UpperCase(Words[4])), StrToInt(Words[5]))
+        else if LowerCase(Words[3]) = 'set' then
+          TrySetAchievementProgressFor(HumanAt(Words[2]), WideString(UpperCase(Words[4])), StrToInt(Words[5]))
+        else
+          raise Exception.Create('cheat achievement <human> <unlock|add|set> <KEY> [n]');
+      end
       else if LowerCase(Words[1]) = 'exp' then
         // As a battle or a delivered cargo gives it; the rating places follow on the next day.
         HumanAt(Words[2]).GainExperience(StrToInt(Words[3]), esUnscaled)

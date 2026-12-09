@@ -6675,8 +6675,8 @@ begin
     if Rank < 7 then
       Ship.PirateRank := Rank + 1;
   end;
-  if GetPlayer = Ship then
-    GetPlayer.AchievementStats.CheckBaronAchievement;
+  if IsHumanPlayer(Ship) then
+    TPlayer(Ship).AchievementStats.CheckBaronAchievement;
   // Co-op (DECISIONS.md 2026-12-08): the rank of the team's pirate career goes to every pirate of
   // the team.
   if (Galaxy <> nil) and (Galaxy.HumanPlayers.IndexOf(Ship) >= 0) then

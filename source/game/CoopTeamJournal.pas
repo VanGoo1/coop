@@ -180,6 +180,8 @@ begin
     LogGameMessage(gllInfo, 'script', Human.Name + ': the team''s pirate rank ' + IntToStr(TeamRank)
         + ' (was ' + IntToStr(Human.PirateRank) + ')');
     Human.PirateRank := TeamRank;
+    // Checklist p6-ratings: the BARON achievement of a team rank.
+    Human.AchievementStats.CheckBaronAchievement;
   end;
 end;
 

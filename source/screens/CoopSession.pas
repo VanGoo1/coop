@@ -337,7 +337,9 @@ uses
   aEFilm,
   aKling,
   fStarMap,
-  Robot;
+  Robot,
+  Achievements,
+  SyncObjs;
 
 const
   RejectVersion = 1;
@@ -1151,11 +1153,154 @@ begin
     Publish(False);
 end;
 
+{ achievements (checklist p6-ratings) }
+
+type
+  TQueuedAchievement = record
+    Slot: Integer;
+    Op: Byte;
+    Key: WideString;
+    Value: Integer;
+  end;
+
+var
+  // Host: achievements of clients' humans, from the day's thread or the UI's, until sent.
+  AchievementLock: TCriticalSection;
+  AchievementQueue: array of TQueuedAchievement;
+  AchievementsSent, AchievementsReceived: Integer;
+
+// Host: the host's own human counts on this machine, another human's achievement goes to the
+// client that plays it. Client: only its own human's counts here (the host sends the others').
+function RouteAchievement(Human: TObject): Integer;
+var
+  Index: Integer;
+begin
+  Result := arLocal;
+  if Galaxy = nil then
+    Exit;
+  Index := Galaxy.HumanPlayers.IndexOf(Human);
+  if CoopRole = crHost then
+  begin
+    if Index > 0 then
+      Result := arRemote;
+  end
+  else if CoopRole = crClient then
+  begin
+    if (Slot < 0) or (Index <> Slot) then
+      Result := arNowhere;
+  end;
+end;
+
+// Host, any thread: queues Human's achievement for its client (HostSendAchievements).
+procedure QueueAchievement(Human: TObject; Op: Byte; const Key: WideString; Value: Integer);
+var
+  Index, Count: Integer;
+begin
+  if Galaxy = nil then
+    Exit;
+  Index := Galaxy.HumanPlayers.IndexOf(Human);
+  if Index <= 0 then
+    Exit;
+  AchievementLock.Enter;
+  try
+    Count := Length(AchievementQueue);
+    if Count < 1000 then
+    begin
+      SetLength(AchievementQueue, Count + 1);
+      AchievementQueue[Count].Slot := Index;
+      AchievementQueue[Count].Op := Op;
+      AchievementQueue[Count].Key := Key;
+      AchievementQueue[Count].Value := Value;
+    end;
+  finally
+    AchievementLock.Leave;
+  end;
+end;
+
+// Host, UI thread: sends the queued achievements to their clients; one whose client is not
+// connected waits for it.
+procedure HostSendAchievements;
+var
+  Queue, Kept: array of TQueuedAchievement;
+  I, J, Count: Integer;
+  Target: TCoopPeer;
+  Payload: TBufEC;
+begin
+  if Peers = nil then
+    Exit;
+  AchievementLock.Enter;
+  try
+    Queue := AchievementQueue;
+    AchievementQueue := nil;
+  finally
+    AchievementLock.Leave;
+  end;
+  if Queue = nil then
+    Exit;
+  Kept := nil;
+  for I := 0 to High(Queue) do
+  begin
+    Target := nil;
+    for J := 0 to Peers.Count - 1 do
+      if TCoopPeer(Peers[J]).Welcomed and (TCoopPeer(Peers[J]).Slot = Queue[I].Slot) then
+        Target := TCoopPeer(Peers[J]);
+    if Target = nil then
+    begin
+      Count := Length(Kept);
+      SetLength(Kept, Count + 1);
+      Kept[Count] := Queue[I];
+      Continue;
+    end;
+    Payload := TBufEC.Create;
+    try
+      Payload.AddByte(Queue[I].Op);
+      Payload.AddWideStringZ(Queue[I].Key);
+      Payload.AddInt32(Queue[I].Value);
+      Target.Send(cmAchievement, Payload);
+    finally
+      Payload.Free;
+    end;
+    Inc(AchievementsSent);
+    LogGameMessage(gllInfo, 'net', WideFormat('Achievement %s (op %d, %d) of slot %d sent to peer %d',
+        [Queue[I].Key, Queue[I].Op, Queue[I].Value, Queue[I].Slot, Target.Id]));
+  end;
+  if Kept = nil then
+    Exit;
+  AchievementLock.Enter;
+  try
+    for I := 0 to High(AchievementQueue) do
+    begin
+      Count := Length(Kept);
+      SetLength(Kept, Count + 1);
+      Kept[Count] := AchievementQueue[I];
+    end;
+    AchievementQueue := Kept;
+  finally
+    AchievementLock.Leave;
+  end;
+end;
+
+// Client: an achievement of its human that the host's game counted.
+procedure ClientAchievement(Payload: TBufEC);
+var
+  Op: Byte;
+  Key: WideString;
+  Value: Integer;
+begin
+  Op := Payload.GetByte;
+  Key := Payload.ReadWideString;
+  Value := Payload.GetInt32;
+  Inc(AchievementsReceived);
+  LogGameMessage(gllInfo, 'net', WideFormat('Achievement %s (op %d, %d) from the host', [Key, Op, Value]));
+  ApplyAchievementFromHost(Op, Key, Value);
+end;
+
 procedure HostTick;
 var
   I: Integer;
   Waiting, Welcomed: Boolean;
 begin
+  HostSendAchievements;
   // CoopEndings: the game is over for all (a client's world ending): every client gets it.
   if (Galaxy <> nil) and Galaxy.CoopGameOver and not GameOverSent then
   begin
@@ -3409,6 +3554,9 @@ begin
             HostChat(Peer, Message.Payload)
           else
             ClientChat(Message.Payload);
+        cmAchievement:
+          if CoopRole = crClient then
+            ClientAchievement(Message.Payload);
       else
         LogGameMessage(gllWarning, 'net', Format('Peer %d: unknown message %d', [Peer.Id, Message.Kind]));
       end;
@@ -3790,6 +3938,8 @@ begin
   RobotBattleIdleHook := BattleIdle;
   CoopSendGameEndHook := SendGameEnd;
   CoopPublishNowHook := PublishNow;
+  AchievementRoute := RouteAchievement;
+  AchievementSend := QueueAchievement;
 end;
 
 procedure StopCoopSession;
@@ -3803,6 +3953,16 @@ begin
   RobotBattleIdleHook := nil;
   CoopSendGameEndHook := nil;
   CoopPublishNowHook := nil;
+  AchievementRoute := nil;
+  AchievementSend := nil;
+  AchievementLock.Enter;
+  try
+    AchievementQueue := nil;
+  finally
+    AchievementLock.Leave;
+  end;
+  AchievementsSent := 0;
+  AchievementsReceived := 0;
   for Id := Low(RegisteredScreens) to High(RegisteredScreens) do
     if RegisteredScreens[Id] is TMessageLoopGI then
     begin
@@ -4010,6 +4170,10 @@ begin
     Value := ChatsShown
   else if Name = 'chatsent' then
     Value := ChatsSent
+  else if Name = 'achievementssent' then
+    Value := AchievementsSent
+  else if Name = 'achievementsreceived' then
+    Value := AchievementsReceived
   else if Name = 'dialoguediffs' then
     Value := DialogStateDiffs
   else if Name = 'refused' then
@@ -4022,5 +4186,11 @@ begin
   else
     Result := False;
 end;
+
+initialization
+  AchievementLock := TCriticalSection.Create;
+
+finalization
+  AchievementLock.Free;
 
 end.
