@@ -58,7 +58,8 @@ uses
   aGalaxy,
   fLoad,
   fSaveManager,
-  fStarMap;
+  fStarMap,
+  CoopSession;
 
 procedure TfGameMenu.InitializeLayout;
 begin
@@ -127,6 +128,8 @@ end;
 
 procedure TfGameMenu.LoadClicked(Sender: TObjectGI);
 begin
+  if CoopLoadBlocked(Self) then
+    Exit;
   SaveManagerReturnScreenId := GameMenuReturnScreenId;
   SaveManagerMode := smmLoad;
   RequestedScreenId := screenSaveManager;

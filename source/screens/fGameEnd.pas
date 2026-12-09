@@ -517,6 +517,8 @@ end;
 
 procedure TfGameEnd.LoadClicked(Sender: TObjectGI);
 begin
+  if CoopLoadBlocked(Self) then
+    Exit;
   ShowControlHelp(nil, False);
   SetCursorActive(False);
   Present;

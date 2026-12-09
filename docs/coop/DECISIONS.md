@@ -1032,3 +1032,26 @@ nominations, shown on the game end screen (not the high-score table, not a new s
 - A human who retires sees the team as it stands that day; the others play on.
 
 Revisit if players want the results again at the very end of the session, or more nominations.
+
+## 2026-12-09: Saving and continuing a LAN game
+
+Checklist `p7-save`, first step.
+
+- A LAN game is saved by the host as any game (F2, the game menu, autosaves): the save holds every
+  human and the co-op block, so nothing new goes into the file.
+- Continuing: the lobby's host switches "New game" to "Load game"; the ordinary save list opens,
+  and once the save is loaded the room opens for its rangers (their names in the roster, "open"
+  next to a free one). The host plays the save's first human (slot 0); a save made in hot-seat
+  with another human active switches to it.
+- A guest takes the save's ranger whose name it typed (case ignored), else the slot it chose. The
+  name, race and career of a guest are otherwise ignored in a save's room.
+- The host waits in a dialog over its screen until every guest is in; Esc (Cancel) starts without
+  them. A guest may still come later (or after a lost connection): it takes its slot and gets the
+  galaxy at the host's next rest. A human that has left the game (its ending) is not waited for.
+- No load in a network game (game menu, F3, quick load, game end screen): it says to exit to the
+  main menu. A guest may save its own copy; it is a full save of the team as last seen.
+- A save with one human from the lobby's "Load game" goes on as a single game, with a message.
+
+Revisit if a former guest should host a save and keep its own ranger (the host is always slot 0:
+reordering humans touches script owners, the journal and achievements), or if the host should
+load another save without leaving the session.

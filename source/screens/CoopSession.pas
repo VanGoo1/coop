@@ -88,6 +88,16 @@ function CoopRoomStatus: UnicodeString;
 function CoopRoomChoice(Index: Integer): TCoopRangerChoice;
 function ValidCoopRangerName(const Name: UnicodeString): Boolean;
 
+// A saved game for the lobby (checklist p7-save). The lobby's host picks "Load game": the main menu
+// opens the save list, and once a save is loaded (fGameLoad) CoopAfterGameLoaded opens the room for
+// its rangers. A guest takes the place of the ranger of its name, else the slot it chose. The host
+// plays the save's first human (slot 0) and waits for the guests in a dialog over its screen.
+var
+  CoopContinuePending: Boolean = False;
+procedure CoopAfterGameLoaded;
+// True (after telling the player) where a load would break the session: any network game.
+function CoopLoadBlocked(Screen: TObject): Boolean;
+
 // A startup argument of the session (see above); True if Argument was one.
 function ParseCoopSessionArgument(const Argument: string): Boolean;
 
@@ -500,6 +510,11 @@ var
   LayoutHeld: Boolean = False;
   PendingRefusals: array of UnicodeString;
   MenuRoom, RoomLocked: Boolean;
+  // p7-save: the room is a loaded save's (names from the save, kept when a guest leaves); the
+  // host's dialog waits for the guests to come back.
+  ContinueRoom, GuestWait: Boolean;
+  // A save's human that has left the game (its ending, CoopEnded): no guest is waited for.
+  RoomEnded: array[0..MaxHumanPlayers - 1] of Boolean;
   RoomPlayers, PreviousPlayers, RequestedSlot: Integer;
   RoomChoices: array[0..MaxHumanPlayers - 1] of TCoopRangerChoice;
   RoomRoster, RoomError: UnicodeString;
@@ -540,12 +555,14 @@ begin
   StartCoopSession;
 end;
 
+function SlotOccupied(Index: Integer): Boolean; forward;
+
 function CoopRoomFull: Boolean;
 var
   I: Integer;
 begin
   for I := 1 to RoomPlayers - 1 do
-    if RoomChoices[I].Name = '' then
+    if (RoomChoices[I].Name = '') or (ContinueRoom and not RoomEnded[I] and not SlotOccupied(I)) then
       Exit(False);
   Result := True;
 end;
@@ -581,12 +598,16 @@ procedure LeaveCoopRoom;
 var
   I: Integer;
 begin
+  CoopContinuePending := False;
   if not MenuRoom then Exit;
   StopCoopSession;
   CoopRole := crNone;
   CoopNewGamePlayers := PreviousPlayers;
   MenuRoom := False;
   RoomLocked := False;
+  ContinueRoom := False;
+  GuestWait := False;
+  FillChar(RoomEnded, SizeOf(RoomEnded), 0);
   RoomError := '';
   RoomRoster := '';
   Slot := -1;
@@ -803,6 +824,8 @@ function SlotOccupied(Index: Integer): Boolean;
 var
   J: Integer;
 begin
+  if Peers = nil then
+    Exit(False);
   for J := 0 to Peers.Count - 1 do
     if TCoopPeer(Peers[J]).Welcomed and (TCoopPeer(Peers[J]).Slot = Index) then
       Exit(True);
@@ -819,19 +842,28 @@ begin
   Result := -1;
 end;
 
+// LobbyRoster: u8 players, u8 1 for a loaded save's room (p7-save), then per guest slot str name
+// (empty: available) and u8 1 taken. A save's room names its rangers, the host's first.
 procedure ReadRoster(Buffer: TBufEC);
 var
   I, Count: Integer;
   Name: UnicodeString;
+  Saved, Taken: Boolean;
 begin
   Count := Buffer.GetByte;
   if not (Count in [2..MaxHumanPlayers]) then
     raise Exception.Create('invalid lobby size');
-  RoomRoster := '1. ' + LocalizedText('Coop.Host');
+  Saved := Buffer.GetByte <> 0;
+  if Saved then
+    RoomRoster := '1. ' + Buffer.ReadWideString + ' (' + LocalizedText('Coop.Host') + ')'
+  else
+    RoomRoster := '1. ' + LocalizedText('Coop.Host');
   for I := 1 to Count - 1 do
   begin
     Name := Buffer.ReadWideString;
-    if Name = '' then Name := LocalizedText('Coop.EmptySlot');
+    Taken := Buffer.GetByte <> 0;
+    if Name = '' then Name := LocalizedText('Coop.EmptySlot')
+    else if Saved and not Taken then Name := Name + ' (' + LocalizedText('Coop.Free') + ')';
     RoomRoster := RoomRoster + #13#10 + IntToStr(I + 1) + '. ' + Name;
   end;
 end;
@@ -844,8 +876,14 @@ begin
   Buffer := TBufEC.Create;
   try
     Buffer.AddByte(RoomPlayers);
+    Buffer.AddByte(Ord(ContinueRoom));
+    if ContinueRoom then
+      Buffer.AddWideStringZ(RoomChoices[0].Name);
     for I := 1 to RoomPlayers - 1 do
+    begin
       Buffer.AddWideStringZ(RoomChoices[I].Name);
+      Buffer.AddByte(Ord(SlotOccupied(I)));
+    end;
     for I := 0 to Peers.Count - 1 do
       if TCoopPeer(Peers[I]).Welcomed then
         TCoopPeer(Peers[I]).Send(cmLobbyRoster, Buffer);
@@ -862,7 +900,7 @@ var
   Version: UnicodeString;
   SaveVersion: Cardinal;
   Bits: Byte;
-  Wanted, Race, Preset: Integer;
+  Wanted, Race, Preset, I: Integer;
   Name: UnicodeString;
   Reply: TBufEC;
 begin
@@ -893,7 +931,12 @@ begin
     Name := Payload.ReadWideString;
     Race := Payload.GetByte;
     Preset := Payload.GetByte;
-    if (Wanted < 1) or (Wanted >= RoomPlayers) or SlotOccupied(Wanted) then
+    // A loaded save's room: the guest takes the ranger of its name, if the save has one.
+    if ContinueRoom then
+      for I := 1 to RoomPlayers - 1 do
+        if WideSameText(RoomChoices[I].Name, Name) then
+          Wanted := I;
+    if (Wanted < 1) or (Wanted >= RoomPlayers) or SlotOccupied(Wanted) or (ContinueRoom and RoomEnded[Wanted]) then
     begin
       SendReject(Peer, RejectSlot, 'ranger slot unavailable');
       Exit;
@@ -903,16 +946,19 @@ begin
       SendReject(Peer, RejectSelection, 'invalid ranger selection');
       Exit;
     end;
-    if RoomLocked and ((RoomChoices[Wanted].Name <> Name) or
+    if RoomLocked and not ContinueRoom and ((RoomChoices[Wanted].Name <> Name) or
         (Ord(RoomChoices[Wanted].Race) <> Race) or (RoomChoices[Wanted].Preset <> Preset)) then
     begin
       SendReject(Peer, RejectStarted, 'campaign already started');
       Exit;
     end;
     Peer.Slot := Wanted;
-    RoomChoices[Wanted].Name := Name;
-    RoomChoices[Wanted].Race := TOwnerId(Race);
-    RoomChoices[Wanted].Preset := Preset;
+    if not ContinueRoom then
+    begin
+      RoomChoices[Wanted].Name := Name;
+      RoomChoices[Wanted].Race := TOwnerId(Race);
+      RoomChoices[Wanted].Preset := Preset;
+    end;
   end
   else
     Peer.Slot := FreeSlot;
@@ -1813,6 +1859,43 @@ begin
 end;
 
 procedure SetTurnBanner(Screen: TMessageLoopGI; const Text: UnicodeString); forward;
+
+// p7-save: the host of a loaded save waits for its guests; '' when all are in or it goes on without
+// them (Cancel).
+function GuestWaitCaption: UnicodeString;
+begin
+  if not GuestWait or (CoopRole <> crHost) or ((RoomError = '') and CoopRoomFull) then
+    Exit('');
+  Result := LocalizedText('Coop.WaitPlayers') + #13#10#13#10 + CoopRoomStatus + #13#10#13#10
+      + LocalizedText('Coop.StartWithout');
+end;
+
+procedure WaitForGuests;
+var
+  Code: Cardinal;
+begin
+  WaitParent := GetInnermostScreenLoop;
+  try
+    repeat
+      WaitCaption := GuestWaitCaption;
+      if (WaitCaption = '') or ExitScreenLoop or (WaitParent.ExitCode <> 0) then Break;
+      SetTurnBanner(WaitParent, '');
+      Code := ShowMessageBoxGI(WaitParent, WaitCaption, mbgCancel or mbgNoEnterCancel);
+      if Code = 0 then
+        ExitScreenLoop := True
+      else if (Code = mbgResultCancel) and (GuestWaitCaption <> '') then
+      begin
+        GuestWait := False;
+        LogGameMessage(gllInfo, 'net', 'The host goes on without waiting for the save''s other rangers');
+      end;
+    until ExitScreenLoop;
+  finally
+    if GuestWaitCaption = '' then
+      GuestWait := False;
+    WaitParent := nil;
+    WaitCaption := '';
+  end;
+end;
 
 // A buttonless game dialog keeps the event and network pumps running and prevents
 // input reaching the committed turn. Tick closes it when its list or the day changes.
@@ -3433,9 +3516,11 @@ begin
             Peers.Remove(Peer);
             if (CoopRole = crHost) and Peer.Welcomed and not IsTurnCalculationRunning then
               PublishTurnStatus;
-            if MenuRoom and (CoopRole = crHost) and not RoomLocked and Peer.Welcomed then
+            if MenuRoom and (CoopRole = crHost) and (ContinueRoom or not RoomLocked) and Peer.Welcomed then
             begin
-              RoomChoices[Peer.Slot] := Default(TCoopRangerChoice);
+              // A loaded save's ranger stays in the room for its guest to come back (p7-save).
+              if not ContinueRoom then
+                RoomChoices[Peer.Slot] := Default(TCoopRangerChoice);
               PublishRoster;
             end;
             if Peer = Server then
@@ -3809,6 +3894,19 @@ begin
   finally
     InTick := False;
   end;
+  if (WaitParent <> nil) and GuestWait then
+  begin
+    // The guests' dialog: a new roster in place, closed when all are in.
+    if WaitParent.ChildLoop is TMessageBoxGI then
+      if GuestWaitCaption = '' then
+        WaitParent.ChildLoop.RequestClose(1)
+      else if GuestWaitCaption <> WaitCaption then
+      begin
+        WaitCaption := GuestWaitCaption;
+        TMessageBoxGI(WaitParent.ChildLoop).UpdateMessageText(WaitCaption);
+      end;
+    Exit;
+  end;
   if WaitParent <> nil then
   begin
     if WaitParent.ChildLoop <> nil then
@@ -3832,6 +3930,16 @@ begin
     LogGameMessage(gllInfo, 'net', WideFormat('The game is over for every human: ending %d', [Galaxy.CoopGameOverReason]));
     CoopShowEnding(Galaxy.CoopGameOverReason, True);
     Exit;
+  end;
+  if GuestWait and OrdersAtRest then
+  begin
+    if GuestWaitCaption = '' then
+      GuestWait := False
+    else
+    begin
+      WaitForGuests;
+      Exit;
+    end;
   end;
   if NotifyHostLost or (Length(PendingRefusals) > 0) then
   begin
@@ -4034,6 +4142,69 @@ begin
     StopCoopSession;
     CoopRole := crNone;
   end;
+end;
+
+procedure CoopAfterGameLoaded;
+var
+  I: Integer;
+  Human: TPlayer;
+  OldStar: TStar;
+begin
+  if not CoopContinuePending then
+    Exit;
+  CoopContinuePending := False;
+  if (CoopRole <> crNone) or (Galaxy = nil) then
+    Exit;
+  if Galaxy.HumanPlayers.Count < 2 then
+  begin
+    LogGameMessage(gllInfo, 'net', 'The saved game has one human: no LAN room');
+    ShowMessageBoxGI(GetInnermostScreenLoop, LocalizedText('Coop.SaveOneRanger'), mbgOK or mbgWarning);
+    Exit;
+  end;
+  // The host plays the save's first human, whoever was active when it was saved (a hot-seat save).
+  Human := TPlayer(Galaxy.HumanPlayers[0]);
+  if Human <> GetPlayer then
+  begin
+    SetActivePlayer(Human);
+    OldStar := PlayerStar;
+    if Human.CurrentStar <> nil then
+      Galaxy.HandOverPlayerStar(Human.CurrentStar);
+    if (PlayerStar <> OldStar) and (PlayerStar <> nil) then
+      Galaxy.GenerateSpaceBackground(PlayerStar.BackgroundImage);
+    PlayerHoldShip := GetPlayer;
+    RefreshPlayerHoldView(False);
+    StarMapWeaponPanelOpen := False;
+    SpaceViewPosition := GetPlayer.Position;
+    StarMapScreen.SetMapCenterManually(TruncatePointF(SpaceViewPosition));
+    RequestedScreenId := PlayerScreen(GetPlayer);
+  end;
+  MenuRoom := True;
+  ContinueRoom := True;
+  RoomLocked := True;
+  PreviousPlayers := CoopNewGamePlayers;
+  RoomPlayers := Min(Galaxy.HumanPlayers.Count, MaxHumanPlayers);
+  for I := 0 to High(RoomChoices) do
+  begin
+    RoomChoices[I] := Default(TCoopRangerChoice);
+    RoomEnded[I] := False;
+  end;
+  for I := 0 to RoomPlayers - 1 do
+  begin
+    RoomChoices[I].Name := TPlayer(Galaxy.HumanPlayers[I]).Name;
+    RoomEnded[I] := TPlayer(Galaxy.HumanPlayers[I]).CoopEnded;
+  end;
+  CoopRole := crHost;
+  StartCoopSession;
+  GuestWait := True;
+  LogGameMessage(gllInfo, 'net', WideFormat('LAN room for a saved game of day %d: %d rangers, the host plays %s',
+      [Galaxy.CurrentTurn, RoomPlayers, GetPlayer.Name]));
+end;
+
+function CoopLoadBlocked(Screen: TObject): Boolean;
+begin
+  Result := CoopRole <> crNone;
+  if Result and (Screen is TMessageLoopGI) then
+    ShowMessageBoxGI(TMessageLoopGI(Screen), LocalizedText('Coop.NoLoad'), mbgOK or mbgWarning);
 end;
 
 function CoopSessionValue(const Name: string; out Value: Int64): Boolean;

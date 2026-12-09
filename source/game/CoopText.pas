@@ -40,6 +40,12 @@ const
     '    Configure=Настроить кампанию' + #13#10 +
     '    WaitPlayers=Ожидание игроков' + #13#10 +
     '    Wait=Ожидание старта кампании' + #13#10 +
+    '    NewGame=Новая игра' + #13#10 +
+    '    SavedGame=Загрузить игру' + #13#10 +
+    '    Free=свободно' + #13#10 +
+    '    StartWithout=Начать без них: Esc или кнопка ниже.' + #13#10 +
+    '    SaveOneRanger=В этом сохранении один рейнджер. Игра продолжится без сети.' + #13#10 +
+    '    NoLoad=В сетевой игре загрузка недоступна. Чтобы загрузить игру, выйдите в главное меню.' + #13#10 +
     '    Connecting=Соединение с хостом…' + #13#10 +
     '    JoinFailed=Не удалось войти в игру.' + #13#10 +
     '    WrongMode=Ведущий должен создать игру через сетевое меню.' + #13#10 +
@@ -128,6 +134,12 @@ const
     '    Configure=Set up campaign' + #13#10 +
     '    WaitPlayers=Waiting for players' + #13#10 +
     '    Wait=Waiting for the campaign to start' + #13#10 +
+    '    NewGame=New game' + #13#10 +
+    '    SavedGame=Load game' + #13#10 +
+    '    Free=open' + #13#10 +
+    '    StartWithout=Start without them: Esc or the button below.' + #13#10 +
+    '    SaveOneRanger=This saved game has a single ranger. It goes on without the network.' + #13#10 +
+    '    NoLoad=Loading is not available in a LAN game. Exit to the main menu to load a game.' + #13#10 +
     '    Connecting=Connecting to host…' + #13#10 +
     '    JoinFailed=Could not join the game.' + #13#10 +
     '    WrongMode=Ask the host to create a room from the LAN game menu.' + #13#10 +

@@ -317,6 +317,39 @@ before selecting the guest's ranger and opening that ranger's location.
   Two extracted copies passed the English take-off and disconnect scenario in
   `20261126-155310-net`.
 
+### Saving and continuing a LAN game (2026-12-09, checklist `p7-save`)
+
+DECISIONS.md, 2026-12-09 "Saving and continuing a LAN game". Protocol 34.
+
+- A host's save is an ordinary save: every human, the co-op block (time debts, script owners,
+  queued script minigames, ended humans) are in it already. Nothing session-only needed saving:
+  parked minigames and claims are re-announced by a client on its next Welcome (`SendPark`).
+- `fCoopLobby`: the host's "New game / Load game" button (`LobbyGame`). Load game sets
+  `CoopContinuePending` and closes the lobby with code 4; `TfMainForm.CoopClicked` then opens the
+  save list (`LoadGameClicked`). Back to the main menu, `LeaveCoopRoom` clears the flag.
+- `CoopAfterGameLoaded` (`fGameLoad`, on the UI thread once the save is loaded, before the first
+  screen): with 2+ humans it makes humans[0] the active player (as a client's `SelectOwnRanger`),
+  fills `RoomChoices` with the humans' names and `RoomEnded` with `CoopEnded`, sets `MenuRoom`,
+  `ContinueRoom`, `RoomLocked` and starts the host session; with one human it shows
+  `Coop.SaveOneRanger` and stays a single game.
+- `HostHello` in a save's room: the slot of the save's human whose name equals the guest's
+  (`WideSameText`), else the slot asked; a slot taken or of an ended human is refused
+  (`RejectSlot`). The guest's name, race and career are not stored.
+- `LobbyRoster` now: u8 players, u8 1 for a save's room (then str the host's human), per guest slot
+  str name and u8 taken. A guest that leaves keeps its name in a save's room.
+- The host's wait: `Tick` opens `WaitForGuests` (a message box with Cancel, like `WaitForOrders`)
+  when `GuestWait` and `OrdersAtRest`; the roster updates in place; Cancel or a full room ends it.
+  Snapshots go once the dialog is closed (`HostTick` needs `OrdersAtRest`).
+- `CoopLoadBlocked`: the game menu's Load, F3, quick load and the game end screen's Load refuse in
+  any network game with `Coop.NoLoad`.
+- Autotest: `save <name>`, `loadsave <name>`, screen `savemanager`. `net-continue-*.txt` (run
+  `20261209-184937-net`): new campaign, day 302 saved (`coop1`), Load refused in the game menu,
+  the host exits and continues from the lobby, the guest comes back from the main menu asking for
+  slot 3 and gets its ranger (slot 2) by its name; day, both humans' money as saved, day 303
+  computed, every fingerprint matched. `net-lobby-*.txt` still passes.
+- Not done: a guest hosting a save keeps no ranger of its own (the host is always humans[0]); the
+  host cannot load another save without leaving the session.
+
 ### Network day films (2026-11-26, checklist `p4-film`, part of `p3-msgs`)
 
 Protocol 17 adds `cmFilm` (12). With every new day's snapshot the host first sends each

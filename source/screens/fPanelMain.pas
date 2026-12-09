@@ -876,6 +876,8 @@ begin
     Exit;
   if GetInnermostScreenLoop.ParentLoop <> nil then
     Exit;
+  if CoopLoadBlocked(Screen) then
+    Exit;
   Screen.SetCursorActive(False);
   if SaveManagerScreen.QuickSaveExists(SlotIndex) then
   begin
@@ -1681,6 +1683,8 @@ begin
   end
   else if Key = VK_F3 then
   begin
+    if CoopLoadBlocked(Screen) then
+      Exit;
     SaveManagerReturnScreenId := FormToId(Screen);
     SaveManagerMode := smmLoad;
     RequestedScreenId := screenSaveManager;

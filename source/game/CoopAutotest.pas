@@ -183,6 +183,8 @@ unit CoopAutotest;
 //   aim                            every weapon of the active human at the nearest ship (not a
 //                                  station) in its range, as selecting weapons and clicking a
 //                                  ship does
+//   save <name>                    save the game as F2 does, to <user dir>\Save\<name>.sav
+//   loadsave <name>                in the save list opened for loading: select that save, press Load
 //   log <text>
 //   end                            exit code 0; a failed command exits with 3
 // Conditions: idle, dialog, nodialog, message <substring>, screen=<name|id>, screen!=<name|id>, control=<name>, or
@@ -262,7 +264,7 @@ implementation
 uses
   Classes, SysUtils, Types, EC_Buf, ab_MainForm, ab_Ship, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
   GI_MessageBox, GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, CoopTeamJournal, CoopEndings, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
-  fRuinsTalk, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot, aScriptFun, ab_Hit, EC_Struct, Achievements, CoopTeamSummary;
+  fRuinsTalk, fSaveManager, aSaveLoad, EC_Str, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot, aScriptFun, ab_Hit, EC_Struct, Achievements, CoopTeamSummary;
 
 type
   // cheat questend: the quest ends a moment later on the quest screen's own timer, as a click on
@@ -502,7 +504,7 @@ type
   end;
 
 const
-  ScreenNames: array[0..29] of TScreenName = (
+  ScreenNames: array[0..30] of TScreenName = (
       (Name: 'none'; Id: screenNone), (Name: 'mainmenu'; Id: screenMainMenu),
       (Name: 'intro'; Id: screenIntroduction), (Name: 'hangar'; Id: screenHangar),
       (Name: 'planet'; Id: screenPlanet), (Name: 'planetno'; Id: screenPlanetNO),
@@ -517,7 +519,8 @@ const
       (Name: 'info'; Id: screenInfo), (Name: 'rewards'; Id: screenRewards),
       (Name: 'newgame'; Id: screenNewGame), (Name: 'goodsshop'; Id: screenGoodsShop),
       (Name: 'rating'; Id: screenRating), (Name: 'selectface'; Id: screenSelectFace),
-      (Name: 'journal'; Id: screenJournal), (Name: 'gameload'; Id: screenGameLoad)
+      (Name: 'journal'; Id: screenJournal), (Name: 'gameload'; Id: screenGameLoad),
+      (Name: 'savemanager'; Id: screenSaveManager)
   );
 
 function ScreenName(Id: Integer): string;
@@ -3609,6 +3612,27 @@ begin
       RoamLastTarget := nil;
       RoamActive := True;
       LastSignature := '';
+    end
+    else if Command = 'save' then
+    begin
+      // The game as F2 saves it, under that name in the profile's Save folder (p7-save).
+      SaveManagerReturnScreenId := CurrentScreenId;
+      if not SaveGameToFile(GetGameUserDirectory + 'Save\' + WideString(Words[1]) + '.sav', WideString(Words[1])) then
+        raise Exception.CreateFmt('save %s failed', [Words[1]]);
+    end
+    else if Command = 'loadsave' then
+    begin
+      // In the save list opened for loading: select the save of that name and press Load.
+      if (CurrentScreenId <> screenSaveManager) or (SaveManagerMode <> smmLoad) then
+        raise Exception.Create('loadsave: the save list is not open for loading');
+      Index := -1;
+      for I := 0 to SaveManagerScreen.Slots.Count - 1 do
+        if SameText(string(ExtractFileNameNoExtW(PSMSlot(SaveManagerScreen.Slots[I]).FileName)), Words[1]) then
+          Index := I;
+      if Index < 0 then
+        raise Exception.CreateFmt('loadsave: no save %s', [Words[1]]);
+      SaveManagerScreen.SelectSlot(Index);
+      SaveManagerScreen.LoadClicked(nil);
     end
     else if Command = 'planets' then
       LogPlanets

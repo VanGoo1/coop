@@ -7,7 +7,9 @@ interface
 uses GI_MessageLoop;
 
 procedure AddCoopMenuButton(Parent: TMessageLoopGI; OnClick: TObjectNotifyEventGI);
-function ShowCoopLobby(Parent: TMessageLoopGI): Boolean;
+// The lobby's result: 1 the host sets up a new campaign, 3 a guest has the host's game,
+// 4 the host loads a saved game (CoopContinuePending; checklist p7-save), else nothing.
+function ShowCoopLobby(Parent: TMessageLoopGI): Integer;
 
 implementation
 
@@ -21,11 +23,11 @@ const
 
 type
   TCoopLobby = class(TMessageLoopGI)
-    Hosting, Waiting: Boolean;
+    Hosting, Waiting, Saved: Boolean;
     Players, RangerSlot, PresetIndex: Integer;
     Race: TOwnerId;
     Address, RangerName: TEditGI;
-    HostTab, JoinTab, CountButton, TimerButton, SlotButton, RaceButton, CareerButton: TGraphButtonGI;
+    HostTab, JoinTab, CountButton, GameButton, TimerButton, SlotButton, RaceButton, CareerButton: TGraphButtonGI;
     AddressLabel, NameLabel, Status, ActionLabel: TLabelGI;
     Accept: TGraphButtonGI;
     procedure OnOpen; override;
@@ -155,6 +157,7 @@ begin
   HostTab := ChoiceButton('LobbyHost', LocalizedText('Coop.Create'), 'Switch', 34, 60, 176);
   JoinTab := ChoiceButton('LobbyJoin', LocalizedText('Coop.Join'), 'Switch', 224, 60, 178);
   CountButton := ChoiceButton('LobbyCount', '', 'TrackRight', 34, 108, 176);
+  GameButton := ChoiceButton('LobbyGame', '', 'TrackRight', 224, 108, 178);
   TimerButton := ChoiceButton('LobbyTimer', '', 'TrackRight', 34, 142, 260);
   AddressLabel := Caption(LocalizedText('Coop.Address'), 34, 108, 136, 24);
   Address := Edit('LobbyAddress', '127.0.0.1', 104, 64);
@@ -182,7 +185,8 @@ begin
   JoinTab.SetActive(not Waiting);
   HostTab.SetDown(Hosting);
   JoinTab.SetDown(not Hosting);
-  CountButton.SetActive(not Waiting and Hosting);
+  CountButton.SetActive(not Waiting and Hosting and not Saved);
+  GameButton.SetActive(not Waiting and Hosting);
   TimerButton.SetActive(not Waiting and Hosting);
   AddressLabel.SetActive(Guest);
   Address.SetActive(Guest);
@@ -194,6 +198,10 @@ begin
   Status.SetActive(Waiting);
   ActionLabel.SetActive(True);
   CountButton.SetCaption(LocalizedText('Coop.Players') + ' ' + IntToStr(Players));
+  if Saved then
+    GameButton.SetCaption(LocalizedText('Coop.SavedGame'))
+  else
+    GameButton.SetCaption(LocalizedText('Coop.NewGame'));
   if CoopTurnTimerSeconds > 0 then
     TimerButton.SetCaption(LocalizedText('Coop.TurnTime') + ': ' + IntToStr(CoopTurnTimerSeconds div 60) + ' '
         + LocalizedText('Coop.Minutes'))
@@ -205,6 +213,7 @@ begin
   Accept.SetActive(Hosting or not Waiting);
   if Waiting and Hosting then ActionLabel.SetText(LocalizedText('Coop.Configure'))
   else if Waiting then ActionLabel.SetText(LocalizedText('Coop.Wait'))
+  else if Hosting and Saved then ActionLabel.SetText(LocalizedText('Coop.SavedGame'))
   else if Hosting then ActionLabel.SetText(LocalizedText('Coop.Create'))
   else ActionLabel.SetText(LocalizedText('Coop.Join'));
   ContentPanel.Invalidate;
@@ -224,6 +233,7 @@ begin
   end
   else if Sender = HostTab then Hosting := True
   else if Sender = JoinTab then Hosting := False
+  else if Sender = GameButton then Saved := not Saved
   else if Sender = CountButton then Players := 2 + (Players - 1) mod (MaxHumanPlayers - 1)
   else if Sender = SlotButton then RangerSlot := 1 + RangerSlot mod (MaxHumanPlayers - 1)
   else if Sender = RaceButton then Race := TOwnerId((Ord(Race) + 1) mod (Ord(oiGaal) + 1))
@@ -240,6 +250,13 @@ begin
   if Waiting then
   begin
     if Hosting and LockCoopRoom then RequestClose(1);
+    Exit;
+  end;
+  if Hosting and Saved then
+  begin
+    // The room opens once the save is loaded: its rangers make it (CoopAfterGameLoaded).
+    CoopContinuePending := True;
+    RequestClose(4);
     Exit;
   end;
   if Hosting then
@@ -308,7 +325,7 @@ begin
   end;
 end;
 
-function ShowCoopLobby(Parent: TMessageLoopGI): Boolean;
+function ShowCoopLobby(Parent: TMessageLoopGI): Integer;
 var
   Dialog: TCoopLobby;
   Cursor: TCursorStateGI;
@@ -332,8 +349,8 @@ begin
     Parent.UpdateCursorPosition;
     Parent.RootUiObject.OnModalResume;
   end;
-  if not (Code in [1, 3]) then LeaveCoopRoom;
-  Result := Code = 1;
+  if not (Code in [1, 3, 4]) then LeaveCoopRoom;
+  Result := Code;
 end;
 
 end.

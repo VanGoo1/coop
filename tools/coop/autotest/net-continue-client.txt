@@ -1,0 +1,48 @@
+# p7-save: the guest of net-continue-host.txt. It joins a new campaign, plays a day, loses the
+# host (which saves and exits), goes back to the menu and joins the saved game: slot 3 chosen,
+# the save's ranger of its name (slot 2) taken.
+waitfor screen=mainmenu timeout=180
+waitfor idle
+click CoopLobby
+click LobbyJoin
+click LobbyName
+key END
+type 2
+click LobbyAccept
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=300
+waitfor idle
+assert human == 2
+endturns net:applied >= 2 timeout=180
+waitfor idle
+set m2 money 2
+waitfor dialog timeout=300
+shot hostlost
+key ENTER
+waitfor nodialog
+key ESC
+waitfor screen=gamemenu
+waitfor idle
+click Exit
+waitfor dialog
+key ENTER
+waitfor screen=mainmenu timeout=180
+waitfor idle
+click CoopLobby
+click LobbyJoin
+click LobbySlot
+click LobbyName
+key END
+type 2
+shot rejoin
+click LobbyAccept
+waitfor net:applied >= 1 timeout=600
+waitfor idle
+assert humans == 2
+assert human == 2
+assert money 2 == $m2
+set d day
+endturns day > $d timeout=180
+waitfor idle
+assert net:mismatched == 0
+end

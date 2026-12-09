@@ -1,0 +1,68 @@
+# p7-save: a LAN game saved by the host and continued from the lobby's "Load game".
+# Start without network arguments (run-net.ps1 -Lobby).
+waitfor screen=mainmenu timeout=180
+waitfor idle
+click CoopLobby
+waitfor control=LobbyAccept
+click LobbyAccept
+waitfor net:clients == 1 timeout=180
+click LobbyAccept
+waitfor screen=newgame
+waitfor idle
+click RacePeople
+click Char3
+cheat seed 1720360093
+click Ok
+waitfor screen=intro timeout=180
+waitfor control=Ok timeout=300
+click Ok
+waitfor net:acked >= 1 timeout=300
+set day0 day
+endturns day > $day0 timeout=180
+waitfor net:acked >= 2 timeout=120
+waitfor idle
+set day1 day
+set m1 money 1
+set m2 money 2
+save coop1
+wait 2000
+# No load in a network game: the game menu says so.
+key ESC
+waitfor screen=gamemenu
+waitfor idle
+click Load
+waitfor dialog
+shot noload
+key ENTER
+waitfor nodialog
+waitfor screen=gamemenu
+click Exit
+waitfor dialog
+key ENTER
+waitfor screen=mainmenu timeout=180
+waitfor idle
+# The lobby: Load game, the save list, the save.
+click CoopLobby
+waitfor control=LobbyGame
+click LobbyGame
+shot lobby-saved
+click LobbyAccept
+waitfor screen=savemanager timeout=60
+waitfor idle
+loadsave coop1
+waitfor dialog timeout=120
+shot waitguests
+waitfor net:clients == 1 timeout=300
+waitfor nodialog timeout=120
+waitfor net:acked >= 3 timeout=300   # the guest has the save's galaxy (2 snapshots before)
+waitfor idle
+assert humans == 2
+assert human == 1
+assert day == $day1
+assert money 1 == $m1
+assert money 2 == $m2
+endturns day > $day1 timeout=180
+waitfor net:acked >= 4 timeout=120
+assert net:mismatched == 0
+waitfor net:clients == 0 timeout=180
+end

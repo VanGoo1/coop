@@ -261,6 +261,8 @@ begin
     begin
       Loads := TList.Create;
       StarMapScreen.ResumeMode := smrOrders;
+      // A saved game picked in the LAN lobby (p7-save): its room opens for the save's rangers.
+      CoopAfterGameLoaded;
       // Co-op client (checklist p4-film): the film of the ranger's last day comes first.
       CoopStartLoadedFilm;
       if ScreenUsesCompositeLoadAssets(RequestedScreenId) then

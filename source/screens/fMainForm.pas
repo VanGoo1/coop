@@ -520,7 +520,10 @@ end;
 
 procedure TfMainForm.CoopClicked(Sender: TObjectGI);
 begin
-  if ShowCoopLobby(Self) then NewGameClicked(Sender);
+  case ShowCoopLobby(Self) of
+    1: NewGameClicked(Sender);
+    4: LoadGameClicked(Sender);   // a saved game for the LAN room (p7-save)
+  end;
 end;
 
 procedure TfMainForm.AchievementsClicked(Sender: TObjectGI);
