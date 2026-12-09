@@ -1058,9 +1058,9 @@ No protocol change. What a government's quest keeps per human, checked again for
   to that human with its name (an AI ranger's as the original). The text quest spared on its day
   while "the player" plays it on its planet checked the active player for any ranger; for a human
   it is now only that human.
-- Left: the galaxy event `PlayerFinishesQuest` counts on this copy, whoever's quest it was
-  (`p6-ratings`). The achievements `POSTMAN` and `GUARD` now go to the quest's human
-  ("Achievements per human").
+- Done in `p6-ratings`: the achievements `POSTMAN` and `GUARD` go to the quest's human
+  ("Achievements per human"), the event `PlayerFinishesQuest` is about it, and `<Player>` in the
+  news names it ("<Player> in texts made in the day").
 - Autotest: cheat `govquest <human> <days>` (a guard quest of its star from the government that
   `land gov` lands at, through `TakeGovernmentQuest`), values `questsdone <human>` (quests done,
   not turned in) and `questnews <human>` (galaxy news in its messages naming the highlighted
@@ -3125,6 +3125,35 @@ Established by reading every call site and by the tests below.
   RATING from the host's day and the three cheat operations reach the client's profile and not
   the host's; run `20261209-160521-net`). Autotest values `achieved:`, `achievement:`,
   `awarded:<KEY>@<n>`, `net:achievementssent` / `achievementsreceived`, cheat `achievement`.
+
+### <Player> in texts made in the day
+
+Checklist `p6-ratings`, step 2. Established by a language dump (`cfgdump/Lang.txt` of an autotest
+run, 1870 texts with `<Player>`) and the test below.
+
+- `LocalizedText`, `LocalizedColorText`, `ExpandLocalizedTextMarkup*` (`aConst`) replace `<Player>`
+  with the active player's name as the text is read; `PickLocalizedTextVariant` reads through
+  them. So a text read in the day named the host's human (hot-seat: the round's last one), even
+  where it was then posted to another human. A later `ReplaceTextToken(Text, '<Player>', Name)`
+  finds no token left (the `p6-gov` fix of the quest news did nothing for that reason).
+- Most `<Player>` texts are screens (stations, government, talk, ruins, quest texts) that a human
+  reads on its own copy as the active player. Made in the day: `GalaxyNews.*` (quests done or
+  failed, BK debt and deposit prize, BadReward, MedPolicy.End, WB new rank and program, RC new year
+  and nodes lost, asteroid kills) and `FormRuinsRC.Win.AddNews` (a Dominator series won).
+- Now `aPlayer.TextHuman` (a threadvar override, else `GetPlayer`) names `<Player>`;
+  `EnterTextHuman` / `LeaveTextHuman` wrap the per-human routines: `TStar.ProcessPlayerAsteroidKill`,
+  `TGalaxy.TryAwardDepositPrize`, `ProcessHumanBankDebtAndDeposits`,
+  `ProcessHumanRangerCenterNewYearEvent`, `TNormalShip.CheckKillCountAwards`, `AddRankPoints`,
+  `TPlayer.NextDay`, `TryAwardDominatorPrograms`, `TRanger.ProcessQuestTimersAndOutcomes`,
+  `CheckQuestFailureAward`, `ProcessShipDestructionQuests`. The series news is read once per human
+  (`AddSeriesWinNewsForEveryHuman`). A threadvar, as the UI thread reads texts while the day runs.
+- The galaxy event `PlayerFinishesQuest` is now about the human who turned the quest in, any
+  human (it needed it to be the active one).
+- Test: `news-hotseat.txt` (both humans' medical policies end in one day, computed while human 2
+  is active; each news names its own human; run `20261209-171154`). Autotest: human fields
+  `ownnews`, `othernews`, cheat `policy <human> <days>`; `net-soak` with 4 players passed with both steps
+  (`20261209-172649-net`). `gov-quest.txt` checks that human 1's quest
+  news names no other human (of the two variants, only one has `<Player>`).
 
 ### Planetary battles in the port
 

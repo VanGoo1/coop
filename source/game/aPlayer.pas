@@ -347,6 +347,13 @@ function GetPlayer: TPlayer;
 // its day (TGalaxy.RunDeferredHumanStars). With one human always GetPlayer.
 function FilmHuman: TPlayer;
 
+// Co-op (checklist p6-ratings): the human a text made on this thread is for: <Player> in the
+// localized texts (aConst) names it, else the active player. EnterTextHuman returns what
+// LeaveTextHuman must be given back; nil or an AI ship changes nothing.
+function TextHuman: TPlayer;
+function EnterTextHuman(Human: TObject): TObject;
+procedure LeaveTextHuman(Saved: TObject);
+
 // Makes Player the local/active one and registers it as a human of Galaxy.
 procedure SetPlayer(Player: TPlayer; Galaxy: TGalaxy);
 
@@ -487,6 +494,29 @@ begin
     Result := TPlayer(CoopScriptPlayer)
   else
     Result := CurrentPlayer;
+end;
+
+threadvar
+  CoopTextHuman: TObject;
+
+function TextHuman: TPlayer;
+begin
+  if CoopTextHuman <> nil then
+    Result := TPlayer(CoopTextHuman)
+  else
+    Result := GetPlayer;
+end;
+
+function EnterTextHuman(Human: TObject): TObject;
+begin
+  Result := CoopTextHuman;
+  if IsHumanPlayer(Human) then
+    CoopTextHuman := Human;
+end;
+
+procedure LeaveTextHuman(Saved: TObject);
+begin
+  CoopTextHuman := Saved;
 end;
 
 function FilmHuman: TPlayer;
@@ -2178,6 +2208,7 @@ end;
 
 procedure TPlayer.NextDay;
 var
+  SavedTextHuman: TObject;
   I, J, LastDisease, FirstDisease, TargetValue: Integer;
   LocationId: Cardinal;
   Found: Integer;
@@ -2190,418 +2221,423 @@ var
   LocalSeed: Cardinal;
   StimulantExcess, Stage: Integer;
 begin
-  Stage := 0;
+  SavedTextHuman := EnterTextHuman(Self);
   try
-    if (Galaxy.CurrentTurn <= LastProcessedTurn) and (Galaxy.StasisModEnabled <> 1) then
-      Exit;
-    begin
-      inherited NextDay;
-      Stage := 1;
-      if ScriptShipBindings <> nil then
+    Stage := 0;
+    try
+      if (Galaxy.CurrentTurn <= LastProcessedTurn) and (Galaxy.StasisModEnabled <> 1) then
+        Exit;
       begin
-        I := ScriptShipBindings.Count - 1;
-        while I >= 0 do
+        inherited NextDay;
+        Stage := 1;
+        if ScriptShipBindings <> nil then
         begin
-          if ScriptShipBindings.Count <= I then
-            I := ScriptShipBindings.Count - 1
-          else
+          I := ScriptShipBindings.Count - 1;
+          while I >= 0 do
           begin
-            Binding := ScriptShipBindings[I];
-            if Binding.Script <> nil then
-              Binding.Script.RunShipState(Binding);
-            Dec(I);
+            if ScriptShipBindings.Count <= I then
+              I := ScriptShipBindings.Count - 1
+            else
+            begin
+              Binding := ScriptShipBindings[I];
+              if Binding.Script <> nil then
+                Binding.Script.RunShipState(Binding);
+              Dec(I);
+            end;
           end;
         end;
-      end;
-      Stage := 2;
-      if (Galaxy.CurrentTurn mod (((Integer(Galaxy.GenerationSeed) + Galaxy.CurrentTurn) div 1000) mod 10 + 2) = 0)
-          and (DiseaseImmunity > 0) then
-        Dec(DiseaseImmunity);
-      if DiseaseImmunity > 100 then
-        DiseaseImmunity := 100;
-      if not InNormalSpace then
-        AchievementStats.StarFuelCollected := 0;
-      if MedicalPolicyTicks > 0 then
-      begin
-        Dec(MedicalPolicyTicks);
-        LastMedicalPolicyTicks := MedicalPolicyTicks;
-        if MedicalPolicyTicks = 0 then
-          AddOrUpdatePlayerBubbleFor(Self, 
-              pmGalaxyNews,
-              Galaxy.CurrentTurn,
-              PickLocalizedTextVariant('GalaxyNews.MedPolicy.End', Galaxy.CurrentTurn div 10),
-              ''
-          );
-      end;
-      if PendingPirateLicenseCash > 0 then
-      begin
-        GainExperience(Round(PendingPirateLicenseCash * CareerStatus[rcPirate] * 0.001), esNormalShips);
-        Inc(PirateLicenseCash, PendingPirateLicenseCash);
-        PendingPirateLicenseCash := 0;
-        if PirateLicenseCash > MaxMonetaryValue then
-          PirateLicenseCash := MaxMonetaryValue;
-      end;
-      if PirateLicenseTicks > 0 then
-      begin
-        Dec(PirateLicenseTicks);
-        if PirateLicenseTicks = 0 then
-          AddOrUpdatePlayerBubbleFor(Self, 
-              pmGalaxyNews,
-              Galaxy.CurrentTurn,
-              PickLocalizedTextVariant('GalaxyNews.PirateLicense.End', Galaxy.CurrentTurn div 10),
-              ''
-          )
-        else if Galaxy.ShipTypeCounts[rstDominion] <= 0 then
+        Stage := 2;
+        if (Galaxy.CurrentTurn mod (((Integer(Galaxy.GenerationSeed) + Galaxy.CurrentTurn) div 1000) mod 10 + 2) = 0)
+            and (DiseaseImmunity > 0) then
+          Dec(DiseaseImmunity);
+        if DiseaseImmunity > 100 then
+          DiseaseImmunity := 100;
+        if not InNormalSpace then
+          AchievementStats.StarFuelCollected := 0;
+        if MedicalPolicyTicks > 0 then
         begin
-          Found := 0;
-          for I := 0 to Galaxy.Stars.Count - 1 do
-          begin
-            Star := Galaxy.Stars[I];
-            for J := 0 to Star.Ships.Count - 1 do
-              if TShip(Star.Ships[J]).TypeId = rstDominion then
-              begin
-                Inc(Found);
-                Break;
-              end;
-            if Found > 0 then
-              Break;
-          end;
-          if Found = 0 then
-          begin
-            PirateLicenseTicks := 0;
+          Dec(MedicalPolicyTicks);
+          LastMedicalPolicyTicks := MedicalPolicyTicks;
+          if MedicalPolicyTicks = 0 then
             AddOrUpdatePlayerBubbleFor(Self, 
                 pmGalaxyNews,
                 Galaxy.CurrentTurn,
-                PickLocalizedTextVariant('GalaxyNews.PirateLicense.DeadAllCB', Galaxy.CurrentTurn div 10),
+                PickLocalizedTextVariant('GalaxyNews.MedPolicy.End', Galaxy.CurrentTurn div 10),
                 ''
             );
+        end;
+        if PendingPirateLicenseCash > 0 then
+        begin
+          GainExperience(Round(PendingPirateLicenseCash * CareerStatus[rcPirate] * 0.001), esNormalShips);
+          Inc(PirateLicenseCash, PendingPirateLicenseCash);
+          PendingPirateLicenseCash := 0;
+          if PirateLicenseCash > MaxMonetaryValue then
+            PirateLicenseCash := MaxMonetaryValue;
+        end;
+        if PirateLicenseTicks > 0 then
+        begin
+          Dec(PirateLicenseTicks);
+          if PirateLicenseTicks = 0 then
+            AddOrUpdatePlayerBubbleFor(Self, 
+                pmGalaxyNews,
+                Galaxy.CurrentTurn,
+                PickLocalizedTextVariant('GalaxyNews.PirateLicense.End', Galaxy.CurrentTurn div 10),
+                ''
+            )
+          else if Galaxy.ShipTypeCounts[rstDominion] <= 0 then
+          begin
+            Found := 0;
+            for I := 0 to Galaxy.Stars.Count - 1 do
+            begin
+              Star := Galaxy.Stars[I];
+              for J := 0 to Star.Ships.Count - 1 do
+                if TShip(Star.Ships[J]).TypeId = rstDominion then
+                begin
+                  Inc(Found);
+                  Break;
+                end;
+              if Found > 0 then
+                Break;
+            end;
+            if Found = 0 then
+            begin
+              PirateLicenseTicks := 0;
+              AddOrUpdatePlayerBubbleFor(Self, 
+                  pmGalaxyNews,
+                  Galaxy.CurrentTurn,
+                  PickLocalizedTextVariant('GalaxyNews.PirateLicense.DeadAllCB', Galaxy.CurrentTurn div 10),
+                  ''
+              );
+            end;
           end;
         end;
-      end;
-      if (PirateLicenseCash > 0) and (PirateLicenseTicks <= 0) then
-      begin
-        if PirateLicenseCash <= 1000 then
-          PirateLicenseCash := 0
-        else if PirateLicenseCash <= 20000 then
-          Dec(PirateLicenseCash, 1000)
-        else
-          PirateLicenseCash := Round(PirateLicenseCash * 0.95);
-      end;
-      if Money < 0 then
-        SetMoney(0)
-      else if Money > MaxMonetaryValue then
-        SetMoney(MaxMonetaryValue);
-      Stage := 3;
-      if InNormalSpace then
-        for I := 0 to CurrentStar.Ships.Count - 1 do
+        if (PirateLicenseCash > 0) and (PirateLicenseTicks <= 0) then
         begin
-          Ship := CurrentStar.Ships[I];
-          if Ship.InNormalSpace then
-            Ship.DaysSincePlayerSeen := 0;
-        end;
-      Stage := 4;
-      for I := 0 to Inventory.Count - 1 do
-      begin
-        Item := Inventory[I];
-        if (Item.ItemType = t_Engine) and (Item.EquippedFlag = 0) then
-        begin
-          if (Item as TEngine).OutputPercent + 10 > 100 then
-            (Item as TEngine).OutputPercent := 100
+          if PirateLicenseCash <= 1000 then
+            PirateLicenseCash := 0
+          else if PirateLicenseCash <= 20000 then
+            Dec(PirateLicenseCash, 1000)
           else
-            Inc((Item as TEngine).OutputPercent, 10);
+            PirateLicenseCash := Round(PirateLicenseCash * 0.95);
         end;
-      end;
-      Stage := 5;
-      RechargeTransmitters;
-      ApplyBioArtefactHealthEffects;
-      RefreshNewsAtLocation;
-      Stage := 6;
-      if (CountActiveDiseases < 3)
-          and (((CurrentPlanet <> nil) and not HasDiseaseFromCurrentPlanet)
-              or ((DockedTo <> nil) and not HasDiseaseFromCurrentDockedShip)
-              or InNormalSpace) then
-      begin
-        FirstDisease := 1;
-        LastDisease := 12;
-        I := NextRandomIntRange(FirstDisease, LastDisease, RandomState);
-        for J := FirstDisease to LastDisease do
-        begin
-          IncrementWrapped(I, FirstDisease, LastDisease);
-          with CaptainHealthDefinitions[TCaptainHealthEffect(I)] do
+        if Money < 0 then
+          SetMoney(0)
+        else if Money > MaxMonetaryValue then
+          SetMoney(MaxMonetaryValue);
+        Stage := 3;
+        if InNormalSpace then
+          for I := 0 to CurrentStar.Ships.Count - 1 do
           begin
-            if (Galaxy.CurrentTurn < GalaxyWarmupTurns) or CaptainHealthDefinitions[TCaptainHealthEffect(I)].Disabled then
-              Continue;
-            if (CurrentPlanet <> nil) and not (hlPlanet in CaptainHealthDefinitions[TCaptainHealthEffect(I)].Locations) then
-              Continue;
-            if (DockedTo <> nil) and not (hlDocked in CaptainHealthDefinitions[TCaptainHealthEffect(I)].Locations) then
-              Continue;
-            if InNormalSpace
-                and not (hlNormalSpace in CaptainHealthDefinitions[TCaptainHealthEffect(I)].Locations)
-                and not (hlCombat in CaptainHealthDefinitions[TCaptainHealthEffect(I)].Locations) then
-              Continue;
-            if InNormalSpace and (hlCombat in CaptainHealthDefinitions[TCaptainHealthEffect(I)].Locations) then
-              if (EnemyShip = nil)
-                  or not EnemyShip.IsAttackingShip(Self)
-                  or (GetHullIntegrityPercent > 50)
-                  or ((TCaptainHealthEffect(I) = heHolyFanaticism) and (EnemyShip.OwnerId <> oiDominator)) then
-                Continue;
-            if (CurrentPlanet <> nil)
-                and not (CurrentPlanet.OwnerId in CaptainHealthDefinitions[TCaptainHealthEffect(I)].AllowedLocationOwners) then
-              if (CurrentPlanet.OwnerId = oiUninhabited)
-                  or not (RaceToOwner(CurrentPlanet.RaceId) in CaptainHealthDefinitions[TCaptainHealthEffect(I)].AllowedLocationOwners) then
-                Continue;
-            if (DockedTo <> nil)
-                and not (RaceToOwner(DockedTo.PilotRace) in CaptainHealthDefinitions[TCaptainHealthEffect(I)].AllowedLocationOwners)
-                and not (DockedTo.OwnerId in CaptainHealthDefinitions[TCaptainHealthEffect(I)].AllowedLocationOwners) then
-              Continue;
-            if (RaceToOwner(PilotRace) in AllowedOwners)
-                and (GetRangerRatingBand in AllowedRatingBands)
-                and (Rank in AllowedRanks)
-                and (GetDominantCareer in AllowedCareers)
-                and (CaptainHealth[TCaptainHealthEffect(I)].Progress <= 0.0)
-                and (CaptainHealth[TCaptainHealthEffect(I)].ExpireTurn + TurnsPerYear <= Galaxy.CurrentTurn) then
+            Ship := CurrentStar.Ships[I];
+            if Ship.InNormalSpace then
+              Ship.DaysSincePlayerSeen := 0;
+          end;
+        Stage := 4;
+        for I := 0 to Inventory.Count - 1 do
+        begin
+          Item := Inventory[I];
+          if (Item.ItemType = t_Engine) and (Item.EquippedFlag = 0) then
+          begin
+            if (Item as TEngine).OutputPercent + 10 > 100 then
+              (Item as TEngine).OutputPercent := 100
+            else
+              Inc((Item as TEngine).OutputPercent, 10);
+          end;
+        end;
+        Stage := 5;
+        RechargeTransmitters;
+        ApplyBioArtefactHealthEffects;
+        RefreshNewsAtLocation;
+        Stage := 6;
+        if (CountActiveDiseases < 3)
+            and (((CurrentPlanet <> nil) and not HasDiseaseFromCurrentPlanet)
+                or ((DockedTo <> nil) and not HasDiseaseFromCurrentDockedShip)
+                or InNormalSpace) then
+        begin
+          FirstDisease := 1;
+          LastDisease := 12;
+          I := NextRandomIntRange(FirstDisease, LastDisease, RandomState);
+          for J := FirstDisease to LastDisease do
+          begin
+            IncrementWrapped(I, FirstDisease, LastDisease);
+            with CaptainHealthDefinitions[TCaptainHealthEffect(I)] do
             begin
-              if IsHealthEffectActive(heComplexImmunocide) then
-                ResistanceFactor := 0.1
-              else
-                ResistanceFactor := 1.0;
-              if IsHealthEffectActive(heBloodDjogar) then
-                ResistanceFactor := ResistanceFactor * 5.0;
-              ResistanceFactor := (CountActiveArtefacts(t_ArtBio) + 1) * ResistanceFactor;
-              if CurrentPlanet <> nil then
-                LocationId := CurrentPlanet.Id
-              else if DockedTo <> nil then
-                LocationId := DockedTo.Id
-              else
-                LocationId := CurrentStar.Id;
-              LocalSeed := Galaxy.GenerationSeed + Cardinal(I) + LocationId + Cardinal(Galaxy.CurrentTurn div 3);
-              if NextRandomFloatRange(0.0, 1.0, LocalSeed) * RemapClamped(DiseaseImmunity, 0.0, 100.0, 50.0, 300.0) * ResistanceFactor
-                  <= InfectionChance * 2.0 * GalaxyDifficultyTuning[Galaxy.DifficultyLevels[7]].GoodsEventDurationFactor then
+              if (Galaxy.CurrentTurn < GalaxyWarmupTurns) or CaptainHealthDefinitions[TCaptainHealthEffect(I)].Disabled then
+                Continue;
+              if (CurrentPlanet <> nil) and not (hlPlanet in CaptainHealthDefinitions[TCaptainHealthEffect(I)].Locations) then
+                Continue;
+              if (DockedTo <> nil) and not (hlDocked in CaptainHealthDefinitions[TCaptainHealthEffect(I)].Locations) then
+                Continue;
+              if InNormalSpace
+                  and not (hlNormalSpace in CaptainHealthDefinitions[TCaptainHealthEffect(I)].Locations)
+                  and not (hlCombat in CaptainHealthDefinitions[TCaptainHealthEffect(I)].Locations) then
+                Continue;
+              if InNormalSpace and (hlCombat in CaptainHealthDefinitions[TCaptainHealthEffect(I)].Locations) then
+                if (EnemyShip = nil)
+                    or not EnemyShip.IsAttackingShip(Self)
+                    or (GetHullIntegrityPercent > 50)
+                    or ((TCaptainHealthEffect(I) = heHolyFanaticism) and (EnemyShip.OwnerId <> oiDominator)) then
+                  Continue;
+              if (CurrentPlanet <> nil)
+                  and not (CurrentPlanet.OwnerId in CaptainHealthDefinitions[TCaptainHealthEffect(I)].AllowedLocationOwners) then
+                if (CurrentPlanet.OwnerId = oiUninhabited)
+                    or not (RaceToOwner(CurrentPlanet.RaceId) in CaptainHealthDefinitions[TCaptainHealthEffect(I)].AllowedLocationOwners) then
+                  Continue;
+              if (DockedTo <> nil)
+                  and not (RaceToOwner(DockedTo.PilotRace) in CaptainHealthDefinitions[TCaptainHealthEffect(I)].AllowedLocationOwners)
+                  and not (DockedTo.OwnerId in CaptainHealthDefinitions[TCaptainHealthEffect(I)].AllowedLocationOwners) then
+                Continue;
+              if (RaceToOwner(PilotRace) in AllowedOwners)
+                  and (GetRangerRatingBand in AllowedRatingBands)
+                  and (Rank in AllowedRanks)
+                  and (GetDominantCareer in AllowedCareers)
+                  and (CaptainHealth[TCaptainHealthEffect(I)].Progress <= 0.0)
+                  and (CaptainHealth[TCaptainHealthEffect(I)].ExpireTurn + TurnsPerYear <= Galaxy.CurrentTurn) then
               begin
-                CaptainHealth[TCaptainHealthEffect(I)].Progress := 0.1;
-                if InNormalSpace and (hlCombat in CaptainHealthDefinitions[TCaptainHealthEffect(I)].Locations) then
-                  CaptainHealth[TCaptainHealthEffect(I)].Progress := 99.9999;
-                CaptainHealth[TCaptainHealthEffect(I)].AppliedTurn := Galaxy.CurrentTurn;
+                if IsHealthEffectActive(heComplexImmunocide) then
+                  ResistanceFactor := 0.1
+                else
+                  ResistanceFactor := 1.0;
+                if IsHealthEffectActive(heBloodDjogar) then
+                  ResistanceFactor := ResistanceFactor * 5.0;
+                ResistanceFactor := (CountActiveArtefacts(t_ArtBio) + 1) * ResistanceFactor;
+                if CurrentPlanet <> nil then
+                  LocationId := CurrentPlanet.Id
+                else if DockedTo <> nil then
+                  LocationId := DockedTo.Id
+                else
+                  LocationId := CurrentStar.Id;
+                LocalSeed := Galaxy.GenerationSeed + Cardinal(I) + LocationId + Cardinal(Galaxy.CurrentTurn div 3);
+                if NextRandomFloatRange(0.0, 1.0, LocalSeed) * RemapClamped(DiseaseImmunity, 0.0, 100.0, 50.0, 300.0) * ResistanceFactor
+                    <= InfectionChance * 2.0 * GalaxyDifficultyTuning[Galaxy.DifficultyLevels[7]].GoodsEventDurationFactor then
+                begin
+                  CaptainHealth[TCaptainHealthEffect(I)].Progress := 0.1;
+                  if InNormalSpace and (hlCombat in CaptainHealthDefinitions[TCaptainHealthEffect(I)].Locations) then
+                    CaptainHealth[TCaptainHealthEffect(I)].Progress := 99.9999;
+                  CaptainHealth[TCaptainHealthEffect(I)].AppliedTurn := Galaxy.CurrentTurn;
+                  CaptainHealth[TCaptainHealthEffect(I)].ExpireTurn :=
+                      Galaxy.CurrentTurn
+                          + Round(
+                              RemapClamped(SeededRandomUnitFloat(Integer(Galaxy.GenerationSeed) + I + Galaxy.CurrentTurn), 0.0, 1.0, 0.5, 3.0)
+                                  * CaptainHealthDefinitions[TCaptainHealthEffect(I)].Duration);
+                  if CurrentPlanet <> nil then
+                    StatusEffectSourceNames[TCaptainHealthEffect(I)] := CurrentPlanet.GetFullName(' ')
+                  else if DockedTo <> nil then
+                    StatusEffectSourceNames[TCaptainHealthEffect(I)] := DockedTo.GetName
+                  else
+                    StatusEffectSourceNames[TCaptainHealthEffect(I)] := CurrentStar.Name;
+                end;
+              end;
+            end;
+          end;
+        end;
+        Stage := 7;
+        for I := 1 to 12 do
+          if CaptainHealth[TCaptainHealthEffect(I)].Progress <> 0.0 then
+          begin
+            if CaptainHealth[TCaptainHealthEffect(I)].Progress < 100.0 then
+            begin
+              if I in [1..3] then
+              begin
+                if (CurrentPlanet <> nil) or (DockedTo <> nil) then
+                  CaptainHealth[TCaptainHealthEffect(I)].Progress := 100.0;
+              end
+              else
+                CaptainHealth[TCaptainHealthEffect(I)].Progress :=
+                    SeededRandomUnitFloat(Integer(Galaxy.GenerationSeed) - I + Galaxy.CurrentTurn)
+                            * CaptainHealthDefinitions[TCaptainHealthEffect(I)].DevelopmentRate
+                            * 2.0
+                        + CaptainHealth[TCaptainHealthEffect(I)].Progress
+                        + 0.01;
+              if CaptainHealth[TCaptainHealthEffect(I)].Progress >= 100.0 then
+              begin
+                CaptainHealth[TCaptainHealthEffect(I)].Progress := 100.0;
+                Inc(CaptainHealth[TCaptainHealthEffect(I)].ApplicationCount);
+                CaptainHealth[TCaptainHealthEffect(I)].ExpireTurn :=
+                    Galaxy.CurrentTurn
+                        + Round(
+                            RemapClamped(SeededRandomUnitFloat(Integer(Galaxy.GenerationSeed) + I + Galaxy.CurrentTurn), 0.0, 1.0, 0.9, 2.0)
+                                * CaptainHealthDefinitions[TCaptainHealthEffect(I)].Duration);
+                Text := LocalizedColorText(WideString('Illness.Illness.' + IntToStr(I - 1) + '.Start'));
+                AddOrUpdatePlayerBubbleFor(Self, 
+                    pmGalaxyNews,
+                    Galaxy.CurrentTurn,
+                    FormatText2(
+                        Text,
+                        TextHighlightColorTag,
+                        '<Date>',
+                        Galaxy.FormatTurnDate(-1),
+                        '<Name>',
+                        CaptainHealthDefinitions[TCaptainHealthEffect(I)].Name
+                    ),
+                    ''
+                );
+                AchievementStats.CheckAllDiseasesAchievement;
+                Inc(DiseaseContractionCount);
+              end;
+            end
+            else if (CaptainHealth[TCaptainHealthEffect(I)].ExpireTurn <= Galaxy.CurrentTurn)
+                and (not (I in [1..3]) or not CurrentStar.RecordingTurnFilm) then
+            begin
+              CaptainHealth[TCaptainHealthEffect(I)].Progress := 0.0;
+              StatusEffectSourceNames[TCaptainHealthEffect(I)] := '';
+              Text := LocalizedColorText(WideString('Illness.Illness.' + IntToStr(I - 1) + '.End'));
+              AddOrUpdatePlayerBubbleFor(Self, 
+                  pmGalaxyNews,
+                  Galaxy.CurrentTurn,
+                  FormatText2(
+                      Text,
+                      TextHighlightColorTag,
+                      '<Date>',
+                      Galaxy.FormatTurnDate(-1),
+                      '<Name>',
+                      CaptainHealthDefinitions[TCaptainHealthEffect(I)].Name
+                  ),
+                  ''
+              );
+            end;
+          end;
+        Stage := 8;
+        for I := 13 to 24 do
+          if (CaptainHealth[TCaptainHealthEffect(I)].Progress = 100.0)
+              and (CaptainHealth[TCaptainHealthEffect(I)].ExpireTurn <= Galaxy.CurrentTurn) then
+          begin
+            Text := LocalizedColorText(WideString('Illness.Stimulant.' + IntToStr(I - 12 - 1) + '.End'));
+            AddOrUpdatePlayerBubbleFor(Self, 
+                pmGalaxyNews,
+                Galaxy.CurrentTurn,
+                FormatText1(Text, TextHighlightColorTag, '<Date>', Galaxy.FormatTurnDate(-1)),
+                ''
+            );
+            CaptainHealth[TCaptainHealthEffect(I)].Progress := 0.0;
+          end;
+        Stage := 9;
+        for I := 1 to 1 do
+          if (RadiationHealth[I].Progress <> 0.0) and (RadiationHealth[I].ExpireTurn <= Galaxy.CurrentTurn) then
+          begin
+            Text := LocalizedColorText(WideString('Illness.ExtraIllness.' + IntToStr(I) + '.End'));
+            AddOrUpdatePlayerBubbleFor(Self, 
+                pmGalaxyNews,
+                Galaxy.CurrentTurn,
+                FormatText1(Text, TextHighlightColorTag, '<Date>', Galaxy.FormatTurnDate(-1)),
+                ''
+            );
+            RadiationHealth[I].Progress := 0.0;
+          end;
+        Stage := 10;
+        StimulantExcess := CountActiveStimulants - Self.GetTotalStatBonus(bonStimCapacity);
+        { The native one-pass loop retains its dormant footer after Break. }
+        while StimulantExcess >= 2 do
+        begin
+          I := 6;
+          if CaptainHealth[TCaptainHealthEffect(I)].Progress <= 0.0 then
+          begin
+            LocalSeed := Galaxy.GenerationSeed + Cardinal(Galaxy.CurrentTurn);
+            if Sqr(Max(0, StimulantExcess - CountActiveArtefacts(t_ArtBio))) * 0.4 > NextRandomFloatRange(0.0, 1000.0, LocalSeed) then
+              if (RaceToOwner(PilotRace) in CaptainHealthDefinitions[TCaptainHealthEffect(I)].AllowedOwners)
+                  and (GetRangerRatingBand in CaptainHealthDefinitions[TCaptainHealthEffect(I)].AllowedRatingBands)
+                  and (Rank in CaptainHealthDefinitions[TCaptainHealthEffect(I)].AllowedRanks)
+                  and (GetDominantCareer in CaptainHealthDefinitions[TCaptainHealthEffect(I)].AllowedCareers) then
+              begin
+                CaptainHealth[TCaptainHealthEffect(I)].Progress := 100.0;
                 CaptainHealth[TCaptainHealthEffect(I)].ExpireTurn :=
                     Galaxy.CurrentTurn
                         + Round(
                             RemapClamped(SeededRandomUnitFloat(Integer(Galaxy.GenerationSeed) + I + Galaxy.CurrentTurn), 0.0, 1.0, 0.5, 3.0)
                                 * CaptainHealthDefinitions[TCaptainHealthEffect(I)].Duration);
-                if CurrentPlanet <> nil then
-                  StatusEffectSourceNames[TCaptainHealthEffect(I)] := CurrentPlanet.GetFullName(' ')
-                else if DockedTo <> nil then
-                  StatusEffectSourceNames[TCaptainHealthEffect(I)] := DockedTo.GetName
-                else
-                  StatusEffectSourceNames[TCaptainHealthEffect(I)] := CurrentStar.Name;
+                Inc(CaptainHealth[TCaptainHealthEffect(I)].ApplicationCount);
+                Text := LocalizedColorText(WideString('Illness.Illness.' + IntToStr(I - 1) + '.Start'));
+                AddOrUpdatePlayerBubbleFor(Self, 
+                    pmGalaxyNews,
+                    Galaxy.CurrentTurn,
+                    FormatText2(
+                        Text,
+                        TextHighlightColorTag,
+                        '<Date>',
+                        Galaxy.FormatTurnDate(-1),
+                        '<Name>',
+                        CaptainHealthDefinitions[TCaptainHealthEffect(I)].Name
+                    ),
+                    ''
+                );
+                Inc(DiseaseContractionCount);
+                AchievementStats.CheckAllDiseasesAchievement;
               end;
-            end;
           end;
+          Break;
         end;
-      end;
-      Stage := 7;
-      for I := 1 to 12 do
-        if CaptainHealth[TCaptainHealthEffect(I)].Progress <> 0.0 then
+        Stage := 11;
+        if IsHealthEffectActive(heMysteriousLuatanza)
+            and (Galaxy.CurrentTurn > CaptainHealth[heMysteriousLuatanza].AppliedTurn + 15)
+            and (Galaxy.CurrentTurn mod 14 = 0) then
         begin
-          if CaptainHealth[TCaptainHealthEffect(I)].Progress < 100.0 then
+          if SeededRandomUnitFloat(Integer(Galaxy.GenerationSeed) + 1736605 + Galaxy.CurrentTurn) > 0.8 then
           begin
-            if I in [1..3] then
-            begin
-              if (CurrentPlanet <> nil) or (DockedTo <> nil) then
-                CaptainHealth[TCaptainHealthEffect(I)].Progress := 100.0;
-            end
-            else
-              CaptainHealth[TCaptainHealthEffect(I)].Progress :=
-                  SeededRandomUnitFloat(Integer(Galaxy.GenerationSeed) - I + Galaxy.CurrentTurn)
-                          * CaptainHealthDefinitions[TCaptainHealthEffect(I)].DevelopmentRate
-                          * 2.0
-                      + CaptainHealth[TCaptainHealthEffect(I)].Progress
-                      + 0.01;
-            if CaptainHealth[TCaptainHealthEffect(I)].Progress >= 100.0 then
-            begin
-              CaptainHealth[TCaptainHealthEffect(I)].Progress := 100.0;
-              Inc(CaptainHealth[TCaptainHealthEffect(I)].ApplicationCount);
-              CaptainHealth[TCaptainHealthEffect(I)].ExpireTurn :=
-                  Galaxy.CurrentTurn
-                      + Round(
-                          RemapClamped(SeededRandomUnitFloat(Integer(Galaxy.GenerationSeed) + I + Galaxy.CurrentTurn), 0.0, 1.0, 0.9, 2.0)
-                              * CaptainHealthDefinitions[TCaptainHealthEffect(I)].Duration);
-              Text := LocalizedColorText(WideString('Illness.Illness.' + IntToStr(I - 1) + '.Start'));
-              AddOrUpdatePlayerBubbleFor(Self, 
-                  pmGalaxyNews,
-                  Galaxy.CurrentTurn,
-                  FormatText2(
-                      Text,
-                      TextHighlightColorTag,
-                      '<Date>',
-                      Galaxy.FormatTurnDate(-1),
-                      '<Name>',
-                      CaptainHealthDefinitions[TCaptainHealthEffect(I)].Name
-                  ),
-                  ''
-              );
-              AchievementStats.CheckAllDiseasesAchievement;
-              Inc(DiseaseContractionCount);
-            end;
-          end
-          else if (CaptainHealth[TCaptainHealthEffect(I)].ExpireTurn <= Galaxy.CurrentTurn)
-              and (not (I in [1..3]) or not CurrentStar.RecordingTurnFilm) then
-          begin
-            CaptainHealth[TCaptainHealthEffect(I)].Progress := 0.0;
-            StatusEffectSourceNames[TCaptainHealthEffect(I)] := '';
-            Text := LocalizedColorText(WideString('Illness.Illness.' + IntToStr(I - 1) + '.End'));
+            TargetValue :=
+                NextRandomIntRange(Galaxy.ComputeScaledSmallMoney(oiHuman), Galaxy.ComputeScaledAverageMoney(oiHuman), RandomState);
+            SetMoney(TargetValue + Money);
+            SoundManager.PlaySound('Sound.Sell');
             AddOrUpdatePlayerBubbleFor(Self, 
                 pmGalaxyNews,
                 Galaxy.CurrentTurn,
                 FormatText2(
-                    Text,
+                    PickLocalizedTextVariant('GalaxyNews.IllNews.IllLuatan', Seed * Cardinal(Galaxy.CurrentTurn div 10)),
                     TextHighlightColorTag,
                     '<Date>',
                     Galaxy.FormatTurnDate(-1),
-                    '<Name>',
-                    CaptainHealthDefinitions[TCaptainHealthEffect(I)].Name
+                    '<Money>',
+                    WideString(IntToStr(TargetValue))
                 ),
                 ''
             );
-          end;
+          end
+          else
+            AddOrUpdatePlayerBubbleFor(Self, 
+                pmGalaxyNews,
+                Galaxy.CurrentTurn,
+                FormatText1(
+                    PickLocalizedTextVariant('GalaxyNews.IllNews.IllLuatanNo', Seed * Cardinal(Galaxy.CurrentTurn div 10)),
+                    TextHighlightColorTag,
+                    '<Date>',
+                    Galaxy.FormatTurnDate(-1)
+                ),
+                ''
+            );
         end;
-      Stage := 8;
-      for I := 13 to 24 do
-        if (CaptainHealth[TCaptainHealthEffect(I)].Progress = 100.0)
-            and (CaptainHealth[TCaptainHealthEffect(I)].ExpireTurn <= Galaxy.CurrentTurn) then
+        Stage := 12;
+        if IsHealthEffectActive(heAkaSezyanka)
+            and InNormalSpace
+            and HasCargoGoods
+            and (SeededRandomUnitFloat(Integer(Galaxy.GenerationSeed) + 135432 + Galaxy.CurrentTurn) > 0.8)
+            and (Galaxy.CurrentTurn mod 21 = 0) then
         begin
-          Text := LocalizedColorText(WideString('Illness.Stimulant.' + IntToStr(I - 12 - 1) + '.End'));
-          AddOrUpdatePlayerBubbleFor(Self, 
-              pmGalaxyNews,
-              Galaxy.CurrentTurn,
-              FormatText1(Text, TextHighlightColorTag, '<Date>', Galaxy.FormatTurnDate(-1)),
-              ''
-          );
-          CaptainHealth[TCaptainHealthEffect(I)].Progress := 0.0;
-        end;
-      Stage := 9;
-      for I := 1 to 1 do
-        if (RadiationHealth[I].Progress <> 0.0) and (RadiationHealth[I].ExpireTurn <= Galaxy.CurrentTurn) then
-        begin
-          Text := LocalizedColorText(WideString('Illness.ExtraIllness.' + IntToStr(I) + '.End'));
-          AddOrUpdatePlayerBubbleFor(Self, 
-              pmGalaxyNews,
-              Galaxy.CurrentTurn,
-              FormatText1(Text, TextHighlightColorTag, '<Date>', Galaxy.FormatTurnDate(-1)),
-              ''
-          );
-          RadiationHealth[I].Progress := 0.0;
-        end;
-      Stage := 10;
-      StimulantExcess := CountActiveStimulants - Self.GetTotalStatBonus(bonStimCapacity);
-      { The native one-pass loop retains its dormant footer after Break. }
-      while StimulantExcess >= 2 do
-      begin
-        I := 6;
-        if CaptainHealth[TCaptainHealthEffect(I)].Progress <= 0.0 then
-        begin
-          LocalSeed := Galaxy.GenerationSeed + Cardinal(Galaxy.CurrentTurn);
-          if Sqr(Max(0, StimulantExcess - CountActiveArtefacts(t_ArtBio))) * 0.4 > NextRandomFloatRange(0.0, 1000.0, LocalSeed) then
-            if (RaceToOwner(PilotRace) in CaptainHealthDefinitions[TCaptainHealthEffect(I)].AllowedOwners)
-                and (GetRangerRatingBand in CaptainHealthDefinitions[TCaptainHealthEffect(I)].AllowedRatingBands)
-                and (Rank in CaptainHealthDefinitions[TCaptainHealthEffect(I)].AllowedRanks)
-                and (GetDominantCareer in CaptainHealthDefinitions[TCaptainHealthEffect(I)].AllowedCareers) then
-            begin
-              CaptainHealth[TCaptainHealthEffect(I)].Progress := 100.0;
-              CaptainHealth[TCaptainHealthEffect(I)].ExpireTurn :=
-                  Galaxy.CurrentTurn
-                      + Round(
-                          RemapClamped(SeededRandomUnitFloat(Integer(Galaxy.GenerationSeed) + I + Galaxy.CurrentTurn), 0.0, 1.0, 0.5, 3.0)
-                              * CaptainHealthDefinitions[TCaptainHealthEffect(I)].Duration);
-              Inc(CaptainHealth[TCaptainHealthEffect(I)].ApplicationCount);
-              Text := LocalizedColorText(WideString('Illness.Illness.' + IntToStr(I - 1) + '.Start'));
-              AddOrUpdatePlayerBubbleFor(Self, 
-                  pmGalaxyNews,
-                  Galaxy.CurrentTurn,
-                  FormatText2(
-                      Text,
-                      TextHighlightColorTag,
-                      '<Date>',
-                      Galaxy.FormatTurnDate(-1),
-                      '<Name>',
-                      CaptainHealthDefinitions[TCaptainHealthEffect(I)].Name
-                  ),
-                  ''
-              );
-              Inc(DiseaseContractionCount);
-              AchievementStats.CheckAllDiseasesAchievement;
-            end;
-        end;
-        Break;
-      end;
-      Stage := 11;
-      if IsHealthEffectActive(heMysteriousLuatanza)
-          and (Galaxy.CurrentTurn > CaptainHealth[heMysteriousLuatanza].AppliedTurn + 15)
-          and (Galaxy.CurrentTurn mod 14 = 0) then
-      begin
-        if SeededRandomUnitFloat(Integer(Galaxy.GenerationSeed) + 1736605 + Galaxy.CurrentTurn) > 0.8 then
-        begin
-          TargetValue :=
-              NextRandomIntRange(Galaxy.ComputeScaledSmallMoney(oiHuman), Galaxy.ComputeScaledAverageMoney(oiHuman), RandomState);
-          SetMoney(TargetValue + Money);
+          TargetValue := NextRandomIntRange(Galaxy.ComputeScaledMiniMoney(oiHuman), Galaxy.ComputeScaledBigMoney(oiHuman), RandomState);
+          JettisonCargoGoodsTowardTargetValue(TargetValue);
           SoundManager.PlaySound('Sound.Sell');
           AddOrUpdatePlayerBubbleFor(Self, 
               pmGalaxyNews,
               Galaxy.CurrentTurn,
-              FormatText2(
-                  PickLocalizedTextVariant('GalaxyNews.IllNews.IllLuatan', Seed * Cardinal(Galaxy.CurrentTurn div 10)),
-                  TextHighlightColorTag,
-                  '<Date>',
-                  Galaxy.FormatTurnDate(-1),
-                  '<Money>',
-                  WideString(IntToStr(TargetValue))
-              ),
-              ''
-          );
-        end
-        else
-          AddOrUpdatePlayerBubbleFor(Self, 
-              pmGalaxyNews,
-              Galaxy.CurrentTurn,
               FormatText1(
-                  PickLocalizedTextVariant('GalaxyNews.IllNews.IllLuatanNo', Seed * Cardinal(Galaxy.CurrentTurn div 10)),
+                  PickLocalizedTextVariant('GalaxyNews.IllNews.IllSeciyanka', Seed * Cardinal(Galaxy.CurrentTurn div 10)),
                   TextHighlightColorTag,
                   '<Date>',
                   Galaxy.FormatTurnDate(-1)
               ),
               ''
           );
+        end;
+        Stage := 13;
+        RefreshDerivedStats(True);
       end;
-      Stage := 12;
-      if IsHealthEffectActive(heAkaSezyanka)
-          and InNormalSpace
-          and HasCargoGoods
-          and (SeededRandomUnitFloat(Integer(Galaxy.GenerationSeed) + 135432 + Galaxy.CurrentTurn) > 0.8)
-          and (Galaxy.CurrentTurn mod 21 = 0) then
+    except
+      on E: Exception do
       begin
-        TargetValue := NextRandomIntRange(Galaxy.ComputeScaledMiniMoney(oiHuman), Galaxy.ComputeScaledBigMoney(oiHuman), RandomState);
-        JettisonCargoGoodsTowardTargetValue(TargetValue);
-        SoundManager.PlaySound('Sound.Sell');
-        AddOrUpdatePlayerBubbleFor(Self, 
-            pmGalaxyNews,
-            Galaxy.CurrentTurn,
-            FormatText1(
-                PickLocalizedTextVariant('GalaxyNews.IllNews.IllSeciyanka', Seed * Cardinal(Galaxy.CurrentTurn div 10)),
-                TextHighlightColorTag,
-                '<Date>',
-                Galaxy.FormatTurnDate(-1)
-            ),
-            ''
-        );
+        AddGameExceptionContext(E, 'TPlayer.NextDay; stage=' + IntToStr(Stage));
+        raise;
       end;
-      Stage := 13;
-      RefreshDerivedStats(True);
     end;
-  except
-    on E: Exception do
-    begin
-      AddGameExceptionContext(E, 'TPlayer.NextDay; stage=' + IntToStr(Stage));
-      raise;
-    end;
+  finally
+    LeaveTextHuman(SavedTextHuman);
   end;
 end;
 
@@ -2710,40 +2746,46 @@ end;
 
 function TPlayer.TryAwardDominatorPrograms(Victim: TShip): Boolean;
 var
+  SavedTextHuman: TObject;
   ProgramIndex: TProgramIndex;
   Count: Integer;
 begin
-  Inc(DestroyedDominatorHullMass, Victim.GetHull.Weight);
-  if ((Victim as TKling).KlingType in [ktEquantor..ktSmersh, ktBertor])
-      and (DestroyedDominatorHullMass
-          > Galaxy.ScaleIntByTechLevel(500, 3000) * GalaxyDifficultyTuning[Galaxy.DifficultyLevels[7]].GoodsEventDurationFactor)
-      and (Galaxy.CurrentTurn
-          > TurnsPerYear * GalaxyDifficultyTuning[Galaxy.DifficultyLevels[7]].GoodsEventDurationFactor
-              + LastDominatorProgramRewardTurn) then
-  begin
-    LastDominatorProgramRewardTurn := Galaxy.CurrentTurn;
-    DestroyedDominatorHullMass := 0;
-    ProgramIndex := SelectProgramReward;
-    Count := GetProgramRewardCount(ProgramIndex);
-    Inc(ProgramRewardStocks[ProgramIndex], Count);
-    if Galaxy.CoalitionDefeatedTurn = 0 then
-      AddOrUpdatePlayerBubbleFor(Self, 
-          pmGalaxyNews,
-          Galaxy.CurrentTurn,
-          FormatText2(
-              PickLocalizedTextVariant('GalaxyNews.WB.NewProgramm', Seed * Cardinal(Galaxy.CurrentTurn div 10)),
-              TextHighlightColorTag,
-              '<Count>',
-              IntToStr(Count),
-              '<Programm>',
-              GetProgramName(ProgramIndex)
-          ),
-          ''
-      );
-    Result := True;
-  end
-  else
-    Result := False;
+  SavedTextHuman := EnterTextHuman(Self);
+  try
+    Inc(DestroyedDominatorHullMass, Victim.GetHull.Weight);
+    if ((Victim as TKling).KlingType in [ktEquantor..ktSmersh, ktBertor])
+        and (DestroyedDominatorHullMass
+            > Galaxy.ScaleIntByTechLevel(500, 3000) * GalaxyDifficultyTuning[Galaxy.DifficultyLevels[7]].GoodsEventDurationFactor)
+        and (Galaxy.CurrentTurn
+            > TurnsPerYear * GalaxyDifficultyTuning[Galaxy.DifficultyLevels[7]].GoodsEventDurationFactor
+                + LastDominatorProgramRewardTurn) then
+    begin
+      LastDominatorProgramRewardTurn := Galaxy.CurrentTurn;
+      DestroyedDominatorHullMass := 0;
+      ProgramIndex := SelectProgramReward;
+      Count := GetProgramRewardCount(ProgramIndex);
+      Inc(ProgramRewardStocks[ProgramIndex], Count);
+      if Galaxy.CoalitionDefeatedTurn = 0 then
+        AddOrUpdatePlayerBubbleFor(Self, 
+            pmGalaxyNews,
+            Galaxy.CurrentTurn,
+            FormatText2(
+                PickLocalizedTextVariant('GalaxyNews.WB.NewProgramm', Seed * Cardinal(Galaxy.CurrentTurn div 10)),
+                TextHighlightColorTag,
+                '<Count>',
+                IntToStr(Count),
+                '<Programm>',
+                GetProgramName(ProgramIndex)
+            ),
+            ''
+        );
+      Result := True;
+    end
+    else
+      Result := False;
+  finally
+    LeaveTextHuman(SavedTextHuman);
+  end;
 end;
 
 function TPlayer.FindProfitableTradeRoute(

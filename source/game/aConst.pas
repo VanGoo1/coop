@@ -2922,8 +2922,8 @@ begin
   begin
     Result := ReplaceAllWideString(Result, '<br>', #13#10);
     Result := ReplaceAllWideString(Result, '<ll>', #13#10' '#13#10);
-    if GetPlayer <> nil then
-      Result := ReplaceAllWideString(Result, '<Player>', TextHighlightColorTag + GetPlayer.Name + EndColorTag);
+    if TextHuman <> nil then
+      Result := ReplaceAllWideString(Result, '<Player>', TextHighlightColorTag + TextHuman.Name + EndColorTag);
   end;
 end;
 
@@ -2943,8 +2943,8 @@ begin
   begin
     Result := ReplaceAllWideString(Result, '<br>', #13#10);
     Result := ReplaceAllWideString(Result, '<ll>', #13#10' '#13#10);
-    if GetPlayer <> nil then
-      Result := ReplaceAllWideString(Result, '<Player>', TextHighlightColorTag + GetPlayer.Name + EndColorTag);
+    if TextHuman <> nil then
+      Result := ReplaceAllWideString(Result, '<Player>', TextHighlightColorTag + TextHuman.Name + EndColorTag);
     Result := ReplaceAllWideString(Result, '<clr>', TextHighlightColorTag);
     Result := ReplaceAllWideString(Result, '<clrEnd>', EndColorTag);
   end;
@@ -2956,8 +2956,8 @@ begin
   begin
     Text := ReplaceAllWideString(Text, '<br>', #13#10);
     Text := ReplaceAllWideString(Text, '<ll>', #13#10' '#13#10);
-    if GetPlayer <> nil then
-      Text := ReplaceAllWideString(Text, '<Player>', TextHighlightColorTag + GetPlayer.Name + EndColorTag);
+    if TextHuman <> nil then
+      Text := ReplaceAllWideString(Text, '<Player>', TextHighlightColorTag + TextHuman.Name + EndColorTag);
     Text := ReplaceAllWideString(Text, '<clr>', TextHighlightColorTag);
     Text := ReplaceAllWideString(Text, '<clrEnd>', EndColorTag);
   end;
@@ -2969,8 +2969,8 @@ begin
   begin
     Text := ReplaceAllWideString(Text, '<br>', #13#10);
     Text := ReplaceAllWideString(Text, '<ll>', #13#10' '#13#10);
-    if GetPlayer <> nil then
-      Text := ReplaceAllWideString(Text, '<Player>', TextHighlightColorTag + GetPlayer.Name + EndColorTag);
+    if TextHuman <> nil then
+      Text := ReplaceAllWideString(Text, '<Player>', TextHighlightColorTag + TextHuman.Name + EndColorTag);
     Text := ReplaceAllWideString(Text, '<clr>', TextHighlightColorTag);
     Text := ReplaceAllWideString(Text, '<clrEnd>', EndColorTag);
   end;

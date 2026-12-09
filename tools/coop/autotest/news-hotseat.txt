@@ -1,0 +1,48 @@
+# Checklist p6-ratings, hot-seat: <Player> in a text made in the day names the human it is for.
+# Both humans' medical policies end in the same day (cheat policy), which hot-seat computes while
+# human 2 is active: the news of each (GalaxyNews.MedPolicy.End, "Dear <Player>!") names its own
+# human (the original named the active player in both).
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/news-hotseat.txt -GameArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+click Ok                                   # the intro's arrow, once the galaxy is made
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # the takeoff ends human 1's turn
+waitfor human == 2 timeout=120
+waitfor dialog
+key ENTER
+waitfor nodialog
+waitfor screen=ruinstalk timeout=60
+waitfor idle
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+endturns human == 1 && screen=starmap && nodialog && idle timeout=300
+cheat policy 1 1
+cheat policy 2 1
+assert ownnews 1 == 0
+assert ownnews 2 == 0
+set d day
+endturns day > $d && human == 1 && screen=starmap && nodialog && idle timeout=600
+assert policy 1 == 0
+assert policy 2 == 0
+assert ownnews 1 >= 1
+assert othernews 1 == 0
+assert ownnews 2 >= 1
+assert othernews 2 == 0
+end

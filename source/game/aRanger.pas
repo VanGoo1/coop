@@ -4110,114 +4110,120 @@ end;
 
 procedure TRanger.ProcessQuestTimersAndOutcomes;
 var
+  SavedTextHuman: TObject;
   I: Integer;
   Quest: PQuest;
   Text: WideString;
 begin
-  for I := Quests.Count - 1 downto 0 do
-  begin
-    Quest := Quests[I];
-    if Galaxy.CurrentTurn >= Quest.DeadlineTurn then
+  SavedTextHuman := EnterTextHuman(Self);
+  try
+    for I := Quests.Count - 1 downto 0 do
     begin
-      if (Quest.QuestType in [qtSendLetter, qtKillShip, qtPlanetQuest]) and not Quest.Successful then
+      Quest := Quests[I];
+      if Galaxy.CurrentTurn >= Quest.DeadlineTurn then
       begin
-        // Co-op (checklist p6-gov): a human's text quest is spared while that human, not the
-        // active one, plays it on its planet; an AI ranger's as the original (the player's planet).
-        if (Quest.QuestType = qtPlanetQuest)
-            and (CurrentScreenId = screenPlanetQuest)
-            and (Quest.ObjectiveTarget is TPlanet)
-            and (not IsHumanPlayer(Self) or (GetPlayer = Self))
-            and (GetPlayer.CurrentPlanet = (Quest.ObjectiveTarget as TPlanet)) then
-          Continue;
-        PublishQuestStatus(Quest, -1);
-        if (Quest.Planet.OwnerId = oiPirate) and (MainPiratePlanet <> nil) and (MainPiratePlanet.GetRelationLevelToShip(Self) > rlBad) then
+        if (Quest.QuestType in [qtSendLetter, qtKillShip, qtPlanetQuest]) and not Quest.Successful then
         begin
-          if MainPiratePlanet.GetRelationLevelToShip(Self) = rlNormal then
-            MainPiratePlanet.SetRelationLevelToRanger(Self, rlBad);
-          if MainPiratePlanet.GetRelationLevelToShip(Self) = rlGood then
-            MainPiratePlanet.SetRelationLevelToRanger(Self, rlNormal);
-          if MainPiratePlanet.GetRelationLevelToShip(Self) >= rlExcellent then
-            MainPiratePlanet.SetRelationLevelToRanger(Self, rlGood);
-        end;
-        if Quest.Planet.GetRelationLevelToShip(Self) > rlBad then
-          Quest.Planet.SetRelationLevelToRanger(Self, rlBad);
-        Text := PickLocalizedTextVariant('GalaxyNews.Quest.Failure.Time', Seed * Cardinal(Galaxy.CurrentTurn div 10));
-        ReplaceTextToken(Text, '<Quest>', Quest.Description, TextHighlightColorTag);
-        ReplaceTextToken(Text, '<Planet>', Quest.Planet.Name, TextHighlightColorTag);
-        ReplaceTextToken(Text, '<Star>', Quest.Planet.CurrentStar.Name, TextHighlightColorTag);
-        ReplaceTextToken(Text, '<Relation>', Quest.Planet.GetRelationLevelTextToShip(Self), TextHighlightColorTag);
-        if (Quest.QuestType = qtSendLetter) and IsHumanPlayer(Self) then
-          TryAddAchievementProgressFor(Self, 'POSTMAN', 1);
-        // Co-op: a human's failed quest is news for that human.
-        if IsHumanPlayer(Self) then
-          AddOrUpdatePlayerBubbleFor(Self, pmGalaxyNews, Galaxy.CurrentTurn, Text, '')
-        else
-          AddOrUpdatePlayerBubble(pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
-        CheckQuestFailureAward(Quest, [qtSendLetter, qtKillShip, qtPlanetQuest]);
-        ArchiveQuest(I);
-      end
-      else if (Quest.QuestType in [qtDefendSystem, qtDefendShip]) and not Quest.Successful then
-      begin
-        case Quest.QuestType of
-          qtDefendSystem:
+          // Co-op (checklist p6-gov): a human's text quest is spared while that human, not the
+          // active one, plays it on its planet; an AI ranger's as the original (the player's planet).
+          if (Quest.QuestType = qtPlanetQuest)
+              and (CurrentScreenId = screenPlanetQuest)
+              and (Quest.ObjectiveTarget is TPlanet)
+              and (not IsHumanPlayer(Self) or (GetPlayer = Self))
+              and (GetPlayer.CurrentPlanet = (Quest.ObjectiveTarget as TPlanet)) then
+            Continue;
+          PublishQuestStatus(Quest, -1);
+          if (Quest.Planet.OwnerId = oiPirate) and (MainPiratePlanet <> nil) and (MainPiratePlanet.GetRelationLevelToShip(Self) > rlBad) then
           begin
-            if Quest.Planet <> nil then
+            if MainPiratePlanet.GetRelationLevelToShip(Self) = rlNormal then
+              MainPiratePlanet.SetRelationLevelToRanger(Self, rlBad);
+            if MainPiratePlanet.GetRelationLevelToShip(Self) = rlGood then
+              MainPiratePlanet.SetRelationLevelToRanger(Self, rlNormal);
+            if MainPiratePlanet.GetRelationLevelToShip(Self) >= rlExcellent then
+              MainPiratePlanet.SetRelationLevelToRanger(Self, rlGood);
+          end;
+          if Quest.Planet.GetRelationLevelToShip(Self) > rlBad then
+            Quest.Planet.SetRelationLevelToRanger(Self, rlBad);
+          Text := PickLocalizedTextVariant('GalaxyNews.Quest.Failure.Time', Seed * Cardinal(Galaxy.CurrentTurn div 10));
+          ReplaceTextToken(Text, '<Quest>', Quest.Description, TextHighlightColorTag);
+          ReplaceTextToken(Text, '<Planet>', Quest.Planet.Name, TextHighlightColorTag);
+          ReplaceTextToken(Text, '<Star>', Quest.Planet.CurrentStar.Name, TextHighlightColorTag);
+          ReplaceTextToken(Text, '<Relation>', Quest.Planet.GetRelationLevelTextToShip(Self), TextHighlightColorTag);
+          if (Quest.QuestType = qtSendLetter) and IsHumanPlayer(Self) then
+            TryAddAchievementProgressFor(Self, 'POSTMAN', 1);
+          // Co-op: a human's failed quest is news for that human.
+          if IsHumanPlayer(Self) then
+            AddOrUpdatePlayerBubbleFor(Self, pmGalaxyNews, Galaxy.CurrentTurn, Text, '')
+          else
+            AddOrUpdatePlayerBubble(pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
+          CheckQuestFailureAward(Quest, [qtSendLetter, qtKillShip, qtPlanetQuest]);
+          ArchiveQuest(I);
+        end
+        else if (Quest.QuestType in [qtDefendSystem, qtDefendShip]) and not Quest.Successful then
+        begin
+          case Quest.QuestType of
+            qtDefendSystem:
             begin
-              Text :=
-                  PickLocalizedTextVariant(
-                      'GalaxyNews.Quest.Successful.DefSystem',
-                      Galaxy.GenerationSeed * Cardinal(Galaxy.CurrentTurn div 10)
-                  );
-              ReplaceTextToken(Text, '<Star>', Quest.Planet.CurrentStar.Name, TextHighlightColorTag);
-            end
-            else
+              if Quest.Planet <> nil then
+              begin
+                Text :=
+                    PickLocalizedTextVariant(
+                        'GalaxyNews.Quest.Successful.DefSystem',
+                        Galaxy.GenerationSeed * Cardinal(Galaxy.CurrentTurn div 10)
+                    );
+                ReplaceTextToken(Text, '<Star>', Quest.Planet.CurrentStar.Name, TextHighlightColorTag);
+              end
+              else
+              begin
+                Text :=
+                    PickLocalizedTextVariant(
+                        'GalaxyNews.Quest.Successful.DefSystemRuins',
+                        Galaxy.GenerationSeed * Cardinal(Galaxy.CurrentTurn div 10)
+                    );
+                ReplaceTextToken(Text, '<Star>', (Quest.ObjectiveTarget as TStar).Name, TextHighlightColorTag);
+              end;
+            end;
+            qtDefendShip:
             begin
-              Text :=
-                  PickLocalizedTextVariant(
-                      'GalaxyNews.Quest.Successful.DefSystemRuins',
-                      Galaxy.GenerationSeed * Cardinal(Galaxy.CurrentTurn div 10)
-                  );
-              ReplaceTextToken(Text, '<Star>', (Quest.ObjectiveTarget as TStar).Name, TextHighlightColorTag);
+              if Quest.Planet <> nil then
+                Text :=
+                    PickLocalizedTextVariant(
+                        'GalaxyNews.Quest.Successful.DefShip',
+                        Galaxy.GenerationSeed * Cardinal(Galaxy.CurrentTurn div 10)
+                    )
+              else
+                Text :=
+                    PickLocalizedTextVariant(
+                        'GalaxyNews.Quest.Successful.DefShipRuins',
+                        Galaxy.GenerationSeed * Cardinal(Galaxy.CurrentTurn div 10)
+                    );
+              ReplaceTextToken(Text, '<Ship>', (Quest.ObjectiveTarget as TShip).GetName, TextHighlightColorTag);
             end;
           end;
-          qtDefendShip:
-          begin
-            if Quest.Planet <> nil then
-              Text :=
-                  PickLocalizedTextVariant(
-                      'GalaxyNews.Quest.Successful.DefShip',
-                      Galaxy.GenerationSeed * Cardinal(Galaxy.CurrentTurn div 10)
-                  )
-            else
-              Text :=
-                  PickLocalizedTextVariant(
-                      'GalaxyNews.Quest.Successful.DefShipRuins',
-                      Galaxy.GenerationSeed * Cardinal(Galaxy.CurrentTurn div 10)
-                  );
-            ReplaceTextToken(Text, '<Ship>', (Quest.ObjectiveTarget as TShip).GetName, TextHighlightColorTag);
-          end;
-        end;
-        // Co-op (checklist p6-gov): a human's quest done is news for that human, with its name;
-        // in hot-seat the day is computed while another human may be active. An AI ranger's
-        // quest as the original (the player's name and bubbles).
-        if IsHumanPlayer(Self) then
-          ReplaceTextToken(Text, '<Player>', Name, TextHighlightColorTag)
+          // Co-op (checklist p6-gov): a human's quest done is news for that human, with its name;
+          // in hot-seat the day is computed while another human may be active. An AI ranger's
+          // quest as the original (the player's name and bubbles).
+          if IsHumanPlayer(Self) then
+            ReplaceTextToken(Text, '<Player>', Name, TextHighlightColorTag)
+          else
+            ReplaceTextToken(Text, '<Player>', GetPlayer.Name, TextHighlightColorTag);
+          { Native code still dereferences Planet after the nil-planet text branches. }
+          ReplaceTextToken(Text, '<Planet>', Quest.Planet.Name, TextHighlightColorTag);
+          if IsHumanPlayer(Self) then
+            AddOrUpdatePlayerBubbleFor(Self, pmGalaxyNews, Galaxy.CurrentTurn, Text, '')
+          else
+            AddOrUpdatePlayerBubble(pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
+          Quest.Successful := True;
+          PublishQuestStatus(Quest, 0);
+        end
         else
-          ReplaceTextToken(Text, '<Player>', GetPlayer.Name, TextHighlightColorTag);
-        { Native code still dereferences Planet after the nil-planet text branches. }
-        ReplaceTextToken(Text, '<Planet>', Quest.Planet.Name, TextHighlightColorTag);
-        if IsHumanPlayer(Self) then
-          AddOrUpdatePlayerBubbleFor(Self, pmGalaxyNews, Galaxy.CurrentTurn, Text, '')
-        else
-          AddOrUpdatePlayerBubble(pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
-        Quest.Successful := True;
-        PublishQuestStatus(Quest, 0);
+          PublishQuestStatus(Quest, 0);
       end
       else
         PublishQuestStatus(Quest, 0);
-    end
-    else
-      PublishQuestStatus(Quest, 0);
+    end;
+  finally
+    LeaveTextHuman(SavedTextHuman);
   end;
 end;
 
@@ -4245,6 +4251,7 @@ end;
 
 procedure TRanger.CheckQuestFailureAward(Quest: PQuest; QuestTypes: TQuestTypes);
 var
+  SavedTextHuman: TObject;
   FailureCount: Integer;
 
   procedure GrantQuestFailureMilestoneAward(
@@ -4280,11 +4287,16 @@ var
   end;
 
 begin
-  if (Galaxy.CoalitionDefeatedTurn = 0) and (Quest.Planet <> nil) then
-  begin
-    FailureCount := CountFailedQuests(Quest.Planet.OwnerId, QuestTypes) + 1;
-    if FailureCount > 0 then
-      GrantQuestFailureMilestoneAward(3, 2, FailureCount, RaceToOwner(Quest.Planet.RaceId));
+  SavedTextHuman := EnterTextHuman(Self);
+  try
+    if (Galaxy.CoalitionDefeatedTurn = 0) and (Quest.Planet <> nil) then
+    begin
+      FailureCount := CountFailedQuests(Quest.Planet.OwnerId, QuestTypes) + 1;
+      if FailureCount > 0 then
+        GrantQuestFailureMilestoneAward(3, 2, FailureCount, RaceToOwner(Quest.Planet.RaceId));
+    end;
+  finally
+    LeaveTextHuman(SavedTextHuman);
   end;
 end;
 
@@ -4401,9 +4413,10 @@ var
     end
     else
       ResponseText := '';
-    if GetPlayer = Self then
+    // Co-op (checklist p6-ratings): the event is about the human who turned the quest in.
+    if IsHumanPlayer(Self) then
     begin
-      Event := AddGalaxyEvent('PlayerFinishesQuest');
+      Event := AddGalaxyEvent('PlayerFinishesQuest', nil, Self);
       Event.AddData(Ord(Quest.QuestType));
       Event.AddData(Quest.QuestNumber);
       Event.AddData(Quest.RewardMoney);
@@ -5843,68 +5856,39 @@ end;
 
 procedure TRanger.ProcessShipDestructionQuests(Ship: TShip);
 var
+  SavedTextHuman: TObject;
   I, J: Integer;
   Ranger, Owner: TRanger;
   Quest: PQuest;
   Text: WideString;
 begin
-  for I := 0 to Galaxy.Rangers.Count - 1 do
-  begin
-    Ranger := Galaxy.Rangers[I];
-    // Co-op: the original runs this on the player and uses Self for the quest's relations,
-    // status bubble, archive and targets even while it walks another ranger's quests. For a
-    // human's quests that must be that human (with one human it is Self); AI rangers' quests
-    // keep the original behaviour.
-    if IsHumanPlayer(Ranger) then
-      Owner := Ranger
-    else
-      Owner := Self;
-    for J := Ranger.Quests.Count - 1 downto 0 do
+  SavedTextHuman := EnterTextHuman(Self);
+  try
+    for I := 0 to Galaxy.Rangers.Count - 1 do
     begin
-      Quest := PQuest(Ranger.Quests[J]);
-      if (Ship is TTransport)
-          and Ship.InNormalSpace
-          and not Ship.DestroyQueued
-          and not Quest.Successful
-          and (Quest.QuestType = qtDefendSystem)
-          and ((Quest.ObjectiveTarget as TStar) = Ship.CurrentStar) then
+      Ranger := Galaxy.Rangers[I];
+      // Co-op: the original runs this on the player and uses Self for the quest's relations,
+      // status bubble, archive and targets even while it walks another ranger's quests. For a
+      // human's quests that must be that human (with one human it is Self); AI rangers' quests
+      // keep the original behaviour.
+      if IsHumanPlayer(Ranger) then
+        Owner := Ranger
+      else
+        Owner := Self;
+      for J := Ranger.Quests.Count - 1 downto 0 do
       begin
-        if (Quest.Planet <> nil) and (Quest.Planet.GetRelationLevelToShip(Owner) > rlBad) then
-          Quest.Planet.SetRelationLevelToRanger(Ranger, rlBad);
-        { Native assumes Planet is present after the guarded update above. }
-        if (Quest.Planet.OwnerId = oiPirate) and (MainPiratePlanet <> nil) and (MainPiratePlanet.GetRelationLevelToShip(Owner) > rlBad) then
-        begin
-          if MainPiratePlanet.GetRelationLevelToShip(Owner) = rlNormal then
-            MainPiratePlanet.SetRelationLevelToRanger(Owner, rlBad);
-          if MainPiratePlanet.GetRelationLevelToShip(Owner) = rlGood then
-            MainPiratePlanet.SetRelationLevelToRanger(Owner, rlNormal);
-          if MainPiratePlanet.GetRelationLevelToShip(Owner) >= rlExcellent then
-            MainPiratePlanet.SetRelationLevelToRanger(Owner, rlGood);
-        end;
-        if IsHumanPlayer(Ranger) then
-        begin
-          Text := PickLocalizedTextVariant('GalaxyNews.Quest.Failure.DeadShipInDefSystem', Seed * Cardinal(Galaxy.CurrentTurn div 10));
-          ReplaceTextToken(Text, '<Planet>', Quest.Planet.Name, TextHighlightColorTag);
-          ReplaceTextToken(Text, '<Relation>', Quest.Planet.GetRelationLevelTextToShip(Ranger), TextHighlightColorTag);
-          ReplaceTextToken(Text, '<Ship>', Ship.GetFullName(' '), TextHighlightColorTag);
-          ReplaceTextToken(Text, '<Star>', (Quest.ObjectiveTarget as TStar).Name, TextHighlightColorTag);
-          AddOrUpdatePlayerBubbleFor(Ranger, pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
-        end;
-        { The original calls these on Self, even while iterating another ranger's quests. }
-        Owner.PublishQuestStatus(Quest, -1);
-        Owner.ArchiveQuest(J);
-      end;
-      { Native continues reading Quest after that archive; retain the original ordering. }
-      if (Ship.TypeId in [stRanger..stPirate]) and (Quest.QuestType = qtDefendShip) and (Ship = Quest.ObjectiveTarget) then
-      begin
-        if not Quest.Successful then
+        Quest := PQuest(Ranger.Quests[J]);
+        if (Ship is TTransport)
+            and Ship.InNormalSpace
+            and not Ship.DestroyQueued
+            and not Quest.Successful
+            and (Quest.QuestType = qtDefendSystem)
+            and ((Quest.ObjectiveTarget as TStar) = Ship.CurrentStar) then
         begin
           if (Quest.Planet <> nil) and (Quest.Planet.GetRelationLevelToShip(Owner) > rlBad) then
             Quest.Planet.SetRelationLevelToRanger(Ranger, rlBad);
           { Native assumes Planet is present after the guarded update above. }
-          if (Quest.Planet.OwnerId = oiPirate)
-              and (MainPiratePlanet <> nil)
-              and (MainPiratePlanet.GetRelationLevelToShip(Owner) > rlBad) then
+          if (Quest.Planet.OwnerId = oiPirate) and (MainPiratePlanet <> nil) and (MainPiratePlanet.GetRelationLevelToShip(Owner) > rlBad) then
           begin
             if MainPiratePlanet.GetRelationLevelToShip(Owner) = rlNormal then
               MainPiratePlanet.SetRelationLevelToRanger(Owner, rlBad);
@@ -5915,47 +5899,82 @@ begin
           end;
           if IsHumanPlayer(Ranger) then
           begin
-            Text := PickLocalizedTextVariant('GalaxyNews.Quest.Failure.DeadDefShip', Seed * Cardinal(Galaxy.CurrentTurn div 10));
+            Text := PickLocalizedTextVariant('GalaxyNews.Quest.Failure.DeadShipInDefSystem', Seed * Cardinal(Galaxy.CurrentTurn div 10));
             ReplaceTextToken(Text, '<Planet>', Quest.Planet.Name, TextHighlightColorTag);
             ReplaceTextToken(Text, '<Relation>', Quest.Planet.GetRelationLevelTextToShip(Ranger), TextHighlightColorTag);
             ReplaceTextToken(Text, '<Ship>', Ship.GetFullName(' '), TextHighlightColorTag);
-            ReplaceTextToken(Text, '<Star>', Ship.CurrentStar.Name, TextHighlightColorTag);
+            ReplaceTextToken(Text, '<Star>', (Quest.ObjectiveTarget as TStar).Name, TextHighlightColorTag);
             AddOrUpdatePlayerBubbleFor(Ranger, pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
           end;
+          { The original calls these on Self, even while iterating another ranger's quests. }
           Owner.PublishQuestStatus(Quest, -1);
           Owner.ArchiveQuest(J);
-        end
-        else
+        end;
+        { Native continues reading Quest after that archive; retain the original ordering. }
+        if (Ship.TypeId in [stRanger..stPirate]) and (Quest.QuestType = qtDefendShip) and (Ship = Quest.ObjectiveTarget) then
+        begin
+          if not Quest.Successful then
+          begin
+            if (Quest.Planet <> nil) and (Quest.Planet.GetRelationLevelToShip(Owner) > rlBad) then
+              Quest.Planet.SetRelationLevelToRanger(Ranger, rlBad);
+            { Native assumes Planet is present after the guarded update above. }
+            if (Quest.Planet.OwnerId = oiPirate)
+                and (MainPiratePlanet <> nil)
+                and (MainPiratePlanet.GetRelationLevelToShip(Owner) > rlBad) then
+            begin
+              if MainPiratePlanet.GetRelationLevelToShip(Owner) = rlNormal then
+                MainPiratePlanet.SetRelationLevelToRanger(Owner, rlBad);
+              if MainPiratePlanet.GetRelationLevelToShip(Owner) = rlGood then
+                MainPiratePlanet.SetRelationLevelToRanger(Owner, rlNormal);
+              if MainPiratePlanet.GetRelationLevelToShip(Owner) >= rlExcellent then
+                MainPiratePlanet.SetRelationLevelToRanger(Owner, rlGood);
+            end;
+            if IsHumanPlayer(Ranger) then
+            begin
+              Text := PickLocalizedTextVariant('GalaxyNews.Quest.Failure.DeadDefShip', Seed * Cardinal(Galaxy.CurrentTurn div 10));
+              ReplaceTextToken(Text, '<Planet>', Quest.Planet.Name, TextHighlightColorTag);
+              ReplaceTextToken(Text, '<Relation>', Quest.Planet.GetRelationLevelTextToShip(Ranger), TextHighlightColorTag);
+              ReplaceTextToken(Text, '<Ship>', Ship.GetFullName(' '), TextHighlightColorTag);
+              ReplaceTextToken(Text, '<Star>', Ship.CurrentStar.Name, TextHighlightColorTag);
+              AddOrUpdatePlayerBubbleFor(Ranger, pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
+            end;
+            Owner.PublishQuestStatus(Quest, -1);
+            Owner.ArchiveQuest(J);
+          end
+          else
+          begin
+            if IsHumanPlayer(Ranger) then
+              Quest.SpecialCompletionText := TPlayer(Ranger).BuildQuestText(Quest^, qtkProtectedShipLost)
+            else
+              Quest.SpecialCompletionText := GetPlayer.BuildQuestText(Quest^, qtkProtectedShipLost);
+            Quest.ObjectiveTarget := nil;
+            Owner.RefreshPlayerQuestTargets;
+          end;
+        end;
+      end;
+      for J := 0 to Ranger.Quests.Count - 1 do
+      begin
+        Quest := PQuest(Ranger.Quests[J]);
+        if not Quest.Successful and (Quest.QuestType = qtKillShip) and (Ship = Quest.ObjectiveTarget) then
         begin
           if IsHumanPlayer(Ranger) then
-            Quest.SpecialCompletionText := TPlayer(Ranger).BuildQuestText(Quest^, qtkProtectedShipLost)
-          else
-            Quest.SpecialCompletionText := GetPlayer.BuildQuestText(Quest^, qtkProtectedShipLost);
+          begin
+            Text :=
+                PickLocalizedTextVariant('GalaxyNews.Quest.Successful.KillShip', Galaxy.GenerationSeed * Cardinal(Galaxy.CurrentTurn div 10));
+            ReplaceTextToken(Text, '<Planet>', Quest.Planet.Name, TextHighlightColorTag);
+            ReplaceTextToken(Text, '<Ship>', Ship.GetFullName(' '), TextHighlightColorTag);
+            AddOrUpdatePlayerBubbleFor(Ranger, pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
+          end;
+          Quest.Successful := True;
+          Owner.PublishQuestStatus(Quest, 0);
           Quest.ObjectiveTarget := nil;
+          Ship.DestroyQueued := True;
           Owner.RefreshPlayerQuestTargets;
         end;
       end;
     end;
-    for J := 0 to Ranger.Quests.Count - 1 do
-    begin
-      Quest := PQuest(Ranger.Quests[J]);
-      if not Quest.Successful and (Quest.QuestType = qtKillShip) and (Ship = Quest.ObjectiveTarget) then
-      begin
-        if IsHumanPlayer(Ranger) then
-        begin
-          Text :=
-              PickLocalizedTextVariant('GalaxyNews.Quest.Successful.KillShip', Galaxy.GenerationSeed * Cardinal(Galaxy.CurrentTurn div 10));
-          ReplaceTextToken(Text, '<Planet>', Quest.Planet.Name, TextHighlightColorTag);
-          ReplaceTextToken(Text, '<Ship>', Ship.GetFullName(' '), TextHighlightColorTag);
-          AddOrUpdatePlayerBubbleFor(Ranger, pmGalaxyNews, Galaxy.CurrentTurn, Text, '');
-        end;
-        Quest.Successful := True;
-        Owner.PublishQuestStatus(Quest, 0);
-        Quest.ObjectiveTarget := nil;
-        Ship.DestroyQueued := True;
-        Owner.RefreshPlayerQuestTargets;
-      end;
-    end;
+  finally
+    LeaveTextHuman(SavedTextHuman);
   end;
 end;
 

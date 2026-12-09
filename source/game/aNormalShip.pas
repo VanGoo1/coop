@@ -1363,6 +1363,8 @@ begin
 end;
 
 procedure TNormalShip.CheckKillCountAwards(Victim: TShip);
+var
+  SavedTextHuman: TObject;
 
   procedure Check(
       InitialThreshold, Multiplier: Integer;
@@ -1403,12 +1405,17 @@ procedure TNormalShip.CheckKillCountAwards(Victim: TShip);
     until I = 9;
   end;
 begin
-  case Victim.TypeId of
-    stTransport: Check(5, 5, Word(CivilianKillCount), stTransport);
-    stWarrior: Check(3, 3, Word(MilitaryKillCount), stWarrior);
-    stRanger:
-      if TypeId = stRanger then
-        Check(2, 4, Word(RangerKillCount), stRanger);
+  SavedTextHuman := EnterTextHuman(Self);
+  try
+    case Victim.TypeId of
+      stTransport: Check(5, 5, Word(CivilianKillCount), stTransport);
+      stWarrior: Check(3, 3, Word(MilitaryKillCount), stWarrior);
+      stRanger:
+        if TypeId = stRanger then
+          Check(2, 4, Word(RangerKillCount), stRanger);
+    end;
+  finally
+    LeaveTextHuman(SavedTextHuman);
   end;
 end;
 
@@ -1517,22 +1524,28 @@ end;
 
 procedure TNormalShip.AddRankPoints(Amount: Word);
 var
+  SavedTextHuman: TObject;
   Needed: Integer;
 begin
-  Needed := GetRankPointsToNextRank;
-  Inc(RankPoints, Min(Amount, Needed));
-  if (Needed > 0) and IsHumanPlayer(Self) and TPlayer(Self).CanPromoteRank and (Galaxy.CoalitionDefeatedTurn = 0) then
-    AddOrUpdatePlayerBubbleFor(Self, 
-        pmGalaxyNews,
-        Galaxy.CurrentTurn,
-        FormatText1(
-            PickLocalizedTextVariant('GalaxyNews.WB.NewRank', Seed * (Galaxy.CurrentTurn div 10)),
-            TextHighlightColorTag,
-            '<Rank>',
-            TPlayer(Self).GetNextRankName
-        ),
-        ''
-    );
+  SavedTextHuman := EnterTextHuman(Self);
+  try
+    Needed := GetRankPointsToNextRank;
+    Inc(RankPoints, Min(Amount, Needed));
+    if (Needed > 0) and IsHumanPlayer(Self) and TPlayer(Self).CanPromoteRank and (Galaxy.CoalitionDefeatedTurn = 0) then
+      AddOrUpdatePlayerBubbleFor(Self, 
+          pmGalaxyNews,
+          Galaxy.CurrentTurn,
+          FormatText1(
+              PickLocalizedTextVariant('GalaxyNews.WB.NewRank', Seed * (Galaxy.CurrentTurn div 10)),
+              TextHighlightColorTag,
+              '<Rank>',
+              TPlayer(Self).GetNextRankName
+          ),
+          ''
+      );
+  finally
+    LeaveTextHuman(SavedTextHuman);
+  end;
 end;
 
 function TNormalShip.TryPromoteRank: Boolean;

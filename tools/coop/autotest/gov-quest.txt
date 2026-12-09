@@ -45,6 +45,7 @@ endturns questsdone 1 == 1 && human == 1 && screen=starmap && nodialog && idle t
 assert quests 1 == 1
 assert questnews 1 >= 1                    # the news of its quest done is its own
 assert questnews 2 == 0                    # not the other human's
+assert othernews 1 == 0                    # none names human 2, active while the day ran (p6-ratings)
 set m2 money 2
 land gov
 endturns human == 1 && planet 1 > 0 && nodialog && idle timeout=600

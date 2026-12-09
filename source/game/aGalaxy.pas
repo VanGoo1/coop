@@ -1027,6 +1027,31 @@ uses
 
 // Co-op: a message for every human, e.g. news of the shared war. With no human known it goes
 // to the active box, as AddOrUpdatePlayerBubble does.
+// Co-op (checklist p6-ratings): the news of a Dominator series won, each human's with its name
+// (<Player>), or the player's.
+procedure AddSeriesWinNewsForEveryHuman(Turn: Integer; const Key: WideString);
+var
+  I: Integer;
+  Saved: TObject;
+begin
+  if HumanPlayerCount = 0 then
+    AddOrUpdatePlayerBubble(pmQuestActive, Turn,
+        ReplaceColoredToken(LocalizedColorText('FormRuinsRC.Win.AddNews'), '<Date>', FormatGameTurnDate(Turn),
+            TextHighlightColorTag), Key)
+  else
+    for I := 0 to HumanPlayerCount - 1 do
+    begin
+      Saved := EnterTextHuman(HumanPlayerAt(I));
+      try
+        AddOrUpdatePlayerBubbleFor(HumanPlayerAt(I), pmQuestActive, Turn,
+            ReplaceColoredToken(LocalizedColorText('FormRuinsRC.Win.AddNews'), '<Date>', FormatGameTurnDate(Turn),
+                TextHighlightColorTag), Key);
+      finally
+        LeaveTextHuman(Saved);
+      end;
+    end;
+end;
+
 procedure AddOrUpdateBubbleForEveryHuman(Kind: TPlayerMessageKind; Turn: Integer; const Text, Key: WideString);
 var
   I: Integer;
@@ -3287,17 +3312,7 @@ begin
     begin
       Self.DominatorResearch[dsTerron].Progress := 100;
       if Self.CoalitionDefeatedTurn = 0 then
-        AddOrUpdateBubbleForEveryHuman(
-            pmQuestActive,
-            Self.TerronSeriesResolvedTurn,
-            ReplaceColoredToken(
-                LocalizedColorText('FormRuinsRC.Win.AddNews'),
-                '<Date>',
-                FormatGameTurnDate(Self.TerronSeriesResolvedTurn),
-                TextHighlightColorTag
-            ),
-            'TerronWin'
-        );
+        AddSeriesWinNewsForEveryHuman(Self.TerronSeriesResolvedTurn, 'TerronWin');
     end;
   end;
   if Self.KellerSeriesResolvedTurn = 0 then
@@ -3320,17 +3335,7 @@ begin
     begin
       Self.DominatorResearch[dsKeller].Progress := 100;
       if Self.CoalitionDefeatedTurn = 0 then
-        AddOrUpdateBubbleForEveryHuman(
-            pmQuestActive,
-            Self.KellerSeriesResolvedTurn,
-            ReplaceColoredToken(
-                LocalizedColorText('FormRuinsRC.Win.AddNews'),
-                '<Date>',
-                FormatGameTurnDate(Self.KellerSeriesResolvedTurn),
-                TextHighlightColorTag
-            ),
-            'KellerWin'
-        );
+        AddSeriesWinNewsForEveryHuman(Self.KellerSeriesResolvedTurn, 'KellerWin');
     end;
   end;
   if Self.BlazerSeriesResolvedTurn = 0 then
@@ -3356,17 +3361,7 @@ begin
     begin
       Self.DominatorResearch[dsBlazer].Progress := 100;
       if Self.CoalitionDefeatedTurn = 0 then
-        AddOrUpdateBubbleForEveryHuman(
-            pmQuestActive,
-            Self.BlazerSeriesResolvedTurn,
-            ReplaceColoredToken(
-                LocalizedColorText('FormRuinsRC.Win.AddNews'),
-                '<Date>',
-                FormatGameTurnDate(Self.BlazerSeriesResolvedTurn),
-                TextHighlightColorTag
-            ),
-            'BlazerWin'
-        );
+        AddSeriesWinNewsForEveryHuman(Self.BlazerSeriesResolvedTurn, 'BlazerWin');
       if (Self.BlazerLandingPlanetId <> 0) and (aKling.BlazerShip <> nil) and TShip(aKling.BlazerShip).InNormalSpace then
       begin
         aKling.BlazerShip.EnemyShip := nil;
@@ -6884,57 +6879,63 @@ end;
 // Co-op: Human shot the asteroid; the money, relations and message are its own.
 procedure TStar.ProcessPlayerAsteroidKill(Human: TObject; MineralValue: Integer; Position: TPointF; AsteroidId: Cardinal);
 var
+  SavedTextHuman: TObject;
   Player: TPlayer;
   I, MessageVariant, Roll: Integer;
   Planet, NearestPlanet: TPlanet;
   BestDistance, Distance: Extended;
   Text: WideString;
 begin
-  Player := TPlayer(Human);
-  Inc(Player.AchievementStats.AsteroidsDestroyed);
-  TrySetAchievementProgressFor(Player, 'ASTEROID', Player.AchievementStats.AsteroidsDestroyed);
-  if ControlFaction <> sfCoalition then
-    Exit;
-  if Status.CustomFaction <> '' then
-    Exit;
-  if Battle <> 0 then
-    Exit;
-  BestDistance := 1e20;
-  NearestPlanet := nil;
-  for I := 0 to Planets.Count - 1 do
-  begin
-    Planet := Planets[I];
-    Distance := PointDistanceSquared(Position, Planet.GetPosition);
-    if Distance < BestDistance then
+  SavedTextHuman := EnterTextHuman(Human);
+  try
+    Player := TPlayer(Human);
+    Inc(Player.AchievementStats.AsteroidsDestroyed);
+    TrySetAchievementProgressFor(Player, 'ASTEROID', Player.AchievementStats.AsteroidsDestroyed);
+    if ControlFaction <> sfCoalition then
+      Exit;
+    if Status.CustomFaction <> '' then
+      Exit;
+    if Battle <> 0 then
+      Exit;
+    BestDistance := 1e20;
+    NearestPlanet := nil;
+    for I := 0 to Planets.Count - 1 do
     begin
-      BestDistance := Distance;
-      NearestPlanet := Planet;
+      Planet := Planets[I];
+      Distance := PointDistanceSquared(Position, Planet.GetPosition);
+      if Distance < BestDistance then
+      begin
+        BestDistance := Distance;
+        NearestPlanet := Planet;
+      end;
     end;
+    if NearestPlanet = nil then
+      Exit;
+    if not (NearestPlanet.OwnerId in PlanetOwnerMasks.Coalition) then
+      Exit;
+    if NearestPlanet.IsMainPiratePlanet then
+      Exit;
+    Roll := SeededRandomIntRange(1, 100, (Galaxy.GenerationSeed + NearestPlanet.GenerationSeed) * AsteroidId);
+    if Roll <= 70 then
+    begin
+      MessageVariant := SeededRandomIntRange(1, 3, Galaxy.GenerationSeed + NearestPlanet.GenerationSeed + Cardinal(Galaxy.CurrentTurn));
+      if Player = GetPlayer then
+        SoundManager.PlaySound('Sound.Sell');
+      Player.SetMoney(Player.Money + MineralValue);
+      Text := LocalizedColorText('GalaxyNews.Star.Asteroid.Kill.' + IntToStr(MessageVariant));
+      ReplaceTextToken(Text, '<Money>', IntToStr(MineralValue), TextHighlightColorTag);
+      NearestPlanet.ChangeRelationToRanger(Player, 5);
+    end
+    else
+    begin
+      Text := LocalizedColorText('GalaxyNews.Star.Asteroid.Kill.' + OwnerInfo[NearestPlanet.OwnerId].InternalName);
+      NearestPlanet.ChangeRelationToRanger(Player, -10);
+    end;
+    ReplaceTextToken(Text, '<Planet>', NearestPlanet.GetFullName(' '), TextHighlightColorTag);
+    AddOrUpdatePlayerBubbleFor(Player, pmGalaxyNews, Galaxy.CurrentTurn, Text, 'AsteroidKill');
+  finally
+    LeaveTextHuman(SavedTextHuman);
   end;
-  if NearestPlanet = nil then
-    Exit;
-  if not (NearestPlanet.OwnerId in PlanetOwnerMasks.Coalition) then
-    Exit;
-  if NearestPlanet.IsMainPiratePlanet then
-    Exit;
-  Roll := SeededRandomIntRange(1, 100, (Galaxy.GenerationSeed + NearestPlanet.GenerationSeed) * AsteroidId);
-  if Roll <= 70 then
-  begin
-    MessageVariant := SeededRandomIntRange(1, 3, Galaxy.GenerationSeed + NearestPlanet.GenerationSeed + Cardinal(Galaxy.CurrentTurn));
-    if Player = GetPlayer then
-      SoundManager.PlaySound('Sound.Sell');
-    Player.SetMoney(Player.Money + MineralValue);
-    Text := LocalizedColorText('GalaxyNews.Star.Asteroid.Kill.' + IntToStr(MessageVariant));
-    ReplaceTextToken(Text, '<Money>', IntToStr(MineralValue), TextHighlightColorTag);
-    NearestPlanet.ChangeRelationToRanger(Player, 5);
-  end
-  else
-  begin
-    Text := LocalizedColorText('GalaxyNews.Star.Asteroid.Kill.' + OwnerInfo[NearestPlanet.OwnerId].InternalName);
-    NearestPlanet.ChangeRelationToRanger(Player, -10);
-  end;
-  ReplaceTextToken(Text, '<Planet>', NearestPlanet.GetFullName(' '), TextHighlightColorTag);
-  AddOrUpdatePlayerBubbleFor(Player, pmGalaxyNews, Galaxy.CurrentTurn, Text, 'AsteroidKill');
 end;
 
 procedure TStar.ClearTargetReferences(Target: TObject);
@@ -11606,44 +11607,50 @@ end;
 
 procedure TGalaxy.TryAwardDepositPrize(Human: TObject);
 var
+  SavedTextHuman: TObject;
   Player: TPlayer;
   Deposit, Chance, Roll: Integer;
   Station: TRuins;
   Item: TItem;
   Text: WideString;
 begin
-  Player := TPlayer(Human);
-  if (Player.DepositAmount <> 0) and (Player.DepositDayCount <> 0) and (Player.DepositDayCount mod TurnsPerYear = 0) then
-  begin
-    Station :=
-        TObject(
-                FindStationByTypeAndIndex(
-                    SeededRandomIntRange(1, ShipTypeCounts[rstBusinessCenter], Galaxy.GenerationSeed + Galaxy.CurrentTurn div 33),
-                    rstBusinessCenter
-                ))
-            as TRuins;
-    if Station <> nil then
+  SavedTextHuman := EnterTextHuman(Human);
+  try
+    Player := TPlayer(Human);
+    if (Player.DepositAmount <> 0) and (Player.DepositDayCount <> 0) and (Player.DepositDayCount mod TurnsPerYear = 0) then
     begin
-      Text := PickLocalizedTextVariant('GalaxyNews.BK.DepositPrizeLose', Station.Seed * (Galaxy.CurrentTurn div 10));
-      Chance := 30 + (Player.DepositDayCount div TurnsPerYear) * 10;
-      Roll := SeededRandomIntRange(1, 100, Station.Seed + Galaxy.CurrentTurn div 7);
-      if Roll < Chance then
+      Station :=
+          TObject(
+                  FindStationByTypeAndIndex(
+                      SeededRandomIntRange(1, ShipTypeCounts[rstBusinessCenter], Galaxy.GenerationSeed + Galaxy.CurrentTurn div 33),
+                      rstBusinessCenter
+                  ))
+              as TRuins;
+      if Station <> nil then
       begin
-        Deposit := Player.ComputeDepositAccruedValue;
-        Item := Station.FindMostExpensiveShopItem(Round(Deposit * 0.1), Round(Deposit * 1.0));
-        if Item <> nil then
+        Text := PickLocalizedTextVariant('GalaxyNews.BK.DepositPrizeLose', Station.Seed * (Galaxy.CurrentTurn div 10));
+        Chance := 30 + (Player.DepositDayCount div TurnsPerYear) * 10;
+        Roll := SeededRandomIntRange(1, 100, Station.Seed + Galaxy.CurrentTurn div 7);
+        if Roll < Chance then
         begin
-          Station.EquipmentShop.Delete(Station.EquipmentShop.IndexOf(Item));
-          Player.AddItemToPlayerStorage(Item, Station, -1);
-          Player.RefreshStorageBubbles;
-          Text := PickLocalizedTextVariant('GalaxyNews.BK.DepositPrizeWin', Station.Seed * (Galaxy.CurrentTurn div 10));
-          ReplaceTextToken(Text, '<Item>', Item.GetDisplayName, TextHighlightColorTag);
+          Deposit := Player.ComputeDepositAccruedValue;
+          Item := Station.FindMostExpensiveShopItem(Round(Deposit * 0.1), Round(Deposit * 1.0));
+          if Item <> nil then
+          begin
+            Station.EquipmentShop.Delete(Station.EquipmentShop.IndexOf(Item));
+            Player.AddItemToPlayerStorage(Item, Station, -1);
+            Player.RefreshStorageBubbles;
+            Text := PickLocalizedTextVariant('GalaxyNews.BK.DepositPrizeWin', Station.Seed * (Galaxy.CurrentTurn div 10));
+            ReplaceTextToken(Text, '<Item>', Item.GetDisplayName, TextHighlightColorTag);
+          end;
         end;
+        ReplaceTextToken(Text, '<BKName>', Station.GetFullName(' '), TextHighlightColorTag);
+        ReplaceTextToken(Text, '<Star>', Station.CurrentStar.Name, TextHighlightColorTag);
+        AddOrUpdatePlayerBubbleFor(Player, pmGalaxyNews, CurrentTurn, Text, '');
       end;
-      ReplaceTextToken(Text, '<BKName>', Station.GetFullName(' '), TextHighlightColorTag);
-      ReplaceTextToken(Text, '<Star>', Station.CurrentStar.Name, TextHighlightColorTag);
-      AddOrUpdatePlayerBubbleFor(Player, pmGalaxyNews, CurrentTurn, Text, '');
     end;
+  finally
+    LeaveTextHuman(SavedTextHuman);
   end;
 end;
 
@@ -11657,6 +11664,8 @@ begin
 end;
 
 procedure TGalaxy.ProcessHumanBankDebtAndDeposits(Human: TObject);
+var
+  SavedTextHuman: TObject;
 const
   AffectedShipTypes = [htPirate];
   AffectedOwners = [oiMaloc..oiPirate];
@@ -11666,73 +11675,78 @@ var
   Event: TGalaxyEvent;
   Player: TPlayer;
 begin
-  Player := TPlayer(Human);
-  if Player = nil then
-    Exit;
-  if Self.ShipTypeCounts[rstBusinessCenter] > 0 then
-  begin
-    if (Player.DepositAmount > 0) and (Player.DebtAmount = 0) then
+  SavedTextHuman := EnterTextHuman(Human);
+  try
+    Player := TPlayer(Human);
+    if Player = nil then
+      Exit;
+    if Self.ShipTypeCounts[rstBusinessCenter] > 0 then
     begin
-      Inc(Player.DepositDayCount);
-      Self.TryAwardDepositPrize(Player);
-    end;
-    if (Player.DebtAmount > 0) and (Player.DebtDueTurn <= Galaxy.CurrentTurn) then
-    begin
-      Inc(Player.DebtDefaultCount);
-      if Player.DebtDefaultCount = 1 then
-        TryAddAchievementProgressFor(Player, 'CREDITOR', 1);
-      OldDebt := Player.DebtAmount;
-      Penalty := RoundAndTruncateToTens(Min(Player.DebtAmount * 0.5 * Player.DebtDefaultCount, Player.Wealth div 8));
-      Player.DebtAmount := Min(MaxMonetaryValue, Player.DebtAmount + Penalty);
-      Player.DebtDueTurn :=
-          Galaxy.CurrentTurn + System.Round(RemapClamped(SeededRandomUnitFloat(Galaxy.CurrentTurn div 80), 0, 1, 0.7, 1.5) * 300);
-      if Player.DebtDefaultCount < 3 then
-        News := PickLocalizedTextVariant('GalaxyNews.BK.DebtInfo', (Galaxy.CurrentTurn div 10) * Self.GenerationSeed)
-      else
+      if (Player.DepositAmount > 0) and (Player.DebtAmount = 0) then
       begin
-        News := PickLocalizedTextVariant('GalaxyNews.BK.DebtInfoContinue', (Galaxy.CurrentTurn div 10) * Self.GenerationSeed);
-        Player.ChangeGlobalRelations(nil, rcmDecrease, 50, AffectedShipTypes, AffectedOwners);
+        Inc(Player.DepositDayCount);
+        Self.TryAwardDepositPrize(Player);
       end;
-      ReplaceTextToken(News, '<OldMoney>', WideString(SysUtils.IntToStr(OldDebt)), TextHighlightColorTag);
-      ReplaceTextToken(News, '<Penalty>', WideString(SysUtils.IntToStr(Penalty)), TextHighlightColorTag);
-      ReplaceTextToken(News, '<NewMoney>', WideString(SysUtils.IntToStr(Player.DebtAmount)), TextHighlightColorTag);
-      ReplaceTextToken(News, '<NewDate>', Galaxy.FormatTurnDate(Player.DebtDueTurn), TextHighlightColorTag);
+      if (Player.DebtAmount > 0) and (Player.DebtDueTurn <= Galaxy.CurrentTurn) then
+      begin
+        Inc(Player.DebtDefaultCount);
+        if Player.DebtDefaultCount = 1 then
+          TryAddAchievementProgressFor(Player, 'CREDITOR', 1);
+        OldDebt := Player.DebtAmount;
+        Penalty := RoundAndTruncateToTens(Min(Player.DebtAmount * 0.5 * Player.DebtDefaultCount, Player.Wealth div 8));
+        Player.DebtAmount := Min(MaxMonetaryValue, Player.DebtAmount + Penalty);
+        Player.DebtDueTurn :=
+            Galaxy.CurrentTurn + System.Round(RemapClamped(SeededRandomUnitFloat(Galaxy.CurrentTurn div 80), 0, 1, 0.7, 1.5) * 300);
+        if Player.DebtDefaultCount < 3 then
+          News := PickLocalizedTextVariant('GalaxyNews.BK.DebtInfo', (Galaxy.CurrentTurn div 10) * Self.GenerationSeed)
+        else
+        begin
+          News := PickLocalizedTextVariant('GalaxyNews.BK.DebtInfoContinue', (Galaxy.CurrentTurn div 10) * Self.GenerationSeed);
+          Player.ChangeGlobalRelations(nil, rcmDecrease, 50, AffectedShipTypes, AffectedOwners);
+        end;
+        ReplaceTextToken(News, '<OldMoney>', WideString(SysUtils.IntToStr(OldDebt)), TextHighlightColorTag);
+        ReplaceTextToken(News, '<Penalty>', WideString(SysUtils.IntToStr(Penalty)), TextHighlightColorTag);
+        ReplaceTextToken(News, '<NewMoney>', WideString(SysUtils.IntToStr(Player.DebtAmount)), TextHighlightColorTag);
+        ReplaceTextToken(News, '<NewDate>', Galaxy.FormatTurnDate(Player.DebtDueTurn), TextHighlightColorTag);
+        AddOrUpdatePlayerBubbleFor(Player, pmGalaxyNews, Self.CurrentTurn, News, '');
+      end;
+    end
+    else if (Player.DebtAmount > 0) or (Player.DepositAmount > 0) then
+    begin
+      News := PickLocalizedTextVariant('GalaxyNews.BK.DeadAllBKStart', (Galaxy.CurrentTurn div 10) * Self.GenerationSeed);
+      if Player.DebtAmount > 0 then
+      begin
+        News :=
+            News
+                + #13#10
+                + FormatText1(
+                    PickLocalizedTextVariant('GalaxyNews.BK.DeadAllBKDebt', (Galaxy.CurrentTurn div 10) * Self.GenerationSeed),
+                    TextHighlightColorTag,
+                    '<Money>',
+                    WideString(SysUtils.IntToStr(Player.DebtAmount)));
+        Event := AddGalaxyEvent('PlayerDebtNullified', nil, Player);
+        Event.AddData(Player.DebtAmount);
+      end;
+      Player.DebtAmount := 0;
+      Player.DebtDueTurn := 0;
+      Player.DebtDefaultCount := 0;
+      if Player.DepositAmount > 0 then
+        News :=
+            News
+                + #13#10
+                + FormatText1(
+                    PickLocalizedTextVariant('GalaxyNews.BK.DeadAllBKDeposit', (Galaxy.CurrentTurn div 10) * Self.GenerationSeed),
+                    TextHighlightColorTag,
+                    '<Money>',
+                    WideString(SysUtils.IntToStr(Player.DepositAmount)));
+      Player.DepositAmount := 0;
+      Player.DepositStartTurn := 0;
+      Player.DepositDayCount := 0;
+      Player.DepositInterestRate := 0;
       AddOrUpdatePlayerBubbleFor(Player, pmGalaxyNews, Self.CurrentTurn, News, '');
     end;
-  end
-  else if (Player.DebtAmount > 0) or (Player.DepositAmount > 0) then
-  begin
-    News := PickLocalizedTextVariant('GalaxyNews.BK.DeadAllBKStart', (Galaxy.CurrentTurn div 10) * Self.GenerationSeed);
-    if Player.DebtAmount > 0 then
-    begin
-      News :=
-          News
-              + #13#10
-              + FormatText1(
-                  PickLocalizedTextVariant('GalaxyNews.BK.DeadAllBKDebt', (Galaxy.CurrentTurn div 10) * Self.GenerationSeed),
-                  TextHighlightColorTag,
-                  '<Money>',
-                  WideString(SysUtils.IntToStr(Player.DebtAmount)));
-      Event := AddGalaxyEvent('PlayerDebtNullified', nil, Player);
-      Event.AddData(Player.DebtAmount);
-    end;
-    Player.DebtAmount := 0;
-    Player.DebtDueTurn := 0;
-    Player.DebtDefaultCount := 0;
-    if Player.DepositAmount > 0 then
-      News :=
-          News
-              + #13#10
-              + FormatText1(
-                  PickLocalizedTextVariant('GalaxyNews.BK.DeadAllBKDeposit', (Galaxy.CurrentTurn div 10) * Self.GenerationSeed),
-                  TextHighlightColorTag,
-                  '<Money>',
-                  WideString(SysUtils.IntToStr(Player.DepositAmount)));
-    Player.DepositAmount := 0;
-    Player.DepositStartTurn := 0;
-    Player.DepositDayCount := 0;
-    Player.DepositInterestRate := 0;
-    AddOrUpdatePlayerBubbleFor(Player, pmGalaxyNews, Self.CurrentTurn, News, '');
+  finally
+    LeaveTextHuman(SavedTextHuman);
   end;
 end;
 
@@ -11747,6 +11761,7 @@ end;
 
 procedure TGalaxy.ProcessHumanRangerCenterNewYearEvent(Human: TObject);
 var
+  SavedTextHuman: TObject;
   Year, Month, Day: Word;
   Text: WideString;
   Station: TRuins;
@@ -11755,64 +11770,69 @@ var
   Event: TGalaxyEvent;
   Player: TPlayer;
 begin
-  Player := TPlayer(Human);
-  if Player <> nil then
-    if ShipTypeCounts[rstRangerCenter] > 0 then
-    begin
-      if Galaxy.CurrentTurn > GalaxyWarmupTurns then
+  SavedTextHuman := EnterTextHuman(Human);
+  try
+    Player := TPlayer(Human);
+    if Player <> nil then
+      if ShipTypeCounts[rstRangerCenter] > 0 then
       begin
-        DecodeDate(GameTurnToDateTime(Galaxy.CurrentTurn - GalaxyWarmupTurns), Year, Month, Day);
-        if (Day = 31) and (Month = 12) then
+        if Galaxy.CurrentTurn > GalaxyWarmupTurns then
         begin
-          Station :=
-              TObject(
-                      FindStationByTypeAndIndex(
-                          SeededRandomIntRange(1, ShipTypeCounts[rstRangerCenter], Galaxy.GenerationSeed + Galaxy.CurrentTurn),
-                          rstRangerCenter
-                      ))
-                  as TRuins;
-          if Station <> nil then
+          DecodeDate(GameTurnToDateTime(Galaxy.CurrentTurn - GalaxyWarmupTurns), Year, Month, Day);
+          if (Day = 31) and (Month = 12) then
           begin
-            Item := TMicroModule.Create;
-            Minimum := 70;
-            Dec(Minimum, Round(RemapClamped(Year, 3301, 3311, 0, 10)));
-            Dec(Minimum, Round(RemapClamped(Player.PlaceInRating, 1, Galaxy.Rangers.Count, 10, 0)));
-            Dec(Minimum, Round(RemapClamped(ShortInt(Ord(Player.Rank)), 0, 7, 0, 10)));
-            Dec(Minimum, Galaxy.ScaleIntByTechLevel(0, 20));
-            Inc(Minimum, SeededRandomIntRange(-10, 10, Galaxy.GenerationSeed + Station.Seed));
-            Minimum := Max(1, Min(Minimum, 100));
-            Maximum := 100;
-            Item.Init(SelectMicroModule(Minimum, Maximum, Galaxy.GenerationSeed + Station.Seed + Galaxy.CurrentTurn, Station));
-            Item.OwnerId := RaceToOwner(Player.PilotRace);
-            Event := AddGalaxyEvent('PlayerReceivesMMOnNewYear', nil, Player);
-            Event.AddData(Item.Id);
-            Event.AddData(Item.MicroModuleIndex - 1);
-            Player.AddItemToPlayerStorage(Item, Station, -1);
-            Player.RefreshStorageBubbles;
-            Text := PickLocalizedTextVariant('GalaxyNews.RC.NewYear', GenerationSeed * (Galaxy.CurrentTurn div 10));
-            ReplaceTextToken(Text, '<RCName>', Station.GetFullName(' '), TextHighlightColorTag);
-            ReplaceTextToken(Text, '<Star>', Station.CurrentStar.Name, TextHighlightColorTag);
-            ReplaceTextToken(Text, '<Year>', IntToStr(Year + 1), TextHighlightColorTag);
-            ReplaceTextToken(Text, '<Item>', Item.GetDisplayName, TextHighlightColorTag);
-            AddOrUpdatePlayerBubbleFor(Player, pmGalaxyNews, CurrentTurn, Text, '');
+            Station :=
+                TObject(
+                        FindStationByTypeAndIndex(
+                            SeededRandomIntRange(1, ShipTypeCounts[rstRangerCenter], Galaxy.GenerationSeed + Galaxy.CurrentTurn),
+                            rstRangerCenter
+                        ))
+                    as TRuins;
+            if Station <> nil then
+            begin
+              Item := TMicroModule.Create;
+              Minimum := 70;
+              Dec(Minimum, Round(RemapClamped(Year, 3301, 3311, 0, 10)));
+              Dec(Minimum, Round(RemapClamped(Player.PlaceInRating, 1, Galaxy.Rangers.Count, 10, 0)));
+              Dec(Minimum, Round(RemapClamped(ShortInt(Ord(Player.Rank)), 0, 7, 0, 10)));
+              Dec(Minimum, Galaxy.ScaleIntByTechLevel(0, 20));
+              Inc(Minimum, SeededRandomIntRange(-10, 10, Galaxy.GenerationSeed + Station.Seed));
+              Minimum := Max(1, Min(Minimum, 100));
+              Maximum := 100;
+              Item.Init(SelectMicroModule(Minimum, Maximum, Galaxy.GenerationSeed + Station.Seed + Galaxy.CurrentTurn, Station));
+              Item.OwnerId := RaceToOwner(Player.PilotRace);
+              Event := AddGalaxyEvent('PlayerReceivesMMOnNewYear', nil, Player);
+              Event.AddData(Item.Id);
+              Event.AddData(Item.MicroModuleIndex - 1);
+              Player.AddItemToPlayerStorage(Item, Station, -1);
+              Player.RefreshStorageBubbles;
+              Text := PickLocalizedTextVariant('GalaxyNews.RC.NewYear', GenerationSeed * (Galaxy.CurrentTurn div 10));
+              ReplaceTextToken(Text, '<RCName>', Station.GetFullName(' '), TextHighlightColorTag);
+              ReplaceTextToken(Text, '<Star>', Station.CurrentStar.Name, TextHighlightColorTag);
+              ReplaceTextToken(Text, '<Year>', IntToStr(Year + 1), TextHighlightColorTag);
+              ReplaceTextToken(Text, '<Item>', Item.GetDisplayName, TextHighlightColorTag);
+              AddOrUpdatePlayerBubbleFor(Player, pmGalaxyNews, CurrentTurn, Text, '');
+            end;
           end;
         end;
+      end
+      else if Player.BaseNodes > 0 then
+      begin
+        Text :=
+            FormatText1(
+                PickLocalizedTextVariant('GalaxyNews.RC.DeadBaseNod', GenerationSeed * (Galaxy.CurrentTurn div 10)),
+                TextHighlightColorTag,
+                '<Nod>',
+                IntToStr(Player.BaseNodes)
+            );
+        Event := AddGalaxyEvent('PlayerNodesNullified', nil, Player);
+        Event.AddData(Player.BaseNodes);
+        Player.BaseNodes := 0;
+        AddOrUpdatePlayerBubbleFor(Player, pmGalaxyNews, CurrentTurn, Text, '');
       end;
-    end
-    else if Player.BaseNodes > 0 then
-    begin
-      Text :=
-          FormatText1(
-              PickLocalizedTextVariant('GalaxyNews.RC.DeadBaseNod', GenerationSeed * (Galaxy.CurrentTurn div 10)),
-              TextHighlightColorTag,
-              '<Nod>',
-              IntToStr(Player.BaseNodes)
-          );
-      Event := AddGalaxyEvent('PlayerNodesNullified', nil, Player);
-      Event.AddData(Player.BaseNodes);
-      Player.BaseNodes := 0;
-      AddOrUpdatePlayerBubbleFor(Player, pmGalaxyNews, CurrentTurn, Text, '');
-    end;
+  finally
+    LeaveTextHuman(SavedTextHuman);
+  end;
 end;
 
 function TGalaxy.TryCreateLiberationGroup: Boolean;

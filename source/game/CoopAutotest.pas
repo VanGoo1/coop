@@ -18,7 +18,7 @@ unit CoopAutotest;
 //   answers                        log the answers of the open dialogue
 //   answer <n|first|last|text>     click an answer: number (1-based, all answers), the first
 //                                  or last enabled one, or the first enabled one containing
-//                                  the text; alternatives: "Отказаться|first" ("" for spaces)
+//                                  the text; alternatives: "ÐžÑ‚ÐºÐ°Ð·Ð°Ñ‚ÑŒÑÑ|first" ("" for spaces)
 //   answeruntil <answer> <condition>   answer (up to 40 times) until the condition holds
 //   storageclick hull              click the first visible storage slot of the open ship screen
 //                                  that holds a hull
@@ -239,7 +239,10 @@ unit CoopAutotest;
 // holekills (BlackHoleKillCount).
 // Achievements (checklist p6-ratings): achieved:<KEY> (1: this copy's profile has it),
 // achievement:<KEY> (its progress there), awarded:<KEY>@<n> (1: in human n's list of the game's
-// achievements, AwardedAchievementKeys); cheat achievement <human> <unlock|add|set> <KEY> [n]
+// achievements, AwardedAchievementKeys);
+// cheat policy <human> <days>: days left of its medical policy;
+// human fields ownnews, othernews (galaxy news in its messages that name it, or another human,
+// as <Player> does: the highlighted name); cheat achievement <human> <unlock|add|set> <KEY> [n]
 // gives it to the human as the game's code would (TryUnlockAchievementFor, ...).
 
 interface
@@ -547,7 +550,7 @@ begin
   if IsTurnCalculationRunning and not TalkOpen then
     Exit;
   // The hyperspace screen waits for the days, except for a hot-seat hand-over's message box
-  // ("Ход рейнджера ...", CoopHotSeat.HotSeatPassTurn) shown over it.
+  // ("Ð¥Ð¾Ð´ Ñ€ÐµÐ¹Ð½Ð´Ð¶ÐµÑ€Ð° ...", CoopHotSeat.HotSeatPassTurn) shown over it.
   if (CurrentScreenId in [screenNone, screenLoad, screenFilm, screenJump, screenGameLoad])
       and not ((CurrentScreenId = screenJump) and DialogOpen) then
     Exit;
@@ -1123,6 +1126,32 @@ end;
 
 // questnews: the galaxy news in Human's messages that name (highlighted, as the news do) the
 // planet of a government quest any human has or had.
+// Galaxy news in Human's messages naming a human (highlighted, as <Player> puts it): Human itself
+// (Own), or another human (not Own).
+function NamedNewsCount(Human: TPlayer; Own: Boolean): Integer;
+var
+  I: Integer;
+  Other: TPlayer;
+  Entry: TMessagePlayer;
+begin
+  Result := 0;
+  Entry := PlayerMessageBox(Human).First;
+  while Entry <> nil do
+  begin
+    if Entry.Kind = pmGalaxyNews then
+      for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+      begin
+        Other := TPlayer(Galaxy.HumanPlayers[I]);
+        if ((Other = Human) = Own) and (Pos(TextHighlightColorTag + Other.Name + EndColorTag, Entry.Text) > 0) then
+        begin
+          Inc(Result);
+          Break;
+        end;
+      end;
+    Entry := Entry.Next;
+  end;
+end;
+
 function QuestNewsCount(Human: TPlayer): Integer;
 var
   I, J: Integer;
@@ -1314,6 +1343,10 @@ begin
   end
   else if Field = 'questnews' then
     Result := QuestNewsCount(Human)
+  else if Field = 'ownnews' then
+    Result := NamedNewsCount(Human, True)
+  else if Field = 'othernews' then
+    Result := NamedNewsCount(Human, False)
   else if Field = 'questplanet' then
   begin
     // The id of the planet of its first text quest, 0 if none.
@@ -1476,7 +1509,7 @@ end;
 function IsHumanField(const Field: string): Boolean;
 begin
   Result := (Field = 'money') or (Field = 'race') or (Field = 'career') or (Field = 'pirateclan') or (Field = 'piraterank') or (Field = 'ended') or (Field = 'cargo') or (Field = 'items') or (Field = 'exp') or (Field = 'rank')
-      or (Field = 'place') or (Field = 'messages') or (Field = 'events') or (Field = 'quests') or (Field = 'questsdone') or (Field = 'questnews') or (Field = 'questplanet')
+      or (Field = 'place') or (Field = 'messages') or (Field = 'events') or (Field = 'quests') or (Field = 'questsdone') or (Field = 'questnews') or (Field = 'ownnews') or (Field = 'othernews') or (Field = 'questplanet')
       or (Field = 'journal') or (Field = 'news') or (Field = 'star') or (Field = 'docked') or (Field = 'debt') or (Field = 'capsule')
       or (Field = 'capsuledue') or (Field = 'carrier')
       or (Field = 'planet') or (Field = 'target') or (Field = 'inrange') or (Field = 'traders') or (Field = 'hull') or (Field = 'fuel')
@@ -3289,6 +3322,11 @@ begin
         AutotestNewGameSeed := StrToInt(Words[2])
       else if LowerCase(Words[1]) = 'money' then
         HumanAt(Words[2]).SetMoney(StrToInt(Words[3]))
+      else if LowerCase(Words[1]) = 'policy' then
+      begin
+        // Days left of its medical policy (its end is news in the day: GalaxyNews.MedPolicy.End).
+        HumanAt(Words[2]).MedicalPolicyTicks := StrToInt(Words[3]);
+      end
       else if LowerCase(Words[1]) = 'achievement' then
       begin
         if LowerCase(Words[3]) = 'unlock' then
