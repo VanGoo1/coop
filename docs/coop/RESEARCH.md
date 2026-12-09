@@ -350,6 +350,34 @@ DECISIONS.md, 2026-12-09 "Saving and continuing a LAN game". Protocol 34.
 - Not done: a guest hosting a save keeps no ranger of its own (the host is always humans[0]); the
   host cannot load another save without leaving the session.
 
+### The daily state check (2026-12-09, checklist `p7-hash`)
+
+DECISIONS.md, 2026-12-09 "A desync names its objects". Protocol 36.
+
+- The daily check was already there: every snapshot (one per day, and again after a refused
+  command or a reconnect) carries the host's `StateFingerprint`, the client computes its own after
+  loading, both log the pair. It never fired in the soak runs; a mismatch said only two numbers,
+  and finding the objects took `SR_COOP_NET_DUMP` on both copies.
+- Now `StateFingerprintTable` cuts the same bytes by object: the day, each star (its slice of the
+  fingerprint buffer, planets, ships, items and missiles in it), each planet and each ship of the
+  star serialized on its own, and the humans' block. The snapshot carries the table after the
+  fingerprint (13 bytes an entry; 1304-1307 entries, about 17 KB, on days 301-303 of a new game).
+  Making a snapshot took 62-78 ms with it against 31-63 ms before (one PC, the same days).
+- On a mismatch the client makes its own table, compares by kind and id, logs up to 40 differing
+  objects by name ("star 3 Солнце", "planet 1 Арнарик Гаудад (Тарон)", "ship 3 TPlayer Пирр
+  (Солнце)", or "only on the host/client") with CRC and size, and sends them in its ack; the host
+  logs the same list as "Peer N, snapshot S of day D differs in ...". A changed planet shows as the
+  planet and its star; a star alone means its own fields, asteroids, items in space or missiles.
+  Byte-level comparison still needs `SR_COOP_NET_DUMP`.
+- Test aid `--coop-test-desync=<day>` (client): after loading that day's snapshot it changes one
+  planet of the first star (`WaterExplored`) and the host's first human's money before the
+  fingerprint. `net-hash`: day 302 mismatched with exactly 4 objects named on both sides (planet,
+  its star, the human's ship, its star), day 303 matched again (`20261209-212651-net`).
+  The same with a Win32 client of a Win64 host: 4 of 1365 objects named, day 303 matched
+  (`20261209-213413-net`). Regression: `net-host`/`net-client` with a Win32 client, `net-reconnect`,
+  `net-goods` pass.
+  Autotest value `net:diffs`: objects found (client), objects reported by clients (host).
+
 ### A lost connection and the way back (2026-12-09, checklist `p7-reconnect`)
 
 DECISIONS.md, 2026-12-09 "A lost connection and the way back". Protocol 35.

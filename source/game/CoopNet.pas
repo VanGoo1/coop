@@ -29,7 +29,7 @@ uses
   CoopSocket;
 
 const
-  CoopProtocolVersion = 35;
+  CoopProtocolVersion = 36;
   CoopDefaultPort = 47100;
   PingIntervalMs = 2000;
   CoopFrameMagic = $50435253;   // "SRCP"

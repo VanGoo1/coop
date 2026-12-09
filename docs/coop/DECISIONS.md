@@ -1077,3 +1077,17 @@ Checklist `p7-reconnect`.
 
 Revisit if players want the host to wait for a lost guest for a while (a short grace before the
 day), or the days a guest missed to be replayed as films.
+
+## 2026-12-09: A desync names its objects (checklist `p7-hash`)
+
+The plan's daily checksum on the base of the old `XorState*` was not needed as such: since
+`p3-snapshot` every day's snapshot carries a CRC32 fingerprint of the serialized world and every
+client checks it after loading. Clients compute no days, so a mismatch can only come from a load
+that does not rebuild the host's world; the next snapshot replaces the client's copy anyway, so a
+desync never lasts beyond a day. What was missing is where to look. The snapshot now carries the
+same bytes cut by object (day, star, planet, ship, humans), about 17 KB a day, and on a mismatch
+the client names the differing objects in its log and its ack, so the host's log has them too.
+Chosen over sending the table only when asked, because by then the host's world has moved on; and
+over a check after every command, which would need the host and the client to agree on what a
+command touched. The cost is about 15-30 ms more to make a snapshot. No automatic repair: a fresh
+snapshot of the same world would load the same way.

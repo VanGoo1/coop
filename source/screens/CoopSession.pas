@@ -31,8 +31,13 @@ unit CoopSession;
 //   LobbyRoster host -> client  u8 players, str name per guest slot (empty: available)
 //   Welcome   host -> client  u16 protocol, u8 slot, u8 host pointer size
 //   Reject    host -> client  u16 reason, str text; the client stops trying
-//   Snapshot  host -> client  u32 sequence, u32 day, u32 fingerprint, save file bytes
-//   SnapshotAck client -> host  u32 sequence, u32 day, u32 fingerprint, u32 load ms
+//   Snapshot  host -> client  u32 sequence, u32 day, u32 fingerprint, the state table (p7-hash:
+//                             u32 entries, each u8 kind (sk*), u32 id, u32 CRC32, u32 bytes), save
+//                             file bytes
+//   SnapshotAck client -> host  u32 sequence, u32 day, u32 fingerprint, u32 load ms, u16 objects
+//                             that differ from the host's table (p7-hash; 0 when the fingerprint
+//                             matches), each u8 kind, u32 id, u32 host CRC, u32 host bytes, u32
+//                             client CRC, u32 client bytes (a CRC 0 with 0 bytes: no such object)
 //   Orders    client -> host  u32 day, the orders (CoopOrders); the client is ready for the day
 //   OrdersTaken host -> client  u32 day, u8 1 taken / 0 too late, str text
 //   TurnStatus host -> client  u32 day, u8 mask of slots whose order is still needed, u32 ms left
@@ -57,7 +62,10 @@ unit CoopSession;
 //                             so every copy shows the chat in the host's order
 // The fingerprint is a CRC32 of the world as serialized when the snapshot was taken
 // (StateFingerprint); the client computes it after loading, before it switches to its own
-// ranger, so equal values mean the client holds the host's stars, ships and humans.
+// ranger, so equal values mean the client holds the host's stars, ships and humans. Every day's
+// snapshot carries a table of the same bytes cut by object (the day, each star, planet and ship,
+// the humans' block; checklist p7-hash): when the fingerprints differ, the client compares its own
+// table with the host's and both log the objects that differ, by name.
 
 interface
 
@@ -303,7 +311,8 @@ function CoopChatLine(Index: Integer): UnicodeString;
 // client; orders of a ranger in time debt not applied, host), questgone (host: a government text
 // quest's result that found no such quest of the ranger), heldmax (host: the most days a
 // ranger's deadlines were held for one minigame), capturedexits (client: take-offs from a
-// planet the Klissans hold).
+// planet the Klissans hold); diffs (objects that differed from the host's state table: found,
+// client; reported by clients, host; p7-hash).
 // False for an unknown name.
 function CoopSessionValue(const Name: string; out Value: Int64): Boolean;
 
@@ -368,12 +377,34 @@ const
   SnapshotSeed = 1;
   ReconnectDelayMs = 2000;
 
+  // Kinds of the state table's entries (p7-hash).
+  skDay = 0;
+  skStar = 1;
+  skPlanet = 2;
+  skShip = 3;
+  skHumans = 4;
+  // At most this many differing objects are logged and reported in an ack.
+  MaxStateDiffs = 40;
+
 type
   TSentSnapshot = record
     Sequence: Cardinal;
     Turn: Integer;
     Fingerprint: Cardinal;
   end;
+
+  TStateEntry = record
+    Kind: Byte;
+    Id, Crc, Size: Cardinal;
+  end;
+  TStateTable = array of TStateEntry;
+  PStateTable = ^TStateTable;
+
+  TStateDiff = record
+    Kind: Byte;
+    Id, HostCrc, HostSize, ClientCrc, ClientSize: Cardinal;
+  end;
+  TStateDiffs = array of TStateDiff;
 
 var
   Started: Boolean = False;
@@ -387,6 +418,8 @@ var
   PublishedTurn: Integer = -1;
   Sent: array[0..15] of TSentSnapshot;
   SentCount, AcksMatched, AcksMismatched: Integer;
+  // Host: differing objects the clients reported (p7-hash).
+  HostDiffs: Integer;
   OrdersApplied, OrdersRejected, OrdersAimed: Integer;
   CommandsApplied, CommandsRefused: Integer;
   // Host: the applied commands that carried a client's dialogue steps (ckDialog).
@@ -482,10 +515,17 @@ var
   PendingSequence: Cardinal;
   PendingTurn: Integer;
   PendingFingerprint: Cardinal;
+  PendingTable: TStateTable;
   Loading: TBufEC = nil;               // handed to the loader thread
   LoadingSequence: Cardinal;
   LoadingSlot: Integer;
   LoadingFingerprint: Cardinal;
+  LoadingTable: TStateTable;
+  // Client (p7-hash): the objects that differed in the last loaded snapshot, sent with its ack,
+  // and all such objects found so far; the day --coop-test-desync spoils (-1: none).
+  AckDiffs: TStateDiffs;
+  ClientDiffs: Integer;
+  TestDesyncTurn: Integer = -1;
   AckReady: LongInt = 0;               // set by the loader thread, sent by the UI thread
   AckSequence, AckFingerprint, AckMs: Cardinal;
   AckTurn: Integer;
@@ -680,6 +720,10 @@ begin
   // Seconds of silence after which a connection counts as lost (p7-reconnect); 0: never.
   else if Copy(Argument, 1, 20) = '--coop-link-timeout=' then
     CoopLinkTimeoutMs := StrToIntDef(Copy(Argument, 21, MaxInt), 10) * 1000
+  // Test aid (p7-hash): the client changes the snapshot of this day after loading it, before its
+  // fingerprint (one planet and the host's first human's money), as a desync would.
+  else if Copy(Argument, 1, 19) = '--coop-test-desync=' then
+    TestDesyncTurn := StrToIntDef(Copy(Argument, 20, MaxInt), -1)
   else
     Result := False;
 end;
@@ -735,15 +779,46 @@ end;
 // from its source although nothing in play differs (RESEARCH.md, "Network snapshots"):
 // galaxy counters and averages, the random state, constellation outlines, script variables
 // that hold object addresses, and the active player's message bubbles (loading renews the
-// day of the cargo bubble).
-function StateFingerprint: Cardinal;
+// day of the cargo bubble). With a table (p7-hash) it also gives the same bytes cut by
+// object: the day, each star (its slice, planets and ships included), each planet and ship of
+// the star on its own, and the humans' block.
+function StateFingerprintTable(Table: PStateTable): Cardinal;
 var
-  Buffer, Whole: TBufEC;
-  I, Count: Integer;
+  Buffer, Whole, Part: TBufEC;
+  I, J, Count, Start, SavedCount: Integer;
   Keys: array of TBlockParEC;
   Empty: TBlockParEC;
+  Star: TStar;
+
+  procedure Add(Kind: Byte; Id, Crc, Size: Cardinal);
+  begin
+    SetLength(Table^, Count + 1);
+    Table^[Count].Kind := Kind;
+    Table^[Count].Id := Id;
+    Table^[Count].Crc := Crc;
+    Table^[Count].Size := Size;
+    Inc(Count);
+  end;
+
+  procedure AddObject(Kind: Byte; Obj: TObject; Id: Cardinal);
+  begin
+    Part.Clear;
+    if Obj is TPlanet then
+      TPlanet(Obj).SaveToBuffer(Part)
+    else
+      TShip(Obj).SaveToBuffer(Part);
+    Add(Kind, Id, Part.ComputeCrc32, Part.DataSize);
+  end;
+
 begin
   Buffer := TBufEC.Create;
+  Part := nil;
+  Count := 0;
+  if Table <> nil then
+  begin
+    SetLength(Table^, 0);
+    Part := TBufEC.Create;
+  end;
   // The achievements a human was awarded are each machine's own (its profile unlocks them; the
   // host does not for a client's human), so they are left out of the comparison.
   Empty := TBlockParEC.Create;
@@ -755,9 +830,26 @@ begin
   end;
   try
     Buffer.AddInt32(Galaxy.CurrentTurn);
+    if Table <> nil then
+      Add(skDay, 0, Cardinal(Galaxy.CurrentTurn), 4);
     for I := 0 to Galaxy.Stars.Count - 1 do
-      TStar(Galaxy.Stars[I]).SaveToBuffer(Buffer);
+    begin
+      Star := TStar(Galaxy.Stars[I]);
+      Start := Buffer.DataSize;
+      Star.SaveToBuffer(Buffer);
+      if Table <> nil then
+      begin
+        Add(skStar, Star.Id, Buffer.ComputeCrc32Range(Start, Buffer.DataSize), Buffer.DataSize - Start);
+        for J := 0 to Star.Planets.Count - 1 do
+          AddObject(skPlanet, Star.Planets[J], TPlanet(Star.Planets[J]).Id);
+        for J := 0 to Star.Ships.Count - 1 do
+          AddObject(skShip, Star.Ships[J], TShip(Star.Ships[J]).Id);
+      end;
+    end;
+    Start := Buffer.DataSize;
     Galaxy.SaveHumanPlayers(Buffer);
+    if Table <> nil then
+      Add(skHumans, 0, Buffer.ComputeCrc32Range(Start, Buffer.DataSize), Buffer.DataSize - Start);
     for I := 0 to Galaxy.HumanPlayers.Count - 1 do
       TPlayer(Galaxy.HumanPlayers[I]).AwardedAchievementKeys := Keys[I];
     FreeAndNil(Empty);
@@ -766,7 +858,7 @@ begin
     // fingerprint (<user dir>/net-<crc>.bin and .txt), to compare a mismatch byte by byte.
     if GetEnvironmentVariable('SR_COOP_NET_DUMP') <> '' then
     begin
-      Count := Galaxy.SaveCount;
+      SavedCount := Galaxy.SaveCount;
       Whole := TBufEC.Create;
       try
         Galaxy.SaveToBuffer(Whole);
@@ -778,7 +870,7 @@ begin
           end;
       finally
         Whole.Free;
-        Galaxy.SaveCount := Count;
+        Galaxy.SaveCount := SavedCount;
       end;
       DumpObjectFingerprints(NativeGamePath(GetGameUserDirectory + Format('net-%.8x.txt', [Result])));
     end;
@@ -789,7 +881,139 @@ begin
         TPlayer(Galaxy.HumanPlayers[I]).AwardedAchievementKeys := Keys[I];
       Empty.Free;
     end;
+    Part.Free;
     Buffer.Free;
+  end;
+end;
+
+function StateFingerprint: Cardinal;
+begin
+  Result := StateFingerprintTable(nil);
+end;
+
+// What a state table's entry is, in the galaxy this copy holds now: kind, id and name.
+function DescribeStateEntry(Kind: Byte; Id: Cardinal): UnicodeString;
+var
+  I, J: Integer;
+  Star: TStar;
+  Ship: TShip;
+begin
+  case Kind of
+    skDay: Exit('day');
+    skHumans: Exit('humans'' data');
+  end;
+  for I := 0 to Galaxy.Stars.Count - 1 do
+  begin
+    Star := TStar(Galaxy.Stars[I]);
+    if (Kind = skStar) and (Star.Id = Id) then
+      Exit(WideFormat('star %d %s', [Id, Star.Name]));
+    if Kind = skPlanet then
+      for J := 0 to Star.Planets.Count - 1 do
+        if TPlanet(Star.Planets[J]).Id = Id then
+          Exit(WideFormat('planet %d %s (%s)', [Id, TPlanet(Star.Planets[J]).Name, Star.Name]));
+    if Kind = skShip then
+      for J := 0 to Star.Ships.Count - 1 do
+      begin
+        Ship := TShip(Star.Ships[J]);
+        if Ship.Id = Id then
+          Exit(WideFormat('ship %d %s %s (%s)', [Id, Ship.ClassName, Ship.GetName, Star.Name]));
+      end;
+  end;
+  case Kind of
+    skStar: Result := WideFormat('star %d', [Id]);
+    skPlanet: Result := WideFormat('planet %d', [Id]);
+    skShip: Result := WideFormat('ship %d', [Id]);
+  else
+    Result := WideFormat('object %d of kind %d', [Id, Kind]);
+  end;
+end;
+
+function DescribeStateDiff(const Diff: TStateDiff): UnicodeString;
+begin
+  Result := DescribeStateEntry(Diff.Kind, Diff.Id);
+  if (Diff.HostCrc = 0) and (Diff.HostSize = 0) then
+    Result := Result + WideFormat(': only on the client (%.8x, %d bytes)', [Diff.ClientCrc, Diff.ClientSize])
+  else if (Diff.ClientCrc = 0) and (Diff.ClientSize = 0) then
+    Result := Result + WideFormat(': only on the host (%.8x, %d bytes)', [Diff.HostCrc, Diff.HostSize])
+  else
+    Result := Result + WideFormat(': host %.8x %d bytes, client %.8x %d bytes',
+        [Diff.HostCrc, Diff.HostSize, Diff.ClientCrc, Diff.ClientSize]);
+end;
+
+// The entries of the host's and the client's tables that differ, in the client's order, then
+// those only the host has.
+function CompareStateTables(const Host, Client: TStateTable): TStateDiffs;
+var
+  I, J: Integer;
+  Found: array of Boolean;
+  Diff: TStateDiff;
+begin
+  SetLength(Result, 0);
+  SetLength(Found, Length(Host));
+  for I := 0 to High(Client) do
+  begin
+    J := 0;
+    while (J <= High(Host)) and ((Host[J].Kind <> Client[I].Kind) or (Host[J].Id <> Client[I].Id) or Found[J]) do
+      Inc(J);
+    Diff.Kind := Client[I].Kind;
+    Diff.Id := Client[I].Id;
+    Diff.ClientCrc := Client[I].Crc;
+    Diff.ClientSize := Client[I].Size;
+    if J > High(Host) then
+    begin
+      Diff.HostCrc := 0;
+      Diff.HostSize := 0;
+    end
+    else
+    begin
+      Found[J] := True;
+      if (Host[J].Crc = Client[I].Crc) and (Host[J].Size = Client[I].Size) then
+        Continue;
+      Diff.HostCrc := Host[J].Crc;
+      Diff.HostSize := Host[J].Size;
+    end;
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)] := Diff;
+  end;
+  for J := 0 to High(Host) do
+    if not Found[J] then
+    begin
+      Diff.Kind := Host[J].Kind;
+      Diff.Id := Host[J].Id;
+      Diff.HostCrc := Host[J].Crc;
+      Diff.HostSize := Host[J].Size;
+      Diff.ClientCrc := 0;
+      Diff.ClientSize := 0;
+      SetLength(Result, Length(Result) + 1);
+      Result[High(Result)] := Diff;
+    end;
+end;
+
+procedure WriteStateTable(Payload: TBufEC; const Table: TStateTable);
+var
+  I: Integer;
+begin
+  Payload.AddDWord(Length(Table));
+  for I := 0 to High(Table) do
+  begin
+    Payload.AddByte(Table[I].Kind);
+    Payload.AddDWord(Table[I].Id);
+    Payload.AddDWord(Table[I].Crc);
+    Payload.AddDWord(Table[I].Size);
+  end;
+end;
+
+procedure ReadStateTable(Payload: TBufEC; out Table: TStateTable);
+var
+  I: Integer;
+begin
+  SetLength(Table, Payload.GetUInt32);
+  for I := 0 to High(Table) do
+  begin
+    Table[I].Kind := Payload.GetByte;
+    Table[I].Id := Payload.GetUInt32;
+    Table[I].Crc := Payload.GetUInt32;
+    Table[I].Size := Payload.GetUInt32;
   end;
 end;
 
@@ -1062,12 +1286,28 @@ end;
 procedure HostAck(Peer: TCoopPeer; Payload: TBufEC);
 var
   Sequence, Fingerprint, Ms: Cardinal;
-  Turn, I: Integer;
+  Turn, I, J, Count: Integer;
+  Diff: TStateDiff;
 begin
   Sequence := Payload.GetUInt32;
   Turn := Payload.GetInt32;
   Fingerprint := Payload.GetUInt32;
   Ms := Payload.GetUInt32;
+  Count := Payload.GetWord;
+  // p7-hash: the objects that differ, as the client found them; named here as the host's galaxy
+  // has them now.
+  for J := 1 to Count do
+  begin
+    Diff.Kind := Payload.GetByte;
+    Diff.Id := Payload.GetUInt32;
+    Diff.HostCrc := Payload.GetUInt32;
+    Diff.HostSize := Payload.GetUInt32;
+    Diff.ClientCrc := Payload.GetUInt32;
+    Diff.ClientSize := Payload.GetUInt32;
+    Inc(HostDiffs);
+    LogGameMessage(gllWarning, 'net', WideFormat('Peer %d, snapshot %d of day %d differs in %s',
+        [Peer.Id, Sequence, Turn, DescribeStateDiff(Diff)]));
+  end;
   // The client has the host's galaxy again: commands of the day its minigame began are over.
   Peer.ResultTurn := -1;
   for I := 0 to High(Sent) do
@@ -1198,6 +1438,7 @@ var
   Header, Preview, SecondaryPreview, GameState, Films, Image, Payload: TBufEC;
   SavedScreen: TGameScreenId;
   Fingerprint: Cardinal;
+  Table: TStateTable;
   StartedAt, CaptureMs: QWord;
   I, Count: Integer;
   Peer: TCoopPeer;
@@ -1210,7 +1451,7 @@ begin
   finally
     SaveManagerReturnScreenId := SavedScreen;
   end;
-  Fingerprint := StateFingerprint;
+  Fingerprint := StateFingerprintTable(@Table);
   try
     Image := ComposeSaveImage(Header, Preview, SecondaryPreview, GameState, Films, SnapshotSeed);
   finally
@@ -1230,6 +1471,7 @@ begin
     Payload.AddDWord(SnapshotSequence);
     Payload.AddInt32(Galaxy.CurrentTurn);
     Payload.AddDWord(Fingerprint);
+    WriteStateTable(Payload, Table);
     Payload.AddBytes(Image.Data, Image.DataSize);
     Count := 0;
     for I := 0 to Peers.Count - 1 do
@@ -1249,8 +1491,8 @@ begin
       end;
     end;
     Inc(SentCount, Count);
-    LogGameMessage(gllInfo, 'net', Format('Snapshot %d of day %d (screen %d): %d bytes, fingerprint %.8x, made in %d ms, sent to %d',
-        [SnapshotSequence, Galaxy.CurrentTurn, Ord(CurrentScreenId), Image.DataSize, Fingerprint, CaptureMs, Count]));
+    LogGameMessage(gllInfo, 'net', Format('Snapshot %d of day %d (screen %d): %d bytes, fingerprint %.8x of %d objects, made in %d ms, sent to %d',
+        [SnapshotSequence, Galaxy.CurrentTurn, Ord(CurrentScreenId), Image.DataSize, Fingerprint, Length(Table), CaptureMs, Count]));
   finally
     Payload.Free;
     Image.Free;
@@ -2395,6 +2637,7 @@ begin
   PendingSequence := Payload.GetUInt32;
   PendingTurn := Payload.GetInt32;
   PendingFingerprint := Payload.GetUInt32;
+  ReadStateTable(Payload, PendingTable);
   Size := Payload.DataSize - Payload.Position;
   Pending := TBufEC.Create;
   Pending.SetSize(Size);
@@ -2427,6 +2670,8 @@ begin
   LoadingSlot := Slot;
   LoadingSequence := PendingSequence;
   LoadingFingerprint := PendingFingerprint;
+  LoadingTable := PendingTable;
+  PendingTable := nil;
   Pending := nil;
   FreeAndNil(LoadingFilm);
   FilmReady := False;
@@ -2448,6 +2693,7 @@ end;
 procedure SendAck;
 var
   Payload: TBufEC;
+  I: Integer;
 begin
   Payload := TBufEC.Create;
   try
@@ -2455,6 +2701,16 @@ begin
     Payload.AddInt32(AckTurn);
     Payload.AddDWord(AckFingerprint);
     Payload.AddDWord(AckMs);
+    Payload.AddWord(Length(AckDiffs));
+    for I := 0 to High(AckDiffs) do
+    begin
+      Payload.AddByte(AckDiffs[I].Kind);
+      Payload.AddDWord(AckDiffs[I].Id);
+      Payload.AddDWord(AckDiffs[I].HostCrc);
+      Payload.AddDWord(AckDiffs[I].HostSize);
+      Payload.AddDWord(AckDiffs[I].ClientCrc);
+      Payload.AddDWord(AckDiffs[I].ClientSize);
+    end;
     Server.Send(cmSnapshotAck, Payload);
   finally
     Payload.Free;
@@ -3368,6 +3624,43 @@ begin
   Result := Loading <> nil;
 end;
 
+// --coop-test-desync: spoil the loaded galaxy as a desync would, in a planet of the first star
+// and in the money of the host's first human (its ship).
+procedure SpoilForTest;
+var
+  Planet: TPlanet;
+  Human: TPlayer;
+begin
+  Planet := TPlanet(TStar(Galaxy.Stars[0]).Planets[0]);
+  Planet.WaterExplored := Planet.WaterExplored + 1;
+  Human := TPlayer(Galaxy.HumanPlayers[0]);
+  Human.SetMoney(Human.Money + 1);
+  LogGameMessage(gllWarning, 'net', WideFormat('Test: day %d spoiled in planet %d %s and %s''s money',
+      [Galaxy.CurrentTurn, Planet.Id, Planet.Name, Human.Name]));
+end;
+
+// p7-hash: after a mismatch, the objects whose bytes differ from the host's table, logged here
+// and kept for the ack.
+procedure FindStateDiffs;
+var
+  Own: TStateTable;
+  Diffs: TStateDiffs;
+  I: Integer;
+begin
+  StateFingerprintTable(@Own);
+  Diffs := CompareStateTables(LoadingTable, Own);
+  Inc(ClientDiffs, Length(Diffs));
+  if Length(LoadingTable) = 0 then
+    LogGameMessage(gllWarning, 'net', 'The snapshot came with no state table')
+  else
+    LogGameMessage(gllWarning, 'net', Format('%d of %d objects differ from the host''s', [Length(Diffs), Length(LoadingTable)]));
+  for I := 0 to Min(High(Diffs), MaxStateDiffs - 1) do
+    LogGameMessage(gllWarning, 'net', WideFormat('  differs: %s', [DescribeStateDiff(Diffs[I])]));
+  if Length(Diffs) > MaxStateDiffs then
+    SetLength(Diffs, MaxStateDiffs);
+  AckDiffs := Diffs;
+end;
+
 function CoopLoadPendingSnapshot: Boolean;
 var
   StartedAt: QWord;
@@ -3383,7 +3676,10 @@ begin
     end;
     if not Result then
       Exit;
+    if Galaxy.CurrentTurn = TestDesyncTurn then
+      SpoilForTest;
     Fingerprint := StateFingerprint;
+    SetLength(AckDiffs, 0);
     AckMs := GetTickCount64 - StartedAt;
     AckSequence := LoadingSequence;
     AckTurn := Galaxy.CurrentTurn;
@@ -3401,6 +3697,7 @@ begin
       Inc(Mismatched);
       LogGameMessage(gllWarning, 'net', Format('Snapshot %d of day %d loaded with fingerprint %.8x, the host had %.8x',
           [AckSequence, AckTurn, Fingerprint, LoadingFingerprint]));
+      FindStateDiffs;
     end;
     SelectOwnRanger;
     TakeLoadedFilm;
@@ -4418,6 +4715,8 @@ begin
     Value := AcksMatched
   else if Name = 'mismatched' then
     Value := AcksMismatched + Mismatched
+  else if Name = 'diffs' then
+    Value := HostDiffs + ClientDiffs
   else if Name = 'connected' then
     Value := Ord((Server <> nil) and (Slot >= 0))
   else if Name = 'joindenied' then

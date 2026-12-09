@@ -1,0 +1,19 @@
+# p7-hash, client side (net-hash-host.txt): run with --coop-test-desync=302. The snapshot of
+# day 302 is spoiled after loading; the client finds the objects that differ from the host's
+# table, logs them and sends them with its ack. The next snapshot matches.
+waitfor net:connected == 1 timeout=180
+log joined the host
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 2
+endturns net:mismatched >= 1 timeout=600
+waitfor idle
+assert net:diffs >= 3
+set m net:matched
+endturns net:matched > $m timeout=600
+waitfor idle
+assert net:mismatched == 1
+assert human == 2
+shot client-last
+end
