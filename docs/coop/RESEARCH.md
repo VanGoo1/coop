@@ -390,7 +390,7 @@ DECISIONS.md, 2026-12-09 "A lost connection and the way back". Protocol 35.
   was still docked and took off on day 302. `net-reconnectquestin` (`20261209-193659-net`): the
   result reached the host, the answer was lost, the client's link check closed it; back, the result
   went again and the host answered "taken before the connection was lost"; money and quests as the
-  quest left them. `net-reconnectqueston` (`20261209-193918-net`): the quest ended with no
+  quest left them; the same with a Win32 client passed (`20261209-205354-net`, and `net-reconnect``20261209-205643-net`: there the client's link check closed it first, so the host script waits for no client rather than for its own link check). `net-reconnectqueston` (`20261209-193918-net`): the quest ended with no
   connection, the result waited and was taken after the reconnect; money as the quest left it.
 - Not done: the host's own connection loss is the same for every client (each reconnects); a host
   process that restarts continues through the lobby's "Load game" (`p7-save`). Days a guest

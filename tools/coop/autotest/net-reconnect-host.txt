@@ -19,8 +19,7 @@ assert humans == 2
 waitfor net:clients >= 1 timeout=120
 waitfor net:acked >= 1 timeout=120
 assert net:offline == 0
-waitfor net:linkslost >= 1 timeout=120     # the client went silent: closed by the link check
-assert net:clients == 0
+waitfor net:clients == 0 timeout=120       # the client went silent: the link check closed it (here or there)
 waitfor net:offline == 2 timeout=30        # slot 1 out of reach
 shot host-offline
 set d day
