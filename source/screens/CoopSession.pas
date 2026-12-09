@@ -355,6 +355,7 @@ uses
   CoopOrders,
   fCoopChat,
   fHangar,
+  fLoad,
   fPanelLoad,
   fPanelMain,
   fShip2,
@@ -516,6 +517,19 @@ var
   PendingTurn: Integer;
   PendingFingerprint: Cardinal;
   PendingTable: TStateTable;
+  // p7-delta experiment (host): the table of the last new day and what deltas would have weighed.
+  DeltaPrev: TStateTable;
+  DeltaPrevTurn: Integer = -1;
+  DeltaDays: Integer = 0;
+  DeltaSumImage, DeltaSumObjectsZ, DeltaSumStarOwn, DeltaSumOutside: Int64;
+  // p7-delta experiment (client): days applied with no load screen, and how long each day took
+  // from the start of its applying to the first screen that shows it.
+  InPlaceDays: Boolean = False;
+  MeasureDeltas: Boolean = False;
+  InPlaceApplied: Integer = 0;
+  ApplyStartedAt: QWord = 0;
+  DaysShown: Integer = 0;
+  ShowMsSum, ShowMsMax, LoadMsSum: QWord;
   Loading: TBufEC = nil;               // handed to the loader thread
   LoadingSequence: Cardinal;
   LoadingSlot: Integer;
@@ -724,6 +738,13 @@ begin
   // fingerprint (one planet and the host's first human's money), as a desync would.
   else if Copy(Argument, 1, 19) = '--coop-test-desync=' then
     TestDesyncTurn := StrToIntDef(Copy(Argument, 20, MaxInt), -1)
+  // p7-delta experiment (client): the host's new day loads between two screens, with no game
+  // load screen (CoopApplyDayHook).
+  else if Argument = '--coop-inplace-day' then
+    InPlaceDays := True
+  // p7-delta experiment (host): log what each new day changes ([delta] lines).
+  else if Argument = '--coop-measure-delta' then
+    MeasureDeltas := True
   else
     Result := False;
 end;
@@ -1433,6 +1454,241 @@ begin
   end;
 end;
 
+type
+  TObjectBytes = record
+    Kind: Byte;
+    Id: Cardinal;
+    Bytes: RawByteString;
+  end;
+
+var
+  FieldPrev: array of TObjectBytes;
+  FieldPrevTurn: Integer = -1;
+  FieldDays: Integer = 0;
+  FieldSumZ, FieldSumBytes: Int64;
+
+// p7-delta experiment: a delta by fields rather than by objects. Each planet, ship and the
+// humans' block is XORed with its bytes of the day before when its size has not changed (what a
+// binary diff of the object would find), or carried whole; the stream of all of them is
+// compressed as a snapshot is. Unchanged bytes become zeros, so the compressed size is about
+// what a field-level delta of the table's objects would weigh.
+procedure MeasureFieldDelta;
+var
+  Next: array of TObjectBytes;
+  Stream, Part: TBufEC;
+  I, J, Count, Same, Whole, DiffBytes: Integer;
+  Star: TStar;
+  Current: RawByteString;
+  PrevIndex: Integer;
+
+  function FindPrev(Kind: Byte; Id: Cardinal): Integer;
+  var
+    P: Integer;
+  begin
+    // Objects keep their order from day to day: look near the last match first.
+    for P := PrevIndex to High(FieldPrev) do
+      if (FieldPrev[P].Kind = Kind) and (FieldPrev[P].Id = Id) then
+        Exit(P);
+    for P := 0 to Min(PrevIndex, Length(FieldPrev)) - 1 do
+      if (FieldPrev[P].Kind = Kind) and (FieldPrev[P].Id = Id) then
+        Exit(P);
+    Result := -1;
+  end;
+
+  procedure Take(Kind: Byte; Id: Cardinal);
+  var
+    P, K: Integer;
+    X: RawByteString;
+  begin
+    SetLength(Current, Part.DataSize);
+    if Part.DataSize > 0 then
+      Move(Part.Data^, Current[1], Part.DataSize);
+    SetLength(Next, Count + 1);
+    Next[Count].Kind := Kind;
+    Next[Count].Id := Id;
+    Next[Count].Bytes := Current;
+    Inc(Count);
+    P := FindPrev(Kind, Id);
+    if P >= 0 then
+      PrevIndex := P + 1;
+    if (P >= 0) and (Length(FieldPrev[P].Bytes) = Length(Current)) then
+    begin
+      Inc(Same);
+      X := Current;
+      UniqueString(X);
+      for K := 1 to Length(X) do
+      begin
+        X[K] := AnsiChar(Byte(X[K]) xor Byte(FieldPrev[P].Bytes[K]));
+        if X[K] <> #0 then
+          Inc(DiffBytes);
+      end;
+      if Length(X) > 0 then
+        Stream.AddBytes(@X[1], Length(X));
+    end
+    else
+    begin
+      Inc(Whole);
+      if Length(Current) > 0 then
+        Stream.AddBytes(@Current[1], Length(Current));
+    end;
+  end;
+
+begin
+  Stream := TBufEC.Create;
+  Part := TBufEC.Create;
+  Count := 0;
+  Same := 0;
+  Whole := 0;
+  DiffBytes := 0;
+  PrevIndex := 0;
+  try
+    for I := 0 to Galaxy.Stars.Count - 1 do
+    begin
+      Star := TStar(Galaxy.Stars[I]);
+      for J := 0 to Star.Planets.Count - 1 do
+      begin
+        Part.Clear;
+        TPlanet(Star.Planets[J]).SaveToBuffer(Part);
+        Take(skPlanet, TPlanet(Star.Planets[J]).Id);
+      end;
+      for J := 0 to Star.Ships.Count - 1 do
+      begin
+        Part.Clear;
+        TShip(Star.Ships[J]).SaveToBuffer(Part);
+        Take(skShip, TShip(Star.Ships[J]).Id);
+      end;
+    end;
+    Part.Clear;
+    Galaxy.SaveHumanPlayers(Part);
+    Take(skHumans, 0);
+    if (FieldPrevTurn >= 0) and (FieldPrevTurn + 1 = Galaxy.CurrentTurn) then
+    begin
+      I := Stream.DataSize;
+      Stream.CompressZlibPayloadInPlace(False);
+      Inc(FieldDays);
+      Inc(FieldSumZ, Stream.DataSize);
+      Inc(FieldSumBytes, DiffBytes);
+      LogGameMessage(gllInfo, 'delta', Format('Day %d by fields: %d objects XORed with the day before, %d carried whole; '
+          + '%d of %d bytes differ; the stream %d zlib (%d days: %d on average, %d bytes differ on average)',
+          [Galaxy.CurrentTurn, Same, Whole, DiffBytes, I, Stream.DataSize, FieldDays, FieldSumZ div FieldDays,
+           FieldSumBytes div FieldDays]));
+    end;
+  finally
+    Part.Free;
+    Stream.Free;
+  end;
+  FieldPrev := Next;
+  FieldPrevTurn := Galaxy.CurrentTurn;
+end;
+
+// p7-delta experiment: how much of the world a day changes, by the state tables of two days in
+// a row. A delta would carry the planets and ships that changed or are new (their serialized
+// bytes, compressed here as a snapshot is), the humans' block if it changed, and those parts of
+// a changed star that are its own (an upper bound: a star's entry changes with any of its
+// planets or ships). Galaxy data outside the table (scripts, item lists, news, counters) is
+// counted apart: a delta would have to carry it too, or a way to tell what of it changed.
+procedure MeasureDayDelta(const Table: TStateTable; StateRaw, StateZ, FilmsRaw, FilmsZ, ImageSize: Integer);
+var
+  Diffs: TStateDiffs;
+  Delta: TBufEC;
+  I, StarIndex: Integer;
+  Changed, Added: array[skDay..skHumans] of Integer;
+  Totals: array[skDay..skHumans] of Integer;
+  Gone, StarOwn, StarOwnChanged, TableBytes, ObjectsRaw, ObjectsZ: Integer;
+  OwnSizes: array of Integer;
+  Obj: TObject;
+begin
+  if (DeltaPrevTurn < 0) or (DeltaPrevTurn + 1 <> Galaxy.CurrentTurn) then
+    Exit;
+  FillChar(Changed, SizeOf(Changed), 0);
+  FillChar(Added, SizeOf(Added), 0);
+  FillChar(Totals, SizeOf(Totals), 0);
+  Gone := 0;
+  TableBytes := 0;
+  // Own part of each star: its entry less its planets and ships, which follow it in the table.
+  SetLength(OwnSizes, Length(Table));
+  StarIndex := -1;
+  for I := 0 to High(Table) do
+  begin
+    Inc(Totals[Table[I].Kind]);
+    case Table[I].Kind of
+      skStar:
+        begin
+          StarIndex := I;
+          OwnSizes[I] := Table[I].Size;
+          Inc(TableBytes, Table[I].Size);
+        end;
+      skPlanet, skShip:
+        if StarIndex >= 0 then
+          Dec(OwnSizes[StarIndex], Table[I].Size);
+      skHumans, skDay:
+        begin
+          StarIndex := -1;
+          Inc(TableBytes, Table[I].Size);
+        end;
+    end;
+  end;
+  Diffs := CompareStateTables(DeltaPrev, Table);
+  StarOwnChanged := 0;
+  Delta := TBufEC.Create;
+  try
+    for I := 0 to High(Diffs) do
+    begin
+      if Diffs[I].ClientSize = 0 then
+      begin
+        Inc(Gone);
+        Continue;
+      end;
+      if Diffs[I].HostSize = 0 then
+        Inc(Added[Diffs[I].Kind])
+      else
+        Inc(Changed[Diffs[I].Kind]);
+      case Diffs[I].Kind of
+        skPlanet:
+          begin
+            Obj := Galaxy.IdToPlanet(Diffs[I].Id, False);
+            if Obj <> nil then
+              TPlanet(Obj).SaveToBuffer(Delta);
+          end;
+        skShip:
+          begin
+            Obj := Galaxy.IdToShip(Diffs[I].Id, False);
+            if Obj <> nil then
+              TShip(Obj).SaveToBuffer(Delta);
+          end;
+        skHumans:
+          Galaxy.SaveHumanPlayers(Delta);
+        skStar:
+          for StarOwn := 0 to High(Table) do
+            if (Table[StarOwn].Kind = skStar) and (Table[StarOwn].Id = Diffs[I].Id) then
+            begin
+              Inc(StarOwnChanged, OwnSizes[StarOwn]);
+              Break;
+            end;
+      end;
+    end;
+    ObjectsRaw := Delta.DataSize;
+    if ObjectsRaw > 0 then
+      Delta.CompressZlibPayloadInPlace(False);
+    ObjectsZ := Delta.DataSize;
+  finally
+    Delta.Free;
+  end;
+  Inc(DeltaDays);
+  Inc(DeltaSumImage, ImageSize);
+  Inc(DeltaSumObjectsZ, ObjectsZ);
+  Inc(DeltaSumStarOwn, StarOwnChanged);
+  Inc(DeltaSumOutside, StateRaw - TableBytes);
+  LogGameMessage(gllInfo, 'delta', Format('Day %d against %d: planets %d of %d changed (%d new), ships %d of %d changed (%d new), %d gone, stars %d of %d, humans %d; '
+      + 'changed objects %d bytes raw, %d zlib; changed stars'' own parts at most %d raw; outside the table %d raw; '
+      + 'snapshot %d (state %d raw, %d zlib; films %d raw, %d zlib)',
+      [Galaxy.CurrentTurn, DeltaPrevTurn, Changed[skPlanet], Totals[skPlanet], Added[skPlanet],
+       Changed[skShip], Totals[skShip], Added[skShip], Gone, Changed[skStar], Totals[skStar], Changed[skHumans],
+       ObjectsRaw, ObjectsZ, StarOwnChanged, StateRaw - TableBytes, ImageSize, StateRaw, StateZ, FilmsRaw, FilmsZ]));
+  LogGameMessage(gllInfo, 'delta', Format('%d days so far: snapshot %d bytes on average; changed objects %d zlib, changed stars'' own parts at most %d raw, outside the table %d raw',
+      [DeltaDays, DeltaSumImage div DeltaDays, DeltaSumObjectsZ div DeltaDays, DeltaSumStarOwn div DeltaDays, DeltaSumOutside div DeltaDays]));
+end;
+
 procedure Publish(NewTurn: Boolean);
 var
   Header, Preview, SecondaryPreview, GameState, Films, Image, Payload: TBufEC;
@@ -1440,7 +1696,7 @@ var
   Fingerprint: Cardinal;
   Table: TStateTable;
   StartedAt, CaptureMs: QWord;
-  I, Count: Integer;
+  I, Count, StateRaw, StateZ, FilmsRaw, FilmsZ: Integer;
   Peer: TCoopPeer;
 begin
   StartedAt := GetTickCount64;
@@ -1452,8 +1708,14 @@ begin
     SaveManagerReturnScreenId := SavedScreen;
   end;
   Fingerprint := StateFingerprintTable(@Table);
+  StateRaw := GameState.DataSize;
+  FilmsRaw := Films.DataSize;
+  StateZ := 0;
+  FilmsZ := 0;
   try
     Image := ComposeSaveImage(Header, Preview, SecondaryPreview, GameState, Films, SnapshotSeed);
+    StateZ := GameState.DataSize;
+    FilmsZ := Films.DataSize;
   finally
     Header.Free;
     Preview.Free;
@@ -1493,6 +1755,13 @@ begin
     Inc(SentCount, Count);
     LogGameMessage(gllInfo, 'net', Format('Snapshot %d of day %d (screen %d): %d bytes, fingerprint %.8x of %d objects, made in %d ms, sent to %d',
         [SnapshotSequence, Galaxy.CurrentTurn, Ord(CurrentScreenId), Image.DataSize, Fingerprint, Length(Table), CaptureMs, Count]));
+    if NewTurn and MeasureDeltas then
+    begin
+      MeasureDayDelta(Table, StateRaw, StateZ, FilmsRaw, FilmsZ, Image.DataSize);
+      MeasureFieldDelta;
+      DeltaPrev := Table;
+      DeltaPrevTurn := Galaxy.CurrentTurn;
+    end;
   finally
     Payload.Free;
     Image.Free;
@@ -2687,6 +2956,7 @@ begin
   else
     FreeAndNil(PendingFilm);
   LogGameMessage(gllInfo, 'net', Format('Applying snapshot %d of day %d from screen %d', [LoadingSequence, PendingTurn, Ord(CurrentScreenId)]));
+  ApplyStartedAt := GetTickCount64;
   RequestedScreenId := screenGameLoad;
 end;
 
@@ -3520,6 +3790,8 @@ begin
     LogGameMessage(gllInfo, 'net', Format('The host kept the orders for day %d', [Turn]));
 end;
 
+procedure NoteDayShown; forward;
+
 procedure ClientTick;
 begin
   if (Server = nil) and not Rejected and not CoopConnecting and (GetTickCount64 >= ReconnectAt) then
@@ -3545,6 +3817,7 @@ begin
     end;
   if DialogTracePending then
     FlushDialogTrace;
+  NoteDayShown;
   if (Pending <> nil) and ClientCanApply then
   begin
     ApplyPending;
@@ -3681,6 +3954,7 @@ begin
     Fingerprint := StateFingerprint;
     SetLength(AckDiffs, 0);
     AckMs := GetTickCount64 - StartedAt;
+    Inc(LoadMsSum, AckMs);
     AckSequence := LoadingSequence;
     AckTurn := Galaxy.CurrentTurn;
     AckFingerprint := Fingerprint;
@@ -3725,6 +3999,72 @@ begin
   Inc(FilmsStarted);
   LogGameMessage(gllInfo, 'net', WideFormat('%s watches the film of day %d in %s: %d commands, %d of %d objects in the star; made for the film: %s',
       [GetPlayer.Name, PrimaryFilm.Turn, PlayerStar.Name, PrimaryFilm.CommandCount, Bound, PrimaryFilm.ObjectCount, Unmatched]));
+end;
+
+// p7-delta experiment (--coop-inplace-day): what fGameLoad does for a snapshot, done between two
+// screens on this thread, with no load screen: the old screen has closed (as before a memory
+// snapshot's restore), the snapshot loads, and the screen of the new day opens. The images of a
+// space screen that are not cached yet load here too, as the load screen would have loaded them.
+function ApplyDayInPlace: Boolean;
+var
+  StartedAt, AssetsAt: QWord;
+  Target: TGameScreenId;
+  Loads: TList;
+  Missing: Integer;
+begin
+  Result := False;
+  if not InPlaceDays or (CoopRole <> crClient) or (Loading = nil) then
+    Exit;
+  Result := True;
+  StartedAt := GetTickCount64;
+  if not CoopLoadPendingSnapshot then
+  begin
+    LogGameMessage(gllError, 'net', 'The host''s day could not be loaded in place; back to the main menu');
+    RequestedScreenId := screenMainMenu;
+    Exit;
+  end;
+  StarMapScreen.ResumeMode := smrOrders;
+  CoopStartLoadedFilm;
+  Galaxy.CheckIntegrityChecksumAndSetStatus(555);
+  Target := RequestedScreenId;
+  AssetsAt := GetTickCount64;
+  Missing := 0;
+  if ScreenUsesCompositeLoadAssets(Target) then
+  begin
+    if CacheLoader.IsRunning then
+      CacheLoader.WaitForIdle(INFINITE);
+    Loads := TList.Create;
+    try
+      QueueSpaceLoadingAssets(Loads, GameLoadScreen.RootUiObject);
+      Missing := Loads.Count;
+      LoadPendingAssets(Loads);
+    finally
+      Loads.Free;
+    end;
+  end;
+  Inc(InPlaceApplied);
+  LogGameMessage(gllInfo, 'net', Format('Day %d applied in place in %d ms (%d images not cached, %d ms of it); next screen %d',
+      [Galaxy.CurrentTurn, GetTickCount64 - StartedAt, Missing, GetTickCount64 - AssetsAt, Ord(Target)]));
+end;
+
+// The first screen that shows a new day after it began to apply (both ways of applying).
+procedure NoteDayShown;
+var
+  Ms: QWord;
+begin
+  if (ApplyStartedAt = 0) or (Loading <> nil) or (Galaxy = nil)
+      or (CurrentScreenId in [screenNone, screenLoad, screenGameLoad]) then
+    Exit;
+  Ms := GetTickCount64 - ApplyStartedAt;
+  ApplyStartedAt := 0;
+  Inc(DaysShown);
+  Inc(ShowMsSum, Ms);
+  if Ms > ShowMsMax then
+    ShowMsMax := Ms;
+  LogGameMessage(gllInfo, 'net', Format('Day %d shown on screen %d %d ms after it began to apply (%s)',
+      [Galaxy.CurrentTurn, Ord(CurrentScreenId), Ms, BoolToStr(InPlaceDays, 'in place', 'load screen')]));
+  LogGameMessage(gllInfo, 'net', Format('%d days shown: %d ms on average, %d at most; loading alone %d ms on average',
+      [DaysShown, ShowMsSum div DaysShown, ShowMsMax, LoadMsSum div Max(1, Applied)]));
 end;
 
 procedure CoopNoteAutoTravel;
@@ -4531,6 +4871,11 @@ begin
   CoopPublishNowHook := PublishNow;
   AchievementRoute := RouteAchievement;
   AchievementSend := QueueAchievement;
+  if InPlaceDays and (CoopRole = crClient) then
+  begin
+    CoopApplyDayHook := ApplyDayInPlace;
+    LogGameMessage(gllInfo, 'net', 'Test (p7-delta): the host''s days load in place, with no load screen');
+  end;
 end;
 
 procedure StopCoopSession;
@@ -4721,6 +5066,13 @@ begin
     Value := Ord((Server <> nil) and (Slot >= 0))
   else if Name = 'joindenied' then
     Value := Ord(Rejected)
+  // p7-delta experiment: days applied in place, days measured on the host, days shown.
+  else if Name = 'inplace' then
+    Value := InPlaceApplied
+  else if Name = 'deltadays' then
+    Value := DeltaDays
+  else if Name = 'shown' then
+    Value := DaysShown
   else if Name = 'applied' then
     Value := Applied
   else if Name = 'day' then

@@ -378,6 +378,55 @@ DECISIONS.md, 2026-12-09 "A desync names its objects". Protocol 36.
   `net-goods` pass.
   Autotest value `net:diffs`: objects found (client), objects reported by clients (host).
 
+### Deltas and a day applied with no load screen (2026-12-09, checklist `p7-delta`)
+
+DECISIONS.md, 2026-12-09 "Snapshots stay whole; a day can load in place". The measurements are
+in the code behind test switches: a host started with `--coop-measure-delta` logs `[delta]` lines for
+every new day (the soak below ran with the measurement always on), and a client
+started with `--coop-inplace-day` applies days without `fGameLoad`.
+
+- What a day changes (host, `MeasureDayDelta` and `MeasureFieldDelta` in `CoopSession`, run
+  `20261209-223517-net`, days 302-310 of a new game, 2 humans): by the state table's CRCs
+  **every planet (333 of 333) and nearly every ship (905-910 of 908-913) changes each day**;
+  so does every star. Objects that changed, sent whole, compress to 436 KB against a 489 KB
+  snapshot (a delta by object saves 11 %). The galaxy's own part outside the table (scripts,
+  item lists, news, counters) is about 72 KB raw, the stars' own parts about 73 KB raw.
+- By fields (run `20261209-224127-net`, days 302-309): each planet and ship XORed with its bytes
+  of the day before. **About 24 KB of 1.9 MB raw differ** (1.3 %). The XOR stream, with the
+  objects whose size changed carried whole (23-46 a day), compresses to 62-76 KB, against a
+  465-470 KB snapshot: about 6 times smaller. On one day (305) 766 objects changed size
+  together and the stream was 333 KB; a real binary diff that handles insertions would be needed.
+  Applying such a delta would still rebuild the galaxy from bytes (the load, below), unless every
+  object learned to patch itself in place.
+- Time of a day on the client (same runs): the host makes a snapshot in 31-47 ms; the client
+  loads it in 62-141 ms. Through `fGameLoad` the new day showed (first frame of its screen)
+  234-516 ms after it began to apply (progress bar, music fade, a 100 ms sleep in `OnClose`).
+  In place: 109-235 ms, i.e. the load itself. The transfer of 0.47 MB is about 4 ms on gigabit,
+  40 ms on 100 Mbit, about 0.2 s on a 20 Mbit Wi-Fi; at 1 Mbit/s upload (internet) about 4 s
+  per client.
+- The first visit to a star with images not yet cached costs 3.3-3.5 s of image loading on
+  either path (251 images on day 302); the in-place path loads them on the main thread with no
+  progress bar, so the screen freezes then. A real implementation keeps the short load screen
+  (`screenLoad`, mode 2, as a take-off does) for that case only.
+- How in place works (`ApplyDayInPlace`, hooked into `RunMainScreenStateLoop` through
+  `Globals.CoopApplyDayHook`): `ClientTick` already closes the current screen and requests
+  `screenGameLoad`; between the two screens the hook loads the snapshot on the main thread
+  (`CoopLoadPendingSnapshot`: `LoadSaveLocked` frees the old galaxy and the memory snapshot
+  itself), sets `smrOrders`, starts the day's film (`CoopStartLoadedFilm`), runs the integrity
+  check, loads missing space images (`QueueSpaceLoadingAssets`, `LoadPendingAssets`) and lets
+  the requested screen open. Nothing else of `fGameLoad` was needed: fingerprints matched and
+  `net-film` passed with films played on the star map. Left out: the music choice of
+  `fGameLoad.OnClose` (the music simply keeps playing across days).
+- Soak with in place (`net-soak`, 4 humans, all 3 clients `--coop-inplace-day`, run
+  `20261209-224247-net`, days 301-405, PASSED): 105 days applied in place on every client, every
+  fingerprint matched. A day showed 172 ms after it began to apply (median), 188 ms at p90; 3
+  days over 1 s, the first visits to a star (3.9-4.0 s at most, 4 days with images to load).
+  Loading alone 152 ms on average. Host: snapshot 818 KB on average in this later, fuller
+  galaxy; changed objects whole 441 KB zlib; by fields 25 KB of 2.0 MB differ, the stream 87 KB
+  zlib on average (104 days). The host's warnings (the roam bot's `MS_Begin` dialogue refused)
+  were in the soak before this change as well (`20261209-172649-net`).
+- Autotest values: `net:deltadays`, `net:inplace`, `net:shown`.
+
 ### A lost connection and the way back (2026-12-09, checklist `p7-reconnect`)
 
 DECISIONS.md, 2026-12-09 "A lost connection and the way back". Protocol 35.

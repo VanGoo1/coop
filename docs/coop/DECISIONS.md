@@ -1091,3 +1091,20 @@ Chosen over sending the table only when asked, because by then the host's world 
 over a check after every command, which would need the host and the client to agree on what a
 command touched. The cost is about 15-30 ms more to make a snapshot. No automatic repair: a fresh
 snapshot of the same world would load the same way.
+
+## 2026-12-09: Snapshots stay whole; a day can load in place (checklist `p7-delta`)
+
+The `p7-delta` experiment (RESEARCH.md, "Deltas and a day applied with no load screen")
+answered both questions. Deltas: every planet and nearly every ship changes each day, so a
+delta by object saves only 11 %; a delta by field would be 6-9 times smaller (70-90 KB against
+470-820 KB), but on a LAN the whole snapshot travels in 4-70 ms while loading it takes
+60-150 ms, and a delta would still have to rebuild the galaxy, or every object would need to
+patch itself. So snapshots stay whole; a field delta is worth building only for play over the
+internet, where 0.5 MB per client per day is seconds. The load screen: it is not needed. The
+snapshot can load between two screens on the main thread, the same way the game swaps its
+galaxy around a planetary battle, and the day shows in 110-235 ms instead of 230-520 ms (172 ms median over 105 days of the
+4-player soak, every fingerprint matched). The
+continuous-time direction is therefore possible without new serialization. Its cost is a short
+freeze of about 0.1 s each day, plus the image loading the first time a ranger enters a star;
+that one keeps a short load screen. For now the in-place path stays behind the test switch
+`--coop-inplace-day`, to become the default when continuous time (plan part 9) is built.

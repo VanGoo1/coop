@@ -320,6 +320,10 @@ var
 
   ScreenLoadMode: Byte;
 
+  // Co-op client (p7-delta experiment): called between two screens when the next one is the
+  // game load screen; True if it applied the host's new day itself and set RequestedScreenId.
+  CoopApplyDayHook: function: Boolean = nil;
+
   ScriptTemplates: TList;
 
   SharedScriptVariables: TVarArrayEC;
@@ -2084,6 +2088,8 @@ begin
   LastLoggedScreen := screenNone;
   while not ExitScreenLoop and (RequestedScreenId <> screenNone) do
   begin
+    if (RequestedScreenId = screenGameLoad) and Assigned(CoopApplyDayHook) and CoopApplyDayHook() then
+      Continue;
     CurrentScreenId := RequestedScreenId;
     RequestedScreenId := screenNone;
     ScreenName := 'screen #' + IntToStr(Ord(CurrentScreenId));
