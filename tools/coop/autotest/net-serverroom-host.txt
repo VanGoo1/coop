@@ -1,0 +1,59 @@
+# p8-slots: a server's rooms, every slot a guest's. Guest A (net-serverroom-client.txt) takes
+# slot 1 as a Gaal, guest B (net-serverroom-client2.txt) slot 2; the server's own new game screen
+# picks People, so human 1 being no People shows the room made it. Then the server saves, leaves
+# to its main menu and loads the save from there: both rangers free, the guests take theirs by
+# name although each now asks for the other's slot.
+# run-net.ps1 -Lobby -Clients 2 -HostArgs '--coop-server','--coop-players=2' -HostScript tools/coop/autotest/net-serverroom-host.txt -ClientScript tools/coop/autotest/net-serverroom-client.txt -Client2Script tools/coop/autotest/net-serverroom-client2.txt
+waitfor screen=mainmenu timeout=180
+waitfor net:clients == 2 timeout=240
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click RacePeople
+click Char3
+cheat seed 1720360093
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300
+click Ok
+waitfor net:acked >= 2 timeout=300
+assert humans == 2
+assert race 1 != race 2
+set day0 day
+waitfor day > $day0 timeout=300
+waitfor net:acked >= 4 timeout=300
+waitfor idle
+set day1 day
+set m1 money 1
+set m2 money 2
+set r1 race 1
+save srv1
+wait 2000
+key ESC
+waitfor screen=gamemenu
+waitfor idle
+click Exit
+waitfor dialog
+key ENTER
+waitfor screen=mainmenu timeout=180
+waitfor idle
+click Load
+waitfor screen=savemanager timeout=60
+waitfor idle
+loadsave srv1
+waitfor net:clients == 2 timeout=400
+waitfor net:acked >= 6 timeout=400
+waitfor idle
+assert humans == 2
+assert day == $day1
+assert money 1 == $m1
+assert money 2 == $m2
+assert race 1 == $r1
+waitfor day > $day1 timeout=300
+waitfor net:acked >= 8 timeout=300
+assert net:mismatched == 0
+assert net:refused == 0
+assert net:rejected == 0
+waitfor net:clients == 0 timeout=300
+end

@@ -1,0 +1,49 @@
+# p8-slots, guest B of net-serverroom-host.txt: joins the server's room from the lobby on slot 2,
+# plays a day, loses the server (it reloads), joins again asking for slot 1 and gets its own
+# ranger, the save's second, by name.
+waitfor screen=mainmenu timeout=180
+waitfor idle
+click CoopLobby
+click LobbyJoin
+click LobbyName
+key END
+type 2
+click LobbyAccept
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert humans == 2
+assert human == 2
+endturns net:applied >= 2 timeout=300
+waitfor idle
+set m2 money 2
+waitfor dialog timeout=400
+key ENTER
+waitfor nodialog
+key ESC
+waitfor screen=gamemenu
+waitfor idle
+click Exit
+waitfor dialog
+key ENTER
+waitfor screen=mainmenu timeout=180
+waitfor idle
+click CoopLobby
+click LobbyJoin
+click LobbySlot
+click LobbySlot
+click LobbySlot
+click LobbyName
+key END
+type 2
+click LobbyAccept
+waitfor net:applied >= 1 timeout=600
+waitfor idle
+assert humans == 2
+assert human == 2
+assert money 2 == $m2
+set d day
+endturns day > $d timeout=300
+waitfor idle
+assert net:mismatched == 0
+end

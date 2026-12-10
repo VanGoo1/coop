@@ -1387,6 +1387,7 @@ var
   I: Integer;
 begin
   FilmHistory.Clear;
+  CoopServerLockRoom;
   for I := Low(NewGameGenerationThread.Guests) to High(NewGameGenerationThread.Guests) do
     NewGameGenerationThread.Guests[I] := CoopRoomChoice(I);
   NewGameGenerationThread.IronWill := IronWill;

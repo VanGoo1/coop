@@ -18,6 +18,8 @@ check that snapshots of a 64-bit host load in a 32-bit client.
 uses port 47100 and the scripts (or players with -Interactive) create and join the room.
 -Clients 2..3 starts that many clients (profiles client, client2, client3), all with
 -ClientScript and -ClientArgs, for 3-4 players (checklist p4-soak).
+-Client2Script gives the second client its own script (the others keep -ClientScript), for tests
+in which the guests choose different lobby slots (checklist p8-slots).
 -ClientSound gives the (first) client the sound and mutes the host instead: for playtests in which
 you play the client's planetary battle (net-manual-*.txt, with -Visible).
 .EXAMPLE
@@ -25,7 +27,7 @@ you play the client's planetary battle (net-manual-*.txt, with -Visible).
 .EXAMPLE
 ./tools/coop/run-net.ps1 -Interactive -HostArgs '--coop-players=2'   # play the host, watch the client
 #>
-param([string]$HostScript = '', [string]$ClientScript = '', [string[]]$HostArgs = @(), [string[]]$ClientArgs = @(),
+param([string]$HostScript = '', [string]$ClientScript = '', [string]$Client2Script = '', [string[]]$HostArgs = @(), [string[]]$ClientArgs = @(),
       [string]$Load = '', [int]$Port = 47100, [switch]$Visible, [switch]$Interactive, [switch]$Client32, [switch]$Lobby, [int]$Clients = 1, [switch]$ClientSound,
       [int]$TimeoutSeconds = 900, [string]$Language = 'russian', [int]$Width = 1024, [int]$Height = 768)
 $ErrorActionPreference = 'Stop'
@@ -95,7 +97,8 @@ Start-Sleep -Seconds 2
 $procs.client = Start-Copy $clientExe $clientDir $clientExtra $ClientScript
 for ($i = 2; $i -le $Clients; $i++) {
     $dir = New-Profile "client$i" ($xClient + 24 * ($i - 1)) $true
-    $procs["client$i"] = Start-Copy $clientExe $dir $clientExtra $ClientScript
+    $guestScript = if ($i -eq 2 -and $Client2Script) { $Client2Script } else { $ClientScript }
+    $procs["client$i"] = Start-Copy $clientExe $dir $clientExtra $guestScript
 }
 
 $deadline = (Get-Date).AddSeconds($TimeoutSeconds)

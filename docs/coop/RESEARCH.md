@@ -5,7 +5,7 @@ rediscovered. Each item says how it was established. The plan, phases and checkl
 live on [the local plan](PLAN.md); decisions and
 their reasons are in [DECISIONS.md](DECISIONS.md).
 
-Last updated: 2026-12-10 (built-in server experiment).
+Last updated: 2026-12-10 (server slots).
 
 ## 1. Workspace
 
@@ -3801,6 +3801,33 @@ Every way into `screenGameEnd` was checked (`grep screenGameEnd`, `GameEndReason
   and joins guests by name starting at 1. `AutoEndTurn` still needs an active order
   screen with an enabled button. The server can still open the active ranger's
   station screen, play films and enter local screen callbacks during a day.
+  (The roster, Hello and save items are done by p8-slots below.)
+
+### Server slots (2026-12-10, p8-slots)
+
+- Protocol 37. Hello carries `u8 1` from the lobby (then the wanted slot, name, race,
+  preset) or `u8 0` from the command line, and the slot held before a lost connection
+  plus one (0 = fresh). The 255 trick of the spike is gone. The roster carries the
+  first guest slot (1 with a host, 0 on a server); only a host's room lists "1. Host".
+- The server always has a lobby room (`MenuRoom`). `StartCoopSession` opens one for a
+  new campaign at startup (`--coop-players`, at least 2). The main menu's
+  `LeaveCoopRoom` keeps it while no game was made of it, otherwise `OpenServerRoom`
+  restarts the session with a fresh room. Every load on the server
+  (`CoopAfterGameLoaded`, the main menu's Load or `--load`) opens a saved game's room:
+  all rangers free, the first too, guests seated by name. A server room also takes
+  command-line guests (a free slot, a save's ended rangers skipped).
+- The server's own new game screen sets only the galaxy. `CoopServerLockRoom` (in
+  `PrepareNewGameGeneration`) locks the room; the generation thread takes slot 0's choice
+  as human 0's name, race (home planet) and preset, portrait 0 as guests have.
+- Until every live ranger of a loaded save has its guest the server starts no day
+  (`GuestWait` blocks `AutoEndTurn`), with no dialog.
+- `StopCoopSession` no longer clears `CoopServerMode`: the server's restarts keep it.
+- A guest in game whose server returns to its menu reconnects by itself (p7-reconnect)
+  into the new campaign's room; it is dropped again when the server loads a save and
+  comes back seated by name. Run `20261210-152053-net` (`net-serverroom`): guest A on
+  slot 0 as a Gaal (race 4; the server's screen had People), guest B on slot 1; after
+  the server saved, left to its menu and loaded, each asked for the other's slot and
+  got its own by name, money and day as saved, a day after without desync.
 
 ## 6. Open questions
 

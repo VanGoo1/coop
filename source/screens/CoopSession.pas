@@ -21,14 +21,19 @@ unit CoopSession;
 // Start: LAN game in the main menu, or --coop-host[=port] / --coop-join=<address>[:port]
 // (default port CoopDefaultPort). The host's game must have a human for every client: a
 // client gets slot 1, 2, ... (Galaxy.HumanPlayers index; slot 0 is the host's first human).
+// --coop-server (checklists p8-spike, p8-slots): the host has no human of its own and keeps a
+// lobby room open from its main menu; every slot, 0 too, is a guest's.
 //
 // Messages (CoopNet frames, little-endian; strings are UTF-16 with a zero terminator):
 //   Hello     client -> host  u16 protocol, str game version, u32 save version, u8 pointer size,
-//                             u8 slot (0: automatic CLI slot; otherwise str name, u8 race, u8 preset),
-//                             u8 the slot this process had before its connection was lost (0: a
-//                             fresh join; p7-reconnect): the host gives it the same slot, and closes
-//                             the old connection of that slot if it has not noticed the loss yet
-//   LobbyRoster host -> client  u8 players, str name per guest slot (empty: available)
+//                             u8 1 from the lobby (then u8 slot wanted, str name, u8 race, u8 preset)
+//                             or 0 from the command line (the host picks the slot),
+//                             u8 the slot this process had before its connection was lost, plus one
+//                             (0: a fresh join; p7-reconnect): the host gives it the same slot, and
+//                             closes the old connection of that slot if it has not noticed the loss
+//   LobbyRoster host -> client  u8 players, u8 1 a loaded save's room, u8 first guest slot (1, or 0
+//                             on a server), then per slot from the host's: str name, u8 1 taken
+//                             (a save's room with a host names the host's ranger first, alone)
 //   Welcome   host -> client  u16 protocol, u8 slot, u8 host pointer size
 //   Reject    host -> client  u16 reason, str text; the client stops trying
 //   Snapshot  host -> client  u32 sequence, u32 day, u32 fingerprint, the state table (p7-hash:
@@ -89,8 +94,11 @@ var
 const
   CoopTurnTimerGraceMs = 10000;
 
-// Menu lobby. Slot zero belongs to the host, who uses the original new-game screen.
+// Menu lobby. Slot zero belongs to the host, who uses the original new-game screen; a server's
+// (--coop-server) is a guest's too, and its new game screen only sets the galaxy.
 function OpenCoopRoom(Players: Integer): Boolean;
+// A server's new campaign starts (its new game screen's Ok): the room is locked (p8-slots).
+procedure CoopServerLockRoom;
 procedure JoinCoopRoom(const Address: string; RangerSlot: Integer; const Choice: TCoopRangerChoice);
 procedure LeaveCoopRoom;
 function CoopRoomFull: Boolean;
@@ -105,6 +113,7 @@ function ValidCoopRangerName(const Name: UnicodeString): Boolean;
 // opens the save list, and once a save is loaded (fGameLoad) CoopAfterGameLoaded opens the room for
 // its rangers. A guest takes the place of the ranger of its name, else the slot it chose. The host
 // plays the save's first human (slot 0) and waits for the guests in a dialog over its screen.
+// A server opens such a room after any load, every ranger free, and waits with no dialog.
 var
   CoopContinuePending: Boolean = False;
 procedure CoopAfterGameLoaded;
@@ -641,7 +650,7 @@ function CoopRoomFull: Boolean;
 var
   I: Integer;
 begin
-  for I := 1 to RoomPlayers - 1 do
+  for I := Ord(not CoopServerMode) to RoomPlayers - 1 do
     if (RoomChoices[I].Name = '') or (ContinueRoom and not RoomEnded[I] and not SlotOccupied(I)) then
       Exit(False);
   Result := True;
@@ -674,11 +683,21 @@ begin
     Result := LocalizedText('Coop.Address') + '  ' + UnicodeString(GetEnvironmentVariable('COMPUTERNAME')) + #13#10#13#10 + Result;
 end;
 
+procedure OpenServerRoom(Continue: Boolean); forward;
+
 procedure LeaveCoopRoom;
 var
   I: Integer;
 begin
   CoopContinuePending := False;
+  // A server leaves no room: back in its main menu it opens a new one, unless the one it has is
+  // still a new campaign's that no game was made of (its guests stay).
+  if CoopServerMode then
+  begin
+    if not (MenuRoom and not ContinueRoom and not RoomLocked and (PublishedTurn < 0)) then
+      OpenServerRoom(False);
+    Exit;
+  end;
   if not MenuRoom then Exit;
   StopCoopSession;
   CoopRole := crNone;
@@ -1116,45 +1135,51 @@ begin
   Result := Ord(not CoopServerMode);
 end;
 
+// The free slot for a guest from the command line: in a room, one of its slots (a loaded save's
+// ranger that has left the game excluded); otherwise any (the game must have that human).
 function FreeSlot: Integer;
 var
   I, Count: Integer;
 begin
   Count := MaxHumanPlayers;
-  if CoopServerMode then
-  begin
-    if PublishedTurn >= 0 then Count := Galaxy.HumanPlayers.Count
-    else Count := CoopNewGamePlayers;
-  end;
+  if MenuRoom then
+    Count := RoomPlayers;
   for I := FirstGuestSlot to Count - 1 do
-    if not SlotOccupied(I) then
+    if not SlotOccupied(I) and not (ContinueRoom and RoomEnded[I]) then
       Exit(I);
   Result := -1;
 end;
 
-// LobbyRoster: u8 players, u8 1 for a loaded save's room (p7-save), then per guest slot str name
-// (empty: available) and u8 1 taken. A save's room names its rangers, the host's first.
+// LobbyRoster: u8 players, u8 1 for a loaded save's room (p7-save), u8 the first guest slot, then
+// for a host's save room its ranger's name, then per guest slot str name (empty: available) and
+// u8 1 taken. A save's room names its rangers.
 procedure ReadRoster(Buffer: TBufEC);
 var
-  I, Count: Integer;
+  I, Count, First: Integer;
   Name: UnicodeString;
   Saved, Taken: Boolean;
 begin
   Count := Buffer.GetByte;
-  if not (Count in [2..MaxHumanPlayers]) then
+  if not (Count in [1..MaxHumanPlayers]) then
     raise Exception.Create('invalid lobby size');
   Saved := Buffer.GetByte <> 0;
-  if Saved then
-    RoomRoster := '1. ' + Buffer.ReadWideString + ' (' + LocalizedText('Coop.Host') + ')'
-  else
-    RoomRoster := '1. ' + LocalizedText('Coop.Host');
-  for I := 1 to Count - 1 do
+  First := Buffer.GetByte;
+  if First > 1 then
+    raise Exception.Create('invalid lobby first slot');
+  RoomRoster := '';
+  if First = 1 then
+    if Saved then
+      RoomRoster := '1. ' + Buffer.ReadWideString + ' (' + LocalizedText('Coop.Host') + ')'
+    else
+      RoomRoster := '1. ' + LocalizedText('Coop.Host');
+  for I := First to Count - 1 do
   begin
     Name := Buffer.ReadWideString;
     Taken := Buffer.GetByte <> 0;
     if Name = '' then Name := LocalizedText('Coop.EmptySlot')
     else if Saved and not Taken then Name := Name + ' (' + LocalizedText('Coop.Free') + ')';
-    RoomRoster := RoomRoster + #13#10 + IntToStr(I + 1) + '. ' + Name;
+    if RoomRoster <> '' then RoomRoster := RoomRoster + #13#10;
+    RoomRoster := RoomRoster + IntToStr(I + 1) + '. ' + Name;
   end;
 end;
 
@@ -1167,9 +1192,10 @@ begin
   try
     Buffer.AddByte(RoomPlayers);
     Buffer.AddByte(Ord(ContinueRoom));
-    if ContinueRoom then
+    Buffer.AddByte(FirstGuestSlot);
+    if ContinueRoom and (FirstGuestSlot = 1) then
       Buffer.AddWideStringZ(RoomChoices[0].Name);
-    for I := 1 to RoomPlayers - 1 do
+    for I := FirstGuestSlot to RoomPlayers - 1 do
     begin
       Buffer.AddWideStringZ(RoomChoices[I].Name);
       Buffer.AddByte(Ord(SlotOccupied(I)));
@@ -1211,6 +1237,7 @@ var
   SaveVersion: Cardinal;
   Bits: Byte;
   Wanted, Race, Preset, I, Previous: Integer;
+  FromLobby: Boolean;
   Name: UnicodeString;
   Reply: TBufEC;
 begin
@@ -1230,26 +1257,28 @@ begin
         [Version, SaveVersion, UnicodeString(GameVersionText), CurrentSaveVersion]));
     Exit;
   end;
-  Wanted := Payload.GetByte;
-  if MenuRoom <> (Wanted <> 0) then
+  FromLobby := Payload.GetByte <> 0;
+  // A server's room takes guests of the command line too: they get a free slot.
+  if (MenuRoom <> FromLobby) and not (CoopServerMode and not FromLobby) then
   begin
     SendReject(Peer, RejectRoomMode, 'use the same lobby mode as the host');
     Exit;
   end;
-  if MenuRoom then
+  if FromLobby then
   begin
+    Wanted := Payload.GetByte;
     Name := Payload.ReadWideString;
     Race := Payload.GetByte;
     Preset := Payload.GetByte;
-    Previous := Payload.GetByte;
+    Previous := Payload.GetByte - 1;
     // A loaded save's room: the guest takes the ranger of its name, if the save has one.
     if ContinueRoom then
-      for I := 1 to RoomPlayers - 1 do
+      for I := FirstGuestSlot to RoomPlayers - 1 do
         if WideSameText(RoomChoices[I].Name, Name) then
           Wanted := I;
-    if (Previous > 0) and (Previous = Wanted) and SlotOccupied(Wanted) then
+    if (Previous >= 0) and (Previous = Wanted) and SlotOccupied(Wanted) then
       ReleaseSlotForReconnect(Peer, Wanted);
-    if (Wanted < 1) or (Wanted >= RoomPlayers) or SlotOccupied(Wanted) or (ContinueRoom and RoomEnded[Wanted]) then
+    if (Wanted < FirstGuestSlot) or (Wanted >= RoomPlayers) or SlotOccupied(Wanted) or (ContinueRoom and RoomEnded[Wanted]) then
     begin
       SendReject(Peer, RejectSlot, 'ranger slot unavailable');
       Exit;
@@ -1276,15 +1305,8 @@ begin
   else
   begin
     // The command line's join: back after a lost connection, the same slot.
-    Previous := Payload.GetByte;
-    // In Hello, zero means a fresh join. The otherwise unused byte 255
-    // identifies a returning command-line guest that previously owned seat zero.
-    if CoopServerMode and (Previous = 255) then
-    begin
-      ReleaseSlotForReconnect(Peer, 0);
-      Peer.Slot := 0;
-    end
-    else if (Previous > 0) and (Previous < MaxHumanPlayers) then
+    Previous := Payload.GetByte - 1;
+    if (Previous >= FirstGuestSlot) and (Previous < MaxHumanPlayers) then
     begin
       ReleaseSlotForReconnect(Peer, Previous);
       Peer.Slot := Previous;
@@ -1302,7 +1324,7 @@ begin
   if (Peer.Slot < MaxHumanPlayers) then
   begin
     // A fresh process counts its commands from 1 again: no result of it was taken yet.
-    if Previous = 0 then
+    if Previous < 0 then
       SlotResultSequence[Peer.Slot] := 0;
     if SlotWasJoined[Peer.Slot] then
     begin
@@ -2882,15 +2904,16 @@ begin
     Payload.AddWideStringZ(GameVersionText);
     Payload.AddDWord(CurrentSaveVersion);
     Payload.AddByte(SizeOf(Pointer));
-    Payload.AddByte(RequestedSlot);
-    if RequestedSlot <> 0 then
+    Payload.AddByte(Ord(MenuRoom));
+    if MenuRoom then
     begin
+      Payload.AddByte(RequestedSlot);
       Payload.AddWideStringZ(RoomChoices[RequestedSlot].Name);
       Payload.AddByte(Ord(RoomChoices[RequestedSlot].Race));
       Payload.AddByte(RoomChoices[RequestedSlot].Preset);
     end;
-    if LastSlot = 0 then Payload.AddByte(255)
-    else Payload.AddByte(Max(0, LastSlot));
+    // The slot this process had before a lost connection, plus one; 0 for a fresh join.
+    Payload.AddByte(LastSlot + 1);
     Server.Send(cmHello, Payload);
   finally
     Payload.Free;
@@ -4594,7 +4617,7 @@ begin
   // hot-seat human does; on the star map StartOrderMode does it.
   InDebt := (CoopRole = crClient) and (GetPlayer.TimeDebt > 0) and (CurrentScreenId <> screenStarMap);
   ServerReady := CoopServerMode and (CoopRole = crHost) and (StatusTurn = Galaxy.CurrentTurn)
-      and (MissingMask = 0) and AnyClientWelcomed;
+      and (MissingMask = 0) and AnyClientWelcomed and not GuestWait;
   if not InDebt and not ServerReady and not TurnTimeUp then
     Exit;
   if CoopRole = crHost then
@@ -4785,8 +4808,13 @@ begin
   if GuestWait and OrdersAtRest then
   begin
     if GuestWaitCaption = '' then
-      GuestWait := False
-    else
+    begin
+      GuestWait := False;
+      if CoopServerMode then
+        LogGameMessage(gllInfo, 'net', 'Server: every ranger of the save has its guest');
+    end
+    // A server shows nothing: it starts no day until the save's rangers are all in (AutoEndTurn).
+    else if not CoopServerMode then
     begin
       WaitForGuests;
       Exit;
@@ -4869,6 +4897,13 @@ var
 begin
   if Started or (CoopRole = crNone) then
     Exit;
+  // A server started from the command line opens its room for a new campaign (p8-slots).
+  if CoopServerMode and (CoopRole = crHost) and not MenuRoom then
+  begin
+    MenuRoom := True;
+    RoomPlayers := EnsureRange(CoopNewGamePlayers, 2, MaxHumanPlayers);
+    LogGameMessage(gllInfo, 'net', Format('Server room for a new campaign: %d rangers', [RoomPlayers]));
+  end;
   Started := True;
   Peers := TList.Create;
   if CoopRole = crHost then
@@ -4971,7 +5006,6 @@ begin
   ResultWait := False;
   FreeAndNil(ResultPayload);
   LastSlot := -1;
-  CoopServerMode := False;
   OfflineMask := 0;
   FillChar(SlotResultSequence, SizeOf(SlotResultSequence), 0);
   FillChar(SlotResultDone, SizeOf(SlotResultDone), 0);
@@ -5007,12 +5041,77 @@ begin
   end;
 end;
 
+// p8-slots: the server's room. A new campaign's (Continue False): --coop-players slots, each a
+// guest's choice; the server's own new game screen sets only the galaxy, and human 0 is the
+// choice of slot 0 (TNewGameGenerationThread). A loaded save's (Continue True): every human of the
+// save is free for the guest of its name, the save's first too; no day starts until all are in.
+// Guests of an earlier room lose their connection and come back by name.
+procedure OpenServerRoom(Continue: Boolean);
+var
+  I: Integer;
+begin
+  if Started then
+    StopCoopSession;
+  CoopRole := crHost;
+  MenuRoom := True;
+  ContinueRoom := Continue;
+  RoomLocked := Continue;
+  GuestWait := Continue;
+  RoomError := '';
+  RoomRoster := '';
+  PublishedTurn := -1;
+  LayoutHeld := False;
+  SetLength(DialogueSequences, 0);
+  DropDialogTrace;
+  for I := 0 to High(RoomChoices) do
+  begin
+    RoomChoices[I] := Default(TCoopRangerChoice);
+    RoomEnded[I] := False;
+  end;
+  if Continue then
+  begin
+    RoomPlayers := Min(Galaxy.HumanPlayers.Count, MaxHumanPlayers);
+    for I := 0 to RoomPlayers - 1 do
+    begin
+      RoomChoices[I].Name := TPlayer(Galaxy.HumanPlayers[I]).Name;
+      RoomEnded[I] := TPlayer(Galaxy.HumanPlayers[I]).CoopEnded;
+    end;
+    LogGameMessage(gllInfo, 'net', Format('Server room for a saved game of day %d: %d rangers, all free',
+        [Galaxy.CurrentTurn, RoomPlayers]));
+  end
+  else
+  begin
+    RoomPlayers := EnsureRange(CoopNewGamePlayers, 2, MaxHumanPlayers);
+    LogGameMessage(gllInfo, 'net', Format('Server room for a new campaign: %d rangers', [RoomPlayers]));
+  end;
+  StartCoopSession;
+end;
+
+// Server (p8-slots): its new campaign is made of the room as it is; no guest joins it later
+// with another ranger.
+procedure CoopServerLockRoom;
+begin
+  if not CoopServerMode or not MenuRoom or ContinueRoom then
+    Exit;
+  if not CoopRoomFull then
+    LogGameMessage(gllWarning, 'net', 'Server: the new campaign starts with free slots in the room');
+  RoomLocked := True;
+  CoopNewGamePlayers := RoomPlayers;
+end;
+
 procedure CoopAfterGameLoaded;
 var
   I: Integer;
   Human: TPlayer;
   OldStar: TStar;
 begin
+  if CoopServerMode then
+  begin
+    CoopContinuePending := False;
+    if Galaxy <> nil then
+      OpenServerRoom(True);
+    Exit;
+  end;
   if not CoopContinuePending then
     Exit;
   CoopContinuePending := False;

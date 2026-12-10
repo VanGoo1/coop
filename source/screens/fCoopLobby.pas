@@ -235,7 +235,7 @@ begin
   else if Sender = JoinTab then Hosting := False
   else if Sender = GameButton then Saved := not Saved
   else if Sender = CountButton then Players := 2 + (Players - 1) mod (MaxHumanPlayers - 1)
-  else if Sender = SlotButton then RangerSlot := 1 + RangerSlot mod (MaxHumanPlayers - 1)
+  else if Sender = SlotButton then RangerSlot := (RangerSlot + 1) mod MaxHumanPlayers
   else if Sender = RaceButton then Race := TOwnerId((Ord(Race) + 1) mod (Ord(oiGaal) + 1))
   else if Sender = CareerButton then PresetIndex := (PresetIndex + 1) mod 3;
   Refresh;

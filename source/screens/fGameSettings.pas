@@ -24,7 +24,9 @@ type
     CaptainPortraitIndex: Integer;
     PlayerName: WideString;
     CharacterPreset: Integer;
-    Guests: array[1..MaxHumanPlayers - 1] of TCoopRangerChoice;
+    // Lobby choices per slot; slot 0 is set only by a server's room (p8-slots): then it, not the
+    // new game screen, makes human 0.
+    Guests: array[0..MaxHumanPlayers - 1] of TCoopRangerChoice;
     StartingItemTypes: array[0..1] of Byte;
     StartingSkills: array[0..1] of TPilotSkill;
     IronWill: Boolean;
@@ -278,6 +280,13 @@ begin
   try
     if IsStopRequested then
       Exit;
+    if Guests[0].Name <> '' then
+    begin
+      PlayerName := Guests[0].Name;
+      PlayerRace := Guests[0].Race;
+      CharacterPreset := Guests[0].Preset;
+      CaptainPortraitIndex := 0;
+    end;
     // $133F and $FCFF selects nearest rounding, single x87 precision and masked exceptions.
     // Fixed-precision CPUs retain their native precision through FPC.
     ClearExceptions(False);
