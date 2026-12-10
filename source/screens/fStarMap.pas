@@ -7008,6 +7008,10 @@ begin
     Dec(Result, 2)
   else if FilmSpeed = 3 then
     Result := Round(Result / 2);
+  // A co-op server (p8-autopilot) only records the day's films for its guests: nobody watches
+  // its own, so it runs through it as fast as frames come.
+  if CoopServerMode then
+    Result := 1;
 end;
 
 procedure TfStarMap.StartTurnFilm;

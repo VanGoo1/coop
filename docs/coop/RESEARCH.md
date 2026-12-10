@@ -5,7 +5,7 @@ rediscovered. Each item says how it was established. The plan, phases and checkl
 live on [the local plan](PLAN.md); decisions and
 their reasons are in [DECISIONS.md](DECISIONS.md).
 
-Last updated: 2026-12-10 (server slots).
+Last updated: 2026-12-10 (server autopilot).
 
 ## 1. Workspace
 
@@ -3829,6 +3829,38 @@ Every way into `screenGameEnd` was checked (`grep screenGameEnd`, `GameEndReason
   the server saved, left to its menu and loaded, each asked for the other's slot and
   got its own by name, money and day as saved, a day after without desync.
 
+### Server autopilot (2026-12-10, p8-autopilot)
+
+- `--coop-server` sets `GameHeadless` (`GameSDLDiagnostics`) before SDL starts: the hints
+  `SDL_VIDEODRIVER=dummy`, `SDL_RENDER_DRIVER=software`, `SDL_AUDIODRIVER=dummy`. The log
+  says "Headless (co-op server): dummy video driver, software renderer" and "audio driver
+  dummy" (`SDL_GetCurrentAudioDriver`). `TSDLDevice.Present` presents at most once a second.
+  No message box exists there (`SDL_ShowMessageBox` fails), so a crash only goes to the log.
+- Days: `AutoEndTurn` presses End Turn once every guest is ready. A server's film frame interval
+  is 1 ms (`GetTurnFilmFrameInterval`): films are recorded for the guests (cmFilm) and run
+  through, not played. From the guests' orders to the next day's snapshot: 63–266 ms (run
+  `20261210-174052-net`, 25 days of two roam bots).
+- Most of a roam game's days are long-flight days (`AwaitRemoteOrders`: "goes on without the
+  host stopping for orders"); `net:serverdays` counts every new day published, `serverdaymax`
+  only the days started on the guests' orders.
+- The server's screen must follow its active human (`PlayerScreen`). A guest's orders take
+  the ranger off a station while the server still shows the station's screen; a save made
+  then names that screen, and loading it crashed in `TfRuinsTalk.OnOpen` (access violation,
+  run `20261210-162435-net`). `ServerFollowActiveHuman` (before every day) and
+  `CoopAfterGameLoaded` open the human's screen (the star map through the load screen).
+- A ship's hail or a planet's call (`TShip.OpenPlayerConversation`, `TPlanet.RequestDialog`)
+  for the server's active human, a guest's, opened the talk on the server and the day
+  waited for ever (a liner's "attack together", run `20261210-171712-net`). They are now
+  refused for a remote active human, as a talk that cannot happen; a normal host's active
+  human is its own, so nothing changes there.
+- With no connected guest that has the current day (`ServerWithoutGuests`) the server waits
+  in `AwaitRemoteOrders`, long flights included; before, two flying rangers' days went on
+  with every guest gone. A guest that comes back gets the day and the server waits for it.
+- Autotest keys reach a server only between days: an ESC sent while it computes one is lost.
+  The server is driven by its guests, so `net-autopilot` does not use its menus; loading is
+  checked by `--load`: run `20261210-174333-net` loaded the save that crashed, opened the
+  star map ("the save's screen 20 is not ...'s") and played 4 days with both guests.
+
 ## 6. Open questions
 
 - Whether a 32-bit host's snapshot loads in a 64-bit client (the other way works,
@@ -3838,3 +3870,4 @@ Every way into `screenGameEnd` was checked (`grep screenGameEnd`, `GameEndReason
 - Linux/macOS battles: Wine or automatic victory (`rh-nonwin`).
 - Talks and planet dialogues a day starts (`TShip.RequestDialog`, `TPlanet.RequestDialog`) for a
   client's human: the host computes the day, and the request checks the host's `GetPlayer`.
+  On a server they are refused (p8-autopilot); a client's human on a normal host gets none.

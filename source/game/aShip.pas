@@ -14589,7 +14589,10 @@ var
   Handles: array[0..2] of TGameEventHandle;
   WaitResult: Cardinal;
 begin
+  // A co-op server's active human is a guest's (p8-autopilot): nobody there answers a hail, so
+  // it goes as one that cannot be made; the guest's copy computes no days to be hailed in.
   if ExitScreenLoop
+      or Galaxy.IsRemoteHuman(GetPlayer)
       or not GetPlayer.InNormalSpace
       or (GetPlayer.CurrentStar <> CurrentStar)
       or (TurnCalculationPhase in [tcpIdle, tcpGalaxyFinished, tcpPlayerStarFinished, tcpPlayerStarPrepared])

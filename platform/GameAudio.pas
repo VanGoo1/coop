@@ -20,6 +20,7 @@ uses
   Math,
   SDL2,
   GameSDLDiagnostics,
+  GameDiagnostics,
   GameEvents,
   EC_Thread;
 
@@ -181,7 +182,11 @@ begin
   MixerLockReady := True;
   Buffers := TFPList.Create;
   InstallGameSDLDiagnostics;
+  if GameHeadless then
+    SDL_SetHint('SDL_AUDIODRIVER', 'dummy');
   CheckGameSDL(SDL_InitSubSystem(SDL_INIT_AUDIO), 'SDL_InitSubSystem(audio)');
+  if GameHeadless then
+    LogGameMessage(gllInfo, 'audio', 'Headless (co-op server): audio driver ' + string(SDL_GetCurrentAudioDriver));
   Desired := Default(TSDL_AudioSpec);
   Desired.Frequency := 44100;
   Desired.Format := AUDIO_F32SYS;

@@ -1,0 +1,24 @@
+# p8-autopilot: a server (no window, no sound) and two guests that fly about (the roam bot) for
+# 25 days. The server starts every day itself once both sent orders, runs through its own films
+# and publishes the new day; it may take at most 5 s from the orders to the snapshot.
+# run-net.ps1 -Clients 2 -HostArgs '--coop-server','--coop-players=2' -HostScript tools/coop/autotest/net-autopilot-host.txt -ClientScript tools/coop/autotest/net-autopilot-client.txt -TimeoutSeconds 1800
+waitfor screen=mainmenu timeout=120
+waitfor net:clients == 2 timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300
+click Ok
+waitfor net:serverdays >= 25 timeout=1500
+assert net:serverdaymax < 5000
+assert net:mismatched == 0
+assert net:refused == 0
+waitfor net:clients == 0 timeout=300
+# With no guest the server computes no day, a long flight's neither.
+set d day
+wait 5000
+assert day == $d
+end

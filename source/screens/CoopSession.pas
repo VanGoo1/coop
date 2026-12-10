@@ -515,6 +515,10 @@ var
   // Both: the day End Turn was pressed when the time was up.
   AutoEndedTurn: Integer = -1;
   AutoEnds: Integer;
+  // Server (p8-autopilot): when it started the day it computes, the new days it published (long
+  // flights' too) and the longest from the guests' orders to the new day's snapshot.
+  ServerDayStart: QWord;
+  ServerDays, ServerDayMaxMs: Integer;
 
   // Client.
   Server: TCoopPeer = nil;
@@ -1741,7 +1745,7 @@ var
   Fingerprint: Cardinal;
   Table: TStateTable;
   StartedAt, CaptureMs: QWord;
-  I, Count, StateRaw, StateZ, FilmsRaw, FilmsZ: Integer;
+  I, Count, StateRaw, StateZ, FilmsRaw, FilmsZ, Ms: Integer;
   Peer: TCoopPeer;
 begin
   StartedAt := GetTickCount64;
@@ -1800,6 +1804,15 @@ begin
     Inc(SentCount, Count);
     LogGameMessage(gllInfo, 'net', Format('Snapshot %d of day %d (screen %d): %d bytes, fingerprint %.8x of %d objects, made in %d ms, sent to %d',
         [SnapshotSequence, Galaxy.CurrentTurn, Ord(CurrentScreenId), Image.DataSize, Fingerprint, Length(Table), CaptureMs, Count]));
+    if NewTurn and CoopServerMode then
+      Inc(ServerDays);
+    if NewTurn and (ServerDayStart <> 0) then
+    begin
+      Ms := GetTickCount64 - ServerDayStart;
+      ServerDayStart := 0;
+      ServerDayMaxMs := Max(ServerDayMaxMs, Ms);
+      LogGameMessage(gllInfo, 'net', Format('Server: day %d ready %d ms after the guests'' orders', [Galaxy.CurrentTurn, Ms]));
+    end;
     if NewTurn and MeasureDeltas then
     begin
       MeasureDayDelta(Table, StateRaw, StateZ, FilmsRaw, FilmsZ, Image.DataSize);
@@ -2469,12 +2482,31 @@ end;
 
 // The text of the dialog that waits for the others' orders; '' when the wait is over. With
 // WithTimer the countdown of the turn timer too (the dialog shows it without reopening).
+// Server (p8-autopilot): no connected guest has this day; the galaxy waits, as no day of a server
+// goes by with nobody to play it (a long flight's days too).
+function ServerWithoutGuests: Boolean;
+var
+  I: Integer;
+  Peer: TCoopPeer;
+begin
+  Result := CoopServerMode and (CoopRole = crHost) and (Galaxy <> nil) and (Peers <> nil);
+  if not Result then
+    Exit;
+  for I := 0 to Peers.Count - 1 do
+  begin
+    Peer := TCoopPeer(Peers[I]);
+    if Peer.Welcomed and not Peer.IsClosed and (Peer.SentTurn = Galaxy.CurrentTurn) then
+      Exit(False);
+  end;
+end;
+
 function OrderWaitCaption(WithTimer: Boolean = False): UnicodeString;
 var
   Chat, Timer: UnicodeString;
 begin
   if CoopRole = crHost then
   begin
+    if ServerWithoutGuests then Exit(LocalizedText('Coop.WaitPlayers'));
     if MissingMask = 0 then Exit('');
   end
   // A minigame's result waits for the host even with no connection: it goes again once the host
@@ -2855,7 +2887,7 @@ begin
     // clients get the day now, as they would when the host is back at its orders (HostTick).
     // Not before the first day the clients got (the galaxy's warm-up on the generation thread).
     if (PublishedTurn >= 0) and (Galaxy.CurrentTurn <> PublishedTurn) and (GetCurrentThreadId = MainThreadID)
-        and AnyClientWelcomed then
+        and (AnyClientWelcomed or CoopServerMode) then
     begin
       LogGameMessage(gllInfo, 'net', Format('Day %d goes on without the host stopping for orders', [Galaxy.CurrentTurn]));
       Inc(AutoTravelDays);
@@ -2864,7 +2896,7 @@ begin
     HostReadyTurn := Galaxy.CurrentTurn;
     StartTurnTimer;
     PublishTurnStatus;
-    if (StatusTurn = HostReadyTurn) and (MissingMask <> 0) then
+    if (StatusTurn = HostReadyTurn) and ((MissingMask <> 0) or ServerWithoutGuests) then
     begin
       StartedAt := GetTickCount64;
       LogGameMessage(gllInfo, 'net', TurnStatusText);
@@ -4604,6 +4636,34 @@ end;
 
 // When the turn time is up and this copy's human has not ended the turn, End Turn is pressed
 // for it once its screen is at its orders (p4-timer). True when it was.
+// Server (p8-autopilot): its screen is the one of its active human, wherever the guest's orders
+// took that ranger (a station's screen with the ranger gone breaks the station's code and the
+// save's return screen). True when it asked for another screen: the day waits for it.
+function ServerFollowActiveHuman: Boolean;
+var
+  Target: TGameScreenId;
+begin
+  Result := False;
+  if not CoopServerMode or (GetPlayer = nil) or GetPlayer.InHyperspace then
+    Exit;
+  Target := PlayerScreen(GetPlayer);
+  if Target = CurrentScreenId then
+    Exit;
+  LogGameMessage(gllInfo, 'net', WideFormat('Server: %s is no longer at screen %d, screen %d opens',
+      [GetPlayer.Name, Ord(CurrentScreenId), Ord(Target)]));
+  if Target = screenStarMap then
+  begin
+    StarMapScreen.ResumeMode := smrNormal;
+    ScreenLoadMode := 2;
+    PostLoadScreenId := screenStarMap;
+    RequestedScreenId := screenLoad;
+  end
+  else
+    RequestedScreenId := Target;
+  TMessageLoopGI(RegisteredScreens[CurrentScreenId]).RequestClose(1);
+  Result := True;
+end;
+
 function AutoEndTurn: Boolean;
 var
   Screen: TMessageLoopGI;
@@ -4629,6 +4689,8 @@ begin
     Exit;
   if not OrdersAtRest then
     Exit;
+  if ServerReady and ServerFollowActiveHuman then
+    Exit;
   Screen := TMessageLoopGI(RegisteredScreens[CurrentScreenId]);
   if Screen.RootUiObject = nil then
     Exit;
@@ -4638,7 +4700,10 @@ begin
     Exit;
   AutoEndedTurn := Galaxy.CurrentTurn;
   if ServerReady then
-    LogGameMessage(gllInfo, 'net', Format('Server starts day %d: guests ready', [Galaxy.CurrentTurn]))
+  begin
+    ServerDayStart := GetTickCount64;
+    LogGameMessage(gllInfo, 'net', Format('Server starts day %d: guests ready', [Galaxy.CurrentTurn]));
+  end
   else if InDebt then
   begin
     Inc(DebtEnds);
@@ -5108,8 +5173,16 @@ begin
   if CoopServerMode then
   begin
     CoopContinuePending := False;
-    if Galaxy <> nil then
-      OpenServerRoom(True);
+    if Galaxy = nil then
+      Exit;
+    OpenServerRoom(True);
+    // The save may name the screen the server was on, not the one where its human is now.
+    if (GetPlayer <> nil) and not GetPlayer.InHyperspace and (RequestedScreenId <> PlayerScreen(GetPlayer)) then
+    begin
+      LogGameMessage(gllInfo, 'net', WideFormat('Server: the save''s screen %d is not %s''s; screen %d opens',
+          [Ord(RequestedScreenId), GetPlayer.Name, Ord(PlayerScreen(GetPlayer))]));
+      RequestedScreenId := PlayerScreen(GetPlayer);
+    end;
     Exit;
   end;
   if not CoopContinuePending then
@@ -5184,6 +5257,11 @@ begin
   end
   else if Name = 'sent' then
     Value := SentCount
+  // p8-autopilot: days the server started, the longest from the guests' orders to the snapshot.
+  else if Name = 'serverdays' then
+    Value := ServerDays
+  else if Name = 'serverdaymax' then
+    Value := ServerDayMaxMs
   else if Name = 'acked' then
     Value := AcksMatched
   else if Name = 'mismatched' then

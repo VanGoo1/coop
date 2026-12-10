@@ -324,6 +324,12 @@ begin
   // enables SDL keyboard management for the lifetime of that explicit session.
   SDL_SetHint('SDL_ENABLE_SCREEN_KEYBOARD', '0');
 {$ENDIF}
+  if GameHeadless then
+  begin
+    SDL_SetHint('SDL_VIDEODRIVER', 'dummy');
+    SDL_SetHint('SDL_RENDER_DRIVER', 'software');
+    LogGameVideo('Headless (co-op server): dummy video driver, software renderer');
+  end;
   CheckGameSDL(SDL_InitSubSystem(SDL_INIT_VIDEO or SDL_INIT_TIMER), 'SDL_InitSubSystem(video/timer)');
   // These desktop backends provide real global coordinates. Other backends
   // (notably Wayland) may return cached window coordinates from the same API.

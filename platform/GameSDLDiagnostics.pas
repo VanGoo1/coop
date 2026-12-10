@@ -11,6 +11,11 @@ uses
 type
   EGameSDLError = class(EGameDiagnosticException);
 
+var
+  // A co-op server (--coop-server): SDL's dummy video and audio drivers with the software
+  // renderer (no window, no sound), and a frame presented at most once a second.
+  GameHeadless: Boolean = False;
+
 // Read SDL's thread-local error before any cleanup or further SDL operation.
 function GameSDLErrorMessage: UnicodeString;
 procedure RaiseGameSDLError(const Operation: UnicodeString);

@@ -40,6 +40,7 @@ uses
   SysUtils,
   DateUtils,
   GameWindow,
+  GameSDLDiagnostics,
   GameSystem,
   GameDiagnostics,
   GameBuildInfo,
@@ -566,8 +567,13 @@ begin
       LogGameMessage(gllInfo, 'startup', 'Test aid: new games put hostile pirates in the start star; pirates have no early-game grace for humans');
     end
     else if ParseCoopSessionArgument(ParamStr(ArgumentIndex)) then
+    begin
       // Co-op network (checklists p3-tcp, p3-snapshot): --coop-host[=port], --coop-join=address[:port].
       LogGameMessage(gllInfo, 'startup', 'Co-op network argument: ' + ParamStr(ArgumentIndex));
+      // A server (p8-autopilot) has no window and no sound.
+      if CoopServerMode then
+        GameHeadless := True;
+    end;
   Randomize;
   Attempt := 0;
   repeat

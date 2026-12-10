@@ -3315,7 +3315,8 @@ function TPlanet.RequestDialog: Boolean;
 var
   Handles: array[0..1] of TGameEventHandle;
 begin
-  if ExitScreenLoop or not GetPlayer.InNormalSpace then
+  // A co-op server's active human is a guest's (p8-autopilot): no planet's call reaches it there.
+  if ExitScreenLoop or Galaxy.IsRemoteHuman(GetPlayer) or not GetPlayer.InNormalSpace then
   begin
     Result := False;
     Exit;

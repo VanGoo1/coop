@@ -152,6 +152,7 @@ type
 
 var
   RetiredTextures: TThreadList;
+  HeadlessNextPresent: QWord;
 
 procedure CollectTextures;
 var
@@ -962,6 +963,13 @@ var
   DestinationPtr: PSDL_Rect;
 begin
   TestCooperativeLevel;
+  // Nobody sees a headless server's frames: one a second keeps the renderer alive.
+  if GameHeadless then
+  begin
+    if GetTickCount64 < HeadlessNextPresent then
+      Exit(0);
+    HeadlessNextPresent := GetTickCount64 + 1000;
+  end;
   Screen := ImageOf(ScreenSurface);
   Screen.Upload;
   Texture := Screen.Handle;

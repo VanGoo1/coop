@@ -238,6 +238,7 @@ function SDL_CondWaitTimeout(Cond: PSDL_Cond; Mutex: PSDL_Mutex; Timeout: Cardin
 function SDL_CreateWindow(Title: PAnsiChar; X, Y, W, H: Integer; Flags: Cardinal): PSDL_Window; cdecl; external SDL2Library;
 procedure SDL_DestroyWindow(Window: PSDL_Window); cdecl; external SDL2Library;
 function SDL_GetCurrentVideoDriver: PAnsiChar; cdecl; external SDL2Library;
+function SDL_GetCurrentAudioDriver: PAnsiChar; cdecl; external SDL2Library;
 function SDL_GetWindowFlags(Window: PSDL_Window): Cardinal; cdecl; external SDL2Library;
 procedure SDL_SetWindowTitle(Window: PSDL_Window; Title: PAnsiChar); cdecl; external SDL2Library;
 procedure SDL_SetWindowPosition(Window: PSDL_Window; X, Y: Integer); cdecl; external SDL2Library;
