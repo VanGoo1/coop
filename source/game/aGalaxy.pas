@@ -857,6 +857,7 @@ var
   // played on a client. Such a human gets no turn in the host's hot-seat round; its orders
   // come over the network before the day (TGalaxy.IsRemoteHuman).
   CoopNetworkHost: Boolean = False;
+  CoopServerMode: Boolean = False;
   // Co-op network client (CoopSession): the other humans play on their own computers.
   CoopNetworkClient: Boolean = False;
 
@@ -1787,6 +1788,30 @@ begin
     SaveEditableState;
 end;
 
+// Ship references are resolved before the save's per-human script owners
+// are known. At that stage a shared station retains only its last binding.
+// Reattach the others once the loaded galaxy and its owners are available.
+procedure RestorePerHumanShipBindings(Loaded: TGalaxy);
+var
+  I, J: Integer;
+  Script: TScript;
+  Binding: TScriptShip;
+begin
+  if Loaded.HumanPlayers.Count < 2 then Exit;
+  for I := 0 to Loaded.Scripts.Count - 1 do
+  begin
+    Script := Loaded.Scripts[I];
+    if (Script.CoopOwner = nil) or not CoopPerHumanScript(Script.ScriptFileName) then Continue;
+    for J := 0 to Script.Ships.Count - 1 do
+    begin
+      Binding := Script.Ships[J];
+      if (Binding.Ship is TPlayer) or (Binding.Ship.ScriptShip = nil) then Continue;
+      if CoopPerHumanScript(TScriptShip(Binding.Ship.ScriptShip).Script.ScriptFileName) then
+        Binding.Ship.ScriptShip := Binding;
+    end;
+  end;
+end;
+
 procedure TGalaxy.LoadFromBuffer(Buffer: TBufEC);
 var
   I, J, K, Count, TemplateIndex, ShipCount: Integer;
@@ -2667,6 +2692,8 @@ begin
     Event.AddData(Ord(ApplyEditableSaveOnLoad));
     Stage := 52;
     aGalaxy.Galaxy := Self;
+    // CoopPerHumanScript uses the active galaxy to distinguish co-op from solo.
+    RestorePerHumanShipBindings(Self);
     for I := 0 to LoadedShips.Count - 1 do
     begin
       Ship := TShip(LoadedShips[I]);
@@ -4130,7 +4157,7 @@ end;
 
 function TGalaxy.IsRemoteHuman(Human: TObject): Boolean;
 begin
-  Result := CoopNetworkHost and (HumanPlayers.IndexOf(Human) > 0);
+  Result := CoopNetworkHost and (HumanPlayers.IndexOf(Human) >= Ord(not CoopServerMode));
 end;
 
 // Checklist p2-jump: ProcessPlayerStarTurn calls this before the day of the humans' stars

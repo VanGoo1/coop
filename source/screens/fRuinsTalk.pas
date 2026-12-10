@@ -621,7 +621,8 @@ begin
       SelectMusic;
       if TemporaryShopSlots <> nil then
         RestoreTemporaryShopStock;
-      CoopRunGlobalScripts(GetPlayer.CurrentStar, 0);
+      if not CoopServerMode then
+        CoopRunGlobalScripts(GetPlayer.CurrentStar, 0);
       PruneExpiredPersistentPlayerMessages;
       BuildTemporaryShopSlotGrid;
     end;
@@ -1498,6 +1499,9 @@ procedure TfRuinsTalk.I_Start;
 var
   Stage: Integer;
 begin
+  // The server keeps the station screen for the day loop. The guest opens
+  // the ranger's dialogue and sends its script steps to be replayed here.
+  if CoopServerMode then Exit;
   Stage := 0;
   try
     if IsTurnCalculationRunningUI then

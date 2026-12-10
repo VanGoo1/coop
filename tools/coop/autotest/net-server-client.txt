@@ -1,0 +1,13 @@
+# p8-spike: each guest receives four days and keeps its assigned ranger.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert humans == 2
+set ranger human
+endturns net:applied >= 4 timeout=600
+waitfor idle
+assert human == $ranger
+assert net:matched >= 4
+assert net:refused == 0
+assert net:mismatched == 0
+end

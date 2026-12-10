@@ -5,7 +5,7 @@ rediscovered. Each item says how it was established. The plan, phases and checkl
 live on [the local plan](PLAN.md); decisions and
 their reasons are in [DECISIONS.md](DECISIONS.md).
 
-Last updated: 2026-12-09 (achievements per human).
+Last updated: 2026-12-10 (built-in server experiment).
 
 ## 1. Workspace
 
@@ -3772,6 +3772,35 @@ Every way into `screenGameEnd` was checked (`grep screenGameEnd`, `GameEndReason
   `net-questres`, `net-conflicts`, `capsule-hotseat`. Network tests cannot run at the same time
   on one PC (one port, 47100): a second host fails to listen and its client joins the first.
 - Days a quest ran in the galaxy (hot-seat, nobody else able to act) are not given back.
+
+### Built-in server experiment (2026-12-10, p8-spike)
+
+- The command-line host accepts `--coop-server`. Both rangers can be guests.
+  The simulation still has an active `GetPlayer` for the original game screens.
+  The server drives End Turn through that screen after publishing the current day
+  and receiving orders from all guests that owe them.
+- First three-process run `20261210-144343-net`: seats 0 and 1 on separate clients,
+  six orders applied, eight matching acknowledgements across days 301–304.
+  The server stopped advancing after both clients left. Yet the server refused
+  seat 0's ranger-centre dialogue on each of the four days (`MS_Begin`, ship context).
+  The state fingerprint alone cannot check dialogue replay.
+- Load order matters for stations bound by two per-human scripts.
+  `TScript.ResolveLoadedReferences` attaches ships before `TGalaxy.LoadScriptOwners`
+  restores the owners. At that point `TShip.SetScriptShip` can retain only the last
+  binding. The load path now restores the per-human bindings at stage 52 when
+  the loaded galaxy is active. The server leaves the station's opening dialogue
+  to its guest.
+- Verified with `net-server-host.txt` and two copies of `net-server-client.txt`
+  (invocation in the host script, run `20261210-145418-net`). All three processes
+  passed. Both guests kept their rangers, six orders were applied and all eight
+  snapshot acknowledgements matched. No order or command was refused. While
+  processing concurrent station dialogues the server still reported a difference
+  in the intermediate scripts fingerprint. The next daily snapshot matched.
+- Dependencies for the next server steps: `ReadRoster`, `PublishRoster` and the
+  lobby Hello still reserve seat 0 for the host. Continuing a save selects human 0
+  and joins guests by name starting at 1. `AutoEndTurn` still needs an active order
+  screen with an enabled button. The server can still open the active ranger's
+  station screen, play films and enter local screen callbacks during a day.
 
 ## 6. Open questions
 

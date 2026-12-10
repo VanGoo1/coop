@@ -773,9 +773,15 @@ begin
         Ship := Galaxy.IdToShip(Cardinal(Step.Arg), False);
         if not (Ship is TShip) then
           Exit(WideFormat('no ship %d', [Cardinal(Step.Arg)]));
-        if (Step.Text = 'binding')
-            and (not (TShip(Ship).ScriptShip is TScriptShip) or (TScriptShip(TShip(Ship).ScriptShip).Script <> Script)) then
-          Exit(WideFormat('ship %d is not bound to %s', [Cardinal(Step.Arg), Step.ScriptName]));
+        if Step.Text = 'binding' then
+        begin
+          if not (TShip(Ship).ScriptShip is TScriptShip) then
+            Exit(WideFormat('ship %d has no script binding for %s', [Cardinal(Step.Arg), Human.Name]));
+          if TScriptShip(TShip(Ship).ScriptShip).Script <> Script then
+            Exit(WideFormat('ship %d for %s: server script %d, client script %d (%s)',
+                [Cardinal(Step.Arg), Human.Name, Galaxy.Scripts.IndexOf(TScriptShip(TShip(Ship).ScriptShip).Script),
+                 Step.Script, Step.ScriptName]));
+        end;
         PublishShip(Script, TShip(Ship), Step.Text = 'binding');
       end;
     stTalkEnter..stTalkClose:

@@ -482,7 +482,7 @@ var
   // taken from each slot and whether it was done (a result sent again is not applied twice);
   // the slots that had a guest in this session; reconnects and links lost.
   ResultPayload: TBufEC = nil;
-  LastSlot: Integer = 0;
+  LastSlot: Integer = -1;
   ResultsResent: Integer;
   // Client: commands the host never answered before a connection was lost (the most at once),
   // made while there was no connection, and the sum already told to the player.
@@ -708,7 +708,12 @@ var
   Colon: Integer;
 begin
   Result := True;
-  if Argument = '--coop-host' then
+  if Argument = '--coop-server' then
+  begin
+    CoopServerMode := True;
+    CoopRole := crHost;
+  end
+  else if Argument = '--coop-host' then
     CoopRole := crHost
   else if Copy(Argument, 1, 12) = '--coop-host=' then
   begin
@@ -1106,11 +1111,22 @@ begin
   Result := False;
 end;
 
+function FirstGuestSlot: Integer;
+begin
+  Result := Ord(not CoopServerMode);
+end;
+
 function FreeSlot: Integer;
 var
-  I: Integer;
+  I, Count: Integer;
 begin
-  for I := 1 to MaxHumanPlayers - 1 do
+  Count := MaxHumanPlayers;
+  if CoopServerMode then
+  begin
+    if PublishedTurn >= 0 then Count := Galaxy.HumanPlayers.Count
+    else Count := CoopNewGamePlayers;
+  end;
+  for I := FirstGuestSlot to Count - 1 do
     if not SlotOccupied(I) then
       Exit(I);
   Result := -1;
@@ -1261,7 +1277,14 @@ begin
   begin
     // The command line's join: back after a lost connection, the same slot.
     Previous := Payload.GetByte;
-    if (Previous > 0) and (Previous < MaxHumanPlayers) then
+    // In Hello, zero means a fresh join. The otherwise unused byte 255
+    // identifies a returning command-line guest that previously owned seat zero.
+    if CoopServerMode and (Previous = 255) then
+    begin
+      ReleaseSlotForReconnect(Peer, 0);
+      Peer.Slot := 0;
+    end
+    else if (Previous > 0) and (Previous < MaxHumanPlayers) then
     begin
       ReleaseSlotForReconnect(Peer, Previous);
       Peer.Slot := Previous;
@@ -1814,7 +1837,7 @@ begin
   Index := Galaxy.HumanPlayers.IndexOf(Human);
   if CoopRole = crHost then
   begin
-    if Index > 0 then
+    if Index >= FirstGuestSlot then
       Result := arRemote;
   end
   else if CoopRole = crClient then
@@ -1832,7 +1855,7 @@ begin
   if Galaxy = nil then
     Exit;
   Index := Galaxy.HumanPlayers.IndexOf(Human);
-  if Index <= 0 then
+  if Index < FirstGuestSlot then
     Exit;
   AchievementLock.Enter;
   try
@@ -2065,7 +2088,7 @@ var
 begin
   Result := 0;
   if Galaxy = nil then Exit;
-  for I := 1 to Galaxy.HumanPlayers.Count - 1 do
+  for I := FirstGuestSlot to Galaxy.HumanPlayers.Count - 1 do
     if (I < MaxHumanPlayers) and SlotWasJoined[I] and not SlotOccupied(I)
         and not TPlayer(Galaxy.HumanPlayers[I]).CoopEnded then
       Result := Result or (1 shl I);
@@ -2082,7 +2105,7 @@ var
   Planets: array[0..MaxHumanPlayers - 1] of Cardinal;
 begin
   if (Galaxy = nil) or (PublishedTurn < 0) or (Galaxy.CurrentTurn <> PublishedTurn) then Exit;
-  Mask := Ord(HostReadyTurn <> PublishedTurn);
+  Mask := Ord(not CoopServerMode and (HostReadyTurn <> PublishedTurn));
   FillChar(Kinds, SizeOf(Kinds), 0);
   FillChar(Planets, SizeOf(Planets), 0);
   Kinds[0] := LocalParked;
@@ -2866,7 +2889,8 @@ begin
       Payload.AddByte(Ord(RoomChoices[RequestedSlot].Race));
       Payload.AddByte(RoomChoices[RequestedSlot].Preset);
     end;
-    Payload.AddByte(LastSlot);
+    if LastSlot = 0 then Payload.AddByte(255)
+    else Payload.AddByte(Max(0, LastSlot));
     Server.Send(cmHello, Payload);
   finally
     Payload.Free;
@@ -4313,7 +4337,7 @@ begin
             if Peer.LinkLost then
               Inc(LinksLost);
             // Host: a guest out of reach during the game (p7-reconnect); its ranger waits for it.
-            if (CoopRole = crHost) and Peer.Welcomed and (Galaxy <> nil) and (Peer.Slot > 0)
+            if (CoopRole = crHost) and Peer.Welcomed and (Galaxy <> nil) and (Peer.Slot >= FirstGuestSlot)
                 and not SlotOccupied(Peer.Slot) then
               AddChatLine(LocalizedText('Coop.GuestLost') + ': ' + ChatSpeaker(Peer.Slot, ''));
             if (CoopRole = crHost) and Peer.Welcomed and not IsTurnCalculationRunning then
@@ -4363,7 +4387,7 @@ begin
             // Back after a lost connection while in a minigame: the host has to know again.
             if LocalParked <> ParkNone then
               SendPark;
-            if LastSlot > 0 then
+            if LastSlot >= 0 then
             begin
               Inc(Reconnects);
               // A minigame's result the host has not answered goes again with its own sequence;
@@ -4561,7 +4585,7 @@ function AutoEndTurn: Boolean;
 var
   Screen: TMessageLoopGI;
   Button: TObjectGI;
-  InDebt: Boolean;
+  InDebt, ServerReady: Boolean;
 begin
   Result := False;
   if (Galaxy = nil) or (GetPlayer = nil) or (AutoEndedTurn = Galaxy.CurrentTurn) then
@@ -4569,7 +4593,9 @@ begin
   // A client's ranger sitting out a quest's days (p5-debt) ends its turns by itself, as a busy
   // hot-seat human does; on the star map StartOrderMode does it.
   InDebt := (CoopRole = crClient) and (GetPlayer.TimeDebt > 0) and (CurrentScreenId <> screenStarMap);
-  if not InDebt and not TurnTimeUp then
+  ServerReady := CoopServerMode and (CoopRole = crHost) and (StatusTurn = Galaxy.CurrentTurn)
+      and (MissingMask = 0) and AnyClientWelcomed;
+  if not InDebt and not ServerReady and not TurnTimeUp then
     Exit;
   if CoopRole = crHost then
   begin
@@ -4588,7 +4614,9 @@ begin
       or not Assigned(TGraphButtonGI(Button).UpCallback) then
     Exit;
   AutoEndedTurn := Galaxy.CurrentTurn;
-  if InDebt then
+  if ServerReady then
+    LogGameMessage(gllInfo, 'net', Format('Server starts day %d: guests ready', [Galaxy.CurrentTurn]))
+  else if InDebt then
   begin
     Inc(DebtEnds);
     LogGameMessage(gllInfo, 'net', WideFormat('%s sits out day %d (time debt %d): End Turn',
@@ -4942,7 +4970,8 @@ begin
   HeldDaysMax := 0;
   ResultWait := False;
   FreeAndNil(ResultPayload);
-  LastSlot := 0;
+  LastSlot := -1;
+  CoopServerMode := False;
   OfflineMask := 0;
   FillChar(SlotResultSequence, SizeOf(SlotResultSequence), 0);
   FillChar(SlotResultDone, SizeOf(SlotResultDone), 0);
