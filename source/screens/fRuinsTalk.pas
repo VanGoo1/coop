@@ -1016,8 +1016,9 @@ begin
   RestoreTemporaryShopStock;
   Player := GetPlayer;
   MainPanel.EndTurnClicked(Sender);
-  // Co-op hot-seat: the turn went to another human, whose screen opens next.
-  if GetPlayer <> Player then
+  // Co-op hot-seat: the turn went to another human, whose screen opens next. A co-op server's
+  // guest took off or undocked in the day: ServerFollowActiveHuman opens its screen.
+  if (GetPlayer <> Player) or (GetPlayer.DockedTo = nil) then
     Exit;
   if ExitCode = 0 then
   begin

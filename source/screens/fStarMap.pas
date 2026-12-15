@@ -237,6 +237,9 @@ type
     // a click on it in talk mode starts one.
     procedure TalkWithShipSoon(Ship: TShip);
     procedure StartPendingTalk(Timer: PCallbackTimerGI; UserData: PtrInt);
+    // Co-op (CoopHails): a hail the network guest's human got during the host's day, shown at its
+    // orders as single play shows it in the day's film; the human's answer (1 accepted, else 0).
+    function RunHailTalk(Ship: TShip; Kind: TTalkKind; Amount: Integer; const Text: WideString): Byte;
     procedure GalaxyClicked(Sender: TObjectGI);
     procedure ShipClicked(Sender: TObjectGI);
     procedure StartOrderMode;
@@ -2871,6 +2874,25 @@ begin
   ScriptDialogIndex := -1;
   TalkScripted := False;
   RunTalkDialogs;
+  ClearPathOverlay(True);
+  GetPlayer.BuildOrderMovementPath(FullPathNodeLimit);
+  BuildShipPathOverlay(GetPlayer, False, '');
+end;
+
+function TfStarMap.RunHailTalk(Ship: TShip; Kind: TTalkKind; Amount: Integer; const Text: WideString): Byte;
+begin
+  TalkShip := Ship;
+  TalkPlanet := nil;
+  CurrentScript := nil;
+  ScriptDialogIndex := -1;
+  TalkScripted := True;
+  TalkType := Kind;
+  TalkAmount := Amount;
+  TalkText := Text;
+  TalkResponse := 0;
+  RunTalkDialogs;
+  TalkScripted := False;
+  Result := TalkResponse;
   ClearPathOverlay(True);
   GetPlayer.BuildOrderMovementPath(FullPathNodeLimit);
   BuildShipPathOverlay(GetPlayer, False, '');

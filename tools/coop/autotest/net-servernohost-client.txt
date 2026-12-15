@@ -1,0 +1,73 @@
+# p8-nohost on a server, guest A (with net-servernohost-host.txt): takes off, lands on a planet of
+# its star, takes the government's text quest (--coop-test-quests) and plays it with random choices
+# while the server plays days for guest B. Back on the planet the newest snapshot loads.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+set me human
+wait 20000                                 # guest B takes its orders back meanwhile
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+wait 15000                                 # the same on guest B's second day
+land gov
+set p target $me
+endturns planet $me == $p timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+govanswer quest                            # a planetary battle first (--coop-test-battles)
+wait 1500
+govanswer declineall
+wait 1500
+govanswer declineallyes
+wait 1500
+waitfor idle
+govanswer quest                            # a text quest (--coop-test-quests)
+wait 1500
+govanswer accept
+wait 1500
+waitfor idle
+assert quests $me == 1
+govanswer exit
+waitfor screen=planet timeout=60
+waitfor idle
+click PP_Hangar
+waitfor screen=hangar
+waitfor idle
+set n net:applied
+click ButTakeOff                           # ends the turn
+waitfor net:applied > $n timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+land quest
+set q target $me
+endturns planet $me == $q timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+set d day
+set n net:applied
+waitfor control=QuestInfo_Run timeout=30
+click QuestInfo_Run
+wait 3000
+questplay screen=quest timeout=60          # ENTER if the game asks first
+assert net:parked == 1
+waitfor net:parkedsnapshots >= 3 timeout=600   # the server played 3 days for guest B meanwhile
+assert net:applied == $n
+questplay screen=planet timeout=900
+waitfor idle
+assert net:parked == 0
+waitfor net:applied > $n timeout=120
+waitfor idle
+assert day > $d
+assert human == $me
+assert net:mismatched == 0
+assert net:refused == 0
+end

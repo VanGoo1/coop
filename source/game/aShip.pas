@@ -843,7 +843,8 @@ uses
   aScript,
   aTranclucator,
   aTransport,
-  aWarrior;
+  aWarrior,
+  CoopHails;
 
 constructor TShip.Create;
 var
@@ -6263,13 +6264,14 @@ begin
   begin
     if TypeId = stRanger then
       (Self as TRanger).AddPirateCareerActivity(2);
-    if (GetPlayer = Target) and not GetPlayer.AutomaticControl then
+    // Co-op (CoopHails): a network guest's human is asked as often as the player.
+    if ((GetPlayer = Target) and not GetPlayer.AutomaticControl) or CoopHailGoesToGuest(Target) then
     begin
-      if GetPlayer.TurnsSinceLastRequest < 7 then
+      if TPlayer(Target).TurnsSinceLastRequest < 7 then
         Exit;
-      GetPlayer.TurnsSinceLastRequest := 0;
-      Inc(GetPlayer.DialogueRequestCount);
-      if GetPlayer.DialogueRequestCount > 1 then
+      TPlayer(Target).TurnsSinceLastRequest := 0;
+      Inc(TPlayer(Target).DialogueRequestCount);
+      if TPlayer(Target).DialogueRequestCount > 1 then
         Exit;
     end;
     if (GetCargoHook <> nil) and (CargoFreeSpace > 20) and (NextRandomUnitFloat(RandomState) > 0.4) and Target.HasCargoGoods then
@@ -6278,7 +6280,8 @@ begin
         Result := True;
       if (GetPlayer.CurrentStar = CurrentStar)
           and (Result or (NextRandomUnitFloat(RandomState) > 0.8))
-          and ((GetPlayer <> Target) or GetPlayer.AutomaticControl) then
+          and ((GetPlayer <> Target) or GetPlayer.AutomaticControl)
+          and not CoopHailGoesToGuest(Target) then
         NotifyCargoDemand(Target, Response);
     end
     else
@@ -6288,7 +6291,8 @@ begin
         Result := True;
       if (GetPlayer.CurrentStar = CurrentStar)
           and (Result or (NextRandomUnitFloat(RandomState) > 0.8))
-          and ((GetPlayer <> Target) or GetPlayer.AutomaticControl) then
+          and ((GetPlayer <> Target) or GetPlayer.AutomaticControl)
+          and not CoopHailGoesToGuest(Target) then
         NotifyMoneyDemand(Target, Response, Amount);
     end;
   end;
@@ -6428,18 +6432,20 @@ begin
                 or not (Target is TNormalShip)
                 or (Target.OwnerId <> oiPirate)) then
         begin
-          if (GetPlayer = Other) and not GetPlayer.AutomaticControl then
+          // Co-op (CoopHails): a network guest's human is asked as often as the player.
+          if ((GetPlayer = Other) and not GetPlayer.AutomaticControl) or CoopHailGoesToGuest(Other) then
           begin
-            if GetPlayer.TurnsSinceLastRequest < 7 then
+            if TPlayer(Other).TurnsSinceLastRequest < 7 then
               Continue;
-            GetPlayer.TurnsSinceLastRequest := 0;
-            Inc(GetPlayer.DialogueRequestCount);
-            if GetPlayer.DialogueRequestCount > 1 then
+            TPlayer(Other).TurnsSinceLastRequest := 0;
+            Inc(TPlayer(Other).DialogueRequestCount);
+            if TPlayer(Other).DialogueRequestCount > 1 then
               Continue;
           end;
           if (Other.BuildAttackRequestResponse(Self, Response, Target) or (NextRandomUnitFloat(RandomState) > 0.8))
               and (GetPlayer.CurrentStar = CurrentStar)
-              and ((GetPlayer <> Other) or GetPlayer.AutomaticControl) then
+              and ((GetPlayer <> Other) or GetPlayer.AutomaticControl)
+              and not CoopHailGoesToGuest(Other) then
           begin
             NotifyAttackRequest(Other, Response, Target);
             Break;
@@ -14837,7 +14843,8 @@ begin
     if (Human.CurrentStar <> CurrentStar) or not Human.InNormalSpace then
       Continue;
     // The talk screen is the active human's; another leader hears it on the radio.
-    if (Human = Leader) and (Human = GetPlayer) and not Human.AutomaticControl and not Leader.NoTalk then
+    if (Human = Leader) and (Human = GetPlayer) and not Human.AutomaticControl and not Leader.NoTalk
+        and not Galaxy.IsRemoteHuman(Human) then
     begin
       ShowPlayerDialogue(tkPartnerBreak, LookupTalkText('Talk.Partner.MateBreak'), 0);
       Human.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
@@ -14863,7 +14870,8 @@ begin
     else
       Path := 'Talk.Partner.MateTheEndLowLeadership';
     // The talk screen is the active human's; another leader hears it on the radio.
-    if (Human = Leader) and (Human = GetPlayer) and not Human.AutomaticControl and not Leader.NoTalk then
+    if (Human = Leader) and (Human = GetPlayer) and not Human.AutomaticControl and not Leader.NoTalk
+        and not Galaxy.IsRemoteHuman(Human) then
     begin
       ShowPlayerDialogue(tkPartnerEnd, LookupTalkText(Path), 0);
       Human.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
@@ -14884,7 +14892,8 @@ begin
     if (Human.CurrentStar <> CurrentStar) or not Human.InNormalSpace then
       Continue;
     // The talk screen is the active human's; another leader hears it on the radio.
-    if (Human = Leader) and (Human = GetPlayer) and not Human.AutomaticControl and not Leader.NoTalk then
+    if (Human = Leader) and (Human = GetPlayer) and not Human.AutomaticControl and not Leader.NoTalk
+        and not Galaxy.IsRemoteHuman(Human) then
     begin
       ShowPlayerDialogue(tkPartnerRiot, LookupTalkText('Talk.Partner.MateRiot'), 0);
       Human.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
@@ -14929,7 +14938,8 @@ begin
     if (Human.CurrentStar <> CurrentStar) or not Human.InNormalSpace then
       Continue;
     // The talk screen is the active human's; another leader hears it on the radio.
-    if (Human = Leader) and (Human = GetPlayer) and not Human.AutomaticControl and not Leader.NoTalk then
+    if (Human = Leader) and (Human = GetPlayer) and not Human.AutomaticControl and not Leader.NoTalk
+        and not Galaxy.IsRemoteHuman(Human) then
     begin
       ShowPlayerDialogue(tkPartnerBreak, LookupTalkText('Talk.Pirate.MateBreakRelation'), 0);
       Human.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
@@ -14950,7 +14960,8 @@ begin
     if (Human.CurrentStar <> CurrentStar) or not Human.InNormalSpace then
       Continue;
     // The talk screen is the active human's; another leader hears it on the radio.
-    if (Human = Leader) and (Human = GetPlayer) and not Human.AutomaticControl and not Leader.NoTalk then
+    if (Human = Leader) and (Human = GetPlayer) and not Human.AutomaticControl and not Leader.NoTalk
+        and not Galaxy.IsRemoteHuman(Human) then
     begin
       ShowPlayerDialogue(tkPartnerBreak, LookupTalkText('Talk.Pirate.MateBreakRating'), 0);
       Human.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
@@ -14976,7 +14987,8 @@ begin
     else
       Path := 'Talk.Pirate.MateTheEndLowLeadership';
     // The talk screen is the active human's; another leader hears it on the radio.
-    if (Human = Leader) and (Human = GetPlayer) and not Human.AutomaticControl and not Leader.NoTalk then
+    if (Human = Leader) and (Human = GetPlayer) and not Human.AutomaticControl and not Leader.NoTalk
+        and not Galaxy.IsRemoteHuman(Human) then
     begin
       ShowPlayerDialogue(tkPartnerEnd, LookupTalkText(Path), 0);
       Human.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);
@@ -14997,7 +15009,8 @@ begin
     if (Human.CurrentStar <> CurrentStar) or not Human.InNormalSpace then
       Continue;
     // The talk screen is the active human's; another leader hears it on the radio.
-    if (Human = Leader) and (Human = GetPlayer) and not Human.AutomaticControl and not Leader.NoTalk then
+    if (Human = Leader) and (Human = GetPlayer) and not Human.AutomaticControl and not Leader.NoTalk
+        and not Galaxy.IsRemoteHuman(Human) then
     begin
       ShowPlayerDialogue(tkPartnerRiot, LookupTalkText('Talk.Pirate.MateRiot'), 0);
       Human.ScriptItemsAct(satOnShipTalkedWithPlayer, Self, nil, 0);

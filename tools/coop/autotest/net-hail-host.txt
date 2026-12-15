@@ -1,0 +1,36 @@
+# p8-nohost, hails to a guest, host side: hostile pirates in the start star (--coop-test-pirates).
+# Once the client (net-hail-client.txt) is in space, the host makes ships hail it in its day (cheat
+# hail): a money demand (the client pays), a truce offer (it takes the money), a joint attack (it
+# declines). The day goes on, the hail waits on the client's human (hails), the client answers it
+# after the day, its answer comes as a command. Runs with:
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-hail-host.txt -ClientScript tools/coop/autotest/net-hail-client.txt -HostArgs '--coop-players=2','--coop-test-pirates'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+cheat money 2 100000
+endturns planet 2 == 0 && docked 2 == 0 timeout=600   # the client has taken off
+set m money 2
+cheat hail 2 money
+endturns money 2 < $m timeout=300          # the client paid after the day
+assert hails 2 == 0
+set m money 2
+cheat hail 2 truce
+endturns money 2 > $m timeout=300          # the client took the truce money
+set c net:commands
+cheat hail 2 attack
+endturns net:commands > $c timeout=300     # the client's answer: declined
+assert hails 2 == 0
+endturns net:clients == 0 timeout=600      # until the client has left
+assert net:refused == 0
+assert net:mismatched == 0
+end

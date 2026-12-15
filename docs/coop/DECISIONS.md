@@ -1131,3 +1131,24 @@ The lobby window depends on the room protocol, not on the server: it reads the r
 messages, on the host as on a guest, so it can be built alongside the server's later steps.
 Stage 8 starts with an experiment (`p8-spike`) that lists what breaks in the host's code without
 a local human.
+
+## 2026-12-15: A ship's hail to a guest is answered after the day (p8-nohost)
+
+In single play a ship's money or goods demand, its truce offer and its call to a joint attack
+open the talk screen in the middle of the day's film, and the day's thread waits for the answer.
+On a host a guest's human sits at another computer: waiting for it would hold every human's day,
+so before this the hail was answered by the AI (a guest's human not active) or refused (a server's
+active guest). The user chose the deferred answer over those two and over holding the day:
+
+- The day goes on; that day the hail counts as not answered yet (the ship acts as on a refusal).
+- The hail is kept on the human (`TPlayer.CoopHails`, saved, so the snapshot carries it) and the
+  guest sees the same talk with the same choices at its orders after the day.
+- Its answer is a command (`ckHailAnswer`), done on both copies by the ranger's own
+  `Build*Response` under `CoopHailReplay`: only what the accepting choice does. It is refused if
+  it is no longer possible (the ship gone or in another star, the money or goods spent); hails
+  not answered before the next day are dropped, and the ship may hail again.
+
+A guest's human is asked no more often than the player (`TurnsSinceLastRequest`). The host's own
+human and every hot-seat human keep the talk in the film. A wingman's break, end or riot reaches a
+guest's leader as radio, as it reaches a hot-seat human who is not active.
+

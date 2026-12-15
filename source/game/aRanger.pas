@@ -230,6 +230,7 @@ uses
   aMyFunction,
   aPlayer,
   aGalaxyEvent,
+  CoopHails,
   GR_Main;
 
 destructor TRanger.Destroy;
@@ -3317,6 +3318,14 @@ var
   end;
 begin
   Result := False;
+  // Co-op (CoopHails): a guest's acceptance after the day; the demand's other effects were done.
+  if CoopHailReplay then
+  begin
+    AcceptMoneyDemand;
+    Result := True;
+    GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, OtherShip, nil, 0);
+    Exit;
+  end;
   if IsHumanPlayer(OtherShip) and (TPlayer(OtherShip).PirateLicenseTicks > 0) then
     LicenseFactor := 1.15
   else
@@ -3326,7 +3335,9 @@ begin
     ReactToExtortionDemand(OtherShip);
   if ((GetPlayer <> OtherShip) or (GetPlayer.AutomaticControl <> False)) and ((EnemyShip = nil) or (CurrentStar <> EnemyShip.CurrentStar)) then
     EnemyShip := OtherShip;
-  if (GetPlayer = Self) and not GetPlayer.AutomaticControl then
+  if CoopDeferHail(Self, OtherShip, Ord(tkMoneyDemand), DemandedAmount, nil) then
+    // A network guest's human answers after the day (CoopHails); for now no answer.
+  else if (GetPlayer = Self) and not GetPlayer.AutomaticControl then
   begin
     if OtherShip.ShowPlayerDialogue(
             tkMoneyDemand,
@@ -3423,11 +3434,21 @@ var
   end;
 begin
   Result := False;
+  // Co-op (CoopHails): a guest's acceptance after the day; the demand's other effects were done.
+  if CoopHailReplay then
+  begin
+    AcceptCargoDemand;
+    Result := True;
+    GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, OtherShip, nil, 0);
+    Exit;
+  end;
   if OtherShip is TRanger then
     ReactToExtortionDemand(OtherShip);
   if ((GetPlayer <> OtherShip) or (GetPlayer.AutomaticControl <> False)) and ((EnemyShip = nil) or (CurrentStar <> EnemyShip.CurrentStar)) then
     EnemyShip := OtherShip;
-  if (GetPlayer = Self) and not GetPlayer.AutomaticControl then
+  if CoopDeferHail(Self, OtherShip, Ord(tkGoodsDemand), 0, nil) then
+    // A network guest's human answers after the day (CoopHails); for now no answer.
+  else if (GetPlayer = Self) and not GetPlayer.AutomaticControl then
   begin
     if OtherShip.ShowPlayerDialogue(tkGoodsDemand, OtherShip.LookupTalkText('Talk.Goods.Send'), 0) <> 0 then
     begin
@@ -3506,10 +3527,24 @@ var
   end;
 begin
   Result := False;
+  // Co-op (CoopHails): a guest's acceptance after the day; the offer's other effects were done.
+  if CoopHailReplay then
+  begin
+    AcceptTrucePayment;
+    Result := True;
+    GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, OtherShip, nil, 0);
+    Exit;
+  end;
   NextDemandTurn := LastPlayerExtortionTurn + 30;
   if OtherShip is TRanger then
     (OtherShip as TRanger).AddTraderCareerActivity(1);
-  if (GetPlayer = Self) and not GetPlayer.AutomaticControl then
+  if CoopHailGoesToGuest(Self) then
+  begin
+    // A network guest's human answers after the day (CoopHails), as often as the player is asked.
+    if TPlayer(Self).TurnsSinceLastRequest >= 7 then
+      CoopDeferHail(Self, OtherShip, Ord(tkTruceOffer), OfferedAmount, nil);
+  end
+  else if (GetPlayer = Self) and not GetPlayer.AutomaticControl then
   begin
     if GetPlayer.TurnsSinceLastRequest < 7 then
       Exit;
@@ -3551,6 +3586,14 @@ function TRanger.BuildAttackRequestResponse(Requester: TShip; var Response: Wide
   end;
 begin
   Result := False;
+  // Co-op (CoopHails): a guest's acceptance after the day; the request's other effects were done.
+  if CoopHailReplay then
+  begin
+    SetJointAttackTarget(Requester, Target);
+    Result := True;
+    GetPlayer.ScriptItemsAct(satOnShipTalkedWithPlayer, Requester, nil, 0);
+    Exit;
+  end;
   if Requester is TRanger then
   begin
     if Target.TypeId in [stRanger..stPirate] then
@@ -3560,7 +3603,9 @@ begin
     else
       (Requester as TRanger).AddPirateCareerActivity(8);
   end;
-  if (GetPlayer = Self) and not GetPlayer.AutomaticControl then
+  if CoopDeferHail(Self, Requester, Ord(tkAttack), 0, Target) then
+    // A network guest's human answers after the day (CoopHails); for now no answer.
+  else if (GetPlayer = Self) and not GetPlayer.AutomaticControl then
   begin
     if Requester.ShowPlayerDialogue(
             tkAttack,

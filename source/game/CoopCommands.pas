@@ -82,6 +82,8 @@ unit CoopCommands;
 //     black hole's) and u8 the GABStatus it gives (2: over, 3: lost; the host resumes the script
 //     as the client's ranger). Hull 0: the arcade was lost; the host leaves 1 point and the
 //     capsule due (TPlayer.CapsuleDue). Made on the day the ranger went into the hole or the script asked.
+//   ckHailAnswer (checklist p8-nohost, CoopHails): u32 id of the ship that hailed the human during
+//     the host's day, u8 the hail (TTalkKind), u8 the answer (0 declined, 1 accepted)
 // A location is u8 kind (1 planet, 2 station, 3 a star's space, 4 docked with a ship that is no
 // station: the Terron, 0 none) and u32 id. A possession is u8 kind:
 //   pkGoods (storage only): u8 good, i32 quantity, i32 cost; else u32 item id, u8 equipped,
@@ -125,6 +127,7 @@ const
   ckMinigameResult = 20;
   ckCapsuleCall = 21;
   ckGameEnd = 22;
+  ckHailAnswer = 23;
 
   // Minigames whose result is a command (ckMinigameResult).
   mgTextQuest = 1;
@@ -271,6 +274,9 @@ procedure WriteCapsuleCall(Buffer: TBufEC; Human: TPlayer);
 // copy: its own (it leaves the game) or, World, the game's for every human.
 procedure WriteGameEnd(Buffer: TBufEC; Human: TPlayer; Reason: Integer; World: Boolean);
 
+// ckHailAnswer: Human's answer to a hail it got during the host's day (CoopHails).
+procedure WriteHailAnswer(Buffer: TBufEC; Human: TPlayer; ShipId: Cardinal; Kind, Answer: Byte);
+
 // The hangar's hull repair (Repair) or refuelling, Price paid.
 procedure WriteHangarService(Buffer: TBufEC; Human: TPlayer; Repair: Boolean; Price: Integer);
 
@@ -403,6 +409,7 @@ uses
   EC_Expression,
   GameDiagnostics,
   CoopEndings,
+  CoopHails,
   aMyFunction,
   Globals,
   GlobalsV,
@@ -572,6 +579,15 @@ begin
   Buffer.AddDWord(Human.Id);
   Buffer.AddInt32(Reason);
   Buffer.AddBoolean(World);
+end;
+
+procedure WriteHailAnswer(Buffer: TBufEC; Human: TPlayer; ShipId: Cardinal; Kind, Answer: Byte);
+begin
+  Buffer.AddByte(ckHailAnswer);
+  Buffer.AddDWord(Human.Id);
+  Buffer.AddDWord(ShipId);
+  Buffer.AddByte(Kind);
+  Buffer.AddByte(Answer);
 end;
 
 procedure WriteHangarService(Buffer: TBufEC; Human: TPlayer; Repair: Boolean; Price: Integer);
@@ -5072,6 +5088,13 @@ begin
           Text := WideFormat('the game ends for every human: ending %d', [Reason])
         else
           Text := WideFormat('the human leaves the game: ending %d', [Reason]);
+      end;
+    ckHailAnswer:
+      begin
+        Id := Buffer.GetUInt32;
+        Good := Buffer.GetByte;
+        Flags := Buffer.GetByte;
+        Result := CoopAnswerHail(Human, Id, Good, Flags, Text);
       end;
   else
     raise Exception.CreateFmt('unknown command %d', [Kind]);

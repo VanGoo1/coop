@@ -1,0 +1,25 @@
+# p8-nohost on a server (--coop-server): no rule makes one human special. Guest A
+# (net-servernohost-client.txt) takes a text quest and plays it: the days go on for guest B
+# (net-servernohost-client2.txt) without waiting for it. Before that, guest B sends its orders,
+# takes them back and sends them again. Runs with:
+# ./tools/coop/run-net.ps1 -Clients 2 -HostArgs '--coop-server','--coop-players=2','--coop-test-battles','--coop-test-quests' -ClientArgs '--coop-test-battles','--coop-test-quests' -HostScript tools/coop/autotest/net-servernohost-host.txt -ClientScript tools/coop/autotest/net-servernohost-client.txt -Client2Script tools/coop/autotest/net-servernohost-client2.txt -TimeoutSeconds 2400
+waitfor screen=mainmenu timeout=120
+waitfor net:clients == 2 timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300
+click Ok
+waitfor net:acked >= 2 timeout=600
+waitfor net:withdrawn >= 1 timeout=600     # guest B took its orders back once
+waitfor net:parked >= 1 timeout=1500       # guest A is in its quest
+waitfor net:parkdays >= 3 timeout=900      # days that did not wait for it
+waitfor net:parked == 0 timeout=1500       # the quest is over
+waitfor net:clients == 0 timeout=900
+assert net:rejected == 0
+assert net:refused == 0
+assert net:mismatched == 0
+end

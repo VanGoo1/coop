@@ -1,0 +1,32 @@
+# p8-nohost, hails on a server, a guest's side (with net-serverhail-host.txt): takes off, ends its
+# turns until a ship's hail opens the talk at its orders, accepts it, and plays four more days
+# (the test pirates' own demands come the same way; it declines them).
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+set me human
+wait 3000
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+endturns talk timeout=600                  # the hail
+waitfor idle
+wait 1500
+answers
+shot guest-hail
+set m money $me
+talkanswer AcceptScriptedConversation
+wait 1000
+endturns nodialog timeout=60               # the test pirates' own demands may follow: declined
+waitfor idle
+assert money $me != $m                     # paid, or got the truce money
+set n net:applied
+endturns net:applied > $n + 4 timeout=300
+waitfor idle
+assert human == $me
+assert net:refused == 0
+assert net:mismatched == 0
+end

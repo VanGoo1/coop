@@ -93,6 +93,9 @@ unit CoopAutotest;
 //   cheat deadline <human> <days>  its quests that fail on their day end that many days from now
 //   cheat dominate <human>         the Klissans take its star's inhabited planets (no ships; the
 //                                  star's next day gives them back)
+//   cheat hail <human> <money|goods|truce|attack>   in the next day the nearest ship of its star
+//                                  (a pirate first) hails it (CoopHails): a network guest's human
+//                                  answers after the day
 //   cheat satellite <human>        a satellite into the hold
 //   cheat loot <human>             a stack of 4 protoplasm found on the planet where it is landed
 //   cheat questdays <n>            the open text quest takes n days, as its steps with days do
@@ -190,7 +193,7 @@ unit CoopAutotest;
 //   loadsave <name>                in the save list opened for loading: select that save, press Load
 //   log <text>
 //   end                            exit code 0; a failed command exits with 3
-// Conditions: idle, dialog, nodialog, message <substring>, screen=<name|id>, screen!=<name|id>, control=<name>, or
+// Conditions: idle, dialog, nodialog, talk (the talk screen is open), message <substring>, screen=<name|id>, screen!=<name|id>, control=<name>, or
 // <value> <op> <value> with op one of == != < > <= >=; "a && b" needs both, "a || b" either
 // (|| binds looser, no brackets). A value is a number, $<var>, a global
 // (day, human, humans, screen) or a human's field: money, cargo (free space), items,
@@ -210,7 +213,7 @@ unit CoopAutotest;
 // More human fields: ended (the ending it left the game with, CoopEndings; 0 plays on); global:
 // gameover (the ending of the game for every human, 0 none), videos (a script's videos queued or
 // playing).
-// More human fields: piraterank (its pirate rank, 0..7), questsdone (its government quests done and
+// More human fields: hails (ships' hails it answers after the day, CoopHails); piraterank (its pirate rank, 0..7), questsdone (its government quests done and
 // not yet turned in), questnews (galaxy news in its messages naming the planet of a government quest
 // any human has or had).
 // More human fields: pirateclan (1: in the pirate clan), relation (of the planet where it is landed to it, -1 if none), battles
@@ -267,7 +270,7 @@ implementation
 uses
   Classes, SysUtils, Types, EC_Buf, ab_MainForm, ab_Ship, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
   GI_MessageBox, GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, CoopTeamJournal, CoopEndings, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
-  fRuinsTalk, fSaveManager, aSaveLoad, EC_Str, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot, aScriptFun, ab_Hit, EC_Struct, Achievements, CoopTeamSummary, CoopNet;
+  fRuinsTalk, fSaveManager, aSaveLoad, EC_Str, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot, aScriptFun, ab_Hit, EC_Struct, Achievements, CoopTeamSummary, CoopNet, CoopHails;
 
 type
   // cheat questend: the quest ends a moment later on the quest screen's own timer, as a click on
@@ -593,7 +596,15 @@ var
 begin
   if (Galaxy = nil) or CoopSnapshotLoadPending then
     raise ENoGalaxy.Create('no galaxy');
-  Index := StrToInt(Text);
+  // $var: a number set before (e.g. set me human).
+  if (Text <> '') and (Text[1] = '$') then
+  begin
+    if Vars.IndexOfName(LowerCase(Copy(Text, 2, MaxInt))) < 0 then
+      raise Exception.CreateFmt('unknown variable %s', [Text]);
+    Index := StrToInt(Vars.Values[LowerCase(Copy(Text, 2, MaxInt))]);
+  end
+  else
+    Index := StrToInt(Text);
   if (Index < 1) or (Index > Galaxy.HumanPlayers.Count) then
     raise Exception.CreateFmt('no human %d', [Index]);
   Result := TPlayer(Galaxy.HumanPlayers[Index - 1]);
@@ -1386,6 +1397,8 @@ begin
     Result := Human.TimeDebt
   else if Field = 'capsule' then
     Result := Human.CapsuleDay
+  else if Field = 'hails' then
+    Result := Length(Human.CoopHails)
   else if Field = 'capsuledue' then
     Result := Ord(Human.CapsuleDue)
   else if Field = 'carrier' then
@@ -1521,7 +1534,7 @@ begin
   Result := (Field = 'money') or (Field = 'race') or (Field = 'career') or (Field = 'pirateclan') or (Field = 'piraterank') or (Field = 'ended') or (Field = 'cargo') or (Field = 'items') or (Field = 'exp') or (Field = 'rank')
       or (Field = 'place') or (Field = 'messages') or (Field = 'events') or (Field = 'quests') or (Field = 'questsdone') or (Field = 'questnews') or (Field = 'ownnews') or (Field = 'othernews') or (Field = 'questplanet')
       or (Field = 'journal') or (Field = 'news') or (Field = 'star') or (Field = 'docked') or (Field = 'debt') or (Field = 'capsule')
-      or (Field = 'capsuledue') or (Field = 'carrier')
+      or (Field = 'capsuledue') or (Field = 'carrier') or (Field = 'hails')
       or (Field = 'planet') or (Field = 'target') or (Field = 'inrange') or (Field = 'traders') or (Field = 'hull') or (Field = 'fuel')
       or (Field = 'equipped') or (Field = 'artefacts') or (Field = 'shop')
       or (Field = 'stored') or (Field = 'units') or (Field = 'goods') or (Field = 'skills') or (Field = 'freeexp')
@@ -2423,6 +2436,8 @@ begin
       Exit(DialogOpen);
     if Head = 'nodialog' then
       Exit(not DialogOpen);
+    if Head = 'talk' then
+      Exit(TalkOpen);
     if Head = 'message' then
       Exit((TopLoop is TMessageBoxGI) and
           (Pos(Describe(Words, 1), UTF8Encode(TMessageBoxGI(TopLoop).MessageText)) > 0));
@@ -3455,6 +3470,21 @@ begin
         SetQuestDeadlines(HumanAt(Words[2]), StrToInt(Words[3]))
       else if LowerCase(Words[1]) = 'dominate' then
         DominateHumanStar(HumanAt(Words[2]))
+      else if LowerCase(Words[1]) = 'hail' then
+      begin
+        CoopTestHailHuman := HumanAt(Words[2]);
+        if LowerCase(Words[3]) = 'money' then
+          CoopTestHailKind := Ord(tkMoneyDemand)
+        else if LowerCase(Words[3]) = 'goods' then
+          CoopTestHailKind := Ord(tkGoodsDemand)
+        else if LowerCase(Words[3]) = 'truce' then
+          CoopTestHailKind := Ord(tkTruceOffer)
+        else if LowerCase(Words[3]) = 'attack' then
+          CoopTestHailKind := Ord(tkAttack)
+        else
+          raise Exception.Create('cheat hail: money, goods, truce or attack');
+        TestLog('  the hail comes in the next day');
+      end
       else if LowerCase(Words[1]) = 'fuel' then
       begin
         HumanAt(Words[2]).GetFuelTanks.Fuel := StrToInt(Words[3]);

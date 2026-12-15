@@ -1,0 +1,39 @@
+# p8-nohost on a server, guest B (with net-servernohost-host.txt): on its second day its orders are
+# sent, taken back (ESC in the waiting dialog) and sent again; then it ends its turns while guest A
+# plays its text quest.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+set me human
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+set r net:ready
+set a net:applied
+click PM_EndTurn
+waitfor net:ready > $r timeout=30
+wait 1500
+key ESC                                    # Cancel: take the orders back
+waitfor net:withdrawn >= 1 timeout=30
+waitfor screen=starmap timeout=60
+waitfor idle
+assert net:applied == $a
+set r net:ready
+click PM_EndTurn
+waitfor net:ready > $r timeout=30
+waitfor net:applied > $a timeout=300
+waitfor idle
+endturns net:parkedmask > 0 timeout=1500  # until guest A is in its quest
+set a net:applied
+endturns net:applied > $a + 4 timeout=900  # days that do not wait for guest A
+endturns net:parkedmask == 0 timeout=1500  # until its quest is over
+waitfor idle
+assert human == $me
+assert net:withdrawn == 1
+assert net:mismatched == 0
+assert net:refused == 0
+end

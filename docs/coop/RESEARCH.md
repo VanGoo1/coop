@@ -3861,6 +3861,40 @@ Every way into `screenGameEnd` was checked (`grep screenGameEnd`, `GameEndReason
   checked by `--load`: run `20261210-174333-net` loaded the save that crashed, opened the
   star map ("the save's screen 20 is not ...'s") and played 4 days with both guests.
 
+### No host rules (2026-12-15, p8-nohost)
+
+- The talks a day starts for a human: `TRanger.Build{Money,Cargo}ExtortionResponse` (a ship's
+  demand, `TShip.TryExtortShip`), `BuildTrucePaymentResponse` (the truce offers of
+  `aRanger`, `aPirate`, `aTransport`) and `BuildAttackRequestResponse` (the joint attack loop
+  of `aShip`) open `ShowPlayerDialogue` only for `GetPlayer`; any other human's ranger takes the
+  AI branch. The partner talks (`NotifyPartnerBreak` and the like) do the same with radio for
+  the others. `TryExtortShip` and the attack loop throttle only `GetPlayer`
+  (`TurnsSinceLastRequest < 7`, one request a day).
+- Now a guest's human (`CoopHailGoesToGuest`: remote, not automatic, flying, not in its capsule
+  or out of the game) gets the hail deferred (`CoopHails`, DECISIONS.md 2026-12-15) and the same
+  throttle as the player; the radio of its demand is not sent (it has no answer yet). The
+  pre-branch effects (`ReactToExtortionDemand`, `EnemyShip`, career points) happen on the day;
+  the replayed answer only runs the nested `Accept*` and `satOnShipTalkedWithPlayer`.
+- On the guest the talk opens from the session's tick at rest in order mode (`ShowHail`, before
+  `AutoEndTurn`) through `TfStarMap.RunHailTalk` (`TalkScripted`, `TalkType`, `TalkAmount`,
+  `TalkText` as `ShowPlayerDialogue` sets them), with `DialogTraceEnabled` off: the answer is a
+  command, not talk steps. `ShouldContinuePlayerTravel` stops a guest's long flight while a hail
+  waits. The host drops unanswered hails in `AwaitRemoteOrders` after the commands.
+- Test aid `cheat hail <human> <money|goods|truce|attack>`: the next `TGalaxy.NextDay` makes the
+  nearest ship with no truce hail the human. `net-hail` (normal host, run `20261215-112632-net`)
+  and `net-serverhail` (server, its active guest hailed: before, refused) pass.
+- A server whose screen follows a landed guest (`ServerFollowActiveHuman`) pressed End Turn on
+  the planet screen; the guest took off in that day and `TfPlanet.RefreshPlanetInfo` read the
+  nil `CurrentPlanet` (access violation, run `20261215-113056-net`). The End Turn handlers of
+  the planet, uninhabited planet, government, station and hangar screens now stop when the
+  human has left the place in the day; the follower opens its screen before the next day.
+- The host's parked mask (`HostParkedMask`, p5-parked) has the host's own human at bit 0, and
+  `AwaitRemoteOrders` (`ParkDays`, the log line) and `OthersParked` (the banner) dropped that bit.
+  On a server slot 0 is a guest's: its minigame went uncounted and unnamed. They drop it only on
+  a normal host now.
+- Script `Dialog()` with a ship or planet during the day for a guest's human is still refused
+  (`OpenPlayerConversation`, `TPlanet.RequestDialog`): see open questions.
+
 ## 6. Open questions
 
 - Whether a 32-bit host's snapshot loads in a 64-bit client (the other way works,
@@ -3868,6 +3902,7 @@ Every way into `screenGameEnd` was checked (`grep screenGameEnd`, `GameEndReason
 - Two processes with separate profiles work on one PC (section 3). Two visible,
   simultaneously usable game windows still need a desktop test (`p0-window`).
 - Linux/macOS battles: Wine or automatic victory (`rh-nonwin`).
-- Talks and planet dialogues a day starts (`TShip.RequestDialog`, `TPlanet.RequestDialog`) for a
-  client's human: the host computes the day, and the request checks the host's `GetPlayer`.
-  On a server they are refused (p8-autopilot); a client's human on a normal host gets none.
+- Script dialogues a day starts (`Dialog()` through `TShip.OpenPlayerConversation(False)`,
+  `TPlanet.RequestDialog`) for a guest's human: still refused, on a normal host and on a server
+  (p8-autopilot). The ships' own hails are deferred since p8-nohost; a script's dialogue would
+  need its script, dialogue and ship carried to the guest and its answers traced back.

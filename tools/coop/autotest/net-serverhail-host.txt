@@ -1,0 +1,30 @@
+# p8-nohost, hails on a server (--coop-server, no ranger of its own): both humans are guests'.
+# Once both are in space, a ship hails human 1 in the server's day (a money demand), then human 2
+# (a truce offer). The day goes on; each guest answers its hail after the day, the server takes
+# the answer as a command. Before p8-nohost the server refused a hail to its active human.
+# run-net.ps1 -Clients 2 -HostArgs '--coop-server','--coop-players=2','--coop-test-pirates' -HostScript tools/coop/autotest/net-serverhail-host.txt -ClientScript tools/coop/autotest/net-serverhail-client.txt
+waitfor screen=mainmenu timeout=120
+waitfor net:clients == 2 timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300
+click Ok
+waitfor net:acked >= 2 timeout=600
+cheat money 1 100000
+cheat money 2 100000
+waitfor planet 1 == 0 && docked 1 == 0 && planet 2 == 0 && docked 2 == 0 timeout=600
+set m money 1
+cheat hail 1 money
+waitfor money 1 < $m timeout=300           # guest 1 paid after the day
+set m money 2
+cheat hail 2 truce
+waitfor money 2 > $m timeout=300           # guest 2 took the truce money
+waitfor net:clients == 0 timeout=600
+assert net:rejected == 0
+assert net:refused == 0
+assert net:mismatched == 0
+end

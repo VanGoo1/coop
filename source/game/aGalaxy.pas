@@ -1024,7 +1024,8 @@ uses
   GlobalsV,
   GR_GraphBuf,
   Math,
-  SysUtils;
+  SysUtils,
+  CoopHails;
 
 // Co-op: a message for every human, e.g. news of the shared war. With no human known it goes
 // to the active box, as AddOrUpdatePlayerBubble does.
@@ -2967,6 +2968,7 @@ var
   SavedOwner: TObject;
 begin
   Stage := 0;
+  CoopRunTestHail;
   if GetPlayer <> nil then
     try
       Ratio := GetCoalitionToPirateSystemRatio / GalaxyDifficultyTuning[DifficultyLevels[0]].CoalitionToPirateBalanceRatio;
@@ -3756,6 +3758,9 @@ begin
   end;
   Buffer.AddBoolean(CoopGameOver);
   Buffer.AddInt32(CoopGameOverReason);
+  // DECISIONS.md 2026-12-15 (CoopHails): the hails each human answers after the day.
+  for I := 0 to HumanPlayers.Count - 1 do
+    SaveCoopHails(Buffer, TPlayer(HumanPlayers[I]));
 end;
 
 // Checklist p6-owner: each script's owner in Scripts order (the human's ship id, 0 for a script
@@ -4560,6 +4565,11 @@ begin
     CoopGameOver := Buffer.GetBoolean;
     CoopGameOverReason := Buffer.GetInt32;
   end;
+  for I := 0 to HumanPlayers.Count - 1 do
+    SetLength(TPlayer(HumanPlayers[I]).CoopHails, 0);
+  if not Buffer.IsAtEnd then
+    for I := 0 to HumanPlayers.Count - 1 do
+      LoadCoopHails(Buffer, TPlayer(HumanPlayers[I]));
   // Stage 48 refreshed only the active player's star (the global Galaxy is not set during
   // the load, so TStar.RefreshMovementStepParameters cannot see the other humans).
   for I := 0 to HumanPlayers.Count - 1 do
@@ -7691,6 +7701,13 @@ begin
   if PlayerStar.KeepFilmRunning then
   begin
     Result := True;
+    Exit;
+  end;
+  // Co-op (CoopHails): a network guest's human stops for the hails of the host's day, as the
+  // player's flight stops in the film for the talk.
+  if CoopNetworkClient and (Length(GetPlayer.CoopHails) > 0) then
+  begin
+    Result := False;
     Exit;
   end;
   // Co-op hot-seat: every day waits for the orders of all humans, so a long flight does

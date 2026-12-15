@@ -1,0 +1,51 @@
+# p8-nohost, hails to a guest, client side (with net-hail-host.txt): the second human takes off and
+# ends its turns. Each hail of the host's day opens the talk at its orders after the day: it pays
+# the money demand, takes the truce money, declines the joint attack.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+wait 5000                                  # the host has made its changes by now
+cheat money 2 100000
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+set m money 2
+endturns talk timeout=300                  # the money demand
+waitfor idle
+wait 1500
+answers
+shot client-hail-money
+talkanswer AcceptScriptedConversation
+waitfor nodialog timeout=60
+waitfor idle
+assert money 2 < $m                        # paid on this copy at once
+assert hails 2 == 0
+set m money 2
+endturns talk timeout=300                  # the truce offer
+waitfor idle
+wait 1500
+answers
+shot client-hail-truce
+talkanswer AcceptScriptedConversation
+waitfor nodialog timeout=60
+waitfor idle
+assert money 2 > $m
+endturns talk timeout=300                  # the joint attack
+waitfor idle
+wait 1500
+answers
+shot client-hail-attack
+talkanswer FastExit
+waitfor nodialog timeout=60
+waitfor idle
+set n net:applied
+endturns net:applied > $n timeout=300
+waitfor idle
+assert net:mismatched == 0
+assert net:refused == 0
+end

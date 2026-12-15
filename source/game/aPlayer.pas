@@ -85,6 +85,15 @@ type
 
   TStorageItemColumnTable = array[1..2] of TStorageItemColumns;
 
+  // A hail the human answers after the day (CoopHails).
+  TCoopHail = record
+    Kind: Byte;          // TTalkKind: tkMoneyDemand, tkGoodsDemand, tkTruceOffer, tkAttack
+    ShipId: Cardinal;    // the ship that hailed
+    TargetId: Cardinal;  // tkAttack: the ship to attack together, else 0
+    Amount: Integer;     // tkMoneyDemand: the money asked, tkTruceOffer: the money offered
+    Day: Integer;        // Galaxy.CurrentTurn when it hailed
+  end;
+
   TPlayer = class(TRanger)
     InPrison: Boolean;
     TalkLocked: Boolean;
@@ -199,6 +208,10 @@ type
     // Busy for good (TGalaxy.IsHumanBusy). Saved at the end of the co-op block.
     CoopEnded: Boolean;
     CoopEndReason: Integer;
+    // Co-op (DECISIONS.md 2026-12-15, checklist p8-nohost): ships that hailed this network guest's
+    // human during the host's day (a demand, a truce offer, a joint attack) and wait for its answer
+    // (CoopHails). Saved at the end of the co-op block; dropped when the next day starts.
+    CoopHails: array of TCoopHail;
     procedure ClearOldQuests;
     procedure SaveToBuffer(Buffer: TBufEC); override;
     procedure LoadFromBuffer(Buffer: TBufEC; Galaxy: TGalaxy); override;

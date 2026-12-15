@@ -360,6 +360,7 @@ uses
   CoopFilms,
   CoopHotSeat,
   CoopEndings,
+  CoopHails,
   CoopNet,
   CoopOrders,
   fCoopChat,
@@ -2447,7 +2448,8 @@ end;
 function OthersParked: Byte;
 begin
   Result := ParkedMask;
-  if CoopRole = crHost then
+  // A server's slot 0 is a guest's (p8-nohost).
+  if (CoopRole = crHost) and not CoopServerMode then
     Result := Result and not 1
   else if Slot >= 0 then
     Result := Result and not (1 shl Slot);
@@ -2878,6 +2880,7 @@ end;
 procedure AwaitRemoteOrders;
 var
   StartedAt: QWord;
+  Parked: Byte;
 begin
   if (CoopRole <> crHost) or (Peers = nil) or (Galaxy = nil) or AwaitingOrders then
     Exit;
@@ -2904,16 +2907,22 @@ begin
       if ExitScreenLoop then Exit;
       LogGameMessage(gllInfo, 'net', Format('Day %d waited %d ms for orders', [Galaxy.CurrentTurn, GetTickCount64 - StartedAt]));
     end;
-    if HostParkedMask and not 1 <> 0 then
+    // The guests in a minigame; a server's slot 0 is a guest's too (p8-nohost).
+    Parked := HostParkedMask;
+    if not CoopServerMode then
+      Parked := Parked and not 1;
+    if Parked <> 0 then
     begin
       Inc(ParkDays);
       LogGameMessage(gllInfo, 'net', WideFormat('Day %d starts without the rangers in a minigame: %s',
-          [Galaxy.CurrentTurn, SlotNames(HostParkedMask and not 1)]));
+          [Galaxy.CurrentTurn, SlotNames(Parked)]));
     end;
     // From here no client takes its orders back (HostWithdraw).
     DayStartedTurn := Galaxy.CurrentTurn;
     // A client's commands come before its orders, so they are done before its ship moves.
     ApplyRemoteCommands;
+    // Hails its human did not answer meanwhile (CoopHails) go; the day may bring new ones.
+    CoopDropHails;
     ApplyRemoteOrders;
     // After the commands: a minigame's result (a command) comes before the client's way back
     // (cmPark, taken at once), and it gives back held days of the quest's own.
@@ -4720,6 +4729,55 @@ begin
   TGraphButtonGI(Button).UpCallback(Button);
 end;
 
+// Checklist p8-nohost (CoopHails): a hail the client's human got during the host's day, shown at its
+// orders on the star map, one at a time. The answer is done on this copy and sent as a command; a
+// ship gone from the star meanwhile is declined with no talk.
+function ShowHail: Boolean;
+var
+  Hail: TCoopHail;
+  Ship, Target: TShip;
+  Answer: Byte;
+  Text: UnicodeString;
+  Command: TBufEC;
+  TraceWas: Boolean;
+begin
+  Result := False;
+  if (CoopRole <> crClient) or (Galaxy = nil) or (GetPlayer = nil) or (Length(GetPlayer.CoopHails) = 0) then
+    Exit;
+  if (CurrentScreenId <> screenStarMap) or (StarMapScreen.Mode <> smmOrders) or not OrdersAtRest
+      or (SubmittedTurn = Galaxy.CurrentTurn) or (Pending <> nil) or (Loading <> nil) or ResultWait then
+    Exit;
+  Result := True;
+  Hail := GetPlayer.CoopHails[0];
+  Text := CoopHailCheck(GetPlayer, Hail, Ship, Target);
+  Answer := 0;
+  if (Ship <> nil) and GetPlayer.InNormalSpace and Ship.InNormalSpace and (Ship.CurrentStar = GetPlayer.CurrentStar)
+      and ((Hail.Kind <> Ord(tkAttack)) or (Target <> nil)) then
+  begin
+    LogGameMessage(gllInfo, 'net', WideFormat('Day %d: %s from %s, made on day %d, shown', [
+        Galaxy.CurrentTurn, CoopHailKindName(Hail.Kind), Ship.GetFullName(' '), Hail.Day]));
+    // The talk is the command below, not the talk screen's steps (CoopDialogs).
+    TraceWas := DialogTraceEnabled;
+    DialogTraceEnabled := False;
+    try
+      Answer := StarMapScreen.RunHailTalk(Ship, TTalkKind(Hail.Kind), Hail.Amount, CoopHailText(Ship, Target, Hail));
+    finally
+      DialogTraceEnabled := TraceWas;
+    end;
+  end;
+  if not CoopAnswerHail(GetPlayer, Hail.ShipId, Hail.Kind, Answer, Text) then
+    Answer := 0;
+  LogGameMessage(gllInfo, 'net', 'Hail: ' + Text);
+  StarMapScreen.MainPanel.RefreshMoneyAndCargo;
+  Command := TBufEC.Create;
+  try
+    WriteHailAnswer(Command, GetPlayer, Hail.ShipId, Hail.Kind, Answer);
+    SendCommand(Command, WideFormat('answer %d to the %s of ship %d', [Answer, CoopHailKindName(Hail.Kind), Hail.ShipId]));
+  finally
+    Command.Free;
+  end;
+end;
+
 { one planetary battle per planet (checklist p5-lock) }
 
 function CoopPlanetBattleHolder: UnicodeString;
@@ -4909,6 +4967,8 @@ begin
     WaitForOrders;
     Exit;
   end
+  else if ShowHail then
+    Exit
   else if AutoEndTurn then
     Exit
   else if (CurrentScreenId in [screenStarMap, screenRuinsTalk, screenPlanet, screenPlanetNO,
