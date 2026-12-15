@@ -3937,6 +3937,59 @@ The server has no window of its own to play from, so its administrator works fro
   `"` and `:`. A text with a placeholder must be filled with `UnicodeStringReplace`: FPC's
   `StringReplace` takes AnsiString and turns Cyrillic into `?`.
 
+### Server launch from the lobby (2026-12-15, p8-launch)
+
+The lobby's "Create game" no longer hosts in the player's process: it starts a server and joins it
+as a guest (`CoopServerLaunch.pas`). `--coop-lobby-host` keeps the old in-process host (slot 0 the
+player's); `run-net.ps1 -Lobby` passes it to the host copy unless `-LaunchServer` (or a
+`--coop-server` host). Only on Windows; elsewhere the lobby hosts in process as before.
+
+- **The process.** The same `Rangers.exe` (`ParamStr(0)`, `CreateProcessW`, no handles
+  inherited), with `--game-dir=<current dir>`, `--user-dir=<player profile>\CoopServer`,
+  `--language`, `--coop-server` (headless by itself: dummy video and audio), `--coop-owner=<pid>`,
+  `--coop-turn-timer`, `--coop-admin-key=<16 hex digits, random>`, `--coop-save-dir=<player
+  profile>\Save`, and `--coop-players=N` or `--load=<save>`. Before the start the player's
+  `CFG.TXT` and `newgame.txt` are copied into the server's profile (mods, options). The server's
+  own log, settings and autosaves stay in `CoopServer\`. Measured: from Create to the server
+  listening about 0.3 s; a guest that connects first is retried until it listens.
+- **pid file** `CoopServer\server.pid`: line 1 the process id, line 2 the admin key. "Running" =
+  that process is alive and its image is this game's exe (`QueryFullProcessImageNameW`), so a
+  reused pid does not count. Create with one still running asks "stop it?" (TerminateProcess);
+  the Join tab and the lobby's own join take the key from the file, so the player's game is the
+  administrator, a game restarted after a crash too. A taken port 47100 (another host) is told
+  before anything starts.
+- **New campaign.** The player's lobby waits on the room as a guest. When every slot has a name
+  (`cmLobbyRoster`: first slot 0, not a save's room) its Accept opens the player's own New Game
+  screen with `CoopServerSetup`: its Ok writes `newgame.txt` as usual, sends it
+  (`cmServerStart`, kind 43, protocol 39: u32 bytes, the file) and goes back to the main menu,
+  which keeps the room (`CoopKeepMenuRoom`: `LeaveCoopRoom` does nothing once) and reopens the
+  lobby by a timer. The server takes it only from its administrator, only in a full new-campaign
+  room with no galaxy (else `arDenied` / `arBusy`): the bytes become its `newgame.txt`,
+  `NewGameSettingsConfig` is reloaded, its main menu opens `screenNewGame` (Tick), the screen
+  presses Ok itself every 0.5 s while `CoopServerStartPending` (twice with the extended rules),
+  and the introduction goes on when the galaxy is made. The race, career and name of that screen
+  are not used: every ranger is a guest's lobby choice. Measured: Ok to the first snapshot 9 s.
+- **Saved game.** Create + "Load game" opens the save list; its Load starts the server with the
+  file (`CoopLobbyTakesSave`) instead of loading, and the main menu reopens the lobby to join it.
+  The server opens a save's room after the load (p7-save), and the guests are seated by name.
+  A server started with `--load` listens only once the save is loaded (`Rangers.dpr` skips
+  `StartCoopSession`; `CoopAfterGameLoaded` opens the room): before that it had a new campaign's
+  room, which refused the creator's slot ("ranger slot unavailable"), and a refused guest stops
+  trying. A guest that connects before the port is open is retried.
+- **Admin saves** go to the player's `Save` folder (`--coop-save-dir`), made if missing: a fresh
+  profile has none until its first save, and the save thread failed with OS error 3 while `/save`
+  had already answered "saved" (it is queued, `SaveWriter`).
+- **Coming back.** A guest whose name a begun campaign has is seated on that ranger whatever slot
+  it asks (`HostHello`: `ContinueRoom or RoomLocked`; the race and career are no longer compared).
+  So after a crash, or after leaving the game, the player joins `127.0.0.1` with the same name.
+- **End.** Leaving the game (game menu, Exit) on the game that started the server asks whether to
+  stop it: yes sends `/stop` and waits up to 6 s for the process (then TerminateProcess); no
+  leaves it playing for the others. A server with `--coop-owner` ends by itself after 300 s with
+  no welcomed guest (`--coop-owner-idle=<s>`, forwarded by the player's game to the server it
+  starts, for tests); this counts from its start too, so a server nobody joined does not stay.
+  The lobby's Back before the game ends the server it started.
+- Test: `net-launch-*.txt` (`run-net.ps1 -Lobby -LaunchServer`).
+
 ## 6. Open questions
 
 - Whether a 32-bit host's snapshot loads in a 64-bit client (the other way works,

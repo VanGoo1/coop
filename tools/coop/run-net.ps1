@@ -15,7 +15,11 @@ both scripts passed. Documents\SpaceRangersHD is not used.
 -Client32 runs the client from the 32-bit build (python tools/build.py --target=win32), to
 check that snapshots of a 64-bit host load in a 32-bit client.
 -Lobby opens both copies at the ordinary main menu without network arguments. The lobby
-uses port 47100 and the scripts (or players with -Interactive) create and join the room.
+uses port 47100 and the scripts (or players with -Interactive) create and join the room. The
+host's "Create game" hosts in its own process (--coop-lobby-host) unless -LaunchServer: then it
+starts a server in a hidden process (profile host\CoopServer, checklist p8-launch) and joins it
+as a guest; the server must end by itself before the timeout (give the host '--coop-owner-idle=<s>'),
+its log is printed as "server".
 -Clients 2..3 starts that many clients (profiles client, client2, client3), all with
 -ClientScript and -ClientArgs, for 3-4 players (checklist p4-soak).
 -Client2Script gives the second client its own script (the others keep -ClientScript), for tests
@@ -30,7 +34,7 @@ you play the client's planetary battle (net-manual-*.txt, with -Visible).
 ./tools/coop/run-net.ps1 -Interactive -HostArgs '--coop-players=2'   # play the host, watch the client
 #>
 param([string]$HostScript = '', [string]$ClientScript = '', [string]$Client2Script = '', [string[]]$HostArgs = @(), [string[]]$ClientArgs = @(), [string[]]$Client2Args = @(),
-      [string]$Load = '', [int]$Port = 47100, [switch]$Visible, [switch]$Interactive, [switch]$Client32, [switch]$Lobby, [int]$Clients = 1, [switch]$ClientSound,
+      [string]$Load = '', [int]$Port = 47100, [switch]$Visible, [switch]$Interactive, [switch]$Client32, [switch]$Lobby, [switch]$LaunchServer, [int]$Clients = 1, [switch]$ClientSound,
       [int]$TimeoutSeconds = 900, [string]$Language = 'russian', [int]$Width = 1024, [int]$Height = 768)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
@@ -91,7 +95,10 @@ $hostDir = New-Profile 'host' $xHost ([bool]$ClientSound)
 $clientDir = New-Profile 'client' $xClient (-not $ClientSound)
 $hostExtra = @("--coop-host=$Port") + $HostArgs
 $clientExtra = @("--coop-join=127.0.0.1:$Port") + $ClientArgs
-if ($Lobby) { $hostExtra = $HostArgs; $clientExtra = $ClientArgs }
+if ($Lobby) {
+    $hostExtra = $HostArgs; $clientExtra = $ClientArgs
+    if (-not $LaunchServer -and -not ($HostArgs -contains '--coop-server')) { $hostExtra = @('--coop-lobby-host') + $HostArgs }
+}
 if ($Load) { $hostExtra += "`"--load=$Load`"" }
 $procs = [ordered]@{}
 $procs.host = Start-Copy $exe64 $hostDir $hostExtra $HostScript
@@ -120,9 +127,26 @@ foreach ($name in $procs.Keys) {
 }
 # The other copy may still run when one of them ended early.
 foreach ($p in $procs.Values) { if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -Confirm:$false } }
+# p8-launch: the server the host's lobby started (its profile is under the run folder) ends by
+# itself once it has no guests; one still running at the timeout fails the test and is stopped.
+$serverDir = Join-Path $run 'host\CoopServer'
+if ($LaunchServer) {
+    $procs['server'] = $null
+    $codes['server'] = 0
+    do {
+        $left = @(Get-CimInstance Win32_Process -Filter "Name='Rangers.exe'" | Where-Object { $_.CommandLine -like "*$serverDir*" })
+        if ($left.Count -eq 0) { break }
+        Start-Sleep -Seconds 2
+    } while ((Get-Date) -lt $deadline)
+    foreach ($s in $left) {
+        "server: still running at the timeout; killing"
+        Stop-Process -Id $s.ProcessId -Force -Confirm:$false
+        $codes['server'] = 1
+    }
+}
 
 foreach ($name in $procs.Keys) {
-    $dir = Join-Path $run $name
+    $dir = if ($name -eq 'server') { $serverDir } else { Join-Path $run $name }
     $shots = Join-Path $dir 'Autotest'
     if (Test-Path $shots) { Move-Item $shots (Join-Path $run "shots-$name") }
     $log = Join-Path $dir 'rangers-fpc.log'

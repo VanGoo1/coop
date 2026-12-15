@@ -16,8 +16,10 @@ type
 
   TfMainForm = class(TMessageLoopGI)
   private
+    LobbyResumeTimer: PCallbackTimerGI;
     procedure FitMobileMenu;
     procedure CoopClicked(Sender: TObjectGI);
+    procedure ResumeCoopLobby(Timer: PCallbackTimerGI; UserData: PtrInt);
   public
     BackgroundTimer: PCallbackTimerGI;
     BackgroundScrollOffset: Integer;
@@ -353,8 +355,11 @@ var
   I: Integer;
 begin
   LeaveCoopRoom;
-  if (CoopRole = crNone) and (ContentPanel.FindByNameRecursive('CoopLobby') = nil) then
+  if ((CoopRole = crNone) or CoopLobbyResumeDue) and (ContentPanel.FindByNameRecursive('CoopLobby') = nil) then
     AddCoopMenuButton(Self, CoopClicked);
+  // p8-launch: back from the new game screen of the server's campaign or from the save list.
+  if CoopLobbyResumeDue then
+    LobbyResumeTimer := ScheduleCallbackTimer(300, 300, ResumeCoopLobby);
   SuppressModRetryPrompt := True;
   LoadPanel.OnOpen;
   LastMenuShipAnimation := -1;
@@ -497,6 +502,11 @@ end;
 
 procedure TfMainForm.OnClose;
 begin
+  if LobbyResumeTimer <> nil then
+  begin
+    CancelCallbackTimer(LobbyResumeTimer);
+    LobbyResumeTimer := nil;
+  end;
   LoadPanel.OnClose;
 end;
 
@@ -523,7 +533,21 @@ begin
   case ShowCoopLobby(Self) of
     1: NewGameClicked(Sender);
     4: LoadGameClicked(Sender);   // a saved game for the LAN room (p7-save)
+    5:
+      begin
+        // The server's campaign: the new game screen sets only its galaxy (p8-launch).
+        CoopServerSetup := True;
+        NewGameClicked(Sender);
+      end;
   end;
+end;
+
+procedure TfMainForm.ResumeCoopLobby(Timer: PCallbackTimerGI; UserData: PtrInt);
+begin
+  CancelCallbackTimer(LobbyResumeTimer);
+  LobbyResumeTimer := nil;
+  if (ExitCode = 0) and (ChildLoop = nil) and CoopLobbyResumeDue then
+    CoopClicked(nil);
 end;
 
 procedure TfMainForm.AchievementsClicked(Sender: TObjectGI);

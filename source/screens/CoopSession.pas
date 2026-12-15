@@ -62,6 +62,8 @@ unit CoopSession;
 //                             with ParkAnswer (a planetary battle, one per planet; p5-lock)
 //   ParkAnswer host -> client  u8 minigame, u8 1 granted / 0 refused, u8 the slot that holds it
 //                             ($FF none)
+//   ServerStart client -> server  u32 bytes, the galaxy's settings (newgame.txt as a file); only
+//                             the administrator's, a full new campaign's room (p8-launch)
 //   Chat      client -> host  str text (checklist p4-chat)
 //             host -> client  u8 slot, str name, str text; every line of anyone, the sender's too,
 //                             so every copy shows the chat in the host's order
@@ -123,6 +125,29 @@ var
 procedure CoopAfterGameLoaded;
 // True (after telling the player) where a load would break the session: any network game.
 function CoopLoadBlocked(Screen: TObject): Boolean;
+
+// p8-launch (CoopServerLaunch): the lobby's "Create game" starts a server and joins it as a guest.
+// CoopServerStartPending: the server's administrator made the campaign; its new game screen and
+// introduction go on by themselves. CoopServerSetup: this guest's new game screen only sets the
+// galaxy of the server's campaign: its Ok sends the settings (CoopSendServerStart) and goes back to
+// the main menu, which keeps the room (CoopKeepMenuRoom) and reopens the lobby.
+var
+  CoopServerStartPending: Boolean = False;
+  CoopServerSetup: Boolean = False;
+  // --coop-lobby-host: the lobby's "Create game" hosts in this process (slot 0 the player's), as
+  // before p8-launch; the tests of that host use it.
+  CoopLobbyInProcess: Boolean = False;
+procedure CoopSendServerStart;
+// Guest: a new campaign's room on a server, every ranger chosen, the campaign not asked for yet.
+function CoopRoomReadyToStart: Boolean;
+// Guest: the campaign was asked for (CoopSendServerStart).
+function CoopServerStartSent: Boolean;
+procedure CoopKeepMenuRoom;
+function CoopTakeKeptRoom: Boolean;
+// Leaving the game: the server this game started is still running (its player is asked whether
+// to stop it), and stopping it: its administrator's /stop, the process ended if it lingers.
+function CoopAskStopOwnServer: Boolean;
+procedure CoopEndOwnServer;
 
 // A startup argument of the session (see above); True if Argument was one.
 function ParseCoopSessionArgument(const Argument: string): Boolean;
@@ -367,6 +392,7 @@ uses
   CoopHails,
   CoopNet,
   CoopOrders,
+  CoopServerLaunch,
   fCoopChat,
   fHangar,
   fLoad,
@@ -640,6 +666,23 @@ var
   RoomPlayers, PreviousPlayers, RequestedSlot: Integer;
   RoomChoices: array[0..MaxHumanPlayers - 1] of TCoopRangerChoice;
   RoomRoster, RoomError: UnicodeString;
+  // p8-launch: the server's owner (a lobby's game; 0: started by hand), how long it waits with no
+  // guest, since when it has none; where its administrator's saves go.
+  OwnerPid: Cardinal = 0;
+  OwnerIdleMs: QWord = CoopOwnedIdleSeconds * 1000;
+  OwnerGuestSeenAt: QWord = 0;
+  OwnerIdleDone: Boolean = False;
+  AdminSaveDir: WideString = '';
+  // p8-launch: a server's administrator asked for the new campaign (cmServerStart); its main menu
+  // opens the new game screen.
+  ServerStartAsked: Boolean = False;
+  // A guest whose lobby goes to its own new game screen to set the server's galaxy: the main menu
+  // keeps its room, and reopens the lobby when it comes back.
+  KeepMenuRoom: Boolean = False;
+  // Guest: the server's room is a new campaign's with every ranger chosen (its roster); the
+  // campaign was asked for.
+  RosterFull: Boolean = False;
+  StartSent: Boolean = False;
 
 function CoopRoomChoice(Index: Integer): TCoopRangerChoice;
 begin
@@ -727,6 +770,8 @@ var
   I: Integer;
 begin
   CoopContinuePending := False;
+  if KeepMenuRoom then
+    Exit;
   // A server leaves no room: back in its main menu it opens a new one, unless the one it has is
   // still a new campaign's that no game was made of (its guests stay).
   if CoopServerMode then
@@ -746,6 +791,9 @@ begin
   FillChar(RoomEnded, SizeOf(RoomEnded), 0);
   RoomError := '';
   RoomRoster := '';
+  RosterFull := False;
+  StartSent := False;
+  CoopServerSetup := False;
   Slot := -1;
   RequestedSlot := 0;
   ReconnectAt := 0;
@@ -808,6 +856,21 @@ begin
     MeasureDeltas := True
   else if Copy(Argument, 1, 17) = '--coop-admin-key=' then
     CoopAdminKey := UnicodeString(Copy(Argument, 18, MaxInt))
+  // p8-launch: a server a lobby started (the process id of that game): it ends by itself once it
+  // has had no guest for CoopOwnedIdleSeconds (--coop-owner-idle=<s> for the tests).
+  else if Argument = '--coop-lobby-host' then
+    CoopLobbyInProcess := True
+  else if Copy(Argument, 1, 13) = '--coop-owner=' then
+    OwnerPid := StrToIntDef(Copy(Argument, 14, MaxInt), 0)
+  else if Copy(Argument, 1, 18) = '--coop-owner-idle=' then
+  begin
+    OwnerIdleMs := QWord(StrToIntDef(Copy(Argument, 19, MaxInt), CoopOwnedIdleSeconds)) * 1000;
+    CoopServerExtraArgs := CoopServerExtraArgs + ' ' + UnicodeString(Argument);
+  end
+  // p8-launch: the server's administrator saves (/save, /saves, /load) in this folder, the
+  // player's own Save folder, where the lobby's "Load game" finds them.
+  else if Copy(Argument, 1, 16) = '--coop-save-dir=' then
+    AdminSaveDir := IncludeTrailingPathDelimiter(UTF8Decode(Copy(Argument, 17, MaxInt)))
   else
     Result := False;
 end;
@@ -1218,6 +1281,7 @@ begin
   First := Buffer.GetByte;
   if First > 1 then
     raise Exception.Create('invalid lobby first slot');
+  RosterFull := (First = 0) and not Saved;
   RoomRoster := '';
   if First = 1 then
     if Saved then
@@ -1228,6 +1292,7 @@ begin
   begin
     Name := Buffer.ReadWideString;
     Taken := Buffer.GetByte <> 0;
+    if Name = '' then RosterFull := False;
     if Name = '' then Name := LocalizedText('Coop.EmptySlot')
     else if Saved and not Taken then Name := Name + ' (' + LocalizedText('Coop.Free') + ')';
     if RoomRoster <> '' then RoomRoster := RoomRoster + #13#10;
@@ -1323,8 +1388,9 @@ begin
     Race := Payload.GetByte;
     Preset := Payload.GetByte;
     Previous := Payload.GetByte - 1;
-    // A loaded save's room: the guest takes the ranger of its name, if the save has one.
-    if ContinueRoom then
+    // A loaded save's room, or a campaign that has begun (p8-launch: a guest whose game crashed
+    // comes back with its name): the guest takes the ranger of its name, if there is one.
+    if ContinueRoom or RoomLocked then
       for I := FirstGuestSlot to RoomPlayers - 1 do
         if WideSameText(RoomChoices[I].Name, Name) then
           Wanted := I;
@@ -1340,8 +1406,7 @@ begin
       SendReject(Peer, RejectSelection, 'invalid ranger selection');
       Exit;
     end;
-    if RoomLocked and not ContinueRoom and ((RoomChoices[Wanted].Name <> Name) or
-        (Ord(RoomChoices[Wanted].Race) <> Race) or (RoomChoices[Wanted].Preset <> Preset)) then
+    if RoomLocked and not ContinueRoom and not WideSameText(RoomChoices[Wanted].Name, Name) then
     begin
       SendReject(Peer, RejectStarted, 'campaign already started');
       Exit;
@@ -2525,9 +2590,19 @@ begin
   end;
 end;
 
+function AdminSaveFolder: WideString;
+begin
+  if AdminSaveDir <> '' then
+    Result := AdminSaveDir
+  else
+    Result := GetGameUserDirectory + 'Save\';
+  // The player's profile has no Save folder until its first save (p8-launch: --coop-save-dir).
+  ForceDirectories(NativeGamePath(Result));
+end;
+
 function AdminSavePath(const Name: UnicodeString): WideString;
 begin
-  Result := GetGameUserDirectory + 'Save\' + WideString(Name) + '.sav';
+  Result := AdminSaveFolder + WideString(Name) + '.sav';
 end;
 
 // A save's name as a file name: no path, no characters a file name cannot have.
@@ -2552,7 +2627,7 @@ begin
   Result := '';
   Names := TStringList.Create;
   try
-    if FindFirst(NativeGamePath(GetGameUserDirectory + 'Save\*.sav'), faAnyFile, Found) = 0 then
+    if FindFirst(NativeGamePath(AdminSaveFolder + '*.sav'), faAnyFile, Found) = 0 then
     try
       repeat
         Names.Add(UTF8Encode(UnicodeString(Format('%.12d', [Found.Time])) + #9 + ChangeFileExt(Found.Name, '')));
@@ -2792,6 +2867,147 @@ begin
       PostGameMessage(WM_CLOSE, 0, 0);
     end;
   end;
+end;
+
+// p8-launch: a server a lobby started ends by itself once it has had no guest for OwnerIdleMs
+// (none came, or all left: a player whose game crashed has that long to come back).
+procedure OwnerIdleTick;
+var
+  I: Integer;
+  Any: Boolean;
+begin
+  if (OwnerPid = 0) or OwnerIdleDone then
+    Exit;
+  Any := False;
+  for I := 0 to Peers.Count - 1 do
+    if TCoopPeer(Peers[I]).Welcomed and not TCoopPeer(Peers[I]).IsClosed then
+      Any := True;
+  if Any or (OwnerGuestSeenAt = 0) then
+    OwnerGuestSeenAt := GetTickCount64
+  else if GetTickCount64 - OwnerGuestSeenAt >= OwnerIdleMs then
+  begin
+    OwnerIdleDone := True;
+    LogGameMessage(gllInfo, 'net', Format('Server: no guest for %d s, it ends (started by process %d)',
+        [OwnerIdleMs div 1000, OwnerPid]));
+    ExitScreenLoop := True;
+    PostGameMessage(WM_CLOSE, 0, 0);
+  end;
+end;
+
+// p8-launch: the administrator makes the full room's campaign with its galaxy's settings: they
+// become the server's newgame.txt, and its main menu opens the new game screen (Tick).
+procedure HostServerStart(Peer: TCoopPeer; Payload: TBufEC);
+var
+  Size: Cardinal;
+  Bytes: TBytes;
+  Stream: TFileStream;
+  FileName: WideString;
+begin
+  if not Peer.Welcomed then
+    Exit;
+  Size := Payload.GetUInt32;
+  if Size > 1024 * 1024 then
+    raise Exception.Create('invalid new game settings');
+  SetLength(Bytes, Size);
+  if Size > 0 then
+    Payload.ReadBytes(@Bytes[0], Size);
+  if not CoopServerMode or not Peer.Admin then
+  begin
+    SendAdminReply(Peer, arDenied, '');
+    Exit;
+  end;
+  if (Galaxy <> nil) or not MenuRoom or ContinueRoom or RoomLocked or ServerStartAsked or not CoopRoomFull then
+  begin
+    LogGameMessage(gllWarning, 'net', Format('Peer %d asks for the campaign, but the room is not ready for it', [Peer.Id]));
+    SendAdminReply(Peer, arBusy, '');
+    Exit;
+  end;
+  FileName := GetGameUserDirectory + 'newgame.txt';
+  if Size > 0 then
+  begin
+    Stream := TFileStream.Create(UTF8Encode(NativeGamePath(FileName)), fmCreate);
+    try
+      Stream.WriteBuffer(Bytes[0], Size);
+    finally
+      Stream.Free;
+    end;
+    NewGameSettingsConfig.Clear;
+    NewGameSettingsConfig.LoadFromTextFileWithEncodingProbe(PWideChar(FileName), True);
+  end;
+  ServerStartAsked := True;
+  LogGameMessage(gllInfo, 'net', Format('Server: the administrator (peer %d) makes the campaign, settings %d bytes',
+      [Peer.Id, Size]));
+end;
+
+procedure CoopSendServerStart;
+var
+  Payload: TBufEC;
+  Stream: TFileStream;
+  FileName: WideString;
+  Bytes: TBytes;
+begin
+  if (CoopRole <> crClient) or (Server = nil) then
+    Exit;
+  FileName := GetGameUserDirectory + 'newgame.txt';
+  SetLength(Bytes, 0);
+  if FileExists(NativeGamePath(FileName)) then
+  begin
+    Stream := TFileStream.Create(UTF8Encode(NativeGamePath(FileName)), fmOpenRead or fmShareDenyNone);
+    try
+      SetLength(Bytes, Stream.Size);
+      if Length(Bytes) > 0 then
+        Stream.ReadBuffer(Bytes[0], Length(Bytes));
+    finally
+      Stream.Free;
+    end;
+  end;
+  Payload := TBufEC.Create;
+  try
+    Payload.AddDWord(Length(Bytes));
+    if Length(Bytes) > 0 then
+      Payload.AddBytes(@Bytes[0], Length(Bytes));
+    Server.Send(cmServerStart, Payload);
+  finally
+    Payload.Free;
+  end;
+  StartSent := True;
+  LogGameMessage(gllInfo, 'net', Format('Asked the server for the campaign, settings %d bytes', [Length(Bytes)]));
+end;
+
+function CoopRoomReadyToStart: Boolean;
+begin
+  Result := (CoopRole = crClient) and MenuRoom and (Server <> nil) and (Slot >= 0) and RosterFull and not StartSent
+      and (Pending = nil);
+end;
+
+function CoopServerStartSent: Boolean;
+begin
+  Result := StartSent;
+end;
+
+procedure CoopKeepMenuRoom;
+begin
+  KeepMenuRoom := True;
+end;
+
+function CoopAskStopOwnServer: Boolean;
+begin
+  Result := CoopOwnServer and (CoopRole = crClient) and CoopOwnServerRunning;
+end;
+
+procedure CoopEndOwnServer;
+begin
+  LogGameMessage(gllInfo, 'net', 'The player stops the server its game started');
+  if CoopChatAvailable then
+    CoopSendChat('/stop');
+  CoopStopOwnServer(AdminDropMs + 3000);
+  CoopOwnServer := False;
+end;
+
+function CoopTakeKeptRoom: Boolean;
+begin
+  Result := KeepMenuRoom;
+  KeepMenuRoom := False;
 end;
 
 // Guest: what the server's command did, as a chat line in this copy's language.
@@ -5002,6 +5218,9 @@ begin
         cmAdminReply:
           if CoopRole = crClient then
             ClientAdminReply(Message.Payload);
+        cmServerStart:
+          if CoopRole = crHost then
+            HostServerStart(Peer, Message.Payload);
       else
         LogGameMessage(gllWarning, 'net', Format('Peer %d: unknown message %d', [Peer.Id, Message.Kind]));
       end;
@@ -5359,7 +5578,10 @@ begin
         HostTimerTick;
         HostTick;
         if CoopServerMode and Started then
+        begin
           AdminDropTick;
+          OwnerIdleTick;
+        end;
       end
       else
         ClientTick;
@@ -5369,6 +5591,20 @@ begin
     end;
   finally
     InTick := False;
+  end;
+  // p8-launch: the administrator made the campaign: the server's main menu opens its new game
+  // screen, which goes on by itself (CoopServerStartPending).
+  if ServerStartAsked and (CurrentScreenId = screenMainMenu) and ScreenAtRest then
+  begin
+    Screen := GetInnermostScreenLoop;
+    if Screen.ExitCode = 0 then
+    begin
+      ServerStartAsked := False;
+      CoopServerStartPending := True;
+      RequestedScreenId := screenNewGame;
+      Screen.RequestClose(1);
+      Exit;
+    end;
   end;
   if (WaitParent <> nil) and GuestWait then
   begin

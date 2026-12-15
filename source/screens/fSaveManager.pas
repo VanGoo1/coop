@@ -92,6 +92,7 @@ implementation
 
 uses
   GameDiagnostics,
+  fCoopLobby,
   GameEvents,
   GI_MessageBox,
   GR_DX,
@@ -556,6 +557,13 @@ begin
           LanguageDataConfig.GetParamByPathOrMarker('FormSaveManager.LoadError'),
           mbgCancel or mbgError
       )
+    else if not IsSlotEmpty(SelectedSlot) and CoopLobbyTakesSave(PSMSlot(Slots[SelectedSlot]).FileName) then
+    begin
+      // p8-launch: the lobby's server is started with this save; the lobby joins it.
+      RequestedScreenId := SaveManagerReturnScreenId;
+      Closing := True;
+      RequestClose(1);
+    end
     else if not IsSlotEmpty(SelectedSlot) then
     begin
       PendingLoadFileName := PSMSlot(Slots[SelectedSlot]).FileName;

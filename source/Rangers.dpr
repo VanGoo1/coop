@@ -685,7 +685,11 @@ begin
             PostLoadScreenId := screenMainMenu;
           if ScreenUsesCompositeLoadAssets(PostLoadScreenId) then
             ScreenLoadMode := 3;
-          StartCoopSession;
+          // A server with a save to load (p8-launch: the lobby's "Load game") listens once the save
+          // is loaded and its room is the save's (CoopAfterGameLoaded); a guest that came before
+          // would be refused by a new campaign's room.
+          if not (CoopServerMode and (PostLoadScreenId = screenGameLoad)) then
+            StartCoopSession;
 {$IFDEF MSWINDOWS}
           StartCoopAutotest;
           if CoopSaveProbeRequested then

@@ -53,6 +53,11 @@ const
     '    InvalidRanger=Проверьте имя и параметры рейнджера.' + #13#10 +
     '    AlreadyStarted=Кампания уже началась.' + #13#10 +
     '    HostFailed=Не удалось открыть игру.' + #13#10 +
+    '    ServerRunning=На этом компьютере ещё работает сервер прошлой сетевой игры. Остановить его и создать новую игру?' + #13#10 +
+    '    PortBusy=Порт сетевой игры занят другой программой.' + #13#10 +
+    '    LaunchFailed=Не удалось запустить сервер.' + #13#10 +
+    '    ServerMaking=Сервер создаёт галактику…' + #13#10 +
+    '    StopServer=Остановить сервер этой игры? Остальные рейнджеры тоже выйдут из неё. Если нет, сервер продолжит игру без вас.' + #13#10 +
     '    CommandRefused=Хост отклонил действие.' + #13#10 +
     '    AwaitOrders=Ждём приказов от рейнджеров' + #13#10 +
     '    OrdersSent=Ваш приказ отправлен' + #13#10 +
@@ -171,6 +176,11 @@ const
     '    InvalidRanger=Check the ranger name and selection.' + #13#10 +
     '    AlreadyStarted=The campaign has already started.' + #13#10 +
     '    HostFailed=Could not host the game.' + #13#10 +
+    '    ServerRunning=A server of an earlier network game is still running on this computer. Stop it and create a new game?' + #13#10 +
+    '    PortBusy=The network game''s port is taken by another program.' + #13#10 +
+    '    LaunchFailed=Could not start the server.' + #13#10 +
+    '    ServerMaking=The server is creating the galaxy…' + #13#10 +
+    '    StopServer=Stop this game''s server? The other rangers will leave the game too. If not, the server goes on without you.' + #13#10 +
     '    CommandRefused=The host declined this action.' + #13#10 +
     '    AwaitOrders=Waiting for orders from' + #13#10 +
     '    OrdersSent=Your order is in' + #13#10 +

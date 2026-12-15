@@ -29,7 +29,7 @@ uses
   CoopSocket;
 
 const
-  CoopProtocolVersion = 38;
+  CoopProtocolVersion = 39;
   CoopDefaultPort = 47100;
   PingIntervalMs = 2000;
   CoopFrameMagic = $50435253;   // "SRCP"
@@ -57,6 +57,7 @@ const
   cmChat = 40;
   cmAchievement = 41;   // host -> client: an achievement of the client's human (p6-ratings)
   cmAdminReply = 42;    // server -> client: what a server command did (p8-admin)
+  cmServerStart = 43;   // client -> server: its administrator makes the full room's campaign (p8-launch)
 
   // Inbox events, never sent.
   cmConnected = $FF00;

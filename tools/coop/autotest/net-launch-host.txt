@@ -1,0 +1,122 @@
+# p8-launch, the creator: its lobby's "Create game" starts the server (a hidden process, profile
+# host\CoopServer) and joins it as a guest on slot 1 (human 2); the guest (net-launch-client.txt)
+# takes slot 0. The room full, the creator sets the galaxy on its own new game screen, and the
+# server makes the campaign. A day; the creator leaves its game, keeps the server (its question,
+# Cancel), comes back by the Join tab with its name and gets its ranger. A day, /save, and it
+# leaves stopping the server (the guest is sent to its menu). The lobby's "Load game" starts a
+# new server with that save; both come back to their rangers by name, a day. Both gone, the
+# server ends by itself (--coop-owner-idle).
+# run-net.ps1 -Lobby -LaunchServer -HostArgs '--coop-owner-idle=30' -HostScript tools/coop/autotest/net-launch-host.txt -ClientScript tools/coop/autotest/net-launch-client.txt
+waitfor screen=mainmenu timeout=180
+waitfor idle
+click CoopLobby
+waitfor control=LobbyAccept
+click LobbyName
+key END
+type A
+shot create
+click LobbyAccept
+waitfor net:connected == 1 timeout=120
+waitfor control=LobbyAccept timeout=300
+shot full
+click LobbyAccept
+waitfor screen=newgame timeout=60
+waitfor idle
+shot setup
+click Ok
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+shot game
+assert humans == 2
+assert human == 2
+set d0 day
+endturns day > $d0 timeout=300
+waitfor idle
+set m2 money 2
+set d1 day
+# Leave the game: the server goes on without this player.
+key ESC
+waitfor screen=gamemenu
+waitfor idle
+click Exit
+waitfor dialog
+key ENTER
+waitfor dialog
+shot stopquestion
+key ESC
+waitfor screen=mainmenu timeout=180
+waitfor idle
+wait 3000
+# Back, as after a crash: the Join tab, this computer, the same name; it asks for slot 3, the
+# server seats it on its ranger by the name.
+click CoopLobby
+click LobbyJoin
+click LobbySlot
+click LobbyName
+key END
+type A
+shot rejoin
+click LobbyAccept
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert humans == 2
+assert human == 2
+assert day >= $d1
+set d2 day
+endturns day > $d2 timeout=300
+waitfor idle
+# The administrator's save goes to this player's Save folder.
+key TAB
+waitfor control=ChatInput timeout=30
+type /save launch1
+key ENTER
+waitfor net:adminreply == 1 timeout=60
+key ESC
+waitfor idle
+set d3 day
+set m3 money 2
+assert net:mismatched == 0
+# Leave and stop the server this time (its question, OK).
+key ESC
+waitfor screen=gamemenu
+waitfor idle
+click Exit
+waitfor dialog
+key ENTER
+waitfor dialog
+key ENTER
+waitfor screen=mainmenu timeout=180
+waitfor idle
+# The lobby's "Load game": the save list, the save; the server starts with it and the lobby
+# opens again by itself to join it.
+click CoopLobby
+waitfor control=LobbyGame
+click LobbyGame
+click LobbyName
+key END
+type A
+shot lobby-saved
+click LobbyAccept
+waitfor screen=savemanager timeout=60
+waitfor idle
+loadsave launch1
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+shot loaded
+assert humans == 2
+assert human == 2
+assert day == $d3
+assert money 2 == $m3
+endturns day > $d3 timeout=600
+waitfor idle
+assert net:mismatched == 0
+key ESC
+waitfor screen=gamemenu
+waitfor idle
+click Exit
+waitfor dialog
+key ENTER
+waitfor dialog
+key ESC
+waitfor screen=mainmenu timeout=180
+end

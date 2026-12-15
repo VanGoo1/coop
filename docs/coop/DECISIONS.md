@@ -1167,3 +1167,22 @@ campaign. A load is a new session of the same server: the guests come back by th
 a lost link, not by a new handshake. A kicked guest does not come back by itself (it would be
 seated again at once); it may join again later by hand, and its ranger waits for it.
 
+## 2026-12-15: The lobby's "Create game" starts a server process (p8-launch)
+
+The player who creates a game no longer hosts it in their own game: the lobby starts the server
+(the same exe, headless, its own profile folder `CoopServer`) and joins it as a guest like
+everyone else. So a crash of the player's game, or its planetary battle's or text quest's screen,
+does not end the session for the others: the server keeps the galaxy, and the player comes back
+with the same name and gets the same ranger. Every human is then a guest, and the code has one
+path for all of them instead of a host's human and guests.
+
+- The server is bound to the game that started it only loosely: it ends after 5 minutes with no
+  guest, not when that game exits (a crash must not end it). Leaving the game normally asks
+  whether to stop it.
+- Until the lobby of stage 9, the galaxy of a new campaign is set on the creator's own New Game
+  screen (only its galaxy settings count; the rangers come from the lobby), and sent to the server.
+- The administrator is the creator's game by a random key kept in the server's pid file (as
+  planned in p8-admin), not every guest on the PC.
+- `--coop-lobby-host` keeps the old in-process host for the tests written for it; moving those
+  tests to server mode is `p8-tests`.
+

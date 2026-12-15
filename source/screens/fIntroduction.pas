@@ -55,6 +55,7 @@ implementation
 
 uses
   GameDiagnostics,
+  CoopSession,
   aConst,
   aGalaxyStruct,
   Classes,
@@ -288,6 +289,12 @@ begin
       ContinueBlinkTimer := nil;
     end;
     ContinueBlinkTimer := ScheduleCallbackTimer(200, 200, BlinkContinueButton);
+    // p8-launch: a server whose administrator made the campaign goes on to the game by itself.
+    if CoopServerStartPending then
+    begin
+      CoopServerStartPending := False;
+      ContinueClicked(nil);
+    end;
   end;
 end;
 

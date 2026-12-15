@@ -1,0 +1,45 @@
+# p8-launch, the guest of net-launch-host.txt: joins the server its creator started, on slot 0
+# (human 1). It plays on while the creator is away (out of reach in the turn status) and back;
+# the creator stops the server, then starts one with its save: this guest joins it again by
+# name, and ends once the creator has left.
+waitfor screen=mainmenu timeout=180
+waitfor idle
+wait 5000
+click CoopLobby
+click LobbyJoin
+click LobbySlot
+click LobbySlot
+click LobbySlot
+click LobbyName
+key END
+type B
+shot join
+click LobbyAccept
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=600
+waitfor idle
+assert humans == 2
+assert human == 1
+endturns net:offline != 0 timeout=600
+endturns net:offline == 0 timeout=600
+# The creator stops the server: this guest is told and goes to its main menu.
+# (endturns confirms the "administrator ended the game" box with ENTER too.)
+endturns screen=mainmenu timeout=900
+assert net:sessionended == 1
+waitfor idle
+wait 5000
+# The creator's new server has the save: back by name.
+click CoopLobby
+click LobbyJoin
+click LobbyName
+key END
+type B
+click LobbyAccept
+waitfor net:applied >= 1 timeout=600
+waitfor idle
+assert humans == 2
+assert human == 1
+endturns net:offline != 0 timeout=900
+waitfor idle
+assert net:mismatched == 0
+end

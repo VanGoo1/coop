@@ -47,6 +47,9 @@ type
     BuildExtendedGroup: Integer;
     CurrentExtendedOption: WideString;
     ExtendedGroupButtonTops: array[0..2] of Integer;
+    // p8-launch: a server presses Ok by itself (CoopServerStartPending).
+    AutoApplyTimer: PCallbackTimerGI;
+    procedure AutoApply(Timer: PCallbackTimerGI; UserData: PtrInt);
     procedure OnOpen; override;
     procedure OnClose; override;
     procedure SelectMusic; override;
@@ -864,10 +867,30 @@ begin
   Owner.VerticalScrollBar.SetPageSize(Owner.ClientSize.Y);
   ActiveExtendedGroup := 0;
   RefreshExtendedGroup;
+  if CoopServerStartPending then
+    AutoApplyTimer := ScheduleCallbackTimer(500, 500, AutoApply);
+end;
+
+procedure TfGameSettings2.AutoApply(Timer: PCallbackTimerGI; UserData: PtrInt);
+begin
+  if (ExitCode <> 0) or (GetInnermostScreenLoop <> Self) then
+    Exit;
+  if (GetByName('Ok') as TGraphButtonGI).Disabled then
+  begin
+    LogGameMessage(gllWarning, 'net', 'Server: the new game screen''s Ok is disabled');
+    Exit;
+  end;
+  TGraphButtonGI(GetByName('Ok')).ExecuteOnPressCode;
+  ApplyClicked(nil);
 end;
 
 procedure TfGameSettings2.OnClose;
 begin
+  if AutoApplyTimer <> nil then
+  begin
+    CancelCallbackTimer(AutoApplyTimer);
+    AutoApplyTimer := nil;
+  end;
   if LevelPanelTimer <> nil then
   begin
     CancelCallbackTimer(LevelPanelTimer);
@@ -1499,6 +1522,15 @@ begin
         FreeOwnedChildren;
       ReleaseAllTextureSurfaces;
       NewGameSettingsConfig.SaveTextFile(PWideChar(FileName), True, False);
+      // p8-launch: a server's guest only sets its campaign's galaxy here; the server makes it.
+      if CoopServerSetup then
+      begin
+        CoopServerSetup := False;
+        CoopSendServerStart;
+        RequestedScreenId := screenMainMenu;
+        RequestClose(1);
+        Exit;
+      end;
       if NewGameGenerationThread <> nil then
       begin
         NewGameGenerationThread.Free;

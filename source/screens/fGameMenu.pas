@@ -165,6 +165,10 @@ begin
   if ShowMessageBoxGI(Self, LanguageDataConfig.GetParamByPathOrMarker('FormGameMenu.QExit'), mbgOK or mbgCancel or mbgQuestion)
       = mbgResultOK then
   begin
+    // p8-launch: the server this game started goes on for the others unless its player stops it.
+    if CoopAskStopOwnServer then
+      if ShowMessageBoxGI(Self, LocalizedText('Coop.StopServer'), mbgOK or mbgCancel or mbgQuestion) = mbgResultOK then
+        CoopEndOwnServer;
     if MemorySnapshotBuffer <> nil then
       MemorySnapshotBuffer.Free;
     MemorySnapshotBuffer := nil;
