@@ -1,0 +1,57 @@
+# p8-admin, guest A (the administrator, slot 0): /help, /save, /saves; after guest B's chat line
+# /load (both come back by themselves), /timer, /kick 2 (guest B), /stop: back to the main menu.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 1
+key TAB
+waitfor control=ChatInput timeout=30
+type /help
+key ENTER
+waitfor net:adminreplies >= 1 timeout=30
+assert net:adminreply == 15
+type /save admintest
+key ENTER
+waitfor net:adminreply == 1 timeout=60          # saved
+type /saves
+key ENTER
+waitfor net:adminreply == 6 timeout=30
+type /load nosuchsave
+key ENTER
+waitfor net:adminreply == 5 timeout=30          # no such save
+key ESC
+waitfor idle
+waitfor net:chats >= 5 timeout=600              # guest B's line after its refused command
+set n net:applied
+key TAB
+waitfor control=ChatInput timeout=30
+type /load admintest
+key ENTER                                       # the chat closes with the link
+waitfor net:connected == 0 timeout=120          # the server loads: the link drops, no message
+waitfor net:connected == 1 timeout=120
+waitfor net:applied > $n timeout=300
+waitfor idle
+assert human == 1
+assert net:reconnects == 1
+assert net:mismatched == 0
+key TAB
+waitfor control=ChatInput timeout=30
+type /timer 45
+key ENTER
+waitfor net:adminreply == 8 timeout=30
+type /kick 1
+key ENTER
+waitfor net:adminreply == 11 timeout=30         # not itself
+type /kick 2
+key ENTER
+waitfor net:adminreply == 9 timeout=30
+shot admin-kicked
+type /stop
+key ENTER
+waitfor net:sessionended == 1 timeout=60
+waitfor dialog timeout=30                       # "the administrator ended the game"
+shot admin-stopped
+key ENTER
+waitfor screen=mainmenu timeout=120
+assert net:connected == 0
+end

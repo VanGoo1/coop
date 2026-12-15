@@ -20,6 +20,8 @@ uses port 47100 and the scripts (or players with -Interactive) create and join t
 -ClientScript and -ClientArgs, for 3-4 players (checklist p4-soak).
 -Client2Script gives the second client its own script (the others keep -ClientScript), for tests
 in which the guests choose different lobby slots (checklist p8-slots).
+-Client2Args are added to the second client's -ClientArgs (p8-admin: only one guest has the
+server's administrator key).
 -ClientSound gives the (first) client the sound and mutes the host instead: for playtests in which
 you play the client's planetary battle (net-manual-*.txt, with -Visible).
 .EXAMPLE
@@ -27,7 +29,7 @@ you play the client's planetary battle (net-manual-*.txt, with -Visible).
 .EXAMPLE
 ./tools/coop/run-net.ps1 -Interactive -HostArgs '--coop-players=2'   # play the host, watch the client
 #>
-param([string]$HostScript = '', [string]$ClientScript = '', [string]$Client2Script = '', [string[]]$HostArgs = @(), [string[]]$ClientArgs = @(),
+param([string]$HostScript = '', [string]$ClientScript = '', [string]$Client2Script = '', [string[]]$HostArgs = @(), [string[]]$ClientArgs = @(), [string[]]$Client2Args = @(),
       [string]$Load = '', [int]$Port = 47100, [switch]$Visible, [switch]$Interactive, [switch]$Client32, [switch]$Lobby, [int]$Clients = 1, [switch]$ClientSound,
       [int]$TimeoutSeconds = 900, [string]$Language = 'russian', [int]$Width = 1024, [int]$Height = 768)
 $ErrorActionPreference = 'Stop'
@@ -98,7 +100,9 @@ $procs.client = Start-Copy $clientExe $clientDir $clientExtra $ClientScript
 for ($i = 2; $i -le $Clients; $i++) {
     $dir = New-Profile "client$i" ($xClient + 24 * ($i - 1)) $true
     $guestScript = if ($i -eq 2 -and $Client2Script) { $Client2Script } else { $ClientScript }
-    $procs["client$i"] = Start-Copy $clientExe $dir $clientExtra $guestScript
+    $guestExtra = @($clientExtra)
+    if ($i -eq 2) { $guestExtra += $Client2Args }
+    $procs["client$i"] = Start-Copy $clientExe $dir $guestExtra $guestScript
 }
 
 $deadline = (Get-Date).AddSeconds($TimeoutSeconds)

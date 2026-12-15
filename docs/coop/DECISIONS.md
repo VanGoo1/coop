@@ -1152,3 +1152,18 @@ A guest's human is asked no more often than the player (`TurnsSinceLastRequest`)
 human and every hot-seat human keep the talk in the film. A wingman's break, end or riot reaches a
 guest's leader as radio, as it reaches a hot-seat human who is not active.
 
+## 2026-12-15: The server is run by chat commands of a guest with a key (p8-admin)
+
+A server has no ranger and, headless, no screen to click. Its administrator is the player who
+started it, and that player is also a guest: so the commands are typed in the guest's chat
+(`/save`, `/saves`, `/load`, `/timer`, `/kick`, `/stop`), the place the player already has in the
+game, and no new window or second program is needed. Who may give them is decided by a key the
+server and that guest are started with (`--coop-admin-key`); `p8-launch` is to pass one generated
+key to both. With no key a guest on the same PC is the administrator: on a LAN anyone could send
+"/stop", but only the server's own PC can reach it over loopback.
+
+Saves stay on the server: a guest's copy is the server's snapshot and is never saved as the
+campaign. A load is a new session of the same server: the guests come back by their slot as after
+a lost link, not by a new handshake. A kicked guest does not come back by itself (it would be
+seated again at once); it may join again later by hand, and its ranger waits for it.
+

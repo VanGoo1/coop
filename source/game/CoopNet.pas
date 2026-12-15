@@ -29,7 +29,7 @@ uses
   CoopSocket;
 
 const
-  CoopProtocolVersion = 37;
+  CoopProtocolVersion = 38;
   CoopDefaultPort = 47100;
   PingIntervalMs = 2000;
   CoopFrameMagic = $50435253;   // "SRCP"
@@ -56,6 +56,7 @@ const
   cmCommandResult = 31;
   cmChat = 40;
   cmAchievement = 41;   // host -> client: an achievement of the client's human (p6-ratings)
+  cmAdminReply = 42;    // server -> client: what a server command did (p8-admin)
 
   // Inbox events, never sent.
   cmConnected = $FF00;
@@ -109,6 +110,8 @@ type
     ResultTurn: Integer;  // the day a minigame of the client's began, whose result the host took
                           // (CoopSession, p5-questres); -1 none. Its commands of that day are
                           // taken until it loads a snapshot again.
+    Admin: Boolean;       // a server's guest that may give it commands (CoopSession, p8-admin)
+    DropAt: QWord;        // told to leave (kicked, server stopped): closed at this tick, 0 never
     constructor Create(ASocket: TCoopSocket; const AAddress: string);
     destructor Destroy; override;
     // Queues one frame with a copy of Payload (nil: empty); any thread. Dropped once closed.

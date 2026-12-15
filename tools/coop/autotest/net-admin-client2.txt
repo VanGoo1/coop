@@ -1,0 +1,28 @@
+# p8-admin, guest B (a wrong key, slot 1): its command refused, a chat line, back by itself after
+# the server's load, then kicked: told so and back to the main menu, it does not come back.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+key TAB
+waitfor control=ChatInput timeout=30
+type /stop
+key ENTER
+waitfor net:adminreply == 13 timeout=30         # not the administrator
+type B ready
+key ENTER
+waitfor net:chats >= 2 timeout=30
+key ESC
+waitfor idle
+waitfor net:reconnects == 1 timeout=600        # the server loaded its save: back by itself
+waitfor idle timeout=300
+assert human == 2
+waitfor net:sessionended == 1 timeout=600       # kicked
+waitfor dialog timeout=30
+shot kicked
+key ENTER
+waitfor screen=mainmenu timeout=120
+wait 5000
+assert net:connected == 0
+assert net:joindenied == 1
+end

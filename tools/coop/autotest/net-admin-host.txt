@@ -1,0 +1,29 @@
+# p8-admin, server side (with net-admin-client.txt, net-admin-client2.txt): a server with an
+# administrator key; guest A has the key, guest B a wrong one. A saves, lists the saves, loads the
+# save back (both guests return to their rangers), sets the turn timer, kicks B and ends the game.
+# run-net.ps1 -Clients 2 -HostArgs '--coop-server','--coop-players=2','--coop-admin-key=k1' -ClientArgs '--coop-admin-key=k1' -Client2Args '--coop-admin-key=wrong' -HostScript tools/coop/autotest/net-admin-host.txt -ClientScript tools/coop/autotest/net-admin-client.txt -Client2Script tools/coop/autotest/net-admin-client2.txt
+waitfor screen=mainmenu timeout=120
+waitfor net:clients == 2 timeout=120
+assert net:admin == 1
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300
+click Ok
+waitfor net:adminsaves >= 1 timeout=600
+waitfor net:admindenied >= 1 timeout=600
+waitfor net:adminloads >= 1 timeout=600
+waitfor net:clients == 2 timeout=300            # both back after the load
+waitfor net:kicks >= 1 timeout=600
+waitfor net:clients == 1 timeout=60
+waitfor net:clients == 0 timeout=600            # /stop: the last guest told to leave
+assert net:adminsaves == 1
+assert net:adminloads == 1
+assert net:admindenied == 1
+assert net:kicks == 1
+assert net:mismatched == 0
+wait 4000
+end

@@ -3895,6 +3895,48 @@ Every way into `screenGameEnd` was checked (`grep screenGameEnd`, `GameEndReason
 - Script `Dialog()` with a ship or planet during the day for a guest's human is still refused
   (`OpenPlayerConversation`, `TPlanet.RequestDialog`): see open questions.
 
+### Server admin (2026-12-15, p8-admin)
+
+The server has no window of its own to play from, so its administrator works from a guest's chat.
+
+- **Who is the administrator.** `--coop-admin-key=<text>` on the server; a guest started with the
+  same option sends the key in its Hello (protocol 38: a widestring after the previous slot). The
+  peer whose key matches is the administrator (`TCoopPeer.Admin`, logged as "..., the server's
+  administrator"). A server with no key takes every guest on a loopback address (`127.*`, `::1`)
+  as administrator, so the player who starts a server and a guest on the same PC needs nothing.
+  On an ordinary host (not `--coop-server`) the chat stays plain chat: the host has its own menu.
+- **Commands** are chat lines that start with `/`. A server never broadcasts such a line; it does
+  the command (`HostAdminCommand`) or answers `cmAdminReply` (kind 42: u8 code, widestring) "only
+  the administrator". The guest shows the reply as a chat line in its own language
+  (`Coop.Admin*` texts; `<Name>`, `<Time>`). `/help`, `/save [name]` (default `server-<day>`),
+  `/saves` (the 10 newest, newest first), `/load <name>`, `/timer <s>` (0 off, at most 3600),
+  `/kick <ranger name or number>`, `/stop`. Save names: up to 40 characters, none of `\/:*?"<>|`,
+  not starting or ending with a dot.
+- **Save** goes to the server's own `Save\<name>.sav`, the same `SaveGameToFile` the game menu
+  uses. It is made at the server's orders, or while it waits for the guests' orders of the day it
+  has published (the same state its snapshot of the day is made in); never while a day is computed.
+- **Load** only at the server's orders: the long flight of its active human stops for it
+  (`CoopServerHoldTravel` in `ShouldContinuePlayerTravel`). The server sends "loading" to everyone
+  first, then opens `screenGameLoad` as the save manager's Load does; `CoopAfterGameLoaded` reopens
+  its room (`OpenServerRoom(True)`), the links drop and each guest comes back by itself
+  (p7-reconnect) to the ranger of its slot. A guest told about the load gets no "connection to the
+  host lost" box. Measured: from `/load` to both guests back on their rangers about 2.5 s.
+- **Timer** sets `CoopTurnTimerSeconds` at once; a running day's deadline moves to now + the new
+  time (0 cancels it) and the turn status is published again, so the guests' countdown follows.
+- **Kick** sends `cmReject` with reason 7 (`RejectKicked`): the guest sets `Rejected` (it does not
+  reconnect), shows "removed from the game" and leaves its copy of the galaxy for the main menu
+  (the game menu's Exit steps). The server stops waiting for that guest's orders at once (the
+  peer is no longer welcomed) and closes the link itself after 3 s if the guest has not. Its
+  ranger stays in the galaxy, as a guest's that left; the slot is free for the next guest.
+- **Stop** sends reason 8 (`RejectStopped`) to every guest, wherever the server is (also while it
+  waits for guests): each says "the administrator ended the game" and goes to the main menu. When
+  the guests have gone (or after 3 s) the server process ends; under an autotest it stays for
+  the script to end it.
+- Test: `net-admin-*.txt` (server with key `k1`, guest A with it, guest B with a wrong one).
+- Chat lines: the game's chat font has no `«»` and no `—` (they are dropped), so the texts use
+  `"` and `:`. A text with a placeholder must be filled with `UnicodeStringReplace`: FPC's
+  `StringReplace` takes AnsiString and turns Cyrillic into `?`.
+
 ## 6. Open questions
 
 - Whether a 32-bit host's snapshot loads in a 64-bit client (the other way works,

@@ -858,6 +858,9 @@ var
   // come over the network before the day (TGalaxy.IsRemoteHuman).
   CoopNetworkHost: Boolean = False;
   CoopServerMode: Boolean = False;
+  // Co-op server (CoopSession, p8-admin): its administrator asked for a load, so the active
+  // human's long flight stops at its next day for the server to load at its orders.
+  CoopServerHoldTravel: Boolean = False;
   // Co-op network client (CoopSession): the other humans play on their own computers.
   CoopNetworkClient: Boolean = False;
 
@@ -7706,6 +7709,11 @@ begin
   // Co-op (CoopHails): a network guest's human stops for the hails of the host's day, as the
   // player's flight stops in the film for the talk.
   if CoopNetworkClient and (Length(GetPlayer.CoopHails) > 0) then
+  begin
+    Result := False;
+    Exit;
+  end;
+  if CoopServerMode and CoopServerHoldTravel then
   begin
     Result := False;
     Exit;

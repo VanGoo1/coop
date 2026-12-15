@@ -90,6 +90,10 @@ var
   // time is up, End Turn is pressed for a human whose screen is at its orders; a client that
   // is elsewhere (a shop, a dialogue) is not waited for after CoopTurnTimerGraceMs more.
   CoopTurnTimerSeconds: Integer = 0;
+  // Server administrator (p8-admin, --coop-admin-key=<text>): on a server, the guest whose Hello
+  // carries this key may give it commands (/save, /load, /saves, /timer, /kick, /stop in the chat);
+  // with no key, a guest on this computer (a loopback address) may. On a guest, the key it sends.
+  CoopAdminKey: UnicodeString = '';
 
 const
   CoopTurnTimerGraceMs = 10000;
@@ -374,6 +378,9 @@ uses
   fStarMap,
   Robot,
   Achievements,
+  CoopAutotest,
+  GameWindow,
+  GR_DX,
   SyncObjs;
 
 const
@@ -383,6 +390,30 @@ const
   RejectSlot = 4;
   RejectSelection = 5;
   RejectStarted = 6;
+  RejectKicked = 7;       // the server's administrator removed this guest (p8-admin)
+  RejectStopped = 8;      // the server's administrator ended the game (p8-admin)
+
+  // cmAdminReply codes (p8-admin): u8 code, then the text the message names (a save, a ranger, a
+  // list, the turn time in seconds).
+  arSaved = 1;
+  arSaveFailed = 2;
+  arLoading = 3;
+  arLoadLater = 4;
+  arNoSave = 5;
+  arSaves = 6;
+  arNoSaves = 7;
+  arTimer = 8;
+  arKicked = 9;
+  arNoPlayer = 10;
+  arKickSelf = 11;
+  arStopping = 12;
+  arDenied = 13;
+  arUnknown = 14;
+  arHelp = 15;
+  arBadName = 16;
+  arBusy = 17;
+  // A peer told to leave (kicked, the server stopped) is closed after this, if it has not left.
+  AdminDropMs = 3000;
   // The snapshot's game state is masked with a fixed seed: a random one would advance the
   // game's own Random on the host.
   SnapshotSeed = 1;
@@ -649,6 +680,7 @@ end;
 function SlotOccupied(Index: Integer): Boolean; forward;
 procedure PublishTurnStatus(Force: Boolean = False); forward;
 procedure AddChatLine(const Text: UnicodeString); forward;
+procedure HostAdminCommand(Peer: TCoopPeer; const Text: UnicodeString); forward;
 function ChatSpeaker(Index: Integer; const Fallback: UnicodeString): UnicodeString; forward;
 
 function CoopRoomFull: Boolean;
@@ -774,6 +806,8 @@ begin
   // p7-delta experiment (host): log what each new day changes ([delta] lines).
   else if Argument = '--coop-measure-delta' then
     MeasureDeltas := True
+  else if Copy(Argument, 1, 17) = '--coop-admin-key=' then
+    CoopAdminKey := UnicodeString(Copy(Argument, 18, MaxInt))
   else
     Result := False;
 end;
@@ -1106,6 +1140,19 @@ begin
       and ((CurrentScreenId <> screenStarMap) or (StarMapScreen.Mode = smmOrders));
 end;
 
+function LoopbackAddress(const Address: string): Boolean;
+begin
+  Result := (Copy(Address, 1, 4) = '127.') or (Copy(Address, 1, 9) = 'localhost') or (Copy(Address, 1, 3) = '::1');
+end;
+
+function AdminMark(Admin: Boolean; const Text: string): string;
+begin
+  if Admin then
+    Result := Text
+  else
+    Result := '';
+end;
+
 procedure SendReject(Peer: TCoopPeer; Reason: Word; const Text: UnicodeString);
 var
   Payload: TBufEC;
@@ -1243,7 +1290,7 @@ var
   Bits: Byte;
   Wanted, Race, Preset, I, Previous: Integer;
   FromLobby: Boolean;
-  Name: UnicodeString;
+  Name, Key: UnicodeString;
   Reply: TBufEC;
 begin
   if Peer.Welcomed then Exit;
@@ -1319,11 +1366,18 @@ begin
     else
       Peer.Slot := FreeSlot;
   end;
+  Key := Payload.ReadWideString;
   if Peer.Slot < 0 then
   begin
     SendReject(Peer, RejectFull, 'no free ranger');
     Exit;
   end;
+  // p8-admin: a server's guest with its key, or with no key on this computer, is its administrator.
+  if CoopServerMode then
+    if CoopAdminKey <> '' then
+      Peer.Admin := Key = CoopAdminKey
+    else
+      Peer.Admin := LoopbackAddress(Peer.Address);
   Peer.Welcomed := True;
   Peer.NeedsSnapshot := True;
   if (Peer.Slot < MaxHumanPlayers) then
@@ -1339,8 +1393,8 @@ begin
     end;
     SlotWasJoined[Peer.Slot] := True;
   end;
-  LogGameMessage(gllInfo, 'net', Format('Peer %d (%s, %d-bit) joined as slot %d (before: %d)',
-      [Peer.Id, Peer.Address, Bits, Peer.Slot, Previous]));
+  LogGameMessage(gllInfo, 'net', Format('Peer %d (%s, %d-bit) joined as slot %d (before: %d)%s',
+      [Peer.Id, Peer.Address, Bits, Peer.Slot, Previous, AdminMark(Peer.Admin, ', the server''s administrator')]));
   PublishTurnStatus(True);
   Reply := TBufEC.Create;
   try
@@ -2369,7 +2423,10 @@ begin
   if not Peer.Welcomed then
     Exit;
   Text := CleanChatText(Payload.ReadWideString);
-  if Text <> '' then
+  // A server takes "/..." as its administrator's command (p8-admin), never as chat.
+  if CoopServerMode and (Copy(Text, 1, 1) = '/') then
+    HostAdminCommand(Peer, Text)
+  else if Text <> '' then
     HostBroadcastChat(Peer.Slot, ChatSpeaker(Peer.Slot, Peer.PlayerName), Text);
 end;
 
@@ -2420,6 +2477,377 @@ end;
 function CoopChatLine(Index: Integer): UnicodeString;
 begin
   Result := ChatLines[Index].Text;
+end;
+
+{ server administrator (checklist p8-admin) }
+
+// The server's administrator types commands in the chat: /save <name>, /load <name>, /saves,
+// /timer <seconds>, /kick <ranger or number>, /stop, /help. A server takes a chat line that starts
+// with "/" as a command, never as chat; only an administrator's (HostHello, Peer.Admin) is done.
+// A save is made at the server's orders or while it waits for orders (its snapshot of the day is
+// made there the same way); a load only at its orders, after the day it computes (a long flight of
+// its active human stops for it, CoopServerHoldTravel). What the commands did comes back to the
+// guests as cmAdminReply (u8 code, text), shown in their own language.
+
+var
+  AdminSaveName: UnicodeString = '';
+  AdminLoadName: UnicodeString = '';
+  AdminStopAsked: Boolean = False;
+  AdminStopSent: Boolean = False;
+  AdminStopAt: QWord = 0;
+  AdminCommands, AdminDenied, AdminSaves, AdminLoads, AdminKicks: Integer;
+  // Guest: replies shown, the last one's code; the session ended by the server (kicked, stopped).
+  AdminReplies, LastAdminReply: Integer;
+  SessionEndText: UnicodeString = '';
+  NotifySessionEnded: Boolean = False;
+  SessionsEnded: Integer;
+  ServerLoadAnnounced: Boolean = False;
+
+// Peer nil: every guest in the game.
+procedure SendAdminReply(Peer: TCoopPeer; Code: Byte; const Text: UnicodeString);
+var
+  Payload: TBufEC;
+  I: Integer;
+begin
+  LogGameMessage(gllInfo, 'net', WideFormat('Server command reply %d: %s', [Code, Text]));
+  Payload := TBufEC.Create;
+  try
+    Payload.AddByte(Code);
+    Payload.AddWideStringZ(Text);
+    if Peer <> nil then
+      Peer.Send(cmAdminReply, Payload)
+    else
+      for I := 0 to Peers.Count - 1 do
+        if TCoopPeer(Peers[I]).Welcomed then
+          TCoopPeer(Peers[I]).Send(cmAdminReply, Payload);
+  finally
+    Payload.Free;
+  end;
+end;
+
+function AdminSavePath(const Name: UnicodeString): WideString;
+begin
+  Result := GetGameUserDirectory + 'Save\' + WideString(Name) + '.sav';
+end;
+
+// A save's name as a file name: no path, no characters a file name cannot have.
+function ValidAdminSaveName(const Name: UnicodeString): Boolean;
+var
+  I: Integer;
+begin
+  Result := (Name <> '') and (Length(Name) <= 40) and (Name[1] <> '.') and (Name[Length(Name)] <> '.');
+  if Result then
+    for I := 1 to Length(Name) do
+      if (Name[I] < ' ') or (Pos(Name[I], '\/:*?"<>|') > 0) then
+        Exit(False);
+end;
+
+// The server's saves, newest first, at most Count names.
+function AdminSaveList(Count: Integer): UnicodeString;
+var
+  Found: TUnicodeSearchRec;
+  Names: TStringList;
+  I: Integer;
+begin
+  Result := '';
+  Names := TStringList.Create;
+  try
+    if FindFirst(NativeGamePath(GetGameUserDirectory + 'Save\*.sav'), faAnyFile, Found) = 0 then
+    try
+      repeat
+        Names.Add(UTF8Encode(UnicodeString(Format('%.12d', [Found.Time])) + #9 + ChangeFileExt(Found.Name, '')));
+      until FindNext(Found) <> 0;
+    finally
+      FindClose(Found);
+    end;
+    Names.Sort;
+    for I := Names.Count - 1 downto Max(0, Names.Count - Count) do
+    begin
+      if Result <> '' then
+        Result := Result + ', ';
+      Result := Result + UTF8Decode(Copy(Names[I], Pos(#9, Names[I]) + 1, MaxInt));
+    end;
+  finally
+    Names.Free;
+  end;
+end;
+
+// The guest Text names: its ranger's name or its number ("2" for slot 1).
+function AdminFindGuest(const Text: UnicodeString): TCoopPeer;
+var
+  I: Integer;
+  Peer: TCoopPeer;
+begin
+  Result := nil;
+  for I := 0 to Peers.Count - 1 do
+  begin
+    Peer := TCoopPeer(Peers[I]);
+    if Peer.Welcomed and (WideSameText(ChatSpeaker(Peer.Slot, Peer.PlayerName), Text)
+        or (Text = UnicodeString(IntToStr(Peer.Slot + 1)))) then
+      Exit(Peer);
+  end;
+end;
+
+procedure AdminKick(Peer, Target: TCoopPeer);
+var
+  Name: UnicodeString;
+begin
+  Name := ChatSpeaker(Target.Slot, Target.PlayerName);
+  SendReject(Target, RejectKicked, 'removed by the server''s administrator');
+  Target.DropAt := GetTickCount64 + AdminDropMs;
+  // From now the server waits for nothing of it: its ranger stays, as a guest's that left.
+  Target.Welcomed := False;
+  Inc(AdminKicks);
+  LogGameMessage(gllInfo, 'net', WideFormat('Server: %s (slot %d) removed by the administrator',
+      [Name, Target.Slot]));
+  if MenuRoom and (ContinueRoom or not RoomLocked) then
+  begin
+    if not ContinueRoom then
+      RoomChoices[Target.Slot] := Default(TCoopRangerChoice);
+    PublishRoster;
+  end;
+  if not IsTurnCalculationRunning then
+    PublishTurnStatus(True);
+  SendAdminReply(nil, arKicked, Name);
+end;
+
+procedure HostAdminCommand(Peer: TCoopPeer; const Text: UnicodeString);
+var
+  Command, Argument: UnicodeString;
+  Space, Seconds: Integer;
+  Target: TCoopPeer;
+begin
+  Inc(AdminCommands);
+  Space := Pos(' ', Text);
+  if Space = 0 then
+    Space := Length(Text) + 1;
+  Command := WideLowerCase(Copy(Text, 2, Space - 2));
+  Argument := Trim(Copy(Text, Space + 1, MaxInt));
+  LogGameMessage(gllInfo, 'net', WideFormat('Server command from slot %d%s: %s',
+      [Peer.Slot, AdminMark(Peer.Admin, ' (administrator)'), Text]));
+  if not Peer.Admin then
+  begin
+    Inc(AdminDenied);
+    SendAdminReply(Peer, arDenied, '');
+    Exit;
+  end;
+  if Command = 'help' then
+    SendAdminReply(Peer, arHelp, '')
+  else if (Command = 'save') or (Command = 'load') then
+  begin
+    if (Command = 'save') and (Argument = '') and (Galaxy <> nil) then
+      Argument := UnicodeString(Format('server-%d', [Galaxy.CurrentTurn]));
+    if not ValidAdminSaveName(Argument) then
+      SendAdminReply(Peer, arBadName, Argument)
+    else if (AdminSaveName <> '') or (AdminLoadName <> '') or AdminStopAsked or (Galaxy = nil) then
+      SendAdminReply(Peer, arBusy, '')
+    else if Command = 'save' then
+      AdminSaveName := Argument
+    else if not FileExists(NativeGamePath(AdminSavePath(Argument))) then
+      SendAdminReply(Peer, arNoSave, Argument)
+    else
+    begin
+      AdminLoadName := Argument;
+      CoopServerHoldTravel := True;
+      if (WaitParent <> nil) or IsTurnCalculationRunning or not OrdersAtRest then
+        SendAdminReply(Peer, arLoadLater, Argument);
+    end;
+  end
+  else if Command = 'saves' then
+  begin
+    Argument := AdminSaveList(10);
+    if Argument = '' then
+      SendAdminReply(Peer, arNoSaves, '')
+    else
+      SendAdminReply(Peer, arSaves, Argument);
+  end
+  else if Command = 'timer' then
+  begin
+    Seconds := StrToIntDef(string(Argument), -1);
+    if (Seconds < 0) or (Seconds > 3600) then
+      SendAdminReply(Peer, arHelp, '')
+    else
+    begin
+      CoopTurnTimerSeconds := Seconds;
+      // The day under way: no timer, or a fresh one of the new length.
+      if Seconds = 0 then
+        TimerTurn := -1
+      else if (Galaxy <> nil) and (TimerTurn = Galaxy.CurrentTurn) then
+        TimerDeadline := GetTickCount64 + QWord(Seconds) * 1000;
+      LogGameMessage(gllInfo, 'net', Format('Server: turn timer set to %d s', [Seconds]));
+      if not IsTurnCalculationRunning then
+        PublishTurnStatus(True);
+      SendAdminReply(nil, arTimer, UnicodeString(IntToStr(Seconds)));
+    end;
+  end
+  else if Command = 'kick' then
+  begin
+    Target := AdminFindGuest(Argument);
+    if Target = nil then
+      SendAdminReply(Peer, arNoPlayer, Argument)
+    else if Target = Peer then
+      SendAdminReply(Peer, arKickSelf, '')
+    else
+      AdminKick(Peer, Target);
+  end
+  else if Command = 'stop' then
+  begin
+    if not AdminStopAsked then
+    begin
+      AdminStopAsked := True;
+      SendAdminReply(nil, arStopping, '');
+    end;
+  end
+  else
+    SendAdminReply(Peer, arUnknown, '/' + Command);
+end;
+
+// Server: the administrator's save, load and stop when the server can do them. InWait: the server
+// waits for the guests' orders of a day it has published (WaitForOrders); only a save and a stop
+// are done there. True when a load closed the screen.
+function RunAdminActions(InWait: Boolean): Boolean;
+var
+  Name: UnicodeString;
+begin
+  Result := False;
+  if not CoopServerMode or (CoopRole <> crHost) or not Started then
+    Exit;
+  if (Galaxy = nil) or IsTurnCalculationRunning or (GetCurrentThreadId <> MainThreadID) or MemorySnapshotActive then
+    Exit;
+  if InWait and not (AwaitingOrders and (PublishedTurn = Galaxy.CurrentTurn)) then
+    Exit;
+  if not InWait and not OrdersAtRest then
+    Exit;
+  if AdminSaveName <> '' then
+  begin
+    Name := AdminSaveName;
+    AdminSaveName := '';
+    SaveManagerReturnScreenId := CurrentScreenId;
+    if SaveGameToFile(AdminSavePath(Name), WideString(Name)) then
+    begin
+      Inc(AdminSaves);
+      LogGameMessage(gllInfo, 'net', WideFormat('Server: saved day %d as %s', [Galaxy.CurrentTurn, Name]));
+      SendAdminReply(nil, arSaved, Name);
+    end
+    else
+      SendAdminReply(nil, arSaveFailed, Name);
+  end;
+  if (AdminLoadName <> '') and not InWait and not AdminStopAsked then
+  begin
+    Name := AdminLoadName;
+    AdminLoadName := '';
+    CoopServerHoldTravel := False;
+    Inc(AdminLoads);
+    LogGameMessage(gllInfo, 'net', WideFormat('Server: the administrator loads %s', [Name]));
+    // The guests hear it before the server's room closes; they come back by name (p8-slots).
+    SendAdminReply(nil, arLoading, Name);
+    PendingLoadFileName := AnsiString(AdminSavePath(Name));
+    RequestedScreenId := screenGameLoad;
+    TMessageLoopGI(RegisteredScreens[CurrentScreenId]).RequestClose(1);
+    Result := True;
+  end;
+end;
+
+// Server, each tick: a stop asked for tells every guest at once (wherever the server is); once the
+// guests told to go have gone (or AdminDropMs passed), a stopped server ends; an autotest's server
+// stays for its script to end it.
+procedure AdminDropTick;
+var
+  I: Integer;
+  Peer: TCoopPeer;
+  Left: Boolean;
+begin
+  if AdminStopAsked and not AdminStopSent then
+  begin
+    AdminStopSent := True;
+    AdminStopAt := GetTickCount64 + AdminDropMs;
+    LogGameMessage(gllInfo, 'net', 'Server: the administrator ends the game');
+    for I := 0 to Peers.Count - 1 do
+    begin
+      Peer := TCoopPeer(Peers[I]);
+      if Peer.Welcomed then
+      begin
+        SendReject(Peer, RejectStopped, 'the server''s administrator ended the game');
+        Peer.DropAt := AdminStopAt;
+        Peer.Welcomed := False;
+      end;
+    end;
+  end;
+  Left := False;
+  for I := 0 to Peers.Count - 1 do
+  begin
+    Peer := TCoopPeer(Peers[I]);
+    if (Peer.DropAt <> 0) and (GetTickCount64 >= Peer.DropAt) and not Peer.IsClosed then
+      Peer.Close;
+    if not Peer.IsClosed then
+      Left := True;
+  end;
+  if AdminStopSent and (AdminStopAt <> 0) and (not Left or (GetTickCount64 >= AdminStopAt)) then
+  begin
+    AdminStopAt := 0;
+    LogGameMessage(gllInfo, 'net', 'Server: the game is over, the guests are gone');
+    if not CoopAutotestRequested then
+    begin
+      ExitScreenLoop := True;
+      PostGameMessage(WM_CLOSE, 0, 0);
+    end;
+  end;
+end;
+
+// Guest: what the server's command did, as a chat line in this copy's language.
+function AdminReplyText(Code: Integer; const Text: UnicodeString): UnicodeString;
+var
+  Key, Value: string;
+  Seconds: Integer;
+begin
+  Value := '';
+  case Code of
+    arSaved: Key := 'AdminSaved';
+    arSaveFailed: Key := 'AdminSaveFailed';
+    arLoading: Key := 'AdminLoading';
+    arLoadLater: Key := 'AdminLoadLater';
+    arNoSave: Key := 'AdminNoSave';
+    arSaves: Key := 'AdminSaves';
+    arNoSaves: Key := 'AdminNoSaves';
+    arTimer: Key := 'AdminTimer';
+    arKicked: Key := 'AdminKicked';
+    arNoPlayer: Key := 'AdminNoPlayer';
+    arKickSelf: Key := 'AdminKickSelf';
+    arStopping: Key := 'AdminStopping';
+    arDenied: Key := 'AdminDenied';
+    arUnknown: Key := 'AdminUnknown';
+    arBadName: Key := 'AdminBadName';
+    arBusy: Key := 'AdminBusy';
+  else
+    Key := 'AdminHelp';
+  end;
+  Result := LocalizedText('Coop.' + Key);
+  if Code = arTimer then
+  begin
+    Seconds := StrToIntDef(string(Text), 0);
+    if Seconds = 0 then
+      Result := UnicodeStringReplace(Result, '<Time>', LocalizedText('Coop.TurnTimeOff'), [])
+    else
+      Result := UnicodeStringReplace(Result, '<Time>', UnicodeString(Format('%d:%.2d', [Seconds div 60, Seconds mod 60])), []);
+  end
+  else
+    Result := UnicodeStringReplace(Result, '<Name>', Text, [rfReplaceAll]);
+  if Code = arUnknown then
+    Result := Result + ' ' + LocalizedText('Coop.AdminHelp');
+end;
+
+procedure ClientAdminReply(Payload: TBufEC);
+var
+  Code: Integer;
+  Text: UnicodeString;
+begin
+  Code := Payload.GetByte;
+  Text := Payload.ReadWideString;
+  Inc(AdminReplies);
+  LastAdminReply := Code;
+  if Code = arLoading then
+    ServerLoadAnnounced := True;
+  AddChatLine(AdminReplyText(Code, Text));
 end;
 
 // The rangers of the slots in Mask: "2. Name, 3. Name".
@@ -2955,6 +3383,8 @@ begin
     end;
     // The slot this process had before a lost connection, plus one; 0 for a fresh join.
     Payload.AddByte(LastSlot + 1);
+    // The server administrator's key (p8-admin), '' none.
+    Payload.AddWideStringZ(CoopAdminKey);
     Server.Send(cmHello, Payload);
   finally
     Payload.Free;
@@ -4415,10 +4845,12 @@ begin
             end;
             if Peer = Server then
             begin
-              if (Slot >= 0) and ((Applied > 0) or (Loading <> nil) or (Pending <> nil)) then
+              if (Slot >= 0) and not Rejected and ((Applied > 0) or (Loading <> nil) or (Pending <> nil)) then
               begin
                 HostLost := True;
-                NotifyHostLost := True;
+                // A server loading its administrator's save closes the link (p8-admin): the guest
+                // was told and comes back by itself, with no message.
+                NotifyHostLost := not ServerLoadAnnounced;
                 // What the host has not answered may never have reached it (p7-reconnect); the
                 // result of a minigame goes again (ResultPayload), the rest the next galaxy undoes.
                 Unanswered := CommandsIssued - CommandsDone - CommandsDenied;
@@ -4446,6 +4878,7 @@ begin
           begin
             Message.Payload.GetWord;
             Slot := Message.Payload.GetByte;
+            ServerLoadAnnounced := False;
             LogGameMessage(gllInfo, 'net', Format('Joined the host as slot %d (host is %d-bit)',
                 [Slot, Message.Payload.GetByte * 8]));
             // Back after a lost connection while in a minigame: the host has to know again.
@@ -4477,6 +4910,19 @@ begin
               RejectSlot: RoomError := LocalizedText('Coop.SlotUnavailable');
               RejectSelection: RoomError := LocalizedText('Coop.InvalidRanger');
               RejectStarted: RoomError := LocalizedText('Coop.AlreadyStarted');
+              // p8-admin: the server's administrator removed this guest or ended the game. In the
+              // game the copy leaves for the main menu once the message is read (Tick).
+              RejectKicked, RejectStopped:
+                begin
+                  if Reason = RejectKicked then
+                    SessionEndText := LocalizedText('Coop.Kicked')
+                  else
+                    SessionEndText := LocalizedText('Coop.ServerStopped');
+                  if Galaxy <> nil then
+                    NotifySessionEnded := True
+                  else
+                    RoomError := SessionEndText;
+                end;
             else
               RoomError := LocalizedText('Coop.JoinFailed') + #13#10 + Text;
             end;
@@ -4553,6 +4999,9 @@ begin
         cmAchievement:
           if CoopRole = crClient then
             ClientAchievement(Message.Payload);
+        cmAdminReply:
+          if CoopRole = crClient then
+            ClientAdminReply(Message.Payload);
       else
         LogGameMessage(gllWarning, 'net', Format('Peer %d: unknown message %d', [Peer.Id, Message.Kind]));
       end;
@@ -4865,6 +5314,34 @@ begin
       [GetPlayer.Name, GetPlayer.CurrentPlanet.Name, Holder]));
 end;
 
+// p8-admin: a guest the server removed, or whose server ended the game, leaves the session and
+// its copy of the galaxy for the main menu, as the game menu's Exit does.
+procedure LeaveEndedSession;
+var
+  Screen: TMessageLoopGI;
+begin
+  Screen := TMessageLoopGI(RegisteredScreens[CurrentScreenId]);
+  if MenuRoom then
+    LeaveCoopRoom
+  else
+  begin
+    StopCoopSession;
+    CoopRole := crNone;
+  end;
+  if MemorySnapshotBuffer <> nil then
+    MemorySnapshotBuffer.Free;
+  MemorySnapshotBuffer := nil;
+  MemorySnapshotActive := False;
+  if (Galaxy <> nil) and not Galaxy.Destroying then
+    Galaxy.Free;
+  Galaxy := nil;
+  ScreenLoadMode := 4;
+  PostLoadScreenId := screenMainMenu;
+  RequestedScreenId := screenLoad;
+  ReleaseAllTextureSurfaces;
+  Screen.RequestClose(1);
+end;
+
 procedure Tick;
 var
   Screen: TMessageLoopGI;
@@ -4881,6 +5358,8 @@ begin
         ApplyRemoteCommands;
         HostTimerTick;
         HostTick;
+        if CoopServerMode and Started then
+          AdminDropTick;
       end
       else
         ClientTick;
@@ -4906,6 +5385,9 @@ begin
   end;
   if WaitParent <> nil then
   begin
+    // A server waiting for its guests' orders saves there for its administrator (p8-admin).
+    if CoopServerMode and (CoopRole = crHost) then
+      RunAdminActions(True);
     if WaitParent.ChildLoop <> nil then
       if OrderWaitCaption <> WaitCaption then
         WaitParent.ChildLoop.RequestClose(1)
@@ -4942,6 +5424,21 @@ begin
       WaitForGuests;
       Exit;
     end;
+  end;
+  // A server at its orders: its administrator's save, load, stop (p8-admin).
+  if CoopServerMode and (CoopRole = crHost) and RunAdminActions(False) then
+    Exit;
+  // p8-admin: the server removed this guest or ended the game: told, then the main menu.
+  if NotifySessionEnded then
+  begin
+    NotifySessionEnded := False;
+    Inc(SessionsEnded);
+    LogGameMessage(gllInfo, 'net', 'The server ended this guest''s game: back to the main menu');
+    SetTurnBanner(Screen, '');
+    if Screen.ContinuousLoop then Screen.Present;
+    ShowMessageBoxGI(Screen, SessionEndText, mbgOK or mbgWarning);
+    LeaveEndedSession;
+    Exit;
   end;
   if NotifyHostLost or (Length(PendingRefusals) > 0) then
   begin
@@ -5143,6 +5640,14 @@ begin
   NotifyHostLost := False;
   Applied := 0;
   GameOverSent := False;
+  // p8-admin: what was asked of the server goes with its session (the counters stay for tests).
+  AdminSaveName := '';
+  AdminLoadName := '';
+  AdminStopAsked := False;
+  AdminStopSent := False;
+  AdminStopAt := 0;
+  CoopServerHoldTravel := False;
+  NotifySessionEnded := False;
   Started := False;
   LogGameMessage(gllInfo, 'net', 'Co-op session stopped');
 end;
@@ -5332,6 +5837,31 @@ begin
     Value := Ord((Server <> nil) and (Slot >= 0))
   else if Name = 'joindenied' then
     Value := Ord(Rejected)
+  // p8-admin: server commands taken, refused (not an administrator), saves, loads, kicks done
+  // (server); replies shown, the last reply's code, games the server ended for this guest (guest).
+  else if Name = 'admincommands' then
+    Value := AdminCommands
+  else if Name = 'admindenied' then
+    Value := AdminDenied
+  else if Name = 'adminsaves' then
+    Value := AdminSaves
+  else if Name = 'adminloads' then
+    Value := AdminLoads
+  else if Name = 'kicks' then
+    Value := AdminKicks
+  else if Name = 'adminreplies' then
+    Value := AdminReplies
+  else if Name = 'adminreply' then
+    Value := LastAdminReply
+  else if Name = 'sessionended' then
+    Value := SessionsEnded
+  else if Name = 'admin' then
+  begin
+    if Peers <> nil then
+      for I := 0 to Peers.Count - 1 do
+        if TCoopPeer(Peers[I]).Welcomed and TCoopPeer(Peers[I]).Admin then
+          Inc(Value);
+  end
   // p7-delta experiment: days applied in place, days measured on the host, days shown.
   else if Name = 'inplace' then
     Value := InPlaceApplied
