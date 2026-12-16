@@ -191,6 +191,11 @@ unit CoopAutotest;
 //                                  back (off); p7-reconnect
 //   @host <command>, @server <command>   the command only where the host plays its own ranger, or
 //                                  only on a server running a host's script (run-net.ps1 -Server)
+//   room ready <on|off>            p9-room: this guest's change of its room (RoomChange): its ready
+//   room place <n>                 mark, a move to place n (1-based), a setting (the administrator's;
+//   room set <key> <value>         a host's applies at once: timer <s>, players <n>), its ranger's
+//   room choice <name> <race 0-4> <preset 1-5> <portrait> <skill> <skill> <item 1-12> <item 1-12>
+//                                  choice (skills 0..5 accuracy first; items the new game screen's)
 //   holdsnapshots <on|off>         a client keeps the snapshots that come and applies none until
 //                                  off (to read what this copy has first; a server answers at once)
 //   crash                          the process dies at once, as a crash (exit code 9: no shutdown,
@@ -263,6 +268,14 @@ unit CoopAutotest;
 // human fields ownnews, othernews (galaxy news in its messages that name it, or another human,
 // as <Player> does: the highlighted name); cheat achievement <human> <unlock|add|set> <KEY> [n]
 // gives it to the human as the game's code would (TryUnlockAchievementFor, ...).
+// p9-room: human fields face (its portrait), bskills (its base skills as digits, accuracy first),
+// storedmask (bit n: an item of type 43 + n in its storage, the new game screen's item n + 1); net:
+// values of the room as this copy sees it: roomrev, roomslot (its place, 1-based, 0 none),
+// roomplaces, roomtaken (guests in), roomready (ready marks), roomfull (a new campaign may start),
+// roomrefused (its changes refused; a host: refusals sent), roomchanges, roomadmin (1: this copy is
+// its administrator), roomsetting:<key>, and of place n roomrace:<n>, roompreset:<n>,
+// roomportrait:<n>, roomskills:<n> (skill * 10 + skill), roomitems:<n> (item * 100 + item),
+// roomnamed:<n>, roomreadyat:<n>, roomadminat:<n>.
 
 interface
 
@@ -1342,6 +1355,7 @@ var
   Ship: TShip;
   Good: TGoodsIndex;
   I: Integer;
+  Skill: TPilotSkill;
 begin
   if Field = 'money' then
     Result := Human.Money
@@ -1464,6 +1478,24 @@ begin
     Result := HoldGoods(Human)
   else if Field = 'skills' then
     Result := SkillLevels(Human)
+  // p9-room: the portrait, the base skills as digits (accuracy first), the kinds of the starting
+  // items stored anywhere (bit n: item type 43 + n, the new game screen's choice n + 1).
+  else if Field = 'face' then
+    Result := Human.PortraitFaceId
+  else if Field = 'bskills' then
+  begin
+    Result := 0;
+    for Skill := Low(TPilotSkill) to High(TPilotSkill) do
+      Result := Result * 10 + Human.BaseSkills[Skill];
+  end
+  else if Field = 'storedmask' then
+  begin
+    Result := 0;
+    for I := 0 to Human.StorageEntries.Count - 1 do
+      if (PStorageEntry(Human.StorageEntries[I]).Item is TItem)
+          and (Ord(TItem(PStorageEntry(Human.StorageEntries[I]).Item).ItemType) in [43..54]) then
+        Result := Result or (1 shl (Ord(TItem(PStorageEntry(Human.StorageEntries[I]).Item).ItemType) - 43));
+  end
   else if Field = 'freeexp' then
     Result := Human.FreeExperience
   else if Field = 'config' then
@@ -1560,6 +1592,7 @@ begin
       or (Field = 'planet') or (Field = 'target') or (Field = 'inrange') or (Field = 'traders') or (Field = 'hull') or (Field = 'fuel')
       or (Field = 'equipped') or (Field = 'artefacts') or (Field = 'shop')
       or (Field = 'stored') or (Field = 'units') or (Field = 'goods') or (Field = 'skills') or (Field = 'freeexp')
+      or (Field = 'face') or (Field = 'bskills') or (Field = 'storedmask')
       or (Field = 'hullid') or (Field = 'modules') or (Field = 'config') or (Field = 'floating')
       or (Field = 'satellites') or (Field = 'loot') or (Field = 'tranc') or (Field = 'trancgoods') or (Field = 'trancskills')
       or (Field = 'relation') or (Field = 'battles') or (Field = 'nobattles') or (Field = 'wins') or (Field = 'hyper') or (Field = 'closed') or (Field = 'prison')
@@ -3230,6 +3263,7 @@ var
   Slot: TShopSlot;
   Hole: THole;
   Human: TPlayer;
+  Choice: TCoopRangerChoice;
 begin
   // p8-tests: "@host <command>" runs only where the host plays its own ranger, "@server <command>"
   // only on a server running a host's script (run-net.ps1 -Server, a stand-in on slot 0).
@@ -3732,6 +3766,34 @@ begin
       TerminateProcessNow(GetCurrentProcessNow, 9);
       {$endif}
       Halt(9);
+    end
+    else if Command = 'room' then
+    begin
+      // p9-room: this guest's change of the room (or the host's setting).
+      if Words.Count < 3 then
+        raise Exception.Create('room ready|place|choice|set ...');
+      if SameText(Words[1], 'ready') then
+        CoopRoomSetReady(SameText(Words[2], 'on'))
+      else if SameText(Words[1], 'place') then
+        CoopRoomTakePlace(StrToInt(Words[2]) - 1)
+      else if SameText(Words[1], 'set') and (Words.Count >= 4) then
+        CoopRoomChangeSetting(UnicodeString(Words[2]), StrToInt(Words[3]))
+      else if SameText(Words[1], 'choice') and (Words.Count >= 10) then
+      begin
+        Choice := CoopDefaultRangerChoice(UTF8Decode(Words[2]));
+        Choice.Race := TOwnerId(StrToInt(Words[3]));
+        Choice.Preset := StrToInt(Words[4]);
+        Choice.Portrait := StrToInt(Words[5]);
+        Choice.Skills[0] := TPilotSkill(StrToInt(Words[6]));
+        Choice.Skills[1] := TPilotSkill(StrToInt(Words[7]));
+        Choice.Items[0] := StrToInt(Words[8]);
+        Choice.Items[1] := StrToInt(Words[9]);
+        CoopRoomSetChoice(Choice);
+      end
+      else
+        raise Exception.Create('room ready on|off, room place <n>, room set <key> <value>, '
+            + 'room choice <name> <race> <preset> <portrait> <skill> <skill> <item> <item>');
+      LogGameMessage(gllInfo, 'autotest', 'Room: ' + Line);
     end
     else if Command = 'netcut' then
     begin

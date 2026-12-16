@@ -3365,6 +3365,45 @@ screen").
 - Robot map definitions come from the `RobotsMap` block of `Lang.dat`
   (decompilation `Globals.pas:2244`).
 
+### The room protocol (2026-12-16, p9-room)
+
+The room is the host's (a server's) state; every guest gets all of it with each change, and what a
+guest changes goes to the host as a command (protocol 40; message layouts in the header of
+`CoopSession.pas`).
+
+- **Messages.** `cmRoomState` (kind 4, was `cmLobbyRoster`) host -> each guest, built per guest
+  (it carries the receiver's place): revision, places, save room or not, first guest place,
+  settings as (key, value) pairs (`timer`, `players`), then per place the ranger's whole choice and
+  flags (taken, ready, administrator, ended, host). `cmRoomChange` (6) guest -> host: choice, ready,
+  place, setting. `cmRoomRefused` (7) host -> guest: kind and reason; a fresh `cmRoomState` follows,
+  so a refused change never leaves the guest's view wrong.
+- **The choice** (`TCoopRangerChoice`) is the new game screen's: name, race, career preset 1..5,
+  portrait, two different skills (0..5), two different items (the screen's choices 1..12, item type
+  42 + choice). `ValidCoopRangerChoice` also checks the portrait against the race's count, counted
+  as the screen counts it (`StyleFace<race>` params 00, 01, ...); a headless server has the game
+  data, so it can. Hello carries the whole choice and a ready byte (the menu lobby joins ready,
+  `CoopRoomReadyOnJoin`). Names are unique in a room, case ignored (`RejectNameTaken`, 9, in Hello;
+  `rrNameTaken` in a change): rejoining by name needs that.
+- **Generation.** Each guest's portrait, skills and items now come from its choice
+  (`TThreadCreateNewGame`: `AddGuest`, the per-human loop of skills and items; place 0 of a server
+  overrides the screen's own skills, items and portrait too). Before, every guest got portrait 0
+  and the host screen's skills and items. Measured in `net-room`: base skills are 0 before the
+  two chosen ones (`bskills` 001001 for technics and leadership), the two items are in its storage
+  (`storedmask`).
+- **Start.** `CoopRoomFull` of a new campaign's room now needs every guest but the administrator
+  ready (`SlotAdmin`: a welcomed peer of that place with `Admin`); a save's room still needs only
+  its guests back. The server's `cmServerStart` and the in-process host's `LockCoopRoom` use it; a
+  guest's lobby reads the same from the state (`RosterFull`).
+- **Changes.** Choice and place only in a new campaign's room that is not locked and not being made
+  (`RoomOpenForChanges`); a move takes the choice and the ready mark along, the guest learns its new
+  place from the state (`Slot`, `LastSlot`, `RequestedSlot` follow, so a reconnect asks for it).
+  Settings only from a server's administrator, or the host itself; `players` only if the places
+  that go are free. A settings change takes no ready mark; each copy writes it into its chat in its
+  own language, from the difference between two states (`Coop.RoomSettings`). Taking another
+  ranger of a save's room is refused for now (`rrNotNow`): a guest there has its galaxy at once,
+  which p9-continue changes.
+- Test: `net-room-*.txt` (`run-net.ps1 -Lobby -LaunchServer`): 37 s.
+
 ## 5. MatrixGame.dll
 
 Sources: the port's `Robot.pas`, the decompilation's `Robot.pas`, the archived source

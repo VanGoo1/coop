@@ -26,14 +26,24 @@ unit CoopSession;
 //
 // Messages (CoopNet frames, little-endian; strings are UTF-16 with a zero terminator):
 //   Hello     client -> host  u16 protocol, str game version, u32 save version, u8 pointer size,
-//                             u8 1 from the lobby (then u8 slot wanted, str name, u8 race, u8 preset)
-//                             or 0 from the command line (the host picks the slot),
+//                             u8 1 from the lobby (then u8 slot wanted, the ranger's choice as in
+//                             RoomState, u8 1 ready) or 0 from the command line (the host picks the slot),
 //                             u8 the slot this process had before its connection was lost, plus one
 //                             (0: a fresh join; p7-reconnect): the host gives it the same slot, and
-//                             closes the old connection of that slot if it has not noticed the loss
-//   LobbyRoster host -> client  u8 players, u8 1 a loaded save's room, u8 first guest slot (1, or 0
-//                             on a server), then per slot from the host's: str name, u8 1 taken
-//                             (a save's room with a host names the host's ranger first, alone)
+//                             closes the old connection of that slot if it has not noticed the loss;
+//                             str the server's administrator key ('' none)
+//   RoomState host -> client  (p9-room) u32 revision, u8 places, u8 1 a loaded save's room, u8 first
+//                             guest place (1, or 0 on a server), u8 the receiver's place ($FF none),
+//                             u16 settings, each str key, i32 value ("timer" s, "players"); then per
+//                             place the ranger's choice: str name ('' free), u8 race, u8 career preset
+//                             1..5, u8 portrait, u8 skill, u8 skill, u8 item, u8 item (the new game
+//                             screen's choices 1..12), and u8 flags: 1 taken, 2 ready, 4 the
+//                             administrator, 8 its ranger left the game, 16 the host's own place
+//   RoomChange client -> host  u8 kind: 1 choice (as above; a new campaign's room only), 2 ready (u8),
+//                             3 place (u8; a free place of a new campaign's room), 4 setting (str key,
+//                             i32 value; the administrator's). Every change goes to all as RoomState.
+//   RoomRefused host -> client  u8 kind, u8 reason (1 not now, 2 invalid, 3 name taken, 4 place taken,
+//                             5 not the administrator); a RoomState follows
 //   Welcome   host -> client  u16 protocol, u8 slot, u8 host pointer size
 //   Reject    host -> client  u16 reason, str text; the client stops trying
 //   Snapshot  host -> client  u32 sequence, u32 day, u32 fingerprint, the state table (p7-hash:
@@ -107,6 +117,8 @@ function OpenCoopRoom(Players: Integer): Boolean;
 procedure CoopServerLockRoom;
 procedure JoinCoopRoom(const Address: string; RangerSlot: Integer; const Choice: TCoopRangerChoice);
 procedure LeaveCoopRoom;
+// Every place has its ranger (and, in a new campaign's room, every guest but the administrator
+// is ready).
 function CoopRoomFull: Boolean;
 function LockCoopRoom: Boolean;
 function CoopRoomHasSnapshot: Boolean;
@@ -114,6 +126,46 @@ function CoopJoinRefused: Boolean;
 function CoopRoomStatus: UnicodeString;
 function CoopRoomChoice(Index: Integer): TCoopRangerChoice;
 function ValidCoopRangerName(const Name: UnicodeString): Boolean;
+// The new game screen's defaults (p9-room): People, the career preset 1, the first portrait,
+// accuracy and trading, the first two items.
+function CoopDefaultRangerChoice(const Name: UnicodeString): TCoopRangerChoice;
+function ValidCoopRangerChoice(const Choice: TCoopRangerChoice): Boolean;
+
+// The room (checklist p9-room). Its state is the host's (a server's): places, each with its
+// ranger's choice and flags, and the game's settings. Every guest gets all of it with each change
+// (RoomState); what a guest changes goes to the host as a RoomChange, and the host answers a
+// refusal with RoomRefused. A guest's own choice and ready mark are its own; the settings are the
+// administrator's (on a host: the host's). A settings change takes no one's ready mark away:
+// each copy writes it into its chat in its own language.
+type
+  TCoopRoomPlace = record
+    Choice: TCoopRangerChoice;
+    Taken, Ready, Admin, Ended, Host: Boolean;
+  end;
+
+const
+  // Room settings (key, value): the turn timer in seconds, the number of places.
+  CoopRoomSettingTimer = 'timer';
+  CoopRoomSettingPlayers = 'players';
+
+// The room as this copy last heard it (a host: as it published it).
+function CoopRoomRevision: Cardinal;
+function CoopRoomPlaces: Integer;
+function CoopRoomFirstGuestPlace: Integer;
+function CoopRoomIsSave: Boolean;
+function CoopRoomPlace(Index: Integer): TCoopRoomPlace;
+function CoopRoomSetting(const Key: UnicodeString): Integer;
+// This copy's place in the room, -1 none.
+function CoopRoomOwnPlace: Integer;
+function CoopRoomOwnAdmin: Boolean;
+// A guest's changes; a host's own settings change applies at once.
+procedure CoopRoomSetChoice(const Choice: TCoopRangerChoice);
+var
+  // A guest joins its room ready (the menu lobby's join; the room window joins not ready).
+  CoopRoomReadyOnJoin: Boolean = True;
+procedure CoopRoomSetReady(Ready: Boolean);
+procedure CoopRoomTakePlace(Index: Integer);
+procedure CoopRoomChangeSetting(const Key: UnicodeString; Value: Integer);
 
 // A saved game for the lobby (checklist p7-save). The lobby's host picks "Load game": the main menu
 // opens the save list, and once a save is loaded (fGameLoad) CoopAfterGameLoaded opens the room for
@@ -428,6 +480,18 @@ const
   RejectStarted = 6;
   RejectKicked = 7;       // the server's administrator removed this guest (p8-admin)
   RejectStopped = 8;      // the server's administrator ended the game (p8-admin)
+  RejectNameTaken = 9;    // another ranger of the room has that name (p9-room)
+
+  // RoomChange kinds and RoomRefused reasons (p9-room).
+  rcChoice = 1;
+  rcReady = 2;
+  rcPlace = 3;
+  rcSetting = 4;
+  rrNotNow = 1;       // not in this room (a save's, a campaign that has begun, no room)
+  rrInvalid = 2;      // the choice, place or value is not one there is
+  rrNameTaken = 3;
+  rrPlaceTaken = 4;
+  rrNotAdmin = 5;
 
   // cmAdminReply codes (p8-admin): u8 code, then the text the message names (a save, a ranger, a
   // list, the turn time in seconds).
@@ -693,6 +757,20 @@ var
   // campaign was asked for.
   RosterFull: Boolean = False;
   StartSent: Boolean = False;
+  // p9-room. Host: the ready marks of the places, the room's revision. Every copy: the room as it
+  // was last published (View*), the refusals this guest got.
+  RoomReady: array[0..MaxHumanPlayers - 1] of Boolean;
+  RoomRevision: Cardinal = 0;
+  ViewRevision: Cardinal = 0;
+  ViewPlaces: Integer = 0;
+  ViewFirst: Integer = 0;
+  ViewSave: Boolean = False;
+  ViewOwn: Integer = -1;
+  ViewPlace: array[0..MaxHumanPlayers - 1] of TCoopRoomPlace;
+  ViewTimer: Integer = 0;
+  ViewKnown: Boolean = False;
+  RoomRefusals: Integer = 0;
+  RoomChanges: Integer = 0;
 
 function CoopRoomChoice(Index: Integer): TCoopRangerChoice;
 begin
@@ -707,6 +785,106 @@ begin
   for C in Name do
     if (C < ' ') or (C = '<') or (C = '>') or (C = '{') or (C = '}') then
       Exit(False);
+end;
+
+function CoopDefaultRangerChoice(const Name: UnicodeString): TCoopRangerChoice;
+begin
+  Result := Default(TCoopRangerChoice);
+  Result.Name := Name;
+  Result.Race := oiHuman;
+  Result.Preset := 1;
+  Result.Portrait := 0;
+  Result.Skills[0] := psAccuracy;
+  Result.Skills[1] := psTrading;
+  Result.Items[0] := 1;
+  Result.Items[1] := 2;
+end;
+
+// The last portrait of a race, as the new game screen counts them (StyleFace<race>: 00, 01, ...).
+function LastCoopPortrait(Race: TOwnerId): Integer;
+var
+  Block: TBlockParEC;
+  Text: string;
+begin
+  Result := -1;
+  if GameDataConfig = nil then
+    Exit(63);
+  Block := GameDataConfig.GetBlockByPath('StyleFace' + OwnerInfo[RaceToOwner(Race)].InternalName);
+  if Block = nil then
+    Exit(63);
+  repeat
+    Inc(Result);
+    Text := IntToStr(Result);
+    if Result < 10 then
+      Text := '0' + Text;
+  until Block.CountParams(Text) <= 0;
+  Dec(Result);
+end;
+
+function ValidCoopRangerChoice(const Choice: TCoopRangerChoice): Boolean;
+begin
+  Result := ValidCoopRangerName(Choice.Name) and (Choice.Race <= oiGaal) and (Choice.Preset in [1..5])
+      and (Choice.Skills[0] <> Choice.Skills[1]) and (Choice.Items[0] in [1..12]) and (Choice.Items[1] in [1..12])
+      and (Choice.Items[0] <> Choice.Items[1]) and (Choice.Portrait <= Max(0, LastCoopPortrait(Choice.Race)));
+end;
+
+procedure WriteRangerChoice(Buffer: TBufEC; const Choice: TCoopRangerChoice);
+begin
+  Buffer.AddWideStringZ(Choice.Name);
+  Buffer.AddByte(Ord(Choice.Race));
+  Buffer.AddByte(Choice.Preset);
+  Buffer.AddByte(Choice.Portrait);
+  Buffer.AddByte(Ord(Choice.Skills[0]));
+  Buffer.AddByte(Ord(Choice.Skills[1]));
+  Buffer.AddByte(Choice.Items[0]);
+  Buffer.AddByte(Choice.Items[1]);
+end;
+
+// Values out of their types' range are not stored as such: the choice gets preset 0, which
+// ValidCoopRangerChoice refuses.
+function ReadRangerChoice(Buffer: TBufEC): TCoopRangerChoice;
+var
+  I, Value: Integer;
+  Bad: Boolean;
+begin
+  Result := Default(TCoopRangerChoice);
+  Result.Name := Buffer.ReadWideString;
+  Value := Buffer.GetByte;
+  Bad := Value > Ord(oiGaal);
+  Result.Race := TOwnerId(Min(Value, Ord(oiGaal)));
+  Result.Preset := Buffer.GetByte;
+  Result.Portrait := Buffer.GetByte;
+  for I := 0 to 1 do
+  begin
+    Value := Buffer.GetByte;
+    Bad := Bad or (Value > Ord(High(TPilotSkill)));
+    Result.Skills[I] := TPilotSkill(Min(Value, Ord(High(TPilotSkill))));
+  end;
+  for I := 0 to 1 do
+    Result.Items[I] := Buffer.GetByte;
+  if Bad then
+    Result.Preset := 0;
+end;
+
+procedure ClearRoomPlace(Index: Integer);
+begin
+  RoomChoices[Index] := Default(TCoopRangerChoice);
+  RoomReady[Index] := False;
+end;
+
+procedure ResetRoomView;
+var
+  I: Integer;
+begin
+  ViewRevision := 0;
+  ViewPlaces := 0;
+  ViewFirst := 0;
+  ViewSave := False;
+  ViewOwn := -1;
+  ViewTimer := 0;
+  ViewKnown := False;
+  for I := 0 to High(ViewPlace) do
+    ViewPlace[I] := Default(TCoopRoomPlace);
 end;
 
 function OpenCoopRoom(Players: Integer): Boolean;
@@ -736,12 +914,17 @@ procedure AddChatLine(const Text: UnicodeString); forward;
 procedure HostAdminCommand(Peer: TCoopPeer; const Text: UnicodeString); forward;
 function ChatSpeaker(Index: Integer; const Fallback: UnicodeString): UnicodeString; forward;
 
+function SlotAdmin(Index: Integer): Boolean; forward;
+
+// Every place has its ranger; a new campaign's room also needs each guest but the administrator
+// ready (p9-room). A save's room needs its rangers' guests back.
 function CoopRoomFull: Boolean;
 var
   I: Integer;
 begin
   for I := Ord(not CoopServerMode) to RoomPlayers - 1 do
-    if (RoomChoices[I].Name = '') or (ContinueRoom and not RoomEnded[I] and not SlotOccupied(I)) then
+    if (RoomChoices[I].Name = '') or (ContinueRoom and not RoomEnded[I] and not SlotOccupied(I))
+        or (not ContinueRoom and not RoomReady[I] and not SlotAdmin(I)) then
       Exit(False);
   Result := True;
 end;
@@ -813,7 +996,8 @@ begin
   SetLength(DialogueSequences, 0);
   DropDialogTrace;
   for I := Low(RoomChoices) to High(RoomChoices) do
-    RoomChoices[I] := Default(TCoopRangerChoice);
+    ClearRoomPlace(I);
+  ResetRoomView;
 end;
 
 function ParseCoopSessionArgument(const Argument: string): Boolean;
@@ -1289,66 +1473,491 @@ begin
   Result := -1;
 end;
 
-// LobbyRoster: u8 players, u8 1 for a loaded save's room (p7-save), u8 the first guest slot, then
-// for a host's save room its ranger's name, then per guest slot str name (empty: available) and
-// u8 1 taken. A save's room names its rangers.
-procedure ReadRoster(Buffer: TBufEC);
+function SlotAdmin(Index: Integer): Boolean;
 var
-  I, Count, First: Integer;
-  Name: UnicodeString;
-  Saved, Taken: Boolean;
+  J: Integer;
 begin
+  if Peers <> nil then
+    for J := 0 to Peers.Count - 1 do
+      if TCoopPeer(Peers[J]).Welcomed and (TCoopPeer(Peers[J]).Slot = Index) and TCoopPeer(Peers[J]).Admin then
+        Exit(True);
+  Result := False;
+end;
+
+function RoomSettingText(const Key: UnicodeString; Value: Integer): UnicodeString;
+begin
+  if Key = CoopRoomSettingTimer then
+  begin
+    if Value > 0 then
+      Result := LocalizedText('Coop.TurnTime') + ': ' + IntToStr(Value div 60) + ' ' + LocalizedText('Coop.Minutes')
+    else
+      Result := LocalizedText('Coop.TurnTime') + ': ' + LocalizedText('Coop.TurnTimeOff');
+  end
+  else if Key = CoopRoomSettingPlayers then
+    Result := LocalizedText('Coop.Players') + ' ' + IntToStr(Value)
+  else
+    Result := Key + ' ' + IntToStr(Value);
+end;
+
+// RoomState (p9-room): u32 revision, u8 places, u8 1 a loaded save's room (p7-save), u8 the first
+// guest place (1 where the host plays place 0, 0 on a server), u8 the place of the guest it is
+// sent to ($FF none), u16 settings, each str key and i32 value; then per place its ranger's choice
+// (an empty name: free; a save's room names its rangers) and u8 flags (RoomFlag*).
+const
+  RoomFlagTaken = 1;
+  RoomFlagReady = 2;
+  RoomFlagAdmin = 4;
+  RoomFlagEnded = 8;
+  RoomFlagHost = 16;
+
+procedure WriteRoomState(Buffer: TBufEC; Own: Integer);
+var
+  I, Flags: Integer;
+begin
+  Buffer.AddDWord(RoomRevision);
+  Buffer.AddByte(RoomPlayers);
+  Buffer.AddByte(Ord(ContinueRoom));
+  Buffer.AddByte(FirstGuestSlot);
+  if Own < 0 then
+    Buffer.AddByte($FF)
+  else
+    Buffer.AddByte(Own);
+  Buffer.AddWord(2);
+  Buffer.AddWideStringZ(CoopRoomSettingTimer);
+  Buffer.AddInt32(CoopTurnTimerSeconds);
+  Buffer.AddWideStringZ(CoopRoomSettingPlayers);
+  Buffer.AddInt32(RoomPlayers);
+  for I := 0 to RoomPlayers - 1 do
+  begin
+    WriteRangerChoice(Buffer, RoomChoices[I]);
+    Flags := 0;
+    if I < FirstGuestSlot then
+      Flags := RoomFlagHost or RoomFlagTaken or RoomFlagAdmin
+    else
+    begin
+      if SlotOccupied(I) then Flags := Flags or RoomFlagTaken;
+      if RoomReady[I] then Flags := Flags or RoomFlagReady;
+      if SlotAdmin(I) then Flags := Flags or RoomFlagAdmin;
+    end;
+    if ContinueRoom and RoomEnded[I] then Flags := Flags or RoomFlagEnded;
+    Buffer.AddByte(Flags);
+  end;
+end;
+
+procedure ReadRoomState(Buffer: TBufEC);
+var
+  I, Count, First, Own, Settings, Value, OldTimer, OldPlayers: Integer;
+  Key, Name: UnicodeString;
+  Flags: Byte;
+  Place: TCoopRoomPlace;
+begin
+  ViewRevision := Buffer.GetUInt32;
   Count := Buffer.GetByte;
   if not (Count in [1..MaxHumanPlayers]) then
     raise Exception.Create('invalid lobby size');
-  Saved := Buffer.GetByte <> 0;
+  ViewSave := Buffer.GetByte <> 0;
   First := Buffer.GetByte;
   if First > 1 then
     raise Exception.Create('invalid lobby first slot');
-  RosterFull := (First = 0) and not Saved;
-  RoomRoster := '';
-  if First = 1 then
-    if Saved then
-      RoomRoster := '1. ' + Buffer.ReadWideString + ' (' + LocalizedText('Coop.Host') + ')'
-    else
-      RoomRoster := '1. ' + LocalizedText('Coop.Host');
-  for I := First to Count - 1 do
+  Own := Buffer.GetByte;
+  if Own >= Count then
+    Own := -1;
+  OldTimer := ViewTimer;
+  OldPlayers := ViewPlaces;
+  ViewPlaces := Count;
+  ViewFirst := First;
+  ViewOwn := Own;
+  Settings := Buffer.GetWord;
+  for I := 1 to Settings do
   begin
-    Name := Buffer.ReadWideString;
-    Taken := Buffer.GetByte <> 0;
-    if Name = '' then RosterFull := False;
-    if Name = '' then Name := LocalizedText('Coop.EmptySlot')
-    else if Saved and not Taken then Name := Name + ' (' + LocalizedText('Coop.Free') + ')';
+    Key := Buffer.ReadWideString;
+    Value := Buffer.GetInt32;
+    if Key = CoopRoomSettingTimer then
+      ViewTimer := Value;
+  end;
+  for I := 0 to High(ViewPlace) do
+    ViewPlace[I] := Default(TCoopRoomPlace);
+  for I := 0 to Count - 1 do
+  begin
+    Place.Choice := ReadRangerChoice(Buffer);
+    Flags := Buffer.GetByte;
+    Place.Taken := Flags and RoomFlagTaken <> 0;
+    Place.Ready := Flags and RoomFlagReady <> 0;
+    Place.Admin := Flags and RoomFlagAdmin <> 0;
+    Place.Ended := Flags and RoomFlagEnded <> 0;
+    Place.Host := Flags and RoomFlagHost <> 0;
+    ViewPlace[I] := Place;
+  end;
+  // A settings change is written into the chat of every copy (in its own language); no ready
+  // mark goes with it.
+  if ViewKnown and (OldTimer <> ViewTimer) then
+    AddChatLine(LocalizedText('Coop.RoomSettings') + ': ' + RoomSettingText(CoopRoomSettingTimer, ViewTimer));
+  if ViewKnown and (OldPlayers <> ViewPlaces) then
+    AddChatLine(LocalizedText('Coop.RoomSettings') + ': ' + RoomSettingText(CoopRoomSettingPlayers, ViewPlaces));
+  ViewKnown := True;
+  // A guest: its place may have moved (its own change), its choice is the room's.
+  if (CoopRole = crClient) and (Own >= 0) and (Slot >= 0) then
+  begin
+    if Own <> Slot then
+    begin
+      LogGameMessage(gllInfo, 'net', Format('The room moved this guest from place %d to %d', [Slot, Own]));
+      Slot := Own;
+      LastSlot := Own;
+    end;
+    RequestedSlot := Own;
+    if not ViewSave then
+      RoomChoices[Own] := ViewPlace[Own].Choice;
+  end;
+  // A guest's lobby starts a new campaign once every place has its ranger and each guest but the
+  // administrator is ready.
+  RosterFull := (First = 0) and not ViewSave;
+  RoomRoster := '';
+  for I := 0 to Count - 1 do
+  begin
+    Place := ViewPlace[I];
+    Name := Place.Choice.Name;
+    if Place.Host and not ViewSave then
+      Name := LocalizedText('Coop.Host')
+    else if Place.Host then
+      Name := Name + ' (' + LocalizedText('Coop.Host') + ')'
+    else if Name = '' then
+    begin
+      RosterFull := False;
+      Name := LocalizedText('Coop.EmptySlot');
+    end
+    else if ViewSave and not Place.Taken then
+      Name := Name + ' (' + LocalizedText('Coop.Free') + ')'
+    else if not ViewSave and Place.Ready and not Place.Admin then
+      Name := Name + ' (' + LocalizedText('Coop.Ready') + ')';
+    if not Place.Host and not Place.Ready and not Place.Admin then
+      RosterFull := False;
     if RoomRoster <> '' then RoomRoster := RoomRoster + #13#10;
     RoomRoster := RoomRoster + IntToStr(I + 1) + '. ' + Name;
   end;
 end;
 
+// Host: every guest gets the room; the host's own view is the same.
 procedure PublishRoster;
 var
   Buffer: TBufEC;
-  I: Integer;
+  I, Own: Integer;
+  Peer: TCoopPeer;
 begin
+  Inc(RoomRevision);
   Buffer := TBufEC.Create;
   try
-    Buffer.AddByte(RoomPlayers);
-    Buffer.AddByte(Ord(ContinueRoom));
-    Buffer.AddByte(FirstGuestSlot);
-    if ContinueRoom and (FirstGuestSlot = 1) then
-      Buffer.AddWideStringZ(RoomChoices[0].Name);
-    for I := FirstGuestSlot to RoomPlayers - 1 do
-    begin
-      Buffer.AddWideStringZ(RoomChoices[I].Name);
-      Buffer.AddByte(Ord(SlotOccupied(I)));
-    end;
     for I := 0 to Peers.Count - 1 do
-      if TCoopPeer(Peers[I]).Welcomed then
-        TCoopPeer(Peers[I]).Send(cmLobbyRoster, Buffer);
+    begin
+      Peer := TCoopPeer(Peers[I]);
+      if not Peer.Welcomed then
+        Continue;
+      Buffer.Clear;
+      WriteRoomState(Buffer, Peer.Slot);
+      Peer.Send(cmRoomState, Buffer);
+    end;
+    Buffer.Clear;
+    Own := -1;
+    if not CoopServerMode then
+      Own := 0;
+    WriteRoomState(Buffer, Own);
     Buffer.SetPosition(0);
-    ReadRoster(Buffer);
+    ReadRoomState(Buffer);
   finally
     Buffer.Free;
   end;
+end;
+
+// The name is another place's (case ignored).
+function RoomNameTaken(const Name: UnicodeString; Except_: Integer): Boolean;
+var
+  I: Integer;
+begin
+  for I := 0 to RoomPlayers - 1 do
+    if (I <> Except_) and (RoomChoices[I].Name <> '') and WideSameText(RoomChoices[I].Name, Name) then
+      Exit(True);
+  Result := False;
+end;
+
+// A new campaign's room that no game was made of yet: its choices, places and settings may change.
+function RoomOpenForChanges: Boolean;
+begin
+  Result := MenuRoom and not ContinueRoom and not RoomLocked and (CoopRole = crHost) and not ServerStartAsked;
+end;
+
+procedure SendRoomRefused(Peer: TCoopPeer; Kind, Reason: Integer);
+var
+  Buffer: TBufEC;
+begin
+  Inc(RoomRefusals);
+  LogGameMessage(gllInfo, 'net', Format('Room change %d of peer %d (slot %d) refused: %d', [Kind, Peer.Id, Peer.Slot, Reason]));
+  Buffer := TBufEC.Create;
+  try
+    Buffer.AddByte(Kind);
+    Buffer.AddByte(Reason);
+    Peer.Send(cmRoomRefused, Buffer);
+  finally
+    Buffer.Free;
+  end;
+  // Its own view goes back to the room as it is.
+  PublishRoster;
+end;
+
+// A settings change of the room's administrator: 0 done, else a RoomRefused reason.
+function ApplyRoomSetting(const Key: UnicodeString; Value: Integer): Integer;
+var
+  I: Integer;
+begin
+  if not MenuRoom or (CoopRole <> crHost) then
+    Exit(rrNotNow);
+  if Key = CoopRoomSettingTimer then
+  begin
+    if (Value < 0) or (Value > 3600) then
+      Exit(rrInvalid);
+    CoopTurnTimerSeconds := Value;
+  end
+  else if Key = CoopRoomSettingPlayers then
+  begin
+    if not RoomOpenForChanges then
+      Exit(rrNotNow);
+    if (Value < 2) or (Value > MaxHumanPlayers) then
+      Exit(rrInvalid);
+    // A place that goes must be free.
+    for I := Value to RoomPlayers - 1 do
+      if (RoomChoices[I].Name <> '') or SlotOccupied(I) then
+        Exit(rrPlaceTaken);
+    for I := Value to MaxHumanPlayers - 1 do
+      ClearRoomPlace(I);
+    RoomPlayers := Value;
+    if CoopServerMode then
+      CoopNewGamePlayers := Value;
+  end
+  else
+    Exit(rrInvalid);
+  LogGameMessage(gllInfo, 'net', WideFormat('Room setting %s = %d', [Key, Value]));
+  Result := 0;
+end;
+
+// RoomChange client -> host: u8 kind; rcChoice: the choice (WriteRangerChoice); rcReady: u8 1 ready;
+// rcPlace: u8 the place; rcSetting: str key, i32 value (the administrator's).
+procedure HostRoomChange(Peer: TCoopPeer; Payload: TBufEC);
+var
+  Kind, Index, Value, Reason: Integer;
+  Choice: TCoopRangerChoice;
+  Key: UnicodeString;
+begin
+  if not Peer.Welcomed or (Peer.Slot < 0) or (Peer.Slot >= MaxHumanPlayers) then
+    Exit;
+  Kind := Payload.GetByte;
+  Inc(RoomChanges);
+  case Kind of
+    rcChoice:
+      begin
+        Choice := ReadRangerChoice(Payload);
+        if not RoomOpenForChanges then
+          SendRoomRefused(Peer, Kind, rrNotNow)
+        else if not ValidCoopRangerChoice(Choice) then
+          SendRoomRefused(Peer, Kind, rrInvalid)
+        else if RoomNameTaken(Choice.Name, Peer.Slot) then
+          SendRoomRefused(Peer, Kind, rrNameTaken)
+        else
+        begin
+          RoomChoices[Peer.Slot] := Choice;
+          Peer.PlayerName := Choice.Name;
+          LogGameMessage(gllInfo, 'net', WideFormat('Room: place %d is %s, race %d, preset %d, portrait %d, skills %d %d, items %d %d',
+              [Peer.Slot, Choice.Name, Ord(Choice.Race), Choice.Preset, Choice.Portrait, Ord(Choice.Skills[0]),
+              Ord(Choice.Skills[1]), Choice.Items[0], Choice.Items[1]]));
+          PublishRoster;
+        end;
+      end;
+    rcReady:
+      begin
+        Value := Payload.GetByte;
+        if not MenuRoom then
+          SendRoomRefused(Peer, Kind, rrNotNow)
+        else
+        begin
+          RoomReady[Peer.Slot] := Value <> 0;
+          LogGameMessage(gllInfo, 'net', Format('Room: place %d ready %d', [Peer.Slot, Ord(Value <> 0)]));
+          PublishRoster;
+        end;
+      end;
+    rcPlace:
+      begin
+        Index := Payload.GetByte;
+        // A save's room: taking another of its rangers is the continue room's (p9-continue).
+        if not RoomOpenForChanges then
+          SendRoomRefused(Peer, Kind, rrNotNow)
+        else if (Index < FirstGuestSlot) or (Index >= RoomPlayers) then
+          SendRoomRefused(Peer, Kind, rrInvalid)
+        else if Index = Peer.Slot then
+          PublishRoster
+        else if (RoomChoices[Index].Name <> '') or SlotOccupied(Index) then
+          SendRoomRefused(Peer, Kind, rrPlaceTaken)
+        else
+        begin
+          LogGameMessage(gllInfo, 'net', Format('Room: peer %d moves from place %d to %d', [Peer.Id, Peer.Slot, Index]));
+          RoomChoices[Index] := RoomChoices[Peer.Slot];
+          RoomReady[Index] := RoomReady[Peer.Slot];
+          ClearRoomPlace(Peer.Slot);
+          SlotWasJoined[Index] := True;
+          SlotResultSequence[Index] := 0;
+          Peer.Slot := Index;
+          PublishRoster;
+        end;
+      end;
+    rcSetting:
+      begin
+        Key := Payload.ReadWideString;
+        Value := Payload.GetInt32;
+        if not (CoopServerMode and Peer.Admin) then
+          SendRoomRefused(Peer, Kind, rrNotAdmin)
+        else
+        begin
+          Reason := ApplyRoomSetting(Key, Value);
+          if Reason <> 0 then
+            SendRoomRefused(Peer, Kind, Reason)
+          else
+            PublishRoster;
+        end;
+      end;
+  else
+    SendRoomRefused(Peer, Kind, rrInvalid);
+  end;
+end;
+
+procedure SendRoomChange(Kind: Integer; Buffer: TBufEC);
+var
+  Payload: TBufEC;
+begin
+  if (CoopRole <> crClient) or (Server = nil) or (Slot < 0) or not MenuRoom then
+    Exit;
+  Payload := TBufEC.Create;
+  try
+    Payload.AddByte(Kind);
+    if Buffer <> nil then
+      Payload.AddBytes(Buffer.Data, Buffer.DataSize);
+    Server.Send(cmRoomChange, Payload);
+  finally
+    Payload.Free;
+  end;
+end;
+
+procedure CoopRoomSetChoice(const Choice: TCoopRangerChoice);
+var
+  Buffer: TBufEC;
+begin
+  Buffer := TBufEC.Create;
+  try
+    WriteRangerChoice(Buffer, Choice);
+    SendRoomChange(rcChoice, Buffer);
+  finally
+    Buffer.Free;
+  end;
+end;
+
+procedure CoopRoomSetReady(Ready: Boolean);
+var
+  Buffer: TBufEC;
+begin
+  Buffer := TBufEC.Create;
+  try
+    Buffer.AddByte(Ord(Ready));
+    SendRoomChange(rcReady, Buffer);
+  finally
+    Buffer.Free;
+  end;
+end;
+
+procedure CoopRoomTakePlace(Index: Integer);
+var
+  Buffer: TBufEC;
+begin
+  Buffer := TBufEC.Create;
+  try
+    Buffer.AddByte(Index);
+    SendRoomChange(rcPlace, Buffer);
+  finally
+    Buffer.Free;
+  end;
+end;
+
+procedure CoopRoomChangeSetting(const Key: UnicodeString; Value: Integer);
+var
+  Buffer: TBufEC;
+begin
+  // The host is its room's administrator: its change applies at once.
+  if (CoopRole = crHost) and MenuRoom then
+  begin
+    if ApplyRoomSetting(Key, Value) = 0 then
+      PublishRoster
+    else
+      Inc(RoomRefusals);
+    Exit;
+  end;
+  Buffer := TBufEC.Create;
+  try
+    Buffer.AddWideStringZ(Key);
+    Buffer.AddInt32(Value);
+    SendRoomChange(rcSetting, Buffer);
+  finally
+    Buffer.Free;
+  end;
+end;
+
+function CoopRoomRevision: Cardinal;
+begin
+  Result := ViewRevision;
+end;
+
+function CoopRoomPlaces: Integer;
+begin
+  Result := ViewPlaces;
+end;
+
+function CoopRoomFirstGuestPlace: Integer;
+begin
+  Result := ViewFirst;
+end;
+
+function CoopRoomIsSave: Boolean;
+begin
+  Result := ViewSave;
+end;
+
+function CoopRoomPlace(Index: Integer): TCoopRoomPlace;
+begin
+  if (Index >= 0) and (Index < ViewPlaces) then
+    Result := ViewPlace[Index]
+  else
+    Result := Default(TCoopRoomPlace);
+end;
+
+function CoopRoomSetting(const Key: UnicodeString): Integer;
+begin
+  if Key = CoopRoomSettingTimer then
+    Result := ViewTimer
+  else if Key = CoopRoomSettingPlayers then
+    Result := ViewPlaces
+  else
+    Result := 0;
+end;
+
+function CoopRoomOwnPlace: Integer;
+begin
+  if not ViewKnown then
+    Exit(-1);
+  if CoopRole = crHost then
+  begin
+    if CoopServerMode then
+      Exit(-1);
+    Exit(0);
+  end;
+  Result := ViewOwn;
+end;
+
+function CoopRoomOwnAdmin: Boolean;
+begin
+  Result := (CoopRole = crHost) or ((CoopRoomOwnPlace >= 0) and ViewPlace[CoopRoomOwnPlace].Admin);
 end;
 
 // Host: a guest back after a lost connection whose old connection the host still holds (the
@@ -1377,9 +1986,10 @@ var
   Version: UnicodeString;
   SaveVersion: Cardinal;
   Bits: Byte;
-  Wanted, Race, Preset, I, Previous: Integer;
-  FromLobby: Boolean;
+  Wanted, I, Previous: Integer;
+  FromLobby, Ready: Boolean;
   Name, Key: UnicodeString;
+  Choice: TCoopRangerChoice;
   Reply: TBufEC;
 begin
   if Peer.Welcomed then Exit;
@@ -1408,9 +2018,9 @@ begin
   if FromLobby then
   begin
     Wanted := Payload.GetByte;
-    Name := Payload.ReadWideString;
-    Race := Payload.GetByte;
-    Preset := Payload.GetByte;
+    Choice := ReadRangerChoice(Payload);
+    Name := Choice.Name;
+    Ready := Payload.GetByte <> 0;
     Previous := Payload.GetByte - 1;
     // A loaded save's room, or a campaign that has begun (p8-launch: a guest whose game crashed
     // comes back with its name): the guest takes the ranger of its name, if there is one.
@@ -1425,9 +2035,14 @@ begin
       SendReject(Peer, RejectSlot, 'ranger slot unavailable');
       Exit;
     end;
-    if not ValidCoopRangerName(Name) or (Race > Ord(oiGaal)) or not (Preset in [1..5]) then
+    if not ValidCoopRangerChoice(Choice) then
     begin
       SendReject(Peer, RejectSelection, 'invalid ranger selection');
+      Exit;
+    end;
+    if not ContinueRoom and not RoomLocked and RoomNameTaken(Name, Wanted) then
+    begin
+      SendReject(Peer, RejectNameTaken, 'another ranger of the room has this name');
       Exit;
     end;
     if RoomLocked and not ContinueRoom and not WideSameText(RoomChoices[Wanted].Name, Name) then
@@ -1436,12 +2051,11 @@ begin
       Exit;
     end;
     Peer.Slot := Wanted;
-    if not ContinueRoom then
-    begin
-      RoomChoices[Wanted].Name := Name;
-      RoomChoices[Wanted].Race := TOwnerId(Race);
-      RoomChoices[Wanted].Preset := Preset;
-    end;
+    Peer.PlayerName := Name;
+    // A campaign that has begun keeps the choice its ranger was made of.
+    if not ContinueRoom and not RoomLocked then
+      RoomChoices[Wanted] := Choice;
+    RoomReady[Wanted] := Ready;
   end
   else
   begin
@@ -2764,7 +3378,8 @@ begin
   if MenuRoom and (ContinueRoom or not RoomLocked) then
   begin
     if not ContinueRoom then
-      RoomChoices[Target.Slot] := Default(TCoopRangerChoice);
+      ClearRoomPlace(Target.Slot);
+    RoomReady[Target.Slot] := False;
     PublishRoster;
   end;
   if not IsTurnCalculationRunning then
@@ -3687,9 +4302,8 @@ begin
     if MenuRoom then
     begin
       Payload.AddByte(RequestedSlot);
-      Payload.AddWideStringZ(RoomChoices[RequestedSlot].Name);
-      Payload.AddByte(Ord(RoomChoices[RequestedSlot].Race));
-      Payload.AddByte(RoomChoices[RequestedSlot].Preset);
+      WriteRangerChoice(Payload, RoomChoices[RequestedSlot]);
+      Payload.AddByte(Ord(CoopRoomReadyOnJoin));
     end;
     // The slot this process had before a lost connection, plus one; 0 for a fresh join.
     Payload.AddByte(LastSlot + 1);
@@ -5150,7 +5764,8 @@ begin
             begin
               // A loaded save's ranger stays in the room for its guest to come back (p7-save).
               if not ContinueRoom then
-                RoomChoices[Peer.Slot] := Default(TCoopRangerChoice);
+                ClearRoomPlace(Peer.Slot);
+              RoomReady[Peer.Slot] := False;
               PublishRoster;
             end;
             if Peer = Server then
@@ -5181,8 +5796,18 @@ begin
         cmSnapshotAck:
           if CoopRole = crHost then
             HostAck(Peer, Message.Payload);
-        cmLobbyRoster:
-          if MenuRoom and (CoopRole = crClient) then ReadRoster(Message.Payload);
+        cmRoomState:
+          if MenuRoom and (CoopRole = crClient) then ReadRoomState(Message.Payload);
+        cmRoomChange:
+          if CoopRole = crHost then
+            HostRoomChange(Peer, Message.Payload);
+        cmRoomRefused:
+          if CoopRole = crClient then
+          begin
+            Inc(RoomRefusals);
+            Reason := Message.Payload.GetByte;
+            LogGameMessage(gllInfo, 'net', Format('The room refused change %d: reason %d', [Reason, Message.Payload.GetByte]));
+          end;
         cmWelcome:
           if CoopRole = crClient then
           begin
@@ -6035,9 +6660,10 @@ begin
   DropDialogTrace;
   for I := 0 to High(RoomChoices) do
   begin
-    RoomChoices[I] := Default(TCoopRangerChoice);
+    ClearRoomPlace(I);
     RoomEnded[I] := False;
   end;
+  ResetRoomView;
   if Continue then
   begin
     RoomPlayers := Min(Galaxy.HumanPlayers.Count, MaxHumanPlayers);
@@ -6125,9 +6751,10 @@ begin
   RoomPlayers := Min(Galaxy.HumanPlayers.Count, MaxHumanPlayers);
   for I := 0 to High(RoomChoices) do
   begin
-    RoomChoices[I] := Default(TCoopRangerChoice);
+    ClearRoomPlace(I);
     RoomEnded[I] := False;
   end;
+  ResetRoomView;
   for I := 0 to RoomPlayers - 1 do
   begin
     RoomChoices[I].Name := TPlayer(Galaxy.HumanPlayers[I]).Name;
@@ -6150,6 +6777,7 @@ end;
 function CoopSessionValue(const Name: string; out Value: Int64): Boolean;
 var
   I: Integer;
+  Key: string;
 begin
   Result := True;
   Value := 0;
@@ -6342,6 +6970,57 @@ begin
     Value := HeldDaysMax
   else if Name = 'capturedexits' then
     Value := CapturedPlanetExits
+  // p9-room: the room as this copy sees it; <n> is a place, 1-based.
+  else if Name = 'roomrev' then
+    Value := ViewRevision
+  else if Name = 'roomslot' then
+    Value := CoopRoomOwnPlace + 1
+  else if Name = 'roomplaces' then
+    Value := ViewPlaces
+  else if Name = 'roomtaken' then
+  begin
+    for I := 0 to ViewPlaces - 1 do
+      if ViewPlace[I].Taken and not ViewPlace[I].Host then
+        Inc(Value);
+  end
+  else if Name = 'roomready' then
+  begin
+    for I := 0 to ViewPlaces - 1 do
+      if ViewPlace[I].Ready then
+        Inc(Value);
+  end
+  else if Name = 'roomfull' then
+  begin
+    if CoopRole = crHost then
+      Value := Ord(MenuRoom and CoopRoomFull)
+    else
+      Value := Ord(MenuRoom and RosterFull);
+  end
+  else if Name = 'roomrefused' then
+    Value := RoomRefusals
+  else if Name = 'roomchanges' then
+    Value := RoomChanges
+  else if Name = 'roomadmin' then
+    Value := Ord(CoopRoomOwnAdmin)
+  else if Copy(Name, 1, 12) = 'roomsetting:' then
+    Value := CoopRoomSetting(UnicodeString(Copy(Name, 13, MaxInt)))
+  else if (Copy(Name, 1, 4) = 'room') and (Pos(':', Name) > 0) then
+  begin
+    I := StrToIntDef(Copy(Name, Pos(':', Name) + 1, MaxInt), 0) - 1;
+    if (I < 0) or (I >= MaxHumanPlayers) then
+      Exit(False);
+    Key := Copy(Name, 1, Pos(':', Name) - 1);
+    if Key = 'roomrace' then Value := Ord(ViewPlace[I].Choice.Race)
+    else if Key = 'roompreset' then Value := ViewPlace[I].Choice.Preset
+    else if Key = 'roomportrait' then Value := ViewPlace[I].Choice.Portrait
+    else if Key = 'roomskills' then Value := Ord(ViewPlace[I].Choice.Skills[0]) * 10 + Ord(ViewPlace[I].Choice.Skills[1])
+    else if Key = 'roomitems' then Value := ViewPlace[I].Choice.Items[0] * 100 + ViewPlace[I].Choice.Items[1]
+    else if Key = 'roomnamed' then Value := Ord(ViewPlace[I].Choice.Name <> '')
+    else if Key = 'roomreadyat' then Value := Ord(ViewPlace[I].Ready)
+    else if Key = 'roomadminat' then Value := Ord(ViewPlace[I].Admin)
+    else
+      Exit(False);
+  end
   else if Name = 'chats' then
     Value := ChatsShown
   else if Name = 'chatsent' then

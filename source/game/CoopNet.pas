@@ -29,7 +29,7 @@ uses
   CoopSocket;
 
 const
-  CoopProtocolVersion = 39;
+  CoopProtocolVersion = 40;
   CoopDefaultPort = 47100;
   PingIntervalMs = 2000;
   CoopFrameMagic = $50435253;   // "SRCP"
@@ -40,8 +40,10 @@ const
   cmHello = 1;
   cmWelcome = 2;
   cmReject = 3;
-  cmLobbyRoster = 4;
+  cmRoomState = 4;      // host -> client: the whole room (p9-room)
   cmPing = 5;           // empty; the reader drops it (link check)
+  cmRoomChange = 6;     // client -> host: a change of its place, choice, ready mark, or a setting (p9-room)
+  cmRoomRefused = 7;    // host -> client: that change was refused (p9-room)
   cmSnapshot = 10;
   cmSnapshotAck = 11;
   cmFilm = 12;

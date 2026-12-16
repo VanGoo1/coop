@@ -1,0 +1,85 @@
+# p9-room, the creator: its lobby's "Create game" for 3 starts the server and joins it on place 2,
+# its administrator. The guest (net-room-client.txt) comes on place 1. The creator's own changes
+# go through the room: a taken place refused, a move to place 3, the number of places refused while
+# place 3 is taken, back to place 2, 2 places, its own ranger's choice, a turn time of 2 minutes
+# (both copies write the changes into their chats, no ready mark goes). The guest is not ready
+# while it sets its ranger: the creator's Ok waits for it. The campaign has each ranger as its
+# player chose it: race, career, portrait, skills, items.
+# run-net.ps1 -Lobby -LaunchServer -HostArgs '--coop-owner-idle=30' -HostScript tools/coop/autotest/net-room-host.txt -ClientScript tools/coop/autotest/net-room-client.txt -TimeoutSeconds 1200
+waitfor screen=mainmenu timeout=180
+waitfor idle
+click CoopLobby
+waitfor control=LobbyAccept
+click LobbyCount
+click LobbyName
+key END
+type A
+click LobbyAccept
+waitfor net:connected == 1 timeout=120
+waitfor net:roomslot == 2 timeout=60
+assert net:roomplaces == 3
+assert net:roomadmin == 1
+assert net:roomsetting:players == 3
+waitfor net:roomtaken == 2 timeout=300
+shot room
+room place 1
+waitfor net:roomrefused == 1 timeout=30
+assert net:roomslot == 2
+room place 3
+waitfor net:roomslot == 3 timeout=30
+room set players 2
+waitfor net:roomrefused == 2 timeout=30
+assert net:roomplaces == 3
+room place 2
+waitfor net:roomslot == 2 timeout=30
+room set players 2
+waitfor net:roomplaces == 2 timeout=30
+room choice Alpha 2 1 1 1 3 1 2
+waitfor net:roomskills:2 == 13 && net:roomportrait:2 == 1 timeout=30
+# The guest's ranger, not ready yet: no campaign.
+waitfor net:roomportrait:1 == 2 timeout=180
+assert net:roomrace:1 == 1
+assert net:roompreset:1 == 5
+assert net:roomskills:1 == 25
+assert net:roomitems:1 == 712
+assert net:roomreadyat:1 == 0
+assert net:roomfull == 0
+room set timer 120
+waitfor net:roomsetting:timer == 120 timeout=30
+assert net:chats >= 2
+waitfor net:roomreadyat:1 == 1 timeout=120
+waitfor net:roomfull == 1 timeout=30
+waitfor control=LobbyAccept timeout=60
+shot ready
+click LobbyAccept
+waitfor screen=newgame timeout=60
+waitfor idle
+click Ok
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+shot game
+assert humans == 2
+assert human == 2
+assert race 1 == 1
+assert face 1 == 2
+assert storedmask 1 == 2112
+assert race 2 == 2
+assert face 2 == 1
+assert storedmask 2 == 3
+assert bskills 1 == 1001
+assert bskills 2 == 10100
+set d0 day
+endturns day > $d0 timeout=300
+waitfor idle
+assert net:mismatched == 0
+# Leave and stop the server (its question, OK): the guest goes to its main menu.
+key ESC
+waitfor screen=gamemenu
+waitfor idle
+click Exit
+waitfor dialog
+key ENTER
+waitfor dialog
+key ENTER
+waitfor screen=mainmenu timeout=180
+end

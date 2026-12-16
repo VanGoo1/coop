@@ -5,6 +5,7 @@
 # guests' sides of the same features are in the other tests.
 # [film]: the test watches or breaks off a day's film, so it runs without -Fast. [solo]: runs alone
 # after the parallel ones (lobby tests do anyway: the lobby's port is fixed). [long]: with -Long only.
+lobby	[host] -Lobby -HostScript tools/coop/autotest/net-lobby-host.txt -ClientScript tools/coop/autotest/net-lobby-client.txt -TimeoutSeconds 900
 continue	[host] -Lobby -HostScript tools/coop/autotest/net-continue-host.txt -ClientScript tools/coop/autotest/net-continue-client.txt -TimeoutSeconds 1200
 hash	-HostScript tools/coop/autotest/net-hash-host.txt -ClientScript tools/coop/autotest/net-hash-client.txt -HostArgs '--coop-players=2' -ClientArgs '--coop-test-desync=302'
 reconnect	-HostScript tools/coop/autotest/net-reconnect-host.txt -ClientScript tools/coop/autotest/net-reconnect-client.txt -HostArgs '--coop-players=2'
@@ -14,6 +15,7 @@ serverroom	[server] -Lobby -Clients 2 -HostArgs '--coop-server','--coop-players=
 autopilot	[server] -Clients 2 -HostArgs '--coop-server','--coop-players=2' -HostScript tools/coop/autotest/net-autopilot-host.txt -ClientScript tools/coop/autotest/net-autopilot-client.txt -TimeoutSeconds 1800
 admin	[server] -Clients 2 -HostArgs '--coop-server','--coop-players=2','--coop-admin-key=k1' -ClientArgs '--coop-admin-key=k1' -Client2Args '--coop-admin-key=wrong' -HostScript tools/coop/autotest/net-admin-host.txt -ClientScript tools/coop/autotest/net-admin-client.txt -Client2Script tools/coop/autotest/net-admin-client2.txt
 launch	[server] -Lobby -LaunchServer -HostArgs '--coop-owner-idle=30' -HostScript tools/coop/autotest/net-launch-host.txt -ClientScript tools/coop/autotest/net-launch-client.txt -TimeoutSeconds 1200
+room	[server] -Lobby -LaunchServer -HostArgs '--coop-owner-idle=30' -HostScript tools/coop/autotest/net-room-host.txt -ClientScript tools/coop/autotest/net-room-client.txt -TimeoutSeconds 1200
 hail	-HostScript tools/coop/autotest/net-hail-host.txt -ClientScript tools/coop/autotest/net-hail-client.txt -HostArgs '--coop-players=2','--coop-test-pirates'
 serverhail	[server] -Clients 2 -HostArgs '--coop-server','--coop-players=2','--coop-test-pirates' -HostScript tools/coop/autotest/net-serverhail-host.txt -ClientScript tools/coop/autotest/net-serverhail-client.txt
 servernohost	[server] -Clients 2 -HostArgs '--coop-server','--coop-players=2','--coop-test-battles','--coop-test-quests' -ClientArgs '--coop-test-battles','--coop-test-quests' -HostScript tools/coop/autotest/net-servernohost-host.txt -ClientScript tools/coop/autotest/net-servernohost-client.txt -Client2Script tools/coop/autotest/net-servernohost-client2.txt -TimeoutSeconds 3600

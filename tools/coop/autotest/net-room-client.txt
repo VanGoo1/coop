@@ -1,0 +1,56 @@
+# p9-room, the guest of net-room-host.txt: joins the creator's server on place 1 (ready, as the
+# menu lobby joins), takes its ready mark back and chooses its ranger in the room: a name of the
+# creator's refused, then a Peleng, the pirate's preset, portrait 3, technics and leadership, the
+# defence generator and the treton. A setting of its own is refused (not the administrator); the
+# creator's settings reach it with chat lines and leave its ready mark alone. Ready, it gets the
+# campaign made of the room.
+waitfor screen=mainmenu timeout=180
+waitfor idle
+wait 5000
+click CoopLobby
+click LobbyJoin
+click LobbySlot
+click LobbySlot
+click LobbySlot
+click LobbyName
+key END
+type B
+click LobbyAccept
+waitfor net:connected == 1 timeout=180
+waitfor net:roomslot == 1 timeout=60
+assert net:roomadmin == 0
+assert net:roomreadyat:1 == 1
+room ready off
+waitfor net:roomreadyat:1 == 0 timeout=30
+# The creator's name (case ignored) is taken.
+waitfor net:roomskills:2 == 13 timeout=180
+room choice alpha 1 5 2 2 5 7 12
+waitfor net:roomrefused == 1 timeout=30
+room set timer 60
+waitfor net:roomrefused == 2 timeout=30
+room choice Bravo 1 5 2 2 5 7 12
+waitfor net:roomportrait:1 == 2 timeout=30
+assert net:roomrace:1 == 1
+assert net:roomskills:1 == 25
+assert net:roomitems:1 == 712
+assert net:roomreadyat:1 == 0
+waitfor net:roomsetting:timer == 120 timeout=180
+assert net:roomplaces == 2
+assert net:chats >= 2
+assert net:roomreadyat:1 == 0
+shot room
+room ready on
+waitfor net:roomreadyat:1 == 1 timeout=30
+waitfor net:applied >= 1 timeout=600
+waitfor idle
+shot game
+assert humans == 2
+assert human == 1
+assert race 1 == 1
+assert face 1 == 2
+assert storedmask 1 == 2112
+assert net:mismatched == 0
+# The creator stops the server: this guest is told and goes to its main menu.
+endturns screen=mainmenu timeout=900
+assert net:sessionended == 1
+end

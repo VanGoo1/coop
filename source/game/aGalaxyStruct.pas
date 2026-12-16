@@ -473,10 +473,16 @@ type
   {$Z1}
   TOwnerId = (oiMaloc = 0, oiPeleng = 1, oiHuman = 2, oiFeyan = 3, oiGaal = 4, oiDominator = 5, oiUninhabited = 6, oiPirate = 7);
 
+  // A network player's own ranger, as the new game screen sets it (p9-room): career preset 1..5,
+  // portrait (0-based, of the race), two different starting skills, two different starting items
+  // (the screen's choices 1..12; item type 42 + choice).
   TCoopRangerChoice = record
     Name: UnicodeString;
     Race: TOwnerId;
     Preset: Byte;
+    Portrait: Byte;
+    Skills: array[0..1] of TPilotSkill;
+    Items: array[0..1] of Byte;
   end;
 
   TPlanetGoodsFactors = record

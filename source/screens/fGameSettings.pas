@@ -91,7 +91,7 @@ var
   SpecialStar: TStar;
   HomePlanet: TPlanet;
   ReservedGuests: Integer;
-  Preset: Integer;
+  Preset, StartItemType: Integer;
   Distance, MaximumDistance: Integer;
   EdgeDistance, OtherEdgeDistance: Single;
   Skill: Byte;
@@ -241,7 +241,7 @@ var
     begin
       Home := GuestPlanet(Guests[Slot].Race);
       CareerPreset := Guests[Slot].Preset;
-      Guest.PortraitFaceId := 0;
+      Guest.PortraitFaceId := Guests[Slot].Portrait;
     end;
     RollCareer(Guest, CareerPreset);
     Guest.InitializePlayerAtPlanet(Home, GalaxyDifficultyTuning[Galaxy.DifficultyLevels[1]].StartingPlayerMoney, CareerPreset);
@@ -280,12 +280,18 @@ begin
   try
     if IsStopRequested then
       Exit;
+    // A server's first ranger is its guest's (p8-slots), as the room has it (p9-room).
     if Guests[0].Name <> '' then
     begin
       PlayerName := Guests[0].Name;
       PlayerRace := Guests[0].Race;
       CharacterPreset := Guests[0].Preset;
-      CaptainPortraitIndex := 0;
+      CaptainPortraitIndex := Guests[0].Portrait;
+      for I := 0 to 1 do
+      begin
+        StartingSkills[I] := Guests[0].Skills[I];
+        StartingItemTypes[I] := 42 + Guests[0].Items[I];
+      end;
     end;
     // $133F and $FCFF selects nearest rounding, single x87 precision and masked exceptions.
     // Fixed-precision CPUs retain their native precision through FPC.
@@ -866,11 +872,19 @@ begin
         if Player.CurrentPlanet = nil then
           Player.CurrentPlanet := Player.CurrentStar.Planets[0];
       end;
+      // Each guest of a room starts with its own skills and items (p9-room); the host's screen
+      // chooses those of its own ranger and of the hot-seat's.
       for I := 0 to 1 do
-        Inc(Player.BaseSkills[StartingSkills[I]]);
+        if (K > 0) and (Guests[K].Name <> '') then
+          Inc(Player.BaseSkills[Guests[K].Skills[I]])
+        else
+          Inc(Player.BaseSkills[StartingSkills[I]]);
       for I := 0 to 1 do
       begin
-        case StartingItemTypes[I] of
+        StartItemType := StartingItemTypes[I];
+        if (K > 0) and (Guests[K].Name <> '') then
+          StartItemType := 42 + Guests[K].Items[I];
+        case StartItemType of
           43:
           begin
             Item := TFuelTanks.Create;

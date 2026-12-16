@@ -1211,3 +1211,29 @@ arcade, and the host refused the talk: a guest's defeat of a Dominator boss, a c
 victory, would have been lost. The user chose to hold Keller instead: while a guest is in his
 arcade or its talk with him is still to be repeated, the host keeps him in hyperspace and his hole
 open; the rest of the galaxy goes on. The other choice was to accept the loss.
+
+## 2026-12-16: The real lobby (stage 9): a room window built from the new game screen's panels
+
+Chosen by the user over two other forms: every player in their own copy of the original new game
+screen (guests with a "ready" button instead of "start"), and a new RTS-style window drawn from
+scratch. The original screen mixes a ranger's own choices with the galaxy's, shows nobody else,
+and has no place for a save's rangers or a chat; a new window would look foreign next to the game.
+
+- One room window, the same for everyone: the places (portrait, name, race, career, ready, the
+  administrator, the link), the player's own ranger, the game's settings and the chat. The
+  room's state lives on the server; every change is a command, everyone gets the whole room.
+- The ranger and the settings reuse the panels of `fGameSettings2` (its layout comes from the
+  game's data): `PanelChar` and `PanelSkills` are the player's own (name, race, career preset,
+  portrait, starting skills and equipment, each player their own), `PanelLevels` and
+  `PanelExtended` are the game's (the administrator changes them, the others see them).
+  `TCoopRangerChoice` carries only name, race and preset today: the portrait, skills and items
+  have to travel too.
+- No "Iron Will" in a network game: the lobby does not offer it (the capsule replaces death).
+- The window adapts to the player's screen. Its parts have a maximum width and height, so on a
+  large screen they do not stretch over all of it; where the screen is small, the middle part
+  switches between "my ranger" and "the game". The look follows the original's screens.
+- A change of the game's settings does not take anyone's "ready" away: in co-op that is allowed.
+  The chat says what changed.
+- A loaded game remembers who played which ranger: a player who rejoins gets the ranger it had
+  in the last session without typing its name, and may still take another free ranger instead.
+- Mods must be the same on every copy: the lobby shows them and checks them on join.

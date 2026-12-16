@@ -360,8 +360,7 @@ end;
 
 function TCoopLobby.TakeChoice(out Choice: TCoopRangerChoice): Boolean;
 begin
-  Choice := Default(TCoopRangerChoice);
-  Choice.Name := Trim(RangerName.Text);
+  Choice := CoopDefaultRangerChoice(Trim(RangerName.Text));
   Result := ValidCoopRangerName(Choice.Name);
   if not Result then
   begin
@@ -390,8 +389,7 @@ procedure TCoopLobby.JoinServer;
 var
   Choice: TCoopRangerChoice;
 begin
-  Choice := Default(TCoopRangerChoice);
-  Choice.Name := ChosenName;
+  Choice := CoopDefaultRangerChoice(ChosenName);
   Choice.Race := ChosenRace;
   Choice.Preset := Presets[ChosenPreset];
   CoopAdminKey := CoopOwnServerKey;

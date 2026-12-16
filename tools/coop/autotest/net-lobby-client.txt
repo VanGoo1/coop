@@ -9,7 +9,8 @@ shot unavailable-slot
 click LobbyBack
 waitfor control=LobbySlot
 click LobbySlot
-click LobbySlot                            # cycle from slot 3 back to 2
+click LobbySlot
+click LobbySlot                            # cycle from place 3 over 4 and 1 back to 2
 click LobbyName
 key END
 type 2
