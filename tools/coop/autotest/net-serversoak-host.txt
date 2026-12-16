@@ -1,0 +1,23 @@
+# p8-tests, the server soak: a hidden server (--coop-server) and four guests, each played by the
+# roam bot (net-serversoak-client.txt) from day 301 to 405; every day's snapshot must match on
+# every guest, and nobody's ship is lost.
+# ./tools/coop/run-net.ps1 -Clients 4 -HostArgs '--coop-server','--coop-players=4','--coop-turn-timer=60' -HostScript tools/coop/autotest/net-serversoak-host.txt -ClientScript tools/coop/autotest/net-serversoak-client.txt -TimeoutSeconds 7200
+waitfor screen=mainmenu timeout=120
+waitfor net:clients == 4 timeout=180
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor net:acked >= 4 timeout=300
+assert humans == 4
+waitfor day >= 405 timeout=6600
+assert net:mismatched == 0
+assert net:refused == 0
+assert humans == 4                         # nobody's ship was lost
+waitfor net:clients == 0 timeout=600       # the guests end once they have day 405
+assert net:mismatched == 0
+end

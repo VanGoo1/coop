@@ -189,13 +189,20 @@ unit CoopAutotest;
 //   netcut <on|in|off>             the network as unplugged (on: no frame sent or taken, no connection;
 //                                  the link check closes the peers), only what comes in lost (in), or
 //                                  back (off); p7-reconnect
+//   @host <command>, @server <command>   the command only where the host plays its own ranger, or
+//                                  only on a server running a host's script (run-net.ps1 -Server)
+//   holdsnapshots <on|off>         a client keeps the snapshots that come and applies none until
+//                                  off (to read what this copy has first; a server answers at once)
+//   crash                          the process dies at once, as a crash (exit code 9: no shutdown,
+//                                  the OS closes its connections); run-net.ps1 -RestartScript
+//                                  starts the client again (checklist p8-tests)
 //   save <name>                    save the game as F2 does, to <user dir>\Save\<name>.sav
 //   loadsave <name>                in the save list opened for loading: select that save, press Load
 //   log <text>
 //   end                            exit code 0; a failed command exits with 3
 // Conditions: idle, dialog, nodialog, talk (the talk screen is open), message <substring>, screen=<name|id>, screen!=<name|id>, control=<name>, or
 // <value> <op> <value> with op one of == != < > <= >=; "a && b" needs both, "a || b" either
-// (|| binds looser, no brackets). A value is a number, $<var>, a global
+// (|| binds looser, no brackets); a value may have "+ <value>" or "- <value>" after it. A value is a number, $<var>, a global
 // (day, human, humans, screen) or a human's field: money, cargo (free space), items,
 // exp, rank, place, messages, events (galaxy events about it), quests, journal (records),
 // news, star, docked, debt, planet (where it is landed), target (of its order), inrange (ships,
@@ -271,6 +278,11 @@ uses
   Classes, SysUtils, Types, EC_Buf, ab_MainForm, ab_Ship, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
   GI_MessageBox, GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, CoopTeamJournal, CoopEndings, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
   fRuinsTalk, fSaveManager, aSaveLoad, EC_Str, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot, aScriptFun, ab_Hit, EC_Struct, Achievements, CoopTeamSummary, CoopNet, CoopHails;
+
+{$ifdef windows}
+function TerminateProcessNow(Process: THandle; ExitCode: Cardinal): LongBool; stdcall; external 'kernel32.dll' name 'TerminateProcess';
+function GetCurrentProcessNow: THandle; stdcall; external 'kernel32.dll' name 'GetCurrentProcess';
+{$endif}
 
 type
   // cheat questend: the quest ends a moment later on the quest screen's own timer, as a click on
@@ -585,7 +597,11 @@ begin
     SignatureSince := GetTickCount64;
     Exit;
   end;
-  Result := GetTickCount64 - SignatureSince >= 1000;
+  // --coop-test-fast (p8-tests): half a second of a still screen is enough between days.
+  if CoopTestFast then
+    Result := GetTickCount64 - SignatureSince >= 500
+  else
+    Result := GetTickCount64 - SignatureSince >= 1000;
 end;
 
 // --- values ---------------------------------------------------------------------------------
@@ -651,7 +667,13 @@ end;
 function WouldTrade(Human: TPlayer; Ship: TShip): Boolean;
 begin
   Result := (Ship <> Human) and Ship.InNormalSpace and not (Ship is TRuins) and not (Ship is TPlayer)
-      and (Ship.TypeId <> stPirate) and (Ship.GetRelationLevelToShip(Human) >= rlNormal)
+      // A ranger or a transport: their talk offers the trade (TfTalk; a warship's has none), and
+      // one with room and money buys the goods: its room as the trade screen counts it
+      // (PartnerCargoLimit; p8-tests: a liner with free space but none to spare bought nothing).
+      and (Ship.TypeId in [stRanger, stTransport]) and (Ship.PartnerShip <> Human)
+      and (Ship.GetCargoFreeSpace - Ship.GetDesiredCargoFreeSpace >= 20) and (Ship.Money >= 1000)
+      and not Ship.IsPlayerChameleonEffectiveAgainstSelf
+      and (Ship.GetRelationLevelToShip(Human) >= rlNormal)
       and (Ship.EnemyShip = nil) and (Ship.GetCurrentPickupItem = nil)
       and (PointDistanceSquared(Human.Position, Ship.Position) <= 250000 * 0.8);
 end;
@@ -2174,11 +2196,12 @@ end;
 // the parts a dominion builds a pirate's ship of (its own shop may lack one).
 procedure StockDominionShop(Human: TPlayer);
 const
-  Kinds: array[0..3] of TItemType = (t_Hull, t_Engine, t_FuelTanks, t_CargoHook);
+  Kinds: array[0..4] of TItemType = (t_Hull, t_Engine, t_FuelTanks, t_CargoHook, t_IndustrialLaser);
 var
   I: Integer;
   Station: TRuins;
   Item: TEquipment;
+  Owner: TOwnerId;
 begin
   Station := nil;
   for I := 0 to Human.CurrentStar.Ships.Count - 1 do
@@ -2191,10 +2214,26 @@ begin
     raise Exception.Create('no dominion in the human''s star');
   for I := 0 to High(Kinds) do
   begin
-    Item := CreateGeneratedEquipment(Kinds[I], Round(GetAverageItemSize(Kinds[I])), 3, Station.OwnerId);
+    if Kinds[I] = t_Hull then
+    begin
+      // A pirate hull of a coalition race with a cargo hook's slot: the only kind a ship of shop
+      // parts takes (TfRuinsTalk IsConstructionItemEligible; the generator makes ranger hulls,
+      // and the test had to find one in the shop by luck).
+      Item := TEquipment(CreateItemByType(t_Hull));
+      for Owner := oiMaloc to oiGaal do
+      begin
+        THull(Item).Init(500, 3, Owner, htPirate, -1, False);
+        if THull(Item).GetSlotCount(sskCargoHook) >= 1 then
+          Break;
+      end;
+    end
+    else
+      Item := CreateGeneratedEquipment(Kinds[I], Round(GetAverageItemSize(Kinds[I])), 3, Station.OwnerId);
     if Item = nil then
       raise Exception.CreateFmt('no item of kind %d', [Ord(Kinds[I])]);
-    Station.EquipmentShop.Add(Item);
+    // First in the shop: the ship of parts offers them first (cbpart takes the first). A big hull
+    // with room for all, and a weapon: a small hull the shop had left none for one.
+    Station.EquipmentShop.Insert(I, Item);
     TestLogW(WideFormat('  %s (item %d) into the shop of %s', [Item.GetDisplayName, Item.Id, Station.Name]));
   end;
 end;
@@ -2400,6 +2439,23 @@ begin
   Result := Trim(Result);
 end;
 
+// A value with "+ <value>" and "- <value>" after it, as in set (p8-tests: "day >= $d + 2").
+function ReadSum(Words: TStrings; var Index: Integer): Int64;
+begin
+  Result := ReadValue(Words, Index);
+  while (Index + 1 < Words.Count) and ((Words[Index] = '+') or (Words[Index] = '-')) do
+    if Words[Index] = '+' then
+    begin
+      Inc(Index);
+      Result := Result + ReadValue(Words, Index);
+    end
+    else
+    begin
+      Inc(Index);
+      Result := Result - ReadValue(Words, Index);
+    end;
+end;
+
 function Evaluate(const Condition: string; out Detail: string): Boolean;
 var
   Words: TStringList;
@@ -2454,12 +2510,14 @@ begin
     if Copy(Head, 1, 8) = 'control=' then
       Exit(FindControl(Copy(Words[0], 9, MaxInt)) <> nil);
     Index := 0;
-    Left := ReadValue(Words, Index);
+    Left := ReadSum(Words, Index);
     if Index >= Words.Count then
       raise Exception.Create('operator expected');
     Op := Words[Index];
     Inc(Index);
-    Right := ReadValue(Words, Index);
+    Right := ReadSum(Words, Index);
+    if Index < Words.Count then
+      raise Exception.CreateFmt('unexpected "%s" in the condition', [Words[Index]]);
     Detail := Format('%d %s %d', [Left, Op, Right]);
     if Op = '==' then
       Result := Left = Right
@@ -3156,8 +3214,9 @@ begin
   TestLog('  the ranger''s ship destroyed in the arcade');
 end;
 
-procedure RunCommand(const Line: string);
+procedure RunCommand(const ScriptLine: string);
 var
+  Line: string;
   Words: TStringList;
   Command, Text, Detail: string;
   Typed: UnicodeString;
@@ -3172,6 +3231,18 @@ var
   Hole: THole;
   Human: TPlayer;
 begin
+  // p8-tests: "@host <command>" runs only where the host plays its own ranger, "@server <command>"
+  // only on a server running a host's script (run-net.ps1 -Server, a stand-in on slot 0).
+  Line := Trim(ScriptLine);
+  if (LowerCase(Copy(Line, 1, 6)) = '@host ') or (LowerCase(Copy(Line, 1, 8)) = '@server ') then
+  begin
+    if (LowerCase(Copy(Line, 1, 6)) = '@host ') = (CoopServerMode and CoopTestStandIn) then
+    begin
+      TestLog(Format('line %d: skipped here: %s', [LineIndex, Line]));
+      Exit;
+    end;
+    Line := Trim(Copy(Line, Pos(' ', Line) + 1, MaxInt));
+  end;
   Words := TStringList.Create;
   try
     Words.Delimiter := ' ';
@@ -3318,6 +3389,9 @@ begin
     begin
       if CurrentScreenId <> screenStarMap then
         raise Exception.Create('the star map is not open');
+      // As a click: not under a dialog (a client's "waiting for the day" box, p8-tests).
+      if DialogOpen then
+        raise Exception.Create('a dialog is open: the talk is not at the orders');
       Target := TalkTarget(LowerCase(Words[1]));
       if Target = nil then
         raise Exception.CreateFmt('no ship "%s" to talk with', [Words[1]]);
@@ -3646,6 +3720,19 @@ begin
       RoamActive := True;
       LastSignature := '';
     end
+    else if Command = 'holdsnapshots' then
+    begin
+      CoopTestHoldSnapshots := SameText(Words[1], 'on');
+      LogGameMessage(gllInfo, 'autotest', 'Snapshots held: ' + Words[1]);
+    end
+    else if Command = 'crash' then
+    begin
+      LogGameMessage(gllInfo, 'autotest', 'Crash: the process dies now');
+      {$ifdef windows}
+      TerminateProcessNow(GetCurrentProcessNow, 9);
+      {$endif}
+      Halt(9);
+    end
     else if Command = 'netcut' then
     begin
       // The network 'unplugged' (on) or back (off), as a pulled cable (p7-reconnect).
@@ -3935,6 +4022,10 @@ var
 begin
   Result := True;
   Human := GetPlayer;
+  // A ship's hail opens its talk over the star map (p8-nohost): answer it as on the talk screen
+  // (ENTER does not close a talk; p8-tests soak: a joint attack's hail held a guest 13 days).
+  if TalkOpen and ClickAnswer('last') then
+    Exit;
   if DialogOpen then
   begin
     // The co-op wait for the orders (CoopSession.WaitForOrders): nothing to answer.
@@ -4116,6 +4207,10 @@ begin
     end;
     try
       LogScreenChanges;
+      // p8-tests: a server running a host's script holds its days but in endturns and roam, as
+      // the host held them at its orders.
+      if CoopServerMode and CoopTestStandIn then
+        CoopServerHeld := not (TurnsActive or RoamActive);
       if Now < NextTime then
         Exit;
       if MicroIndex < Length(Micro) then
@@ -4140,11 +4235,18 @@ begin
         end
         else if Now > TurnsDeadline then
           Finish(ResultFailed, Format('%d turns without %s (%s)', [TurnsEnded, TurnsCondition, Detail]))
+        // A server (p8-tests) starts its days itself once its guests are ready; the stand-in
+        // guest ends the turns of the host's ranger.
+        else if CoopServerMode and CoopTestStandIn then
+          NextTime := Now + 200
         else if not GameIdle then
           NextTime := Now + 100
         else
         begin
-          NextTime := Now + 1200;
+          if CoopTestFast then
+            NextTime := Now + 500
+          else
+            NextTime := Now + 1200;
           LastSignature := '';
           if TalkOpen and ClickAnswer('last') then
           else if DialogOpen then
@@ -4199,6 +4301,8 @@ begin
         end
         else if Now > RoamDeadline then
           Finish(ResultFailed, Format('roam: %d turns without %s (%s)', [RoamTurns, RoamCondition, Detail]))
+        else if CoopServerMode and CoopTestStandIn then
+          NextTime := Now + 200
         else if not GameIdle or (Galaxy = nil) or (GetPlayer = nil) then
           NextTime := Now + 100
         else
@@ -4254,6 +4358,13 @@ begin
           Finish(ResultFailed, 'timed out waiting for ' + WaitCondition + ' (' + Detail + ')')
         else
           NextTime := Now + 50;
+        Exit;
+      end;
+      // A client's next command waits while the host's next day loads (p8-tests: a server sends
+      // it at once): the galaxy it would read is being replaced.
+      if CoopClientLoading then
+      begin
+        NextTime := Now + 100;
         Exit;
       end;
       while LineIndex < Script.Count do

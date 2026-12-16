@@ -76,7 +76,8 @@ waitfor net:parkedsnapshots >= 3 timeout=600   # the host played 3 days meanwhil
 shot client-in-quest
 assert net:applied == $n
 assert day == $d
-questplay screen=planet timeout=900
+cheat questend failure                     # a random play may take 400+ choices (p8-tests)
+questplay screen=planet timeout=300
 waitfor idle
 assert net:parked == 0
 waitfor net:applied > $n timeout=120       # the newest snapshot, once back at the orders

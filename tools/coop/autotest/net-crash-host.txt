@@ -1,0 +1,36 @@
+# p8-tests: a player's game crashes in its arcade and starts again. Server mode only (a stand-in
+# plays human 1): the client (human 2) flies into the test black hole and its process dies in the
+# arcade (net-crash-client.txt); the server plays days without it, the client's game starts again
+# (net-crash-back.txt), joins on its own slot and gets its ranger out of the hole.
+# ./tools/coop/run-net.ps1 -Server -HostScript tools/coop/autotest/net-crash-host.txt -ClientScript tools/coop/autotest/net-crash-client.txt -RestartScript tools/coop/autotest/net-crash-back.txt -HostArgs '--coop-players=2','--coop-test-hole'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+assert humans == 2
+set s0 star 2
+endturns hyper 2 == 1 timeout=900          # the client's ranger went into the hole
+waitfor net:clients == 0 timeout=120       # its game crashed in the arcade
+set e day + 2
+endturns day >= $e timeout=300             # the session goes on without it
+assert hyper 2 == 0                        # its ship flew through the hole as any ship (no arcade)
+assert star 2 != $s0
+assert net:clients == 0
+waitfor net:reconnects >= 1 timeout=300    # its game is back, on its own slot
+waitfor net:clients == 1 timeout=30
+set a net:acked
+waitfor net:acked > $a timeout=300         # the server's galaxy loaded there
+set e day + 2
+endturns day >= $e timeout=600             # and plays on
+assert net:results == 0                    # no arcade result came: it ended with the crash
+assert net:mismatched == 0
+endturns net:clients == 0 timeout=900
+assert net:mismatched == 0
+end

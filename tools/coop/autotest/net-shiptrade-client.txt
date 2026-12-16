@@ -1,6 +1,7 @@
 # p3-gov, trade in a talk, client side (with net-shiptrade-host.txt): the second human buys goods
-# at its station, takes off, flies to the first planet until a ship that would trade is near
-# (field traders), talks with it, opens the trade, sells it the goods and leaves. The talk's
+# at its station, takes off, lands on a government planet, takes off from it and stays there (no
+# flight: a long one ends its turns by itself, and a talk can be opened only at the orders) until a ship that would trade is in the star (field traders),
+# talks with it, opens the trade, sells it the goods and leaves. The talk's
 # steps carry the sale to the host; the next snapshots keep the money and the partner's hold.
 waitfor net:connected == 1 timeout=180
 waitfor net:applied >= 1 timeout=400
@@ -23,8 +24,20 @@ waitfor net:applied >= 2 timeout=300
 waitfor screen=starmap timeout=120
 waitfor idle
 assert net:mismatched == 0
-land 1
-endturns traders 2 > 0 timeout=1200
+land gov                                   # a planet traders fly to
+set p target 2
+endturns planet 2 == $p timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+click PP_Hangar
+waitfor screen=hangar
+waitfor idle
+set n net:applied
+click ButTakeOff                           # ends the turn
+waitfor net:applied > $n timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+endturns traders 2 > 0 && screen=starmap && nodialog && idle timeout=1200
 waitfor idle
 set d net:dialogues
 set c0 cargo 2

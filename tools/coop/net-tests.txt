@@ -1,0 +1,70 @@
+# The network autotests (tools/coop/run-net-suite.ps1), one per line: a name, then the arguments of
+# run-net.ps1. "-Server" runs each in server mode (checklist p8-tests): those marked [server] are
+# server tests already and run as they are; [host] ones test the host's own ranger or its
+# in-process lobby room, which a server does not have: their rules went with p8-nohost, and the
+# guests' sides of the same features are in the other tests.
+# [film]: the test watches or breaks off a day's film, so it runs without -Fast. [solo]: runs alone
+# after the parallel ones (lobby tests do anyway: the lobby's port is fixed). [long]: with -Long only.
+continue	[host] -Lobby -HostScript tools/coop/autotest/net-continue-host.txt -ClientScript tools/coop/autotest/net-continue-client.txt -TimeoutSeconds 1200
+hash	-HostScript tools/coop/autotest/net-hash-host.txt -ClientScript tools/coop/autotest/net-hash-client.txt -HostArgs '--coop-players=2' -ClientArgs '--coop-test-desync=302'
+reconnect	-HostScript tools/coop/autotest/net-reconnect-host.txt -ClientScript tools/coop/autotest/net-reconnect-client.txt -HostArgs '--coop-players=2'
+reconnectquest	-HostScript tools/coop/autotest/net-reconnectquest-host.txt -ClientScript tools/coop/autotest/net-reconnectquestin-client.txt -HostArgs '--coop-players=2','--coop-test-battles','--coop-test-quests' -ClientArgs '--coop-test-battles','--coop-test-quests'
+server	[server] -Clients 2 -HostScript tools/coop/autotest/net-server-host.txt -ClientScript tools/coop/autotest/net-server-client.txt -HostArgs '--coop-server','--coop-players=2'
+serverroom	[server] -Lobby -Clients 2 -HostArgs '--coop-server','--coop-players=2' -HostScript tools/coop/autotest/net-serverroom-host.txt -ClientScript tools/coop/autotest/net-serverroom-client.txt -Client2Script tools/coop/autotest/net-serverroom-client2.txt
+autopilot	[server] -Clients 2 -HostArgs '--coop-server','--coop-players=2' -HostScript tools/coop/autotest/net-autopilot-host.txt -ClientScript tools/coop/autotest/net-autopilot-client.txt -TimeoutSeconds 1800
+admin	[server] -Clients 2 -HostArgs '--coop-server','--coop-players=2','--coop-admin-key=k1' -ClientArgs '--coop-admin-key=k1' -Client2Args '--coop-admin-key=wrong' -HostScript tools/coop/autotest/net-admin-host.txt -ClientScript tools/coop/autotest/net-admin-client.txt -Client2Script tools/coop/autotest/net-admin-client2.txt
+launch	[server] -Lobby -LaunchServer -HostArgs '--coop-owner-idle=30' -HostScript tools/coop/autotest/net-launch-host.txt -ClientScript tools/coop/autotest/net-launch-client.txt -TimeoutSeconds 1200
+hail	-HostScript tools/coop/autotest/net-hail-host.txt -ClientScript tools/coop/autotest/net-hail-client.txt -HostArgs '--coop-players=2','--coop-test-pirates'
+serverhail	[server] -Clients 2 -HostArgs '--coop-server','--coop-players=2','--coop-test-pirates' -HostScript tools/coop/autotest/net-serverhail-host.txt -ClientScript tools/coop/autotest/net-serverhail-client.txt
+servernohost	[server] -Clients 2 -HostArgs '--coop-server','--coop-players=2','--coop-test-battles','--coop-test-quests' -ClientArgs '--coop-test-battles','--coop-test-quests' -HostScript tools/coop/autotest/net-servernohost-host.txt -ClientScript tools/coop/autotest/net-servernohost-client.txt -Client2Script tools/coop/autotest/net-servernohost-client2.txt -TimeoutSeconds 3600
+film	[film] -HostScript tools/coop/autotest/net-film-host.txt -ClientScript tools/coop/autotest/net-film-client.txt -HostArgs '--coop-players=2'
+delta	[film] -HostScript tools/coop/autotest/net-film-host.txt -ClientScript tools/coop/autotest/net-film-client.txt -HostArgs '--coop-players=2','--coop-measure-delta' -ClientArgs '--coop-inplace-day'
+orders	-HostScript tools/coop/autotest/net-orders-host.txt -ClientScript tools/coop/autotest/net-orders-client.txt -HostArgs '--coop-players=2'
+goods	-HostScript tools/coop/autotest/net-goods-host.txt -ClientScript tools/coop/autotest/net-goods-client.txt -HostArgs '--coop-players=2'
+equip	-HostScript tools/coop/autotest/net-equip-host.txt -ClientScript tools/coop/autotest/net-equip-client.txt -HostArgs '--coop-players=2'
+storage	-HostScript tools/coop/autotest/net-storage-host.txt -ClientScript tools/coop/autotest/net-storage-client.txt -HostArgs '--coop-players=2'
+service	-HostScript tools/coop/autotest/net-service-host.txt -ClientScript tools/coop/autotest/net-service-client.txt -HostArgs '--coop-players=2'
+items	-HostScript tools/coop/autotest/net-items-host.txt -ClientScript tools/coop/autotest/net-items-client.txt -HostArgs '--coop-players=2'
+drop	-HostScript tools/coop/autotest/net-drop-host.txt -ClientScript tools/coop/autotest/net-drop-client.txt -HostArgs '--coop-players=2'
+tranc	-HostScript tools/coop/autotest/net-tranc-host.txt -ClientScript tools/coop/autotest/net-tranc-client.txt -HostArgs '--coop-players=2'
+planet	-HostScript tools/coop/autotest/net-planet-host.txt -ClientScript tools/coop/autotest/net-planet-client.txt -HostArgs '--coop-players=2'
+gov	-HostScript tools/coop/autotest/net-gov-host.txt -ClientScript tools/coop/autotest/net-gov-client.txt -HostArgs '--coop-players=2','--coop-test-battles','--coop-test-quests' -ClientArgs '--coop-test-battles','--coop-test-quests'
+dialog	-HostScript tools/coop/autotest/net-dialog-host.txt -ClientScript tools/coop/autotest/net-dialog-client.txt -HostArgs '--coop-players=2'
+station	-HostScript tools/coop/autotest/net-station-host.txt -ClientScript tools/coop/autotest/net-station-client.txt -HostArgs '--coop-players=2'
+stations	-HostScript tools/coop/autotest/net-stations-host.txt -ClientScript tools/coop/autotest/net-stations-client.txt -HostArgs '--coop-players=2','--coop-test-stations' -ClientArgs '--coop-test-stations'
+bases	-HostScript tools/coop/autotest/net-bases-host.txt -ClientScript tools/coop/autotest/net-bases-client.txt -HostArgs '--coop-players=2','--coop-test-stations','--coop-test-pirate-base' -ClientArgs '--coop-test-stations','--coop-test-pirate-base'
+dominion	-HostScript tools/coop/autotest/net-dominion-host.txt -ClientScript tools/coop/autotest/net-dominion-client.txt -HostArgs '--coop-players=2','--coop-test-stations','--coop-test-pirate-base','--coop-test-dominion' -ClientArgs '--coop-test-stations','--coop-test-pirate-base','--coop-test-dominion'
+talk	-HostScript tools/coop/autotest/net-talk-host.txt -ClientScript tools/coop/autotest/net-talk-client.txt -HostArgs '--coop-players=2','--coop-test-pirates'
+shiptrade	-HostScript tools/coop/autotest/net-shiptrade-host.txt -ClientScript tools/coop/autotest/net-shiptrade-client.txt -HostArgs '--coop-players=2'
+chat	-HostScript tools/coop/autotest/net-chat-host.txt -ClientScript tools/coop/autotest/net-chat-client.txt -HostArgs '--coop-players=2'
+travel	[film] -HostScript tools/coop/autotest/net-travel-host.txt -ClientScript tools/coop/autotest/net-travel-client.txt -HostArgs '--coop-players=2'
+timer	-HostScript tools/coop/autotest/net-timer-host.txt -ClientScript tools/coop/autotest/net-timer-client.txt -HostArgs '--coop-players=2','--coop-turn-timer=20'
+park	-HostScript tools/coop/autotest/net-park-host.txt -ClientScript tools/coop/autotest/net-park-client.txt -HostArgs '--coop-players=2','--coop-test-battles','--coop-test-quests' -ClientArgs '--coop-test-battles','--coop-test-quests'
+questres	-HostScript tools/coop/autotest/net-questres-host.txt -ClientScript tools/coop/autotest/net-questres-client.txt -HostArgs '--coop-players=2','--coop-test-battles','--coop-test-quests' -ClientArgs '--coop-test-battles','--coop-test-quests'
+hostquest	[host] -HostScript tools/coop/autotest/net-hostquest-host.txt -ClientScript tools/coop/autotest/net-hostquest-client.txt -HostArgs '--coop-players=2','--coop-test-battles','--coop-test-quests' -ClientArgs '--coop-test-battles','--coop-test-quests'
+conflicts	-HostScript tools/coop/autotest/net-conflicts-host.txt -ClientScript tools/coop/autotest/net-conflicts-client.txt -HostArgs '--coop-players=2','--coop-test-battles','--coop-test-quests' -ClientArgs '--coop-test-battles','--coop-test-quests'
+battle	-HostScript tools/coop/autotest/net-battle-host.txt -ClientScript tools/coop/autotest/net-battle-client.txt -HostArgs '--coop-players=2','--coop-test-battles' -ClientArgs '--coop-test-battles'
+lock	[host] -HostScript tools/coop/autotest/net-lock-host.txt -ClientScript tools/coop/autotest/net-lock-client.txt -HostArgs '--coop-players=2','--coop-test-battles','--coop-test-quests' -ClientArgs '--coop-test-battles','--coop-test-quests'
+arcade	-HostScript tools/coop/autotest/net-arcade-host.txt -ClientScript tools/coop/autotest/net-arcade-client.txt -HostArgs '--coop-players=2','--coop-test-hole'
+soak	[long] -Clients 3 -HostScript tools/coop/autotest/net-soak-host.txt -ClientScript tools/coop/autotest/net-soak-client.txt -HostArgs '--coop-players=4','--coop-turn-timer=60' -TimeoutSeconds 7200
+realbattle	-HostScript tools/coop/autotest/net-realbattle-host.txt -ClientScript tools/coop/autotest/net-realbattle-client.txt -HostArgs '--coop-players=2','--coop-test-battles' -ClientArgs '--coop-test-battles'
+terron	-HostScript tools/coop/autotest/net-terron-host.txt -ClientScript tools/coop/autotest/net-terron-client.txt -HostArgs '--coop-players=2','--coop-test-terron'
+terronwin	-HostScript tools/coop/autotest/net-terronwin-host.txt -ClientScript tools/coop/autotest/net-terronwin-client.txt -HostArgs '--coop-players=2','--coop-test-terron'
+scriptbattle	-HostScript tools/coop/autotest/net-scriptbattle-host.txt -ClientScript tools/coop/autotest/net-scriptbattle-client.txt -HostArgs '--coop-players=2'
+scriptquest	-HostScript tools/coop/autotest/net-scriptquest-host.txt -ClientScript tools/coop/autotest/net-scriptquest-client.txt -HostArgs '--coop-players=2'
+scriptdialogquest	-HostScript tools/coop/autotest/net-scriptdialogquest-host.txt -ClientScript tools/coop/autotest/net-scriptdialogquest-client.txt -HostArgs '--coop-players=2'
+scriptarcade	-HostScript tools/coop/autotest/net-scriptarcade-host.txt -ClientScript tools/coop/autotest/net-scriptarcade-client.txt -HostArgs '--coop-players=2'
+scriptarcadehole	-HostScript tools/coop/autotest/net-scriptarcadehole-host.txt -ClientScript tools/coop/autotest/net-scriptarcadehole-client.txt -HostArgs '--coop-players=2','--coop-test-hole'
+keller	-HostScript tools/coop/autotest/net-keller-host.txt -ClientScript tools/coop/autotest/net-keller-client.txt -HostArgs '--coop-players=2'
+pickup	-StandInScript tools/coop/autotest/net-pickup-standin.txt -HostScript tools/coop/autotest/net-pickup-host.txt -ClientScript tools/coop/autotest/net-pickup-client.txt -HostArgs '--coop-players=2'
+takeover	-HostScript tools/coop/autotest/net-takeover-host.txt -ClientScript tools/coop/autotest/net-takeover-client.txt -HostArgs '--coop-players=2'
+pirateoffer	-HostScript tools/coop/autotest/net-pirateoffer-host.txt -ClientScript tools/coop/autotest/net-pirateoffer-client.txt -HostArgs '--coop-players=2','--coop-test-stations','--coop-test-pirate-base' -ClientArgs '--coop-test-stations','--coop-test-pirate-base'
+ending	-HostScript tools/coop/autotest/net-ending-host.txt -ClientScript tools/coop/autotest/net-ending-client.txt -HostArgs '--coop-players=2'
+hostending	[host] -HostScript tools/coop/autotest/net-hostending-host.txt -ClientScript tools/coop/autotest/net-hostending-client.txt -HostArgs '--coop-players=2'
+gameover	-HostScript tools/coop/autotest/net-gameover-host.txt -ClientScript tools/coop/autotest/net-gameover-client.txt -HostArgs '--coop-players=2'
+capsule	-HostScript tools/coop/autotest/net-capsule-host.txt -ClientScript tools/coop/autotest/net-capsule-client.txt -HostArgs '--coop-players=2','--coop-test-pirates'
+achieve	-HostScript tools/coop/autotest/net-achieve-host.txt -ClientScript tools/coop/autotest/net-achieve-client.txt -HostArgs '--coop-players=2'
+battlecrash	-HostScript tools/coop/autotest/net-battlecrash-host.txt -ClientScript tools/coop/autotest/net-battlecrash-client.txt -HostArgs '--coop-players=2','--coop-test-battles' -ClientArgs '--coop-test-battles'
+attack	-HostScript tools/coop/autotest/net-attack-host.txt -ClientScript tools/coop/autotest/net-attack-client.txt -HostArgs '--coop-players=2','--coop-test-pirates'
+kellerleave	-HostScript tools/coop/autotest/net-kellerleave-host.txt -ClientScript tools/coop/autotest/net-kellerleave-client.txt -HostArgs '--coop-players=2'
+serversoak	[long] [server] -Clients 4 -HostArgs '--coop-server','--coop-players=4','--coop-turn-timer=60' -HostScript tools/coop/autotest/net-serversoak-host.txt -ClientScript tools/coop/autotest/net-serversoak-client.txt -TimeoutSeconds 7200

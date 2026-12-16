@@ -23,14 +23,15 @@ waitfor net:clients == 0 timeout=120       # the client went silent: the link ch
 waitfor net:offline == 2 timeout=30        # slot 1 out of reach
 shot host-offline
 set d day
-click PR_Hangar
-waitfor screen=hangar
-waitfor idle
-click ButTakeOff                           # the day goes on without the client's orders
-waitfor screen=starmap timeout=300
-waitfor idle timeout=300
+@host click PR_Hangar
+@host waitfor screen=hangar
+@host waitfor idle
+@host click ButTakeOff                     # the day goes on without the client's orders
+@host waitfor screen=starmap timeout=300
+@host waitfor idle timeout=300
+@server endturns day > $d timeout=300      # the same with the stand-in's orders
 assert day > $d
-assert docked 1 == 0
+@host assert docked 1 == 0
 assert docked 2 == 1                       # the client's ranger stays where it was
 waitfor net:reconnects >= 1 timeout=300    # the client is back, on its own slot
 waitfor net:offline == 0 timeout=30

@@ -858,9 +858,17 @@ var
   // come over the network before the day (TGalaxy.IsRemoteHuman).
   CoopNetworkHost: Boolean = False;
   CoopServerMode: Boolean = False;
+  // Tests (--coop-test-fast, p8-tests): the day's film runs through as on a server, 20 of its
+  // steps a frame; nothing else of the game changes.
+  CoopTestFast: Boolean = False;
   // Co-op server (CoopSession, p8-admin): its administrator asked for a load, so the active
   // human's long flight stops at its next day for the server to load at its orders.
   CoopServerHoldTravel: Boolean = False;
+  // Co-op host (CoopSession, p8-tests): True while a guest is in Keller's arcade, or its talk with
+  // him is still to come. Keller then stays in hyperspace in his black hole and the hole stays
+  // open, as in single play, where no day passes in the arcade: without it the host's days took
+  // him out and away, and the guest's defeat of him was refused.
+  CoopKellerHeld: function: Boolean = nil;
   // Co-op network client (CoopSession): the other humans play on their own computers.
   CoopNetworkClient: Boolean = False;
 
@@ -3201,12 +3209,12 @@ begin
     while i < Self.Holes.Count do
     begin
       Hole := Self.Holes[i];
-      if (Hole.HoleType = 3)
+      if ((Hole.HoleType <> 4) or not Assigned(CoopKellerHeld) or not CoopKellerHeld) and ((Hole.HoleType = 3)
           or ((Hole.HoleType = 4)
               and (Self.KellerMissionState = 5)
               and (Self.ScaleIntByTechLevel(1, 10) < Self.CurrentTurn - Hole.CreatedTurn))
           or ((Hole.HoleType = 1) and (Self.CurrentTurn - Hole.CreatedTurn > 200))
-          or ((Hole.HoleType = 4) and (aKling.KellerShip = nil)) then
+          or ((Hole.HoleType = 4) and (aKling.KellerShip = nil))) then
       begin
         j := 0;
         Count := Hole.Star1.Ships.Count;
@@ -15318,7 +15326,9 @@ begin
 
     Stage := 22;
     for Index := 0 to (Self.Ships.Count - 1) do
-      TShip(Self.Ships[Index]).PrepareTurnMovement(StepIndex, RecordFilm);
+      if not ((Self.Ships[Index] = aKling.KellerShip) and aKling.KellerShip.InHyperspace
+          and Assigned(CoopKellerHeld) and CoopKellerHeld) then
+        TShip(Self.Ships[Index]).PrepareTurnMovement(StepIndex, RecordFilm);
 
     Stage := 23;
     for Index := 0 to (Self.Missiles.Count - 1) do
@@ -16767,12 +16777,13 @@ begin
             Inc(EntryIndex)
           else
           begin
-            if (Hole.HoleType = 1) and (Galaxy.CurrentTurn - Hole.CreatedTurn > 200)
+            if ((Hole.HoleType <> 4) or not Assigned(CoopKellerHeld) or not CoopKellerHeld) and (
+                (Hole.HoleType = 1) and (Galaxy.CurrentTurn - Hole.CreatedTurn > 200)
                 or ((Hole.HoleType = 3)
                     or (Hole.HoleType = 4)
                         and ((Galaxy.KellerMissionState = 5)
                             and (Galaxy.ScaleIntByTechLevel(1, 10) < Galaxy.CurrentTurn - Hole.CreatedTurn))
-                    or (Hole.HoleType = 4) and (aKling.KellerShip = nil)) then
+                    or (Hole.HoleType = 4) and (aKling.KellerShip = nil))) then
             begin
               Index := 0;
               DestinationShipCount := Hole.Star1.Ships.Count;

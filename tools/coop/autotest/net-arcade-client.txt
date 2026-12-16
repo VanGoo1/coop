@@ -22,6 +22,7 @@ assert hyper 2 == 1
 set i1 items 2 + 1
 set g1 goods 2 + 3
 set n net:applied
+waitfor net:parkedsnapshots >= 1 timeout=300   # the host plays a day meanwhile (a server's at once)
 cheat arcadeexit 40
 waitfor screen=starmap timeout=300
 waitfor net:applied > $n timeout=300

@@ -402,6 +402,10 @@ procedure TfPlanet.SelectMusic;
 begin
   if (ActiveLoadPanel <> nil) and (ActiveLoadPanel.GetShutterDirection = -1) then
     Exit;
+  // Co-op (p8-tests soak): a server shows the planet screen of a human that a guest's day has
+  // since taken off it (no planet now); the music waits for the screen that follows.
+  if (GetPlayer = nil) or (GetPlayer.CurrentPlanet = nil) then
+    Exit;
   if not MusicInPlanetEnabled then
   begin
     MusicManager.RequestFadeOut;

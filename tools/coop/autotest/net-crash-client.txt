@@ -1,0 +1,20 @@
+# p8-tests, with net-crash-host.txt: human 2 takes off, flies into the test black hole and its
+# game dies in the arcade (run-net.ps1 -RestartScript starts it again with net-crash-back.txt).
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:taken >= 1 timeout=120
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+hole
+endturns screen=arcade timeout=900
+waitfor idle timeout=300
+assert hyper 2 == 1
+shot client-arcade
+crash

@@ -399,6 +399,9 @@ var
 // Repeats a command for Human. False (and nothing changed) when it cannot apply; Text says
 // what was done or why not. Later: nothing done, the command has to be tried again (ShopGridBusy).
 function ApplyHumanCommand(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString; out Later: Boolean): Boolean;
+// The human whose arcade result said Keller's talk follows, while the host has not repeated it
+// yet; nil when none.
+function KellerTalkPendingHuman: TPlayer;
 
 implementation
 
@@ -5177,6 +5180,11 @@ begin
   for I := 0 to Count - 1 do
     ClientIds[I] := Buffer.GetUInt32;
   NoteNewItems(Human, ClientIds, NewHumanItems(Human, Before));
+end;
+
+function KellerTalkPendingHuman: TPlayer;
+begin
+  Result := KellerTalkHuman;
 end;
 
 function ApplyHumanCommand(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString; out Later: Boolean): Boolean;

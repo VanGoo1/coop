@@ -1,0 +1,19 @@
+# p8-tests, with net-pickup-host.txt in server mode: the stand-in plays the host's ranger (human 1)
+# as the host script does without a server: it leaves the start dialogue, takes off, flies away
+# from the station and ends its turns (its capsule's too).
+waitfor net:connected == 1 timeout=300
+waitfor net:applied >= 1 timeout=900
+waitfor idle
+assert human == 1
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+endturns docked 1 == 0 && screen=starmap && nodialog && idle timeout=600
+click 300 600                              # fly away from the station
+waitfor idle
+endturns net:sessionended >= 1 || screen=gameend timeout=7000
+waitfor net:sessionended >= 1 timeout=7000
+end

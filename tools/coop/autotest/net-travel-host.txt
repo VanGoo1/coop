@@ -2,6 +2,7 @@
 # farthest planet and end the turn once; the days go on by themselves while both fly. The host
 # sends each day to the client before it computes it (the host never stops for its own orders).
 # Runs with net-travel-client.txt:
+# Server mode (run-net.ps1 -Server): only the client's long flight (the stand-in ends its turns).
 # ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-travel-host.txt -ClientScript tools/coop/autotest/net-travel-client.txt -HostArgs '--coop-players=2'
 waitfor screen=mainmenu timeout=120
 waitfor idle
@@ -17,22 +18,22 @@ waitfor idle
 assert humans == 2
 waitfor net:clients >= 1 timeout=120
 waitfor net:acked >= 1 timeout=120
-click PR_Hangar
-waitfor screen=hangar
-waitfor idle
-click ButTakeOff                           # ends the turn; the host waits for the client's take-off
-waitfor screen=starmap timeout=300
-waitfor idle timeout=300
-assert docked 1 == 0
-planets
-land far
-set p target 1
-click PM_EndTurn                           # the only end of turn until the landing
-waitfor planet 1 == $p timeout=900
-assert net:autotravel >= 2                 # days sent to the client without the host's orders
-assert net:mismatched == 0
-waitfor idle
-shot host-landed
+@host click PR_Hangar
+@host waitfor screen=hangar
+@host waitfor idle
+@host click ButTakeOff                           # ends the turn; the host waits for the client's take-off
+@host waitfor screen=starmap timeout=300
+@host waitfor idle timeout=300
+@host assert docked 1 == 0
+@host planets
+@host land far
+@host set p target 1
+@host click PM_EndTurn                           # the only end of turn until the landing
+@host waitfor planet 1 == $p timeout=900
+@host assert net:autotravel >= 2                 # days sent to the client without the host's orders
+@host assert net:mismatched == 0
+@host waitfor idle
+@host shot host-landed
 endturns net:clients == 0 timeout=900      # the client may still be flying: the host's turns
 assert net:mismatched == 0
 end

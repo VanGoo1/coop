@@ -1,0 +1,18 @@
+# p8-tests, with net-crash-host.txt: the client's game started again after its crash in the arcade.
+# A fresh process joins on its slot (the one free) and gets the server's galaxy: its ranger came out
+# of the hole meanwhile with no arcade (the server flies a ship through a hole as any ship; the
+# arcade was only this copy's), and it plays on.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle timeout=300
+assert human == 2
+shot client-back
+assert hyper 2 == 0
+assert screen!=arcade
+assert net:parked == 0
+set e day + 2
+endturns day >= $e timeout=600
+waitfor idle
+assert net:mismatched == 0
+shot client-out
+end

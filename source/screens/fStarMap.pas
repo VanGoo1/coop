@@ -7032,7 +7032,7 @@ begin
     Result := Round(Result / 2);
   // A co-op server (p8-autopilot) only records the day's films for its guests: nobody watches
   // its own, so it runs through it as fast as frames come.
-  if CoopServerMode then
+  if CoopServerMode or CoopTestFast then
     Result := 1;
 end;
 
@@ -7535,8 +7535,20 @@ begin
 end;
 
 procedure TfStarMap.AdvanceFilmFrame(Timer: PCallbackTimerGI; UserData: PtrInt);
+var
+  Step: Integer;
 begin
   ProcessTurnFilm;
+  // Tests (CoopTestFast): more of the film's steps in this frame, while it is in its middle; its
+  // end (no command left, trailing effects) is the next frame's, as always.
+  if CoopTestFast then
+    for Step := 2 to 20 do
+    begin
+      if (NextFilmCommand = nil) or (TrailingEffectSteps > 0) or (SecondaryFilm = nil)
+          or (FilmFrameTimer <> Timer) then
+        Break;
+      ProcessTurnFilm;
+    end;
   if FilmFrameIntervalDelta <> 0.0 then
   begin
     FilmFrameIntervalMs := FilmFrameIntervalMs + FilmFrameIntervalDelta;

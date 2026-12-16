@@ -79,6 +79,10 @@ var
 
   // Host: dialogues whose scripts ended in another state than on the client.
   DialogStateDiffs: Integer = 0;
+  // Host: the humans (bit = index) whose commands it applied since its last snapshot. A guest's
+  // dialogue ends in the client's scripts' state only when no other human changed them meanwhile
+  // (a server's guests talk on the same day; p8-tests): else the states are not compared.
+  DialogChangedHumans: Cardinal = 0;
 
   // Set by the talk screen (fTalk).
   TalkReplayStep: TTalkReplayProc = nil;
@@ -979,7 +983,9 @@ begin
   end;
   Result := True;
   Text := WideFormat('%d dialogue steps of screen %d at %s%s', [Count, Screen, UnicodeString(LocationName(Human)), Dropped]);
-  if ScriptsFingerprint <> Fingerprint then
+  if DialogChangedHumans and not (Cardinal(1) shl Galaxy.HumanPlayers.IndexOf(Human)) <> 0 then
+    Text := Text + '; another human acted since the snapshot: the scripts'' state not compared'
+  else if ScriptsFingerprint <> Fingerprint then
   begin
     Inc(DialogStateDiffs);
     Text := Text + '; the scripts'' state differs from the client''s';

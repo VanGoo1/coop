@@ -1329,6 +1329,18 @@ Protocol version 27.
   scripts put no answer rows on the screen (`SF_DAnswer` exits), so a script's answer
   (`RunScriptAnswer`, `RunScriptAnswerKeepingScroll`, `RunScriptExitAnswer`; the step's key is its
   index) runs by its index. Before this, no talk with script answers could be repeated ("no choice 1").
+- Keller held (2026-12-16, p8-tests): on a server the stand-in played 31 days while a guest
+  fought Keller for a minute; Keller came out of hyperspace, his hole closed (state 0) and he flew
+  on, so the host refused the guest's talk ("no ship 6 in the ranger's star") and a defeat of him
+  would have been lost. Keller's cycle: state 0 no mission; 1 a target star (attack or
+  reinforcement); 2 on the way; 3 the same-star hole opened, he and his reinforcements go in;
+  4 back into the hole after 3+ days (or hurt, or a new target); 5 out into the star
+  (`soJump`, 2 days); the hole closes when nobody is bound for it (state 0). Now the host's
+  `CoopKellerHeld` (aGalaxy, set to `HostKellerHeld` of CoopSession, its value taken on the main
+  thread in `HostTick`): while a welcomed guest is parked in the arcade in Keller's star with
+  Keller in hyperspace (state 4 or 5, no `KellerLeaveTurn`), or its Keller talk is still to be
+  repeated (`KellerTalkPendingHuman`), Keller's `PrepareTurnMovement` is skipped and his hole
+  (type 4) is not closed. Logged "Keller held in hyperspace on day N" / "Keller no longer held".
 - Not done: two humans meeting Keller in the same days both fight him; the second talk is refused
   (Keller gone, or `KellerLeaveTurn` set) and its snapshot corrects that copy.
 - Autotest:
@@ -3989,6 +4001,77 @@ player's); `run-net.ps1 -Lobby` passes it to the host copy unless `-LaunchServer
   starts, for tests); this counts from its start too, so a server nobody joined does not stay.
   The lobby's Back before the game ends the server it started.
 - Test: `net-launch-*.txt` (`run-net.ps1 -Lobby -LaunchServer`).
+
+### Network tests in server mode (2026-12-15, p8-tests)
+
+`run-net.ps1 -Server` runs a host/client test pair against a headless server
+(`--coop-server --coop-test-standin`); `run-net-suite.ps1` runs the list `tools/coop/net-tests.txt`
+(name, tags, run-net arguments) one test at a time and prints one line each.
+
+- **Stand-in.** A host script was written for a host with its own ranger (human 1, slot 0). In
+  server mode it runs on the server (cheats, asserts and counters read the authoritative galaxy),
+  and a third copy, the stand-in, joins as slot 0 with `net-standin.txt` (or `-StandInScript`) and
+  only ends its turns. The server holds each day (`CoopServerHeld`) unless its script is in
+  `endturns` or `roam`: that is "the host is at its orders". There `endturns` and `roam` only wait
+  for their condition (nobody to click). The stand-in's peer (slot 0 with `CoopTestStandIn`) is
+  left out of the counters a host would not have counted for itself: `net:clients`, `net:acked`,
+  `net:commands`, `net:dialogues`, `net:orders`, `net:refused`; `net:guests` counts everyone.
+- **Host-only lines.** `@host <cmd>` runs only on a host, `@server <cmd>` only on a server, so a
+  script whose host acts itself (takes off, flies) gets a server branch: the stand-in does it
+  (`net-pickup-standin.txt`) or the server only waits. Tagged `[host]`: tests of the host's own
+  ranger (`continue`, `hostquest`, `hostending`, `lock`); `[server]`: tests written for a server.
+- **What it found** (first run 43 of 58 passed):
+  - A guest's retirement (`ckGameEnd`) did not end the server's wait: the server publishes whom the
+    day waits for only on a guest's orders, and a retired human gives none. AutoEndTurn on a server
+    now calls `PublishTurnStatus` first.
+  - The replay of a guest's dialogue compared the whole scripts' fingerprint with the guest's, so
+    any other human's dialogue in between was a "difference". Compared now only if no other human's
+    command changed the galaxy since the last snapshot (`DialogChangedHumans`, a bit per human,
+    cleared at each snapshot).
+  - A server sends the next day about 0.1 s after the last orders, so a client script read the
+    galaxy while the next snapshot loaded ("no galaxy"), and a snapshot came while the autotest's
+    `talk` waited for its timer (`StartPendingTalk`): the client crashed in TfTalk. Now a client's
+    script command waits while a snapshot loads (`CoopClientLoading`), `OrdersAtRest` is false
+    while a talk is pending or open (`TalkSessionOpen`: the talk loop is not the screen's
+    `ChildLoop`, so `ScreenAtRest` did not see it; a player's own talk could get the next day
+    too). The talk crash itself was the test's: a client on a long flight ends its turns by itself
+    (p4-autotravel) and waits under the "waiting for the day" box, and the autotest's `talk` opened
+    a talk there, which a click cannot; `talk` now refuses under a dialog, and `shiptrade` waits
+    for a trader without flying (any ship of the star can be talked with). And `holdsnapshots on|off` keeps snapshots back for a test's checks
+    after a text quest.
+- **Crash on the host PC** (`net-crash-*.txt`, `-RestartScript`): the autotest's `crash` kills the
+  client's process (TerminateProcess, exit 9) in a black hole's arcade. The server counts it gone
+  at once (the socket closes), plays on; the hole's ship flies through as any ship (the arcade was
+  only that copy's, no result comes). run-net starts the client again with the same name: it is
+  seated on its slot (`reconnects` 1), gets the galaxy and plays on. A robot_host crash is already
+  covered: `battlecrash` passes in server mode.
+- **Conditions** take `+ <value>` / `- <value>` (`day >= $d + 2`); before, the rest of a condition
+  was ignored without a word, so such a wait passed at once. Extra words are an error now (no script
+  had any).
+- **Timing.** run-net stops a test as soon as a copy fails (non-zero exit) or the stand-in ends
+  early, not at the timeout; clients join in order (client N after client N-1's "Joined"), so
+  slots are fixed.
+- **Fast mode** (`--coop-test-fast`, `CoopTestFast` in aGalaxy; run-net `-Fast`, the suite's
+  default): a day's film runs through as on a server (frame interval 1) and 20 of its steps a
+  timer tick, `waitfor idle` needs 500 ms of a still screen (1000 without), `endturns` waits 500 ms
+  after its click (1200). A film then takes ~0.2 s instead of 3-8 s (films were 44% of
+  shiptrade's time). The film tests (`[film]`: film, delta, travel) run without it.
+- **Parallel runs** (`run-net-suite.ps1 -Parallel N`): each test in its own PowerShell on port
+  47200 + 10 k, run folders unique (`New-RunDirectory` adds 2, 3...); lobby tests (one lobby
+  port) and `[solo]` ones run alone after. At -Parallel 3 the whole list takes ~35 min on a
+  server, ~30 on a host (~2 h one by one without fast).
+- Found by the full runs (2026-12-16):
+  - the server's `fPlanet.SelectMusic` with no ranger on a planet (soak, day 354): an AV;
+  - the server sent a guest that came back while it sat in its main menu the galaxy of the game
+    it had left; now `HostTick` sends nothing there (`screenMainMenu`), and a save loaded from
+    that menu is announced to the room's guests as an administrator's load (`arLoading`: no "host
+    lost", they come back by name);
+  - Keller left a guest's arcade (section "Keller in a client's arcade", Keller held);
+  - test scripts: races a fast day shows (scriptbattle, questres), random text quests of 400+
+    choices (questres, park: ended by `cheat questend`), a ship that buys goods (`WouldTrade`:
+    the trade screen's room, `GetCargoFreeSpace - GetDesiredCargoFreeSpace`), the dominion's
+    ship of parts (`cheat dominionshop`: a 500 pirate hull of a coalition race with a hook slot
+    and a weapon, first in the shop).
 
 ## 6. Open questions
 

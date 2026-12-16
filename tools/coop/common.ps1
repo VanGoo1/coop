@@ -12,9 +12,12 @@ $Runs = Join-Path $Root 'runs'
 $UserDir = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'SpaceRangersHD'
 
 function New-RunDirectory([string]$Name) {
-    $dir = Join-Path $Runs ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + $Name)
-    New-Item -ItemType Directory -Force $dir | Out-Null
-    return $dir
+    # Unique even for tests started in the same second (run-net-suite.ps1 -Parallel).
+    $base = Join-Path $Runs ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + $Name)
+    for ($i = 1; ; $i++) {
+        $dir = if ($i -eq 1) { $base } else { "$base$i" }
+        try { New-Item -ItemType Directory $dir -ErrorAction Stop | Out-Null; return $dir } catch { if ($i -gt 50) { throw } }
+    }
 }
 
 Add-Type -AssemblyName System.Drawing

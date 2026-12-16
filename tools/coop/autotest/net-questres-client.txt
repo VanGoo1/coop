@@ -77,10 +77,13 @@ cheat questdays 6                          # as a quest step of 6 days: more tha
 waitfor net:parkedsnapshots >= 1 timeout=600   # the host played a day meanwhile
 assert net:applied == $n
 assert day == $d
-questplay screen=planet timeout=900
+holdsnapshots on                           # a server sends the galaxy with the result at once
+cheat questend failure                     # as its last choice (random play may take 400+ choices)
+questplay screen=planet timeout=300
 set m money 2                              # what the quest left, before the host's galaxy loads
 set k quests 2
 log after the quest: money $m, quests $k
+holdsnapshots off
 assert net:results == 1
 waitfor net:applied > $n timeout=300       # a snapshot with the result in it
 waitfor idle
@@ -91,13 +94,14 @@ assert net:mismatched == 0
 assert money 2 == $m
 assert quests 2 == $k
 set t debt 2
+set e net:debtends                         # days of the debt already sat out (a fast host's)
 set a day
 log time debt $t from day $a
-assert debt 2 >= 4                         # 6 days or more, the host played 1 or 2 of them
+assert debt 2 >= 1                         # 6 days less those the host played meanwhile (a fast server: 3)
 shot client-back
 waitfor debt 2 == 0 timeout=900            # its turns end by themselves meanwhile
 waitfor idle
-assert net:debtends <= $t                  # a day the host played before the client loaded it has no End Turn
+assert net:debtends <= $t + $e             # a day the host played before the client loaded it has no End Turn
 assert net:debtends >= 1
 assert net:mismatched == 0
 set n net:applied

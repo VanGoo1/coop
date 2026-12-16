@@ -1186,3 +1186,28 @@ path for all of them instead of a host's human and guests.
 - `--coop-lobby-host` keeps the old in-process host for the tests written for it; moving those
   tests to server mode is `p8-tests`.
 
+## 2026-12-15: Host tests run on a server through a stand-in (p8-tests)
+
+The network tests were written for a host that is also human 1. Rather than rewriting each pair
+for a server, the host's script runs on the server and a third copy, the stand-in, plays human 1
+as a guest. Cheats and asserts stay where the galaxy is authoritative, and the day still waits for
+"the host" while its script is not in `endturns` or `roam`, as the tests expect. Counters that a
+host never counted for its own human leave the stand-in out, so the scripts' numbers stay valid.
+Where the host's human acts itself (takes off, flies), the script says so with `@host` lines and a
+`@server` branch, or the stand-in gets its own script; tests about the host's own ranger
+(`[host]`) are not run on a server, where no such ranger exists.
+
+A guest's dialogue replayed by the host is checked against the guest's scripts' state only when no
+other human acted since that guest's snapshot: on a server with several guests that is the usual
+case, and the whole-state fingerprint cannot tell one human's change from another's.
+
+
+## 2026-12-16: Keller waits for a guest in his arcade (p8-tests)
+
+In single play no day passes while the player fights Keller in his black hole's arcade, so his
+talk after it (finish him with a dematerializer, or let him go) always finds him there. On a host
+that plays on, Keller's window (a few days in hyperspace in his own hole) closed during a guest's
+arcade, and the host refused the talk: a guest's defeat of a Dominator boss, a condition of the
+victory, would have been lost. The user chose to hold Keller instead: while a guest is in his
+arcade or its talk with him is still to be repeated, the host keeps him in hyperspace and his hole
+open; the rest of the galaxy goes on. The other choice was to accept the loss.

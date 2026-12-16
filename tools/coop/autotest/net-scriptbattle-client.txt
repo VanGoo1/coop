@@ -40,9 +40,8 @@ endturns net:results >= 1 timeout=900      # landed there; the battle came with 
 assert planet 2 == $q
 assert scriptbattle == 3                   # what the client sent
 assert scriptbattles == 0                  # its request is gone from the client's queue
-set n net:applied
-waitfor net:applied > $n timeout=300       # the host's galaxy with the result
-endturns planet 2 == 0 timeout=600         # ordered to take off: the ranger leaves the planet
+endturns planet 2 == 0 timeout=600         # the host's galaxy with the result (it may have come
+                                           # with the battle's end): ordered to take off, it leaves
 waitfor screen=starmap timeout=120
 waitfor idle
 shot client-after-battle

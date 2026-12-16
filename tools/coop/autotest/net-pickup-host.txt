@@ -2,6 +2,8 @@
 # ship (cheat hull 0) into a rescue capsule. The client (net-pickup-client.txt) orders its ship
 # to the capsule over the network, takes it on board and docks at a station: the host's ranger docks there
 # and pays it 5% of its money.
+# Server mode: the stand-in takes off and flies away (net-pickup-standin.txt):
+# ./tools/coop/run-net.ps1 -Server -StandInScript tools/coop/autotest/net-pickup-standin.txt ...
 # ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-pickup-host.txt -ClientScript tools/coop/autotest/net-pickup-client.txt -HostArgs '--coop-players=2'
 waitfor screen=mainmenu timeout=120
 waitfor idle
@@ -16,17 +18,19 @@ waitfor screen=ruinstalk timeout=300
 waitfor idle
 waitfor net:clients >= 1 timeout=120
 waitfor net:acked >= 1 timeout=120
-answeruntil "вылетаю|first" screen!=ruinstalk
-waitfor idle
-click PR_Hangar
-waitfor screen=hangar
-waitfor idle
-click ButTakeOff
-endturns docked 1 == 0 && docked 2 == 0 && screen=starmap && nodialog && idle timeout=600
-click 300 600                              # fly away from the station
-waitfor idle
+@host answeruntil "вылетаю|first" screen!=ruinstalk
+@host waitfor idle
+@host click PR_Hangar
+@host waitfor screen=hangar
+@host waitfor idle
+@host click ButTakeOff
+@host endturns docked 1 == 0 && docked 2 == 0 && screen=starmap && nodialog && idle timeout=600
+@host click 300 600                              # fly away from the station
+@host waitfor idle
+@server endturns docked 1 == 0 && docked 2 == 0 timeout=600   # the stand-in and the client in space
 set t day + 2
-endturns day >= $t && screen=starmap && nodialog && idle timeout=600
+@host endturns day >= $t && screen=starmap && nodialog && idle timeout=600
+@server endturns day >= $t timeout=600
 set e1 equipped 1
 cheat hull 1 0
 endturns capsule 1 > 0 timeout=900

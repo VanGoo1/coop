@@ -137,7 +137,17 @@ var
   // --coop-lobby-host: the lobby's "Create game" hosts in this process (slot 0 the player's), as
   // before p8-launch; the tests of that host use it.
   CoopLobbyInProcess: Boolean = False;
+  // p8-tests (run-net.ps1 -Server): a server running a host's test script. --coop-test-standin:
+  // slot 0's guest stands in for the host's ranger (it ends every turn), so net:clients and
+  // net:acked leave it out; CoopServerHeld (the script, while it is not in endturns or roam): the
+  // server starts no day, as a host at its orders did not.
+  CoopTestStandIn: Boolean = False;
+  CoopServerHeld: Boolean = False;
+  // Test aid (autotest "holdsnapshots"): a client keeps the snapshots that come, applies none.
+  CoopTestHoldSnapshots: Boolean = False;
 procedure CoopSendServerStart;
+// Client: a snapshot of the host is being loaded (the galaxy is being replaced).
+function CoopClientLoading: Boolean;
 // Guest: a new campaign's room on a server, every ranger chosen, the campaign not asked for yet.
 function CoopRoomReadyToStart: Boolean;
 // Guest: the campaign was asked for (CoopSendServerStart).
@@ -860,6 +870,10 @@ begin
   // has had no guest for CoopOwnedIdleSeconds (--coop-owner-idle=<s> for the tests).
   else if Argument = '--coop-lobby-host' then
     CoopLobbyInProcess := True
+  else if Argument = '--coop-test-standin' then
+    CoopTestStandIn := True
+  else if Argument = '--coop-test-fast' then
+    CoopTestFast := True
   else if Copy(Argument, 1, 13) = '--coop-owner=' then
     OwnerPid := StrToIntDef(Copy(Argument, 14, MaxInt), 0)
   else if Copy(Argument, 1, 18) = '--coop-owner-idle=' then
@@ -873,6 +887,11 @@ begin
     AdminSaveDir := IncludeTrailingPathDelimiter(UTF8Decode(Copy(Argument, 17, MaxInt)))
   else
     Result := False;
+end;
+
+function CoopClientLoading: Boolean;
+begin
+  Result := (CoopRole = crClient) and (Loading <> nil);
 end;
 
 function CoopIsNetworkClient: Boolean;
@@ -1200,7 +1219,12 @@ begin
       and NavigationFree
       and not HasPendingScriptRequests
       and (Galaxy.SpecialSimulationMode = 0)
-      and ((CurrentScreenId <> screenStarMap) or (StarMapScreen.Mode = smmOrders));
+      // A talk with a ship and the trade it opens (p8-tests: a server's next day came inside one,
+      // the client crashed in TfTalk).
+      and not TalkSessionOpen
+      and ((CurrentScreenId <> screenStarMap) or ((StarMapScreen.Mode = smmOrders)
+          // A talk about to open (the autotest's "talk"): its ship is this galaxy's.
+          and (StarMapScreen.PendingTalkShip = nil)));
 end;
 
 function LoopbackAddress(const Address: string): Boolean;
@@ -1505,7 +1529,8 @@ begin
     begin
       if Sent[I].Fingerprint = Fingerprint then
       begin
-        Inc(AcksMatched);
+        if not (CoopTestStandIn and (Peer.Slot = 0)) then
+          Inc(AcksMatched);
         LogGameMessage(gllInfo, 'net', Format('Peer %d loaded snapshot %d of day %d in %d ms; fingerprint %.8x matches',
             [Peer.Id, Sequence, Turn, Ms, Fingerprint]));
       end
@@ -1895,6 +1920,7 @@ begin
   CaptureMs := GetTickCount64 - StartedAt;
   Inc(SnapshotSequence);
   Sent[SnapshotSequence mod Length(Sent)].Sequence := SnapshotSequence;
+  DialogChangedHumans := 0;
   Sent[SnapshotSequence mod Length(Sent)].Turn := Galaxy.CurrentTurn;
   Sent[SnapshotSequence mod Length(Sent)].Fingerprint := Fingerprint;
   Payload := TBufEC.Create;
@@ -2106,12 +2132,15 @@ begin
   ApplyAchievementFromHost(Op, Key, Value);
 end;
 
+procedure UpdateKellerHeld; forward;
+
 procedure HostTick;
 var
   I: Integer;
   Waiting, Welcomed: Boolean;
 begin
   HostSendAchievements;
+  UpdateKellerHeld;
   // CoopEndings: the game is over for all (a client's world ending): every client gets it.
   if (Galaxy <> nil) and Galaxy.CoopGameOver and not GameOverSent then
   begin
@@ -2129,7 +2158,10 @@ begin
       if TCoopPeer(Peers[I]).NeedsSnapshot then
         Waiting := True;
     end;
-  if not Welcomed or (Galaxy = nil) then
+  // In its main menu the host has no game (a galaxy left from the one it quit stays in memory):
+  // a guest that comes back meanwhile gets the next game's galaxy, not that one (p8-tests:
+  // net-serverroom's guest, back at once, was taken out of its own way to the main menu).
+  if not Welcomed or (Galaxy = nil) or (CurrentScreenId = screenMainMenu) then
     Exit;
   if AwaitingOrders then
   begin
@@ -2154,6 +2186,60 @@ begin
   Result := nil;
   if Peer.Welcomed and (Galaxy <> nil) and (Peer.Slot >= 0) and (Peer.Slot < Galaxy.HumanPlayers.Count) then
     Result := TPlayer(Galaxy.HumanPlayers[Peer.Slot]);
+end;
+
+// A guest of this host is in Keller's arcade (parked there, its ranger in his star while he is
+// in hyperspace on his mission), or its talk with him after the arcade is still to be repeated
+// here. A guest that left holds him no more.
+function HostKellerHeldNow: Boolean;
+var
+  I: Integer;
+  Peer: TCoopPeer;
+  Human, Talker: TPlayer;
+begin
+  Result := False;
+  if (CoopRole <> crHost) or (Galaxy = nil) or (aKling.KellerShip = nil) then
+    Exit;
+  Talker := KellerTalkPendingHuman;
+  for I := 0 to Peers.Count - 1 do
+  begin
+    Peer := TCoopPeer(Peers[I]);
+    Human := PeerHuman(Peer);
+    if Human = nil then
+      Continue;
+    if (Human = Talker)
+        or ((Peer.Parked = ParkArcade) and aKling.KellerShip.InHyperspace
+            and (Galaxy.KellerMissionState in [4, 5]) and (Galaxy.KellerLeaveTurn = 0)
+            and (Human.CurrentStar = aKling.KellerShip.CurrentStar)) then
+      Exit(True);
+  end;
+end;
+
+var
+  KellerHeld: Boolean = False;
+
+// CoopKellerHeld (aGalaxy), read by the day's calculation (its thread): the value HostTick took
+// on the main thread before the day.
+function HostKellerHeld: Boolean;
+begin
+  Result := KellerHeld;
+end;
+
+procedure UpdateKellerHeld;
+var
+  Held: Boolean;
+begin
+  if IsTurnCalculationRunning then
+    Exit;
+  Held := HostKellerHeldNow;
+  if Held = KellerHeld then
+    Exit;
+  KellerHeld := Held;
+  if Held then
+    LogGameMessage(gllInfo, 'net', WideFormat('Keller held in hyperspace on day %d: a guest is in his arcade or talk',
+        [Galaxy.CurrentTurn]))
+  else
+    LogGameMessage(gllInfo, 'net', 'Keller no longer held');
 end;
 
 procedure SendOrdersTaken(Peer: TCoopPeer; Turn: Integer; Taken: Boolean; const Text: UnicodeString);
@@ -3301,7 +3387,8 @@ begin
     Peer.Orders.SetPosition(0);
     if ApplyHumanOrders(Human, Peer.Orders, Text, Aimed) then
     begin
-      Inc(OrdersApplied);
+      if not (CoopTestStandIn and (Peer.Slot = 0)) then
+        Inc(OrdersApplied);
       if Aimed > 0 then
         Inc(OrdersAimed);
       LogGameMessage(gllInfo, 'net', WideFormat('Orders of %s for day %d: %s', [Human.Name, Galaxy.CurrentTurn, Text]));
@@ -3435,16 +3522,23 @@ begin
             end;
           end;
         end;
-        if Done then
+        // p8-tests: a stand-in's commands (its start dialogue's steps) are not the clients'.
+        if Done and not (CoopTestStandIn and (Peer.Slot = 0)) then
         begin
           Inc(CommandsApplied);
           if IsDialogue then
             Inc(DialoguesApplied);
+        end;
+        if Done then
+        begin
+          if Galaxy.HumanPlayers.IndexOf(Human) >= 0 then
+            DialogChangedHumans := DialogChangedHumans or (Cardinal(1) shl Galaxy.HumanPlayers.IndexOf(Human));
           LogGameMessage(gllInfo, 'net', WideFormat('Command %d of %s: %s', [Sequence, Human.Name, Text]));
         end
         else
         begin
-          Inc(CommandsRefused);
+          if not (CoopTestStandIn and (Peer.Slot = 0)) then
+            Inc(CommandsRefused);
           LogGameMessage(gllWarning, 'net', WideFormat('Command %d of peer %d refused: %s', [Sequence, Peer.Id, Text]));
         end;
         SendCommandResult(Peer, Sequence, Done, Text);
@@ -3660,7 +3754,7 @@ end;
 // where it waits for orders.
 function ClientCanApply: Boolean;
 begin
-  if (Loading <> nil) or (WaitParent <> nil) or ResultWait then
+  if (Loading <> nil) or (WaitParent <> nil) or ResultWait or CoopTestHoldSnapshots then
     Exit(False);
   if CurrentScreenId = screenMainMenu then
     Exit(ScreenAtRest);
@@ -5353,8 +5447,13 @@ begin
   // A client's ranger sitting out a quest's days (p5-debt) ends its turns by itself, as a busy
   // hot-seat human does; on the star map StartOrderMode does it.
   InDebt := (CoopRole = crClient) and (GetPlayer.TimeDebt > 0) and (CurrentScreenId <> screenStarMap);
+  // A guest's command may have changed whom the day waits for (it left the game, went into a
+  // minigame) with no orders of anyone's to tell: a host learns it at its own End Turn, a server
+  // here (p8-tests: net-ending).
+  if CoopServerMode and (CoopRole = crHost) then
+    PublishTurnStatus;
   ServerReady := CoopServerMode and (CoopRole = crHost) and (StatusTurn = Galaxy.CurrentTurn)
-      and (MissingMask = 0) and AnyClientWelcomed and not GuestWait;
+      and (MissingMask = 0) and AnyClientWelcomed and not GuestWait and not CoopServerHeld;
   if not InDebt and not ServerReady and not TurnTimeUp then
     Exit;
   if CoopRole = crHost then
@@ -5916,6 +6015,11 @@ procedure OpenServerRoom(Continue: Boolean);
 var
   I: Integer;
 begin
+  // A save loaded from the server's own main menu: the guests of its room for a new campaign hear
+  // it, as of an administrator's load, and come back by name with no "host lost" message
+  // (p8-tests: net-serverroom's guest, in its game menu on its way out, had its Exit taken by it).
+  if Started and Continue and MenuRoom and not ContinueRoom and (PublishedTurn < 0) and (Peers <> nil) then
+    SendAdminReply(nil, arLoading, '');
   if Started then
     StopCoopSession;
   CoopRole := crHost;
@@ -6050,6 +6154,14 @@ begin
   Result := True;
   Value := 0;
   if Name = 'clients' then
+  begin
+    if Peers <> nil then
+      for I := 0 to Peers.Count - 1 do
+        if TCoopPeer(Peers[I]).Welcomed and not (CoopTestStandIn and (TCoopPeer(Peers[I]).Slot = 0)) then
+          Inc(Value);
+  end
+  // Every welcomed guest, a stand-in too (p8-tests).
+  else if Name = 'guests' then
   begin
     if Peers <> nil then
       for I := 0 to Peers.Count - 1 do
@@ -6252,6 +6364,7 @@ begin
 end;
 
 initialization
+  CoopKellerHeld := @HostKellerHeld;
   AchievementLock := TCriticalSection.Create;
 
 finalization

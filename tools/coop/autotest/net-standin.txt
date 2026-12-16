@@ -1,0 +1,9 @@
+# p8-tests (run-net.ps1 -Server): the guest that stands in for the host's ranger (slot 0, human 1)
+# on a server running a host's test script. It ends every turn; the server holds the days while
+# that script is not in endturns or roam. run-net.ps1 stops it at the end.
+waitfor net:connected == 1 timeout=300
+waitfor net:applied >= 1 timeout=900
+assert human == 1
+endturns net:sessionended >= 1 || screen=gameend || gameover > 0 timeout=7000
+waitfor net:sessionended >= 1 || gameover > 0 timeout=7000   # a game over: run-net.ps1 stops it
+end
