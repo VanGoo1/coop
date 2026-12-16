@@ -161,11 +161,24 @@ function CoopRoomOwnAdmin: Boolean;
 // A guest's changes; a host's own settings change applies at once.
 procedure CoopRoomSetChoice(const Choice: TCoopRangerChoice);
 var
-  // A guest joins its room ready (the menu lobby's join; the room window joins not ready).
-  CoopRoomReadyOnJoin: Boolean = True;
+  // A guest joins its room not ready: it marks itself ready in the room window (p9-window).
+  CoopRoomReadyOnJoin: Boolean = False;
 procedure CoopRoomSetReady(Ready: Boolean);
 procedure CoopRoomTakePlace(Index: Integer);
 procedure CoopRoomChangeSetting(const Key: UnicodeString; Value: Integer);
+
+const
+  // RoomRefused reasons (p9-room).
+  rrNotNow = 1;       // not in this room (a save's, a campaign that has begun, no room)
+  rrInvalid = 2;      // the choice, place or value is not one there is
+  rrNameTaken = 3;
+  rrPlaceTaken = 4;
+  rrNotAdmin = 5;
+
+// Guest: the room's refusals of this copy's changes so far, and the reason of the last one
+// (the room window, p9-window).
+function CoopRoomRefusals: Integer;
+function CoopRoomRefusalReason: Integer;
 
 // A saved game for the lobby (checklist p7-save). The lobby's host picks "Load game": the main menu
 // opens the save list, and once a save is loaded (fGameLoad) CoopAfterGameLoaded opens the room for
@@ -487,11 +500,6 @@ const
   rcReady = 2;
   rcPlace = 3;
   rcSetting = 4;
-  rrNotNow = 1;       // not in this room (a save's, a campaign that has begun, no room)
-  rrInvalid = 2;      // the choice, place or value is not one there is
-  rrNameTaken = 3;
-  rrPlaceTaken = 4;
-  rrNotAdmin = 5;
 
   // cmAdminReply codes (p8-admin): u8 code, then the text the message names (a save, a ranger, a
   // list, the turn time in seconds).
@@ -770,7 +778,18 @@ var
   ViewTimer: Integer = 0;
   ViewKnown: Boolean = False;
   RoomRefusals: Integer = 0;
+  RoomRefusalReason: Integer = 0;
   RoomChanges: Integer = 0;
+
+function CoopRoomRefusals: Integer;
+begin
+  Result := RoomRefusals;
+end;
+
+function CoopRoomRefusalReason: Integer;
+begin
+  Result := RoomRefusalReason;
+end;
 
 function CoopRoomChoice(Index: Integer): TCoopRangerChoice;
 begin
@@ -5806,7 +5825,8 @@ begin
           begin
             Inc(RoomRefusals);
             Reason := Message.Payload.GetByte;
-            LogGameMessage(gllInfo, 'net', Format('The room refused change %d: reason %d', [Reason, Message.Payload.GetByte]));
+            RoomRefusalReason := Message.Payload.GetByte;
+            LogGameMessage(gllInfo, 'net', Format('The room refused change %d: reason %d', [Reason, RoomRefusalReason]));
           end;
         cmWelcome:
           if CoopRole = crClient then

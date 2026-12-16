@@ -8,13 +8,16 @@ click LobbyJoin
 click LobbySlot
 click LobbySlot
 click LobbySlot
-click LobbyRace
-click LobbyRace
 click LobbyName
 key END
 type 1
 shot join
 click LobbyAccept
+waitfor control=RoomPlaces timeout=180
+waitfor idle
+click RaceGaal
+# A keyless server's loopback guests are its administrators: no Ready switch in their window.
+room ready on
 waitfor net:connected == 1 timeout=180
 waitfor net:applied >= 1 timeout=400
 waitfor idle

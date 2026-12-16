@@ -1237,3 +1237,20 @@ and has no place for a save's rangers or a chat; a new window would look foreign
 - A loaded game remembers who played which ranger: a player who rejoins gets the ranger it had
   in the last session without typing its name, and may still take another free ranger instead.
 - Mods must be the same on every copy: the lobby shows them and checks them on join.
+
+## 2026-12-16: The room window's first form (p9-window)
+
+- The window is the new game screen itself (a subclass on its layout), not a copy of its
+  panels: the race, career, portrait, skills and equipment work as in the original, with its help
+  texts and sounds. The room adds only what the original has no place for.
+- The places take the difficulty panel's corner, one card each (portrait, name, race, career,
+  mark), in the game's dark window frame (`2Simple`; `2Hull` has a gold ornament over the bottom line). The light frames looked foreign on this screen.
+  The difficulty panel comes back with the game's settings (p9-settings), and with it the
+  switching between "my ranger" and "the game" on small screens.
+- "Ready" is where Iron Will was, in its look: a guest marks itself there or with Next. The
+  administrator has no ready mark; its Next opens the new game screen for the galaxy, as before,
+  until p9-settings brings the settings into the room.
+- A guest joins not ready: it sets its ranger in the window first. Its changes go as soon as it
+  clicks, a typed name once it stops typing, so the others see the ranger as it is made.
+- The lobby's small dialog stays for the first step (create or join, address, name, place) and
+  for a save's room until p9-continue.

@@ -54,6 +54,7 @@ unit CoopAutotest;
 //                                  e.g. the first answer of a dialogue until it can be closed
 //   shot <name>                    <user dir>\Autotest\<name>.png
 //   dumpui                         log the visible named controls of the top screen
+//   dumpstyle [path]               the game's UI style data (that block of it) to <user dir>\Autotest\style.txt
 //   set <var> <value> [+|- <value> ...]   e.g. set m1 money 1; set e day + $t
 //   assert <condition>
 //   cheat money <human> <amount>   set the money
@@ -3459,6 +3460,16 @@ begin
       TestLog('controls of screen ' + ScreenName(Ord(CurrentScreenId)) + ':');
       if TopLoop <> nil then
         DumpControls(TopLoop.RootUiObject, 0);
+    end
+    else if Command = 'dumpstyle' then
+    begin
+      // The game's UI style data under a path ('' all of it), for finding art for new windows.
+      ForceDirectories(string(GetGameUserDirectory) + 'Autotest');
+      if Words.Count > 1 then
+        UiStyleConfig.GetBlockByPath(WideString(Words[1])).SaveTextFile(
+            PWideChar(GetGameUserDirectory + 'Autotest\style.txt'), False, False)
+      else
+        UiStyleConfig.SaveTextFile(PWideChar(GetGameUserDirectory + 'Autotest\style.txt'), False, False);
     end
     else if Command = 'set' then
     begin

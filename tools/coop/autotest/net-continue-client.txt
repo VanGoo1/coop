@@ -9,6 +9,9 @@ click LobbyName
 key END
 type 2
 click LobbyAccept
+waitfor control=RoomPlaces timeout=180
+waitfor idle
+click RoomReady
 waitfor net:connected == 1 timeout=180
 waitfor net:applied >= 1 timeout=300
 waitfor idle

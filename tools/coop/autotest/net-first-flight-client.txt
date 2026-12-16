@@ -2,11 +2,14 @@ waitfor screen=mainmenu timeout=180
 waitfor idle
 click CoopLobby
 click LobbyJoin
-click LobbyRace
 click LobbyName
 key END
 type Guest
 click LobbyAccept
+waitfor control=RoomPlaces timeout=180
+waitfor idle
+click RaceFei
+click RoomReady
 waitfor net:applied == 1 timeout=400
 waitfor screen=ruinstalk
 waitfor idle

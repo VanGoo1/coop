@@ -5,7 +5,7 @@ waitfor idle
 click CoopLobby
 waitfor control=LobbyAccept
 click LobbyAccept
-waitfor net:clients == 1 timeout=180
+waitfor net:roomfull == 1 timeout=180
 click LobbyAccept
 waitfor screen=newgame
 waitfor idle

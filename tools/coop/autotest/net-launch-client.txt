@@ -15,6 +15,9 @@ key END
 type B
 shot join
 click LobbyAccept
+waitfor control=RoomPlaces timeout=180
+waitfor idle
+click RoomReady
 waitfor net:connected == 1 timeout=180
 waitfor net:applied >= 1 timeout=600
 waitfor idle

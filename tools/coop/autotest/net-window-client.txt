@@ -1,0 +1,61 @@
+# p9-window, the guest of net-window-host.txt: joins the creator's server on place 1; the room
+# window opens, not ready. The creator's name, typed, is refused and the status line says why; its
+# own name back. It moves to the free place 3 and back by clicks on the places, sets its ranger on
+# the window's panels (a Peleng, the pirate, the third portrait, technics for accuracy, the treton
+# for the fuel tank) and marks itself ready. The campaign has its ranger as it chose it.
+waitfor screen=mainmenu timeout=180
+waitfor idle
+wait 5000
+click CoopLobby
+click LobbyJoin
+click LobbySlot
+click LobbySlot
+click LobbySlot
+click LobbyName
+key END
+type B
+click LobbyAccept
+waitfor control=RoomPlaces timeout=180
+waitfor net:roomslot == 1 timeout=60
+waitfor idle
+assert net:roomadmin == 0
+assert net:roomreadyat:1 == 0
+# The creator's name (its letter A instead of B) is taken.
+waitfor net:roomskills:2 == 53 timeout=180
+click PlayerName
+key END
+key BACK
+type A
+waitfor net:roomrefused == 1 timeout=30
+shot refused
+key BACK
+type B
+click RoomPlace3
+waitfor net:roomslot == 3 timeout=30
+click RoomPlace1
+waitfor net:roomslot == 1 timeout=30
+click RacePeleng
+click Char5
+click FaceRight
+click FaceRight
+click Skill3
+click Item12
+waitfor net:roomrace:1 == 1 && net:roompreset:1 == 5 && net:roomportrait:1 == 2 timeout=30
+waitfor net:roomskills:1 == 23 && net:roomitems:1 == 1202 timeout=30
+assert net:roomreadyat:1 == 0
+assert net:roomrefused == 1
+shot room
+click RoomReady
+waitfor net:roomreadyat:1 == 1 timeout=30
+waitfor net:applied >= 1 timeout=600
+waitfor idle
+shot game
+assert humans == 2
+assert human == 1
+assert race 1 == 1
+assert face 1 == 2
+assert net:mismatched == 0
+# The creator stops the server: this guest is told and goes to its main menu.
+endturns screen=mainmenu timeout=900
+assert net:sessionended == 1
+end

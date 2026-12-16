@@ -17,9 +17,11 @@ type A
 shot create
 click LobbyAccept
 waitfor net:connected == 1 timeout=120
-waitfor control=LobbyAccept timeout=300
+waitfor control=RoomPlaces timeout=120
+waitfor net:roomfull == 1 timeout=300
+waitfor idle
 shot full
-click LobbyAccept
+click Ok
 waitfor screen=newgame timeout=60
 waitfor idle
 shot setup

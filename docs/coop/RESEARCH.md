@@ -3381,8 +3381,8 @@ guest changes goes to the host as a command (protocol 40; message layouts in the
   portrait, two different skills (0..5), two different items (the screen's choices 1..12, item type
   42 + choice). `ValidCoopRangerChoice` also checks the portrait against the race's count, counted
   as the screen counts it (`StyleFace<race>` params 00, 01, ...); a headless server has the game
-  data, so it can. Hello carries the whole choice and a ready byte (the menu lobby joins ready,
-  `CoopRoomReadyOnJoin`). Names are unique in a room, case ignored (`RejectNameTaken`, 9, in Hello;
+  data, so it can. Hello carries the whole choice and a ready byte (`CoopRoomReadyOnJoin`; since
+  p9-window a guest joins not ready). Names are unique in a room, case ignored (`RejectNameTaken`, 9, in Hello;
   `rrNameTaken` in a change): rejoining by name needs that.
 - **Generation.** Each guest's portrait, skills and items now come from its choice
   (`TThreadCreateNewGame`: `AddGuest`, the per-human loop of skills and items; place 0 of a server
@@ -3403,6 +3403,41 @@ guest changes goes to the host as a command (protocol 40; message layouts in the
   ranger of a save's room is refused for now (`rrNotNow`): a guest there has its galaxy at once,
   which p9-continue changes.
 - Test: `net-room-*.txt` (`run-net.ps1 -Lobby -LaunchServer`): 37 s.
+
+### The room window (2026-12-16, p9-window)
+
+`fCoopRoom.pas`: `TfCoopRoom` is a subclass of the new game screen (`TfGameSettings2`) with its
+layout (`InitializeFromConfig(UiStyleConfig, 'GameSettings')`), run modally over the main menu like
+the lobby's dialog. The lobby's dialog still asks for "create or join", the address, the name and
+the place wanted; once a guest knows its place in a new campaign's room (`CoopRoomOwnPlace`, not
+`CoopRoomIsSave`), the dialog closes (code 6) and the window opens. A save's room keeps the dialog
+(p9-continue); the in-process host (`--coop-lobby-host`) keeps it too, its guests get the window.
+
+- **Layout.** `InitializeFromConfig` builds the controls only: the loader (`fLoad`) calls each
+  registered screen's `InitializeLayout` itself, so a screen made later has to call it (the
+  window's controls were nil without it). The places take `PanelLevels`' corner (hidden; the
+  game's settings are p9-settings) in a `Style.Window.2Simple` frame: per place the portrait
+  (`GI,Bm.Captain.2<race><n>i`, 99x110), name, race (`FormGameSet2.Common.<InternalName>`), career
+  (`FormGameSet2.Common.Char<n>`), and the mark (administrator, host, no link, ready, not ready),
+  a button over each card takes a free place. "Ready" sits where Iron Will is, in its art
+  (`FormOptions2.2Switch{N,A,D}`); Iron Will is hidden. Next (`Ok`): the administrator's goes on to
+  the galaxy's settings when `CoopRoomReadyToStart`, a guest's marks it ready.
+- **Window styles** in `UiStyleConfig` (`Style.Window.2*`): Hull, Info, Item, MessageBox, Normal,
+  Normal2, PQuestPar, Simple, Tips. Info, Normal and Normal2 are light blue, MessageBox the light
+  dialogs; Hull, Item and Simple are dark and see-through, close to this screen's panels.
+  `autotest dumpstyle [path]` writes the style data to `<user dir>\Autotest\style.txt`.
+- **Sync.** The window polls: its ranger (`CurrentChoice`) goes as a RoomChange when it differs
+  from the one last sent, a typed name once the player stops for 0.7 s. The places redraw when the
+  room's revision changes. A refusal's reason (`CoopRoomRefusalReason`) shows in the status line
+  for 6 s. Guests join not ready now (`CoopRoomReadyOnJoin` False): every lobby test's guest marks
+  itself ready in the window (`click RoomReady`), in-process hosts wait for `net:roomfull`.
+- **A crash ends the game silently.** An access violation in the main thread (a nil control here)
+  closed the game with no exception logged, no `except` reached, and `stderr` empty: the
+  autotest's finalization only reported "the game closed before the script ended". Trace lines
+  find such a place.
+- Test: `net-window-*.txt` (`run-net.ps1 -Lobby -LaunchServer`): the creator and the guest set
+  their rangers by clicks on the panels, a taken name refused, the guest moves by a click on a
+  free place and back, marks itself ready; the campaign has both rangers as chosen.
 
 ## 5. MatrixGame.dll
 

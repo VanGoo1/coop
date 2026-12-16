@@ -49,9 +49,9 @@ waitfor net:roomsetting:timer == 120 timeout=30
 assert net:chats >= 2
 waitfor net:roomreadyat:1 == 1 timeout=120
 waitfor net:roomfull == 1 timeout=30
-waitfor control=LobbyAccept timeout=60
+waitfor idle
 shot ready
-click LobbyAccept
+click Ok
 waitfor screen=newgame timeout=60
 waitfor idle
 click Ok

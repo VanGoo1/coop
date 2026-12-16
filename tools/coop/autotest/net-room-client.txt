@@ -1,5 +1,5 @@
-# p9-room, the guest of net-room-host.txt: joins the creator's server on place 1 (ready, as the
-# menu lobby joins), takes its ready mark back and chooses its ranger in the room: a name of the
+# p9-room, the guest of net-room-host.txt: joins the creator's server on place 1 (not ready, as the
+# room window joins) and chooses its ranger by the room's protocol: a name of the
 # creator's refused, then a Peleng, the pirate's preset, portrait 3, technics and leadership, the
 # defence generator and the treton. A setting of its own is refused (not the administrator); the
 # creator's settings reach it with chat lines and leave its ready mark alone. Ready, it gets the
@@ -19,9 +19,7 @@ click LobbyAccept
 waitfor net:connected == 1 timeout=180
 waitfor net:roomslot == 1 timeout=60
 assert net:roomadmin == 0
-assert net:roomreadyat:1 == 1
-room ready off
-waitfor net:roomreadyat:1 == 0 timeout=30
+assert net:roomreadyat:1 == 0
 # The creator's name (case ignored) is taken.
 waitfor net:roomskills:2 == 13 timeout=180
 room choice alpha 1 5 2 2 5 7 12

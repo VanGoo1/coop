@@ -1,0 +1,65 @@
+# p9-window, the creator: its lobby's "Create game" for 3 starts the server and joins it; the room
+# window opens on place 2, its administrator's. Its ranger is set by clicks on the window's own
+# panels (a Feyan, the mercenary, the second portrait, leadership for trading, the seventh item for
+# the first); the room has it. No ready switch for the administrator, Next disabled until the
+# guest (net-window-client.txt) is ready and the room has 2 places. Next opens the new game
+# screen, back to the room while the server makes the galaxy, and the campaign has both rangers.
+# run-net.ps1 -Lobby -LaunchServer -HostArgs '--coop-owner-idle=30' -HostScript tools/coop/autotest/net-window-host.txt -ClientScript tools/coop/autotest/net-window-client.txt -TimeoutSeconds 1200
+waitfor screen=mainmenu timeout=180
+waitfor idle
+click CoopLobby
+waitfor control=LobbyAccept
+click LobbyCount
+click LobbyName
+key END
+type A
+click LobbyAccept
+waitfor control=RoomPlaces timeout=120
+waitfor net:roomslot == 2 timeout=60
+waitfor idle
+assert net:roomadmin == 1
+assert net:roomplaces == 3
+click RaceFei
+click Char2
+click FaceRight
+click Skill6
+click Item7
+waitfor net:roomrace:2 == 3 && net:roompreset:2 == 2 && net:roomportrait:2 == 1 timeout=30
+waitfor net:roomskills:2 == 53 && net:roomitems:2 == 702 timeout=30
+shot room
+# The guest comes, moves to place 3 and back, sets its ranger and marks itself ready.
+waitfor net:roomreadyat:1 == 1 timeout=300
+assert net:roomfull == 0
+room set players 2
+waitfor net:roomplaces == 2 timeout=30
+waitfor net:roomfull == 1 timeout=30
+waitfor idle
+shot ready
+click Ok
+waitfor screen=newgame timeout=60
+waitfor idle
+click Ok
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+shot game
+assert humans == 2
+assert human == 2
+assert race 1 == 1
+assert face 1 == 2
+assert race 2 == 3
+assert face 2 == 1
+set d0 day
+endturns day > $d0 timeout=300
+waitfor idle
+assert net:mismatched == 0
+# Leave and stop the server (its question, OK): the guest goes to its main menu.
+key ESC
+waitfor screen=gamemenu
+waitfor idle
+click Exit
+waitfor dialog
+key ENTER
+waitfor dialog
+key ENTER
+waitfor screen=mainmenu timeout=180
+end

@@ -24,12 +24,11 @@ implementation
 uses
   Classes, SysUtils, Types, aConst, aGalaxyStruct, CoopServerLaunch, CoopSession, GameDiagnostics,
   GameInput, Globals, GlobalsV, GR_Main, GI_Main, GI_MessageBox, GI_Window, GI_GraphButton, GI_Label,
-  GI_Edit;
+  GI_Edit, fCoopRoom;
 
 const
   // Turn timer choices of the host (CoopTurnTimerSeconds), 0: none.
   TurnTimerChoices: array[0..5] of Integer = (0, 60, 120, 180, 300, 600);
-  Presets: array[0..2] of Byte = (1, 3, 5);
   ServerAddress = '127.0.0.1';
 
 type
@@ -41,8 +40,7 @@ var
   // The lobby's choices, kept while the main menu reopens it (Resume).
   Chosen: Boolean = False;
   ChosenHosting, ChosenSaved: Boolean;
-  ChosenPlayers, ChosenSlot, ChosenPreset: Integer;
-  ChosenRace: TOwnerId;
+  ChosenPlayers, ChosenSlot: Integer;
   ChosenName, ChosenAddress: WideString;
   Resume: TLobbyResume = lrNone;
   // The lobby's "Create game" with "Load game" waits for the save list's choice.
@@ -54,10 +52,9 @@ type
     // p8-launch: "Create game" starts a server and joins it (not with --coop-lobby-host); this
     // lobby did, and waits on it as its guest.
     UseServer, Launched: Boolean;
-    Players, RangerSlot, PresetIndex: Integer;
-    Race: TOwnerId;
+    Players, RangerSlot: Integer;
     Address, RangerName: TEditGI;
-    HostTab, JoinTab, CountButton, GameButton, TimerButton, SlotButton, RaceButton, CareerButton: TGraphButtonGI;
+    HostTab, JoinTab, CountButton, GameButton, TimerButton, SlotButton: TGraphButtonGI;
     AddressLabel, NameLabel, Status, ActionLabel: TLabelGI;
     Accept: TGraphButtonGI;
     procedure OnOpen; override;
@@ -201,8 +198,6 @@ begin
     ChosenSaved := False;
     ChosenPlayers := 2;
     ChosenSlot := 1;
-    ChosenRace := oiHuman;
-    ChosenPreset := 1;
     ChosenName := LocalizedText('Coop.Ranger');
     ChosenAddress := ServerAddress;
   end;
@@ -211,8 +206,6 @@ begin
   Saved := ChosenSaved;
   Players := ChosenPlayers;
   RangerSlot := ChosenSlot;
-  Race := ChosenRace;
-  PresetIndex := ChosenPreset;
   // The player hosting by itself plays slot 0; a server's guest may take any.
   if not UseServer and (RangerSlot = 0) then
     RangerSlot := 1;
@@ -236,24 +229,13 @@ begin
   Address := Edit('LobbyAddress', ChosenAddress, 104, 64);
   NameLabel := Caption(LocalizedText('Coop.Name'), 34, 142, 136, 24);
   RangerName := Edit('LobbyName', ChosenName, 138, 24);
-  SlotButton := ChoiceButton('LobbySlot', '', 'TrackRight', 34, 177, 110);
-  RaceButton := ChoiceButton('LobbyRace', '', 'TrackRight', 150, 177, 122);
-  CareerButton := ChoiceButton('LobbyCareer', '', 'TrackRight', 278, 177, 124);
+  SlotButton := ChoiceButton('LobbySlot', '', 'TrackRight', 34, 177, 140);
   Status := Caption('', 34, 108, 370, 116);
   ActionLabel := Caption('', 34, Size.Y - 78, 370, 24);
   ActionLabel.SetTextAlignX(taxCenter);
   Accept := Icon('LobbyAccept', 'Ok', Size.X div 2 - 54, Confirm);
   Icon('LobbyBack', 'Cancel', Size.X div 2 + 6, Cancel);
   case Resume of
-    lrRoom:
-      begin
-        // Back from the new game screen: the room is the same, its galaxy set or not.
-        CoopTakeKeptRoom;
-        CoopServerSetup := False;
-        Hosting := True;
-        Launched := True;
-        Waiting := True;
-      end;
     lrJoin:
       begin
         Hosting := True;
@@ -303,8 +285,6 @@ begin
   NameLabel.SetActive(Ranger);
   RangerName.SetActive(Ranger);
   SlotButton.SetActive(Ranger);
-  RaceButton.SetActive(Ranger);
-  CareerButton.SetActive(Ranger);
   Status.SetActive(Waiting);
   ActionLabel.SetActive(True);
   CountButton.SetCaption(LocalizedText('Coop.Players') + ' ' + IntToStr(Players));
@@ -318,8 +298,6 @@ begin
   else
     TimerButton.SetCaption(LocalizedText('Coop.TurnTime') + ': ' + LocalizedText('Coop.TurnTimeOff'));
   SlotButton.SetCaption(LocalizedText('Coop.Slot') + ' ' + IntToStr(RangerSlot + 1));
-  RaceButton.SetCaption(OwnerInfo[Race].DisplayName);
-  CareerButton.SetCaption(LocalizedText('Coop.Career' + IntToStr(PresetIndex)));
   ContentPanel.UpdateAbsolutePosition;
   ContentPanel.UpdateSubtreeHitBounds;
   Accept.SetActive((Hosting and not Launched) or not Waiting or (Launched and CoopRoomReadyToStart));
@@ -352,9 +330,7 @@ begin
   begin
     RangerSlot := (RangerSlot + 1) mod MaxHumanPlayers;
     if not UseServer and Hosting and (RangerSlot = 0) then RangerSlot := 1;
-  end
-  else if Sender = RaceButton then Race := TOwnerId((Ord(Race) + 1) mod (Ord(oiGaal) + 1))
-  else if Sender = CareerButton then PresetIndex := (PresetIndex + 1) mod 3;
+  end;
   Refresh;
 end;
 
@@ -367,8 +343,6 @@ begin
     ActionLabel.SetText(LocalizedText('FormGameSet2.Common.ErrorName'));
     Exit;
   end;
-  Choice.Race := Race;
-  Choice.Preset := Presets[PresetIndex];
 end;
 
 procedure TCoopLobby.Remember;
@@ -377,8 +351,6 @@ begin
   ChosenSaved := Saved;
   ChosenPlayers := Players;
   ChosenSlot := RangerSlot;
-  ChosenRace := Race;
-  ChosenPreset := PresetIndex;
   ChosenName := Trim(RangerName.Text);
   ChosenAddress := Trim(Address.Text);
 end;
@@ -390,8 +362,6 @@ var
   Choice: TCoopRangerChoice;
 begin
   Choice := CoopDefaultRangerChoice(ChosenName);
-  Choice.Race := ChosenRace;
-  Choice.Preset := Presets[ChosenPreset];
   CoopAdminKey := CoopOwnServerKey;
   JoinCoopRoom(ServerAddress, ChosenSlot, Choice);
   Launched := True;
@@ -510,6 +480,13 @@ procedure TCoopLobby.ProcessCallbackTimers;
 begin
   inherited ProcessCallbackTimers;
   if not Waiting or (ExitCode <> 0) then Exit;
+  // A guest in a new campaign's room goes on in the room window (p9-window); a save's room
+  // waits here (p9-continue).
+  if (CoopRole = crClient) and not CoopJoinRefused and (CoopRoomOwnPlace >= 0) and not CoopRoomIsSave then
+  begin
+    RequestClose(6);
+    Exit;
+  end;
   Status.SetText(CoopRoomStatus);
   if Launched then
   begin
@@ -540,25 +517,46 @@ var
   Code: Integer;
   Launched: Boolean;
 begin
-  Parent.RootUiObject.OnModalSuspend;
-  Parent.CaptureCursorState(@Cursor);
-  Parent.SetCursorActive(False);
-  Parent.DrawQueuedUpdateRects;
-  Launched := False;
-  Dialog := TCoopLobby.Create;
-  Parent.ChildLoop := Dialog;
-  try
-    Dialog.ParentLoop := Parent;
-    Dialog.InitializeDefaults;
-    Code := Dialog.Run;
-    Launched := Dialog.Launched;
-  finally
-    Parent.ChildLoop := nil;
-    Dialog.Free;
-    Parent.InvalidateViewport;
-    Parent.RestoreCursorState(@Cursor);
-    Parent.UpdateCursorPosition;
-    Parent.RootUiObject.OnModalResume;
+  if Resume = lrRoom then
+  begin
+    // Back from the new game screen: the same room, its galaxy set or not.
+    Resume := lrNone;
+    CoopTakeKeptRoom;
+    CoopServerSetup := False;
+    Launched := True;
+    Code := ShowCoopRoom(Parent, ChosenName, True);
+  end
+  else
+  begin
+    Parent.RootUiObject.OnModalSuspend;
+    Parent.CaptureCursorState(@Cursor);
+    Parent.SetCursorActive(False);
+    Parent.DrawQueuedUpdateRects;
+    Launched := False;
+    Dialog := TCoopLobby.Create;
+    Parent.ChildLoop := Dialog;
+    try
+      Dialog.ParentLoop := Parent;
+      Dialog.InitializeDefaults;
+      Code := Dialog.Run;
+      Launched := Dialog.Launched;
+    finally
+      Parent.ChildLoop := nil;
+      Dialog.Free;
+      Parent.InvalidateViewport;
+      Parent.RestoreCursorState(@Cursor);
+      Parent.UpdateCursorPosition;
+      Parent.RootUiObject.OnModalResume;
+    end;
+    if Code = 6 then
+      Code := ShowCoopRoom(Parent, ChosenName, False);
+  end;
+  // The administrator sets the galaxy on the new game screen; the main menu brings it back to
+  // the room afterwards (ResumeCoopLobby).
+  if Code = 5 then
+  begin
+    Resume := lrRoom;
+    CoopKeepMenuRoom;
   end;
   // A server this lobby started and left before its game: it goes too.
   if Launched and not (Code in [3, 5]) then

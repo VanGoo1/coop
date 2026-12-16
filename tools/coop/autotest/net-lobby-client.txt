@@ -14,10 +14,14 @@ click LobbySlot                            # cycle from place 3 over 4 and 1 bac
 click LobbyName
 key END
 type 2
-click LobbyRace
-click LobbyCareer
 shot guest
 click LobbyAccept
+waitfor control=RoomPlaces timeout=180
+waitfor idle
+click RaceFei
+click Char5
+shot guest-room
+click RoomReady
 waitfor net:connected == 1 timeout=180
 waitfor net:applied >= 1 timeout=300
 waitfor idle
