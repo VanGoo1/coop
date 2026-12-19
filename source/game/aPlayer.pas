@@ -212,6 +212,10 @@ type
     // human during the host's day (a demand, a truce offer, a joint attack) and wait for its answer
     // (CoopHails). Saved at the end of the co-op block; dropped when the next day starts.
     CoopHails: array of TCoopHail;
+    // Co-op (checklist p9-continue): the player id (a guest's profile's, CoopPlayerId of
+    // CoopSession) of whoever played this human last; a loaded save's room seats that player on it
+    // again. Saved at the end of the co-op block; '' nobody yet.
+    CoopPlayerId: UnicodeString;
     procedure ClearOldQuests;
     procedure SaveToBuffer(Buffer: TBufEC); override;
     procedure LoadFromBuffer(Buffer: TBufEC; Galaxy: TGalaxy); override;

@@ -3785,6 +3785,9 @@ begin
   Buffer.AddInt32(CoopCapsuleDays);
   Buffer.AddInt32(CoopCapsuleFeePercent);
   Buffer.AddInt32(CoopCapsuleCallFactor);
+  // Checklist p9-continue: who played each human last.
+  for I := 0 to HumanPlayers.Count - 1 do
+    Buffer.AddWideStringZ(TPlayer(HumanPlayers[I]).CoopPlayerId);
 end;
 
 // Checklist p6-owner: each script's owner in Scripts order (the human's ship id, 0 for a script
@@ -4606,6 +4609,11 @@ begin
     if not ValidCoopCapsuleRules(CoopCapsuleDays, CoopCapsuleFeePercent, CoopCapsuleCallFactor) then
       raise EAbort.Create('Err in human players load: capsule rules');
   end;
+  for I := 0 to HumanPlayers.Count - 1 do
+    TPlayer(HumanPlayers[I]).CoopPlayerId := '';
+  if not Buffer.IsAtEnd then
+    for I := 0 to HumanPlayers.Count - 1 do
+      TPlayer(HumanPlayers[I]).CoopPlayerId := Buffer.ReadWideString;
   // Stage 48 refreshed only the active player's star (the global Galaxy is not set during
   // the load, so TStar.RefreshMovementStepParameters cannot see the other humans).
   for I := 0 to HumanPlayers.Count - 1 do

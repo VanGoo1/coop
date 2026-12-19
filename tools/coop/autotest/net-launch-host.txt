@@ -4,7 +4,8 @@
 # campaign. A day; the creator leaves its game, keeps the server (its question,
 # Cancel), comes back by the Join tab with its name and gets its ranger. A day, /save, and it
 # leaves stopping the server (the guest is sent to its menu). The lobby's "Load game" starts a
-# new server with that save; both come back to their rangers by name, a day. Both gone, the
+# new server with that save; both come back to their rangers in the save's room (p9-continue),
+# the creator's Next goes on with it, a day. Both gone, the
 # server ends by itself (--coop-owner-idle).
 # run-net.ps1 -Lobby -LaunchServer -HostArgs '--coop-owner-idle=30' -HostScript tools/coop/autotest/net-launch-host.txt -ClientScript tools/coop/autotest/net-launch-client.txt
 waitfor screen=mainmenu timeout=180
@@ -98,6 +99,15 @@ click LobbyAccept
 waitfor screen=savemanager timeout=60
 waitfor idle
 loadsave launch1
+# p9-continue: the save's room first, its places named by the save's rangers; this player is
+# back on its own (its player id), the guest by its name; the creator's Next once it is ready.
+waitfor control=RoomPlaces timeout=180
+waitfor net:roomsave == 2 timeout=60
+assert net:roomsaveday == $d3
+waitfor net:roomfull == 1 timeout=300
+waitfor idle
+shot saveroom
+click Ok
 waitfor net:applied >= 1 timeout=400
 waitfor idle
 shot loaded

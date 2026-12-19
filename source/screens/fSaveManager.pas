@@ -122,6 +122,34 @@ uses
   fMainForm,
   fShip2;
 
+
+// Co-op (checklist p9-continue): the save header's names ('A, B, C') as wide as Width allows in
+// the save list's font: the first names that fit and '+n' for the others.
+function FitRangerNames(const Names: WideString; Width: Integer): WideString;
+var
+  Parts: TStringList;
+  I: Integer;
+  Text: WideString;
+begin
+  Result := Names;
+  if (Pos(', ', Names) = 0) or (MeasureLabelTextBounds(Names, RangerFontName).Right <= Width) then
+    Exit;
+  Parts := TStringList.Create;
+  try
+    Parts.Text := StringReplace(UTF8Encode(Names), ', ', #10, [rfReplaceAll]);
+    Result := UTF8Decode(Parts[0]) + ' +' + IntToStr(Parts.Count - 1);
+    for I := 1 to Parts.Count - 2 do
+    begin
+      Text := Copy(Result, 1, Pos(' +', Result) - 1) + ', ' + UTF8Decode(Parts[I]) + ' +' + IntToStr(Parts.Count - 1 - I);
+      if MeasureLabelTextBounds(Text, RangerFontName).Right > Width then
+        Break;
+      Result := Text;
+    end;
+  finally
+    Parts.Free;
+  end;
+end;
+
 var
   NewSaveNormalColor: Cardinal;
   NewSaveSelectedColor: Cardinal;
@@ -523,7 +551,16 @@ begin
     end
     else
     begin
-      (GetByName('Slot' + IntToStr(SlotIndex) + 'Captain') as TLabelGI).SetText(PSMSlot(Slots[SlotIndex]).PilotName);
+      // Co-op (p9-continue): a save of several humans names them all; as many as fit, the rest
+      // counted, all in the help text.
+      with GetByName('Slot' + IntToStr(SlotIndex) + 'Captain') as TLabelGI do
+      begin
+        SetText(FitRangerNames(PSMSlot(Slots[SlotIndex]).PilotName, ClientSize.X));
+        if Pos(', ', PSMSlot(Slots[SlotIndex]).PilotName) > 0 then
+          HelpText := PSMSlot(Slots[SlotIndex]).PilotName
+        else
+          HelpText := '';
+      end;
       (GetByName('Slot' + IntToStr(SlotIndex) + 'Turn') as TLabelGI).SetText(FormatGameTurnDate(PSMSlot(Slots[SlotIndex]).Turn));
       (GetByName('Slot' + IntToStr(SlotIndex) + 'Money') as TLabelGI).SetText(IntToStr(PSMSlot(Slots[SlotIndex]).Money));
     end;

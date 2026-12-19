@@ -18,21 +18,27 @@ unit fCoopRoom;
 // every guest, and sends its changes as RoomChange: the ranger as it changes (the name once typed),
 // the ready mark, a free place clicked, the administrator's settings once it stops changing them
 // (a difficulty preset's eight values as one change). A guest's settings controls follow the room:
-// it cannot change them. A save's room keeps the lobby's dialog until p9-continue; so does the
-// in-process host.
+// it cannot change them.
+//
+// A server's save room that has not begun (p9-continue) has only the game's part: the places are the
+// save's rangers (name, race, portrait), a free one is taken by a click, its panel shows the save's
+// name and day, the turn time (the administrator's), the save's settings (seen, not changed) and
+// the ready switch. Next of the administrator starts the saved game. The in-process host's save
+// room keeps the lobby's dialog.
 
 interface
 
 uses GI_MessageLoop;
 
-// The room window over Parent, for a guest of a new campaign's room. Name: the lobby's ranger
-// name. The result: 2 the player left the room, 3 the campaign's first snapshot came.
+// The room window over Parent, for a guest of a new campaign's room or of a server's save room that
+// has not begun. Name: the lobby's ranger name. The result: 2 the player left the room, 3 the
+// campaign's first snapshot came.
 function ShowCoopRoom(Parent: TMessageLoopGI; const Name: WideString): Integer;
 
 implementation
 
 uses
-  Classes, SysUtils, Types, Math, aConst, aGalaxyStruct, aMyFunction, CoopRules, CoopSession, EC_Str, EC_Struct,
+  Classes, SysUtils, Types, Math, aConst, aGalaxy, aGalaxyStruct, aMyFunction, CoopRules, CoopSession, EC_Str, EC_Struct,
   GameInput, Globals, GlobalsV, GR_Main, GI_Main, GI_Window, GI_GraphButton, GI_Label, GI_Image,
   GI_Panel, GI_Edit, GI_CountBar, fGameSettings2;
 
@@ -108,6 +114,9 @@ type
     ShownRevision: Cardinal;
     ShownStatus: WideString;
     ShownReady: Integer;
+    // p9-continue: a save's room that has not begun; its save's name and day.
+    SaveRoom: Boolean;
+    SaveLabel: TLabelGI;
     procedure InitializeLayout; override;
     procedure OnOpen; override;
     procedure ProcessCallbackTimers; override;
@@ -117,6 +126,8 @@ type
     procedure ShowPage;
     function NameEdit: TEditGI;
     function OwnReady: Boolean;
+    function CanEditRules: Boolean;
+    function CanEditRow(Index: Integer): Boolean;
     function CurrentChoice: TCoopRangerChoice;
     procedure ApplyChoice(const Choice: TCoopRangerChoice);
     procedure SendChoice(NameSettled: Boolean);
@@ -177,6 +188,18 @@ begin
   Result := (Own >= 0) and CoopRoomPlace(Own).Ready;
 end;
 
+// The game's settings are the administrator's, a new campaign's only (a save keeps its own); the
+// turn time is the administrator's in either room.
+function TfCoopRoom.CanEditRules: Boolean;
+begin
+  Result := CoopRoomOwnAdmin and not SaveRoom;
+end;
+
+function TfCoopRoom.CanEditRow(Index: Integer): Boolean;
+begin
+  Result := CoopRoomOwnAdmin and (not SaveRoom or (Rows[Index].Key = CoopRoomSettingTimer));
+end;
+
 // A button in the look of one of the screen's own (the advanced adjustment's group buttons).
 function TfCoopRoom.NewButton(Owner: TObjectGI; const Name: WideString; Source: TGraphButtonGI;
     const Caption: WideString): TGraphButtonGI;
@@ -223,7 +246,6 @@ procedure TfCoopRoom.InitializeLayout;
 var
   Origin: TPoint;
   I, J: Integer;
-  Owner: TObjectGI;
 
   function TextLabel(Name: WideString; Font: WideString): TLabelGI;
   begin
@@ -241,15 +263,45 @@ var
       SetPosition(Classes.Point(LocalPosition.X + DX, LocalPosition.Y));
   end;
 
+  procedure MakeReady(Owner: TObjectGI; X, Y: Integer);
+  begin
+    ReadyImage := TImageGI.Create(Owner);
+    ReadyImage.SetName('RoomReady');
+    ReadyImage.SetImagePath(SwitchPath('N'));
+    ReadyImage.SetPosition(Classes.Point(X, Y));
+    ReadyImage.SetSize(ReadyImage.GetContentSize);
+    ReadyImage.SetImageKindY(ikyCenter);
+    ReadyImage.SetDepth(5);
+    ReadyImage.HelpText := LocalizedText('Coop.ReadyHelp');
+    ReadyImage.LeftButtonDownCallback := ReadyMouseDown;
+    ReadyImage.MouseEnterCallback := ReadyMouseEnter;
+    ReadyImage.MouseLeaveCallback := ReadyMouseLeave;
+    ReadyLabel := TLabelGI.Create(Owner);
+    ReadyLabel.SetName('RoomReadyLabel');
+    ReadyLabel.SetFontName(RangerFontName);
+    ReadyLabel.SetPositionModeW(False);
+    ReadyLabel.SetPosition(Classes.Point(X + ReadyImage.GetContentSize.X + 2, Y + GiScalePixelsEx(2, 1)));
+    ReadyLabel.SetSize(Classes.Point(GiScalePixelsEx(300, 200), 1));
+    ReadyLabel.SetTextAlignX(taxAuto);
+    ReadyLabel.SetTextAlignY(tayAuto);
+    ReadyLabel.SetDepth(5);
+    ReadyLabel.HelpText := ReadyImage.HelpText;
+    ReadyLabel.SetText(LocalizedText('Coop.ReadyMark'));
+    ReadyLabel.LeftButtonDownCallback := ReadyMouseDown;
+    ReadyLabel.MouseEnterCallback := ReadyMouseEnter;
+    ReadyLabel.MouseLeaveCallback := ReadyMouseLeave;
+  end;
+
 begin
   inherited InitializeLayout;
+  SaveRoom := CoopRoomSaveOpen;
   GetByName('MainPanel').KeyDownCallback := RoomKeyDown;
   (GetByName('Ok') as TGraphButtonGI).UpCallback := NextClicked;
   (GetByName('Cancel') as TGraphButtonGI).UpCallback := LeaveClicked;
   // The parts: side by side on a wide screen (the ranger's to the left, the game's to the right),
   // else one at a time. The places are above the starting bonuses on the ranger's part, at the top
   // of the left column on the game's.
-  Wide := ExtraScreenWidth >= WideExtraWidth;
+  Wide := (ExtraScreenWidth >= WideExtraWidth) and not SaveRoom;
   if Wide then
   begin
     Shift('PanelChar', -WideShift);
@@ -306,31 +358,10 @@ begin
   Status.SetSize(Classes.Point(Places.ClientSize.X - 24, 18));
   Status.SetTextAlignX(taxCenter);
   Status.SetDepth(5);
-  // "Ready" where the original screen has Iron Will, in its look.
-  Owner := GetByName('PanelChar');
-  ReadyImage := TImageGI.Create(Owner);
-  ReadyImage.SetName('RoomReady');
-  ReadyImage.SetImagePath(SwitchPath('N'));
-  ReadyImage.SetPosition(Classes.Point(302, 518));
-  ReadyImage.SetSize(ReadyImage.GetContentSize);
-  ReadyImage.SetImageKindY(ikyCenter);
-  ReadyImage.HelpText := LocalizedText('Coop.ReadyHelp');
-  ReadyImage.LeftButtonDownCallback := ReadyMouseDown;
-  ReadyImage.MouseEnterCallback := ReadyMouseEnter;
-  ReadyImage.MouseLeaveCallback := ReadyMouseLeave;
-  ReadyLabel := TLabelGI.Create(Owner);
-  ReadyLabel.SetName('RoomReadyLabel');
-  ReadyLabel.SetFontName(RangerFontName);
-  ReadyLabel.SetPositionModeW(False);
-  ReadyLabel.SetPosition(Classes.Point(302 + ReadyImage.GetContentSize.X + 2, 518 + GiScalePixelsEx(2, 1)));
-  ReadyLabel.SetSize(Classes.Point(GiScalePixelsEx(300, 200), 1));
-  ReadyLabel.SetTextAlignX(taxAuto);
-  ReadyLabel.SetTextAlignY(tayAuto);
-  ReadyLabel.HelpText := ReadyImage.HelpText;
-  ReadyLabel.SetText(LocalizedText('Coop.ReadyMark'));
-  ReadyLabel.LeftButtonDownCallback := ReadyMouseDown;
-  ReadyLabel.MouseEnterCallback := ReadyMouseEnter;
-  ReadyLabel.MouseLeaveCallback := ReadyMouseLeave;
+  // "Ready" where the original screen has Iron Will, in its look; in a save's room (no ranger
+  // panels) at the bottom of the room's panel.
+  if not SaveRoom then
+    MakeReady(GetByName('PanelChar'), 302, 518);
   // The game's settings follow the room: a guest's clicks on them change nothing (the help texts
   // still show), the administrator's go to the room.
   for I := 1 to 4 do
@@ -354,7 +385,9 @@ begin
   end;
   (GetByName('ButCloseExt') as TGraphButtonGI).UpCallback := CloseExtendedClicked;
   BuildRules;
-  if not Wide then
+  if SaveRoom then
+    MakeReady(Rules, RulesPadding, RulesHeight - 36);
+  if not Wide and not SaveRoom then
   begin
     TabRanger := NewButton(GetByName('MainPanel'), 'RoomTabRanger', GetByName('ButGroup0') as TGraphButtonGI,
         LocalizedText('Coop.Ranger'));
@@ -466,6 +499,31 @@ begin
   Hint.SetTextAlignX(taxCenter);
   Hint.SetTextColor(CurrentPixelFormat.PackRgbBytes(97, 149, 168));
   Hint.SetDepth(5);
+  // p9-continue: a save's room: its name and day where the places' number is (the save's); its
+  // settings are the save's, seen, not changed (the advanced adjustment's options are not shown);
+  // the ready switch where the hint is.
+  if SaveRoom then
+  begin
+    Title := GetByName('RoomRulesTitle') as TLabelGI;
+    Title.SetText(WideUpperCase(LocalizedText('Coop.SaveGame')));
+    for I := 0 to High(Rows) do
+      if Rows[I].Key = CoopRoomSettingPlayers then
+      begin
+        Rows[I].Slider.SetActive(False);
+        Rows[I].ValueLabel.SetActive(False);
+      end;
+    SaveLabel := TLabelGI.Create(Rules);
+    SaveLabel.SetName('RoomSaveName');
+    SaveLabel.SetFontName(NormalFontName);
+    SaveLabel.SetPosition(Classes.Point(RulesPadding, 46));
+    SaveLabel.SetSize(Classes.Point(Width - 2 * RulesPadding, 20));
+    SaveLabel.SetTextAlignX(taxLeft);
+    SaveLabel.SetTextAlignY(tayCenterEx);
+    SaveLabel.SetTextColor(CurrentPixelFormat.PackRgbBytes(205, 205, 205));
+    SaveLabel.SetDepth(5);
+    OpenButton.SetActive(False);
+    Hint.SetActive(False);
+  end;
 end;
 
 // A setting with a slider in the look of the advanced adjustment's: its name and value at the
@@ -556,7 +614,8 @@ begin
   ShownStatus := '#';
   AdminShown := -1;
   CustomShown := -1;
-  Page := 0;
+  // A save's room has only the game's part.
+  Page := Ord(SaveRoom);
   ExtendedOpen := False;
   ApplyRoomSettings(True);
   ShowPage;
@@ -570,7 +629,7 @@ procedure TfCoopRoom.ShowPage;
 var
   Ranger, Game: Boolean;
 begin
-  Ranger := not ExtendedOpen and (Wide or (Page = 0));
+  Ranger := not ExtendedOpen and not SaveRoom and (Wide or (Page = 0));
   Game := not ExtendedOpen and (Wide or (Page = 1));
   GetByName('PanelExtended').SetActive(ExtendedOpen);
   GetByName('PanelChar').SetActive(Ranger);
@@ -643,6 +702,9 @@ procedure TfCoopRoom.SendChoice(NameSettled: Boolean);
 var
   Choice: TCoopRangerChoice;
 begin
+  // A save's rangers are the save's: nothing to choose but the place.
+  if SaveRoom then
+    Exit;
   Choice := CurrentChoice;
   if SameChoice(Choice, Sent) then
     Exit;
@@ -708,7 +770,10 @@ begin
     Races[I].SetTextColor(CurrentPixelFormat.PackRgbBytes(97, 149, 168));
     Races[I].SetText(RaceText(Place.Choice.Race));
     Careers[I].SetTextColor(CurrentPixelFormat.PackRgbBytes(97, 149, 168));
-    Careers[I].SetText(LocalizedText('FormGameSet2.Common.Char' + IntToStr(Place.Choice.Preset)));
+    if Place.Choice.Preset in [1..5] then
+      Careers[I].SetText(LocalizedText('FormGameSet2.Common.Char' + IntToStr(Place.Choice.Preset)))
+    else
+      Careers[I].SetText('');
     if Place.Admin then
     begin
       Marks[I].SetTextColor(CurrentPixelFormat.PackRgbBytes(255, 221, 146));
@@ -718,6 +783,18 @@ begin
     begin
       Marks[I].SetTextColor(CurrentPixelFormat.PackRgbBytes(255, 221, 146));
       Marks[I].SetText(WideLowerCase(LocalizedText('Coop.Host')));
+    end
+    else if Place.Ended then
+    begin
+      Marks[I].SetTextColor(CurrentPixelFormat.PackRgbBytes(127, 127, 127));
+      Marks[I].SetText(LocalizedText('Coop.PlaceEnded'));
+    end
+    // p9-continue: a save's ranger nobody has is free for anyone in a room that has not begun.
+    else if not Place.Taken and SaveRoom then
+    begin
+      Marks[I].SetTextColor(CurrentPixelFormat.PackRgbBytes(97, 149, 168));
+      Marks[I].SetText(WideLowerCase(LocalizedText('Coop.Free')));
+      PlaceButtons[I].HelpText := LocalizedText('Coop.TakeRanger');
     end
     else if not Place.Taken then
     begin
@@ -749,7 +826,9 @@ var
 begin
   Admin := CoopRoomOwnAdmin;
   Ready := OwnReady;
-  Valid := ValidCoopRangerName(UnicodeString(TrimWideString(NameEdit.Text)));
+  Valid := SaveRoom or ValidCoopRangerName(UnicodeString(TrimWideString(NameEdit.Text)));
+  if SaveLabel <> nil then
+    SaveLabel.SetText(CoopRoomSaveTitle + '  ' + TextHighlightColorTag + FormatGameTurnDate(CoopRoomSaveDay) + EndColorTag);
   // The administrator needs no ready mark: Next is its.
   ReadyImage.SetActive(not Admin);
   ReadyLabel.SetActive(not Admin);
@@ -770,7 +849,10 @@ begin
   Ok := GetByName('Ok') as TGraphButtonGI;
   if Admin then
   begin
-    Ok.HelpText := LocalizedText('Coop.StartHelp');
+    if SaveRoom then
+      Ok.HelpText := LocalizedText('Coop.ContinueHelp')
+    else
+      Ok.HelpText := LocalizedText('Coop.StartHelp');
     Ok.SetDisabled(not Valid or not CoopRoomReadyToStart);
   end
   else
@@ -782,10 +864,14 @@ begin
     Text := '<color=255,80,60>' + RefusalText + '</color>'
   else if CoopServerStartSent then
     Text := LocalizedText('Coop.ServerMaking')
+  else if Admin and CoopRoomReadyToStart and SaveRoom then
+    Text := LocalizedText('Coop.RoomAllReadySave')
   else if Admin and CoopRoomReadyToStart then
     Text := LocalizedText('Coop.RoomAllReady')
   else if Admin or Ready then
     Text := LocalizedText('Coop.WaitPlayers')
+  else if SaveRoom then
+    Text := LocalizedText('Coop.RoomChooseSave')
   else
     Text := LocalizedText('Coop.RoomChoose');
   if Text <> ShownStatus then
@@ -904,9 +990,7 @@ end;
 procedure TfCoopRoom.ApplyRoomSettings(Force: Boolean);
 var
   I, Value, Raw, Current: Integer;
-  Admin: Boolean;
 begin
-  Admin := CoopRoomOwnAdmin;
   LevelsDirty := False;
   for I := 0 to High(Rows) do
   begin
@@ -917,7 +1001,7 @@ begin
     Rows[I].Known := True;
     Raw := RowRawOf(I, Value);
     Current := RowRaw(I);
-    if Force or not Admin or (Current = Rows[I].Applied) then
+    if Force or not CanEditRow(I) or (Current = Rows[I].Applied) then
     begin
       if Current <> Raw then
         SetRowRaw(I, Raw);
@@ -936,29 +1020,29 @@ begin
 end;
 
 // The administrator's changes go to the room once it has stopped making them (Settled: at once);
-// a guest's controls go back to the room's values.
+// controls the player may not change go back to the room's values.
 procedure TfCoopRoom.SendSettings(Now: QWord; Settled: Boolean);
 var
   I, Raw, Count: Integer;
   Keys: array of UnicodeString;
   Values: array of Integer;
 begin
-  if not CoopRoomOwnAdmin then
+  LevelsDirty := False;
+  for I := 0 to High(Rows) do
+    if Rows[I].Known and not CanEditRow(I) and (RowRaw(I) <> Rows[I].Applied) then
+      SetRowRaw(I, Rows[I].Applied);
+  if LevelsDirty then
   begin
+    RefreshDifficultyHelp;
+    RefreshDifficulty;
     LevelsDirty := False;
-    for I := 0 to High(Rows) do
-      if Rows[I].Known and (RowRaw(I) <> Rows[I].Applied) then
-        SetRowRaw(I, Rows[I].Applied);
-    if LevelsDirty then
-    begin
-      RefreshDifficultyHelp;
-      RefreshDifficulty;
-      LevelsDirty := False;
-    end;
-    Exit;
   end;
+  if not CoopRoomOwnAdmin then
+    Exit;
   for I := 0 to High(Rows) do
   begin
+    if not CanEditRow(I) then
+      Continue;
     Raw := RowRaw(I);
     if Raw <> Rows[I].LastRaw then
     begin
@@ -972,7 +1056,7 @@ begin
   SetLength(Keys, Length(Rows));
   SetLength(Values, Length(Rows));
   for I := 0 to High(Rows) do
-    if Rows[I].Known and (Rows[I].LastRaw <> Rows[I].Applied) then
+    if Rows[I].Known and CanEditRow(I) and (Rows[I].LastRaw <> Rows[I].Applied) then
     begin
       Keys[Count] := Rows[I].Key;
       Values[Count] := RowValue(I, Rows[I].LastRaw);
@@ -998,12 +1082,12 @@ begin
     AdminShown := Ord(Admin);
     for I := 0 to High(Rows) do
       if Rows[I].Slider <> nil then
-        Rows[I].Slider.SetHitTestDisabled(not Admin);
+        Rows[I].Slider.SetHitTestDisabled(not CanEditRow(I));
     for I := 0 to 2 do
       if ExtendedGroupPanels[I] <> nil then
-        ExtendedGroupPanels[I].SetHitTestDisabled(not Admin);
-    GetByName('ButReset').SetActive(Admin);
-    if Admin then
+        ExtendedGroupPanels[I].SetHitTestDisabled(not CanEditRules);
+    GetByName('ButReset').SetActive(CanEditRules);
+    if Admin or SaveRoom then
       Hint.SetText('')
     else
       Hint.SetText(LocalizedText('Coop.RulesAdmin'));
@@ -1088,7 +1172,7 @@ end;
 
 procedure TfCoopRoom.RoomLevelClicked(Sender: TObjectGI);
 begin
-  if CoopRoomOwnAdmin then
+  if CanEditRules then
     DifficultyComponentClicked(Sender)
   else
     RefreshDifficulty;
@@ -1096,7 +1180,7 @@ end;
 
 procedure TfCoopRoom.RoomPresetClicked(Sender: TObjectGI);
 begin
-  if CoopRoomOwnAdmin then
+  if CanEditRules then
     DifficultyPresetClicked(Sender)
   else
     RefreshDifficulty;
@@ -1107,7 +1191,7 @@ var
   Index: Integer;
 begin
   Index := CoopRuleCustom;
-  if not CoopRoomOwnAdmin then
+  if not CanEditRules then
     (GetByName('ButExtended') as TGraphButtonGI).SetDown(Rows[Index].Applied <> 0);
 end;
 
@@ -1157,7 +1241,8 @@ var
 begin
   Index := Sender.UserValue;
   Place := CoopRoomPlace(Index);
-  if (Index <> CoopRoomOwnPlace) and (Place.Choice.Name = '') and not Place.Taken then
+  // A new campaign's empty place, or a save's ranger nobody has (p9-continue).
+  if (Index <> CoopRoomOwnPlace) and not Place.Taken and not Place.Ended and ((Place.Choice.Name = '') or SaveRoom) then
   begin
     SoundManager.PlaySound('Sound.ButtonClick');
     CoopRoomTakePlace(Index);
@@ -1181,7 +1266,9 @@ begin
     if CoopRoomReadyToStart then
     begin
       SendSettings(GetTickCount64, True);
-      SaveNewGameSettings;
+      // A save's room: the server goes on with its save (its settings are the save's).
+      if not SaveRoom then
+        SaveNewGameSettings;
       CoopSendServerStart;
     end;
   end

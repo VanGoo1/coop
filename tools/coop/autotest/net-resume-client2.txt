@@ -1,0 +1,41 @@
+# p9-continue, guest C of net-resume-host.txt: place 3 (human 3) of the new campaign by name C,
+# joining after guest B; the creator stops the server. Then a new player (its player id made
+# again) under a new name (X): it comes once the saved game has begun without it and takes the
+# free ranger, the save's human 3; a day, the creator stops the server.
+waitfor screen=mainmenu timeout=180
+waitfor idle
+wait 25000
+click CoopLobby
+click LobbyJoin
+click LobbySlot
+click LobbyName
+key END
+type C
+click LobbyAccept
+waitfor control=RoomPlaces timeout=180
+waitfor idle
+click RoomReady
+waitfor net:applied >= 1 timeout=600
+waitfor idle
+assert humans == 3
+assert human == 3
+endturns screen=mainmenu timeout=900
+assert net:sessionended == 1
+waitfor idle
+newplayerid
+# The saved game begins without it (the creator waits for guest B only).
+wait 120000
+click CoopLobby
+click LobbyJoin
+click LobbyName
+key END
+type X
+click LobbyAccept
+waitfor net:applied >= 1 timeout=600
+waitfor idle
+shot taken
+assert humans == 3
+assert human == 3
+endturns screen=mainmenu timeout=900
+assert net:sessionended == 2
+end

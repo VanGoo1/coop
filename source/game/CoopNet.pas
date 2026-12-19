@@ -29,7 +29,7 @@ uses
   CoopSocket;
 
 const
-  CoopProtocolVersion = 41;
+  CoopProtocolVersion = 42;
   CoopDefaultPort = 47100;
   PingIntervalMs = 2000;
   CoopFrameMagic = $50435253;   // "SRCP"
@@ -114,6 +114,7 @@ type
                           // (CoopSession, p5-questres); -1 none. Its commands of that day are
                           // taken until it loads a snapshot again.
     Admin: Boolean;       // a server's guest that may give it commands (CoopSession, p8-admin)
+    PlayerId: UnicodeString;  // the guest's profile's player id (CoopSession, p9-continue)
     DropAt: QWord;        // told to leave (kicked, server stopped): closed at this tick, 0 never
     constructor Create(ASocket: TCoopSocket; const AAddress: string);
     destructor Destroy; override;

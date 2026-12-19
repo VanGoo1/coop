@@ -470,9 +470,11 @@ procedure TCoopLobby.ProcessCallbackTimers;
 begin
   inherited ProcessCallbackTimers;
   if not Waiting or (ExitCode <> 0) then Exit;
-  // A guest in a new campaign's room goes on in the room window (p9-window); a save's room
-  // waits here (p9-continue).
-  if (CoopRole = crClient) and not CoopJoinRefused and (CoopRoomOwnPlace >= 0) and not CoopRoomIsSave then
+  // A guest in a new campaign's room goes on in the room window (p9-window), so does one in a
+  // server's save room that has not begun (p9-continue); a save's room that has (a guest back in
+  // its game) or the in-process host's waits here for the galaxy.
+  if (CoopRole = crClient) and not CoopJoinRefused and (CoopRoomOwnPlace >= 0)
+      and (not CoopRoomIsSave or CoopRoomSaveOpen) then
   begin
     RequestClose(6);
     Exit;

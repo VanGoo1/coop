@@ -1,0 +1,58 @@
+# p9-continue, guest B of net-resume-host.txt: place 1 (human 1) of the new campaign by name B;
+# the creator stops the server. It comes back to the save's room by another name (Y): seated on
+# its own ranger by its player id; it moves to the free place 3 and back by clicks, a taken one
+# refused (place 2, the creator's), Ready. The saved game goes on; guest C comes on the free
+# ranger, a day, the creator stops the server.
+waitfor screen=mainmenu timeout=180
+waitfor idle
+wait 5000
+click CoopLobby
+click LobbyJoin
+click LobbySlot
+click LobbySlot
+click LobbySlot
+click LobbyName
+key END
+type B
+click LobbyAccept
+waitfor control=RoomPlaces timeout=180
+waitfor idle
+click RoomReady
+waitfor net:applied >= 1 timeout=600
+waitfor idle
+assert humans == 3
+assert human == 1
+endturns screen=mainmenu timeout=900
+assert net:sessionended == 1
+waitfor idle
+wait 5000
+click CoopLobby
+click LobbyJoin
+click LobbyName
+key END
+type Y
+click LobbyAccept
+waitfor control=RoomPlaces timeout=180
+waitfor net:roomsave == 2 timeout=60
+waitfor idle
+assert net:roomslot == 1
+assert net:roomadmin == 0
+room place 2
+waitfor net:roomrefused == 1 timeout=30
+assert net:roomslot == 1
+click RoomPlace3
+waitfor net:roomslot == 3 timeout=30
+waitfor idle
+shot moved
+click RoomPlace1
+waitfor net:roomslot == 1 timeout=30
+waitfor idle
+click RoomReady
+waitfor net:applied >= 1 timeout=600
+waitfor idle
+assert humans == 3
+assert human == 1
+endturns net:offline == 0 timeout=900
+endturns screen=mainmenu timeout=900
+assert net:sessionended == 2
+end

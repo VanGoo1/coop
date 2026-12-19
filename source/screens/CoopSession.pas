@@ -159,6 +159,13 @@ function CoopRoomRevision: Cardinal;
 function CoopRoomPlaces: Integer;
 function CoopRoomFirstGuestPlace: Integer;
 function CoopRoomIsSave: Boolean;
+// p9-continue: a save's room that has not begun (its guests take its rangers, no galaxy yet); the
+// save's name and day.
+function CoopRoomSaveOpen: Boolean;
+function CoopRoomSaveTitle: UnicodeString;
+function CoopRoomSaveDay: Integer;
+// Tests (autotest newplayerid): this profile becomes a new player, its player id made again.
+procedure CoopNewPlayerId;
 function CoopRoomPlace(Index: Integer): TCoopRoomPlace;
 function CoopRoomSetting(const Key: UnicodeString): Integer;
 // This copy's place in the room, -1 none.
@@ -789,6 +796,16 @@ var
   RoomRefusals: Integer = 0;
   RoomRefusalReason: Integer = 0;
   RoomChanges: Integer = 0;
+  // p9-continue. Server: a save's room that has not begun (the save its process started with):
+  // guests take its rangers, no galaxy goes to them until the administrator starts it. Its save's
+  // name and day; as last published (View*).
+  SaveRoomOpen: Boolean = False;
+  SaveTitle: UnicodeString = '';
+  SaveDay: Integer = 0;
+  ViewSaveOpen: Boolean = False;
+  ViewSaveTitle: UnicodeString = '';
+  ViewSaveDay: Integer = 0;
+  OwnPlayerId: UnicodeString = '';
 
 function CoopRoomRefusals: Integer;
 begin
@@ -912,6 +929,9 @@ begin
   ViewTimer := 0;
   ViewKnown := False;
   ViewRules := DefaultCoopRules;
+  ViewSaveOpen := False;
+  ViewSaveTitle := '';
+  ViewSaveDay := 0;
   for I := 0 to High(ViewPlace) do
     ViewPlace[I] := Default(TCoopRoomPlace);
 end;
@@ -950,7 +970,22 @@ function SlotAdmin(Index: Integer): Boolean; forward;
 function CoopRoomFull: Boolean;
 var
   I: Integer;
+  Anyone: Boolean;
 begin
+  // p9-continue: a save's room that has not begun may start with rangers nobody took (they wait
+  // as a guest's that left); every guest in it but the administrator ready.
+  if SaveRoomOpen then
+  begin
+    Anyone := False;
+    for I := 0 to RoomPlayers - 1 do
+      if SlotOccupied(I) then
+      begin
+        Anyone := True;
+        if not RoomReady[I] and not SlotAdmin(I) then
+          Exit(False);
+      end;
+    Exit(Anyone);
+  end;
   for I := Ord(not CoopServerMode) to RoomPlayers - 1 do
     if (RoomChoices[I].Name = '') or (ContinueRoom and not RoomEnded[I] and not SlotOccupied(I))
         or (not ContinueRoom and not RoomReady[I] and not SlotAdmin(I)) then
@@ -1008,6 +1043,7 @@ begin
   RoomLocked := False;
   ContinueRoom := False;
   GuestWait := False;
+  SaveRoomOpen := False;
   FillChar(RoomEnded, SizeOf(RoomEnded), 0);
   RoomError := '';
   RoomRoster := '';
@@ -1572,10 +1608,12 @@ begin
   Result := CoopRoomSettingCaption(Key) + ': ' + CoopRoomSettingValueText(Key, Value);
 end;
 
-// RoomState (p9-room): u32 revision, u8 places, u8 1 a loaded save's room (p7-save), u8 the first
-// guest place (1 where the host plays place 0, 0 on a server), u8 the place of the guest it is
-// sent to ($FF none), u16 settings, each str key and i32 value; then per place its ranger's choice
-// (an empty name: free; a save's room names its rangers) and u8 flags (RoomFlag*).
+// RoomState (p9-room): u32 revision, u8 places, u8 bit 0 a loaded save's room (p7-save), bit 1 one
+// that has not begun (p9-continue), u8 the first guest place (1 where the host plays place 0, 0 on
+// a server), u8 the place of the guest it is sent to ($FF none), u16 settings, each str key and
+// i32 value; then per place its ranger's choice (an empty name: free; a save's room names its
+// rangers, with their race and portrait) and u8 flags (RoomFlag*); then str the save's name ('' none)
+// and i32 its day.
 const
   RoomFlagTaken = 1;
   RoomFlagReady = 2;
@@ -1589,7 +1627,7 @@ var
 begin
   Buffer.AddDWord(RoomRevision);
   Buffer.AddByte(RoomPlayers);
-  Buffer.AddByte(Ord(ContinueRoom));
+  Buffer.AddByte(Ord(ContinueRoom) or (Ord(SaveRoomOpen) shl 1));
   Buffer.AddByte(FirstGuestSlot);
   if Own < 0 then
     Buffer.AddByte($FF)
@@ -1620,6 +1658,12 @@ begin
     if ContinueRoom and RoomEnded[I] then Flags := Flags or RoomFlagEnded;
     Buffer.AddByte(Flags);
   end;
+  // p9-continue: a save's room says which save and which day.
+  if ContinueRoom then
+    Buffer.AddWideStringZ(SaveTitle)
+  else
+    Buffer.AddWideStringZ('');
+  Buffer.AddInt32(SaveDay);
 end;
 
 // A settings change is written into the chat of every copy (in its own language); no ready mark
@@ -1678,7 +1722,9 @@ begin
   Count := Buffer.GetByte;
   if not (Count in [1..MaxHumanPlayers]) then
     raise Exception.Create('invalid lobby size');
-  ViewSave := Buffer.GetByte <> 0;
+  Flags := Buffer.GetByte;
+  ViewSave := Flags and 1 <> 0;
+  ViewSaveOpen := Flags and 2 <> 0;
   First := Buffer.GetByte;
   if First > 1 then
     raise Exception.Create('invalid lobby first slot');
@@ -1715,6 +1761,8 @@ begin
     Place.Host := Flags and RoomFlagHost <> 0;
     ViewPlace[I] := Place;
   end;
+  ViewSaveTitle := Buffer.ReadWideString;
+  ViewSaveDay := Buffer.GetInt32;
   if ViewKnown then
     WriteRoomSettingsChat(OldTimer, OldPlayers, OldRules);
   ViewKnown := True;
@@ -1756,6 +1804,15 @@ begin
       RosterFull := False;
     if RoomRoster <> '' then RoomRoster := RoomRoster + #13#10;
     RoomRoster := RoomRoster + IntToStr(I + 1) + '. ' + Name;
+  end;
+  // p9-continue: a save's room that has not begun starts once each guest in it but the
+  // administrator is ready; rangers nobody took may stay free.
+  if ViewSaveOpen then
+  begin
+    RosterFull := (First = 0) and (Own >= 0);
+    for I := 0 to Count - 1 do
+      if ViewPlace[I].Taken and not ViewPlace[I].Ready and not ViewPlace[I].Admin then
+        RosterFull := False;
   end;
 end;
 
@@ -1938,8 +1995,30 @@ begin
     rcPlace:
       begin
         Index := Payload.GetByte;
-        // A save's room: taking another of its rangers is the continue room's (p9-continue).
-        if not RoomOpenForChanges then
+        // p9-continue: a save's room that has not begun: another of its rangers, if nobody has it
+        // (the save's rangers stay where they are, the guest moves with its ready mark).
+        if SaveRoomOpen and (CoopRole = crHost) then
+        begin
+          if (Index < FirstGuestSlot) or (Index >= RoomPlayers) or RoomEnded[Index] then
+            SendRoomRefused(Peer, Kind, rrInvalid)
+          else if Index = Peer.Slot then
+            PublishRoster
+          else if SlotOccupied(Index) then
+            SendRoomRefused(Peer, Kind, rrPlaceTaken)
+          else
+          begin
+            LogGameMessage(gllInfo, 'net', WideFormat('Room: peer %d takes ranger %s (place %d) instead of place %d',
+                [Peer.Id, RoomChoices[Index].Name, Index, Peer.Slot]));
+            RoomReady[Index] := RoomReady[Peer.Slot];
+            RoomReady[Peer.Slot] := False;
+            SlotWasJoined[Index] := True;
+            SlotResultSequence[Index] := 0;
+            Peer.Slot := Index;
+            Peer.PlayerName := RoomChoices[Index].Name;
+            PublishRoster;
+          end;
+        end
+        else if not RoomOpenForChanges then
           SendRoomRefused(Peer, Kind, rrNotNow)
         else if (Index < FirstGuestSlot) or (Index >= RoomPlayers) then
           SendRoomRefused(Peer, Kind, rrInvalid)
@@ -2101,6 +2180,21 @@ begin
   Result := ViewSave;
 end;
 
+function CoopRoomSaveOpen: Boolean;
+begin
+  Result := ViewSave and ViewSaveOpen;
+end;
+
+function CoopRoomSaveTitle: UnicodeString;
+begin
+  Result := ViewSaveTitle;
+end;
+
+function CoopRoomSaveDay: Integer;
+begin
+  Result := ViewSaveDay;
+end;
+
 function CoopRoomPlace(Index: Integer): TCoopRoomPlace;
 begin
   if (Index >= 0) and (Index < ViewPlaces) then
@@ -2170,11 +2264,13 @@ var
   Bits: Byte;
   Wanted, I, Previous: Integer;
   FromLobby, Ready: Boolean;
-  Name, Key: UnicodeString;
+  Name, Key, PlayerId: UnicodeString;
+  SeatedBy: string;
   Choice: TCoopRangerChoice;
   Reply: TBufEC;
 begin
   if Peer.Welcomed then Exit;
+  SeatedBy := '';
   Protocol := Payload.GetWord;
   if Protocol <> CoopProtocolVersion then
   begin
@@ -2204,14 +2300,37 @@ begin
     Name := Choice.Name;
     Ready := Payload.GetByte <> 0;
     Previous := Payload.GetByte - 1;
+    Key := Payload.ReadWideString;
+    PlayerId := '';
+    if not Payload.IsAtEnd then
+      PlayerId := Payload.ReadWideString;
     // A loaded save's room, or a campaign that has begun (p8-launch: a guest whose game crashed
-    // comes back with its name): the guest takes the ranger of its name, if there is one.
+    // comes back with its name): the guest takes the ranger of its name, if there is one;
+    // p9-continue: before that the ranger this player played last (its player id in the save).
     if ContinueRoom or RoomLocked then
+    begin
       for I := FirstGuestSlot to RoomPlayers - 1 do
         if WideSameText(RoomChoices[I].Name, Name) then
+        begin
           Wanted := I;
+          SeatedBy := ' (its ranger''s name)';
+        end;
+      if (PlayerId <> '') and (Galaxy <> nil) then
+        for I := FirstGuestSlot to Min(RoomPlayers, Galaxy.HumanPlayers.Count) - 1 do
+          if (TPlayer(Galaxy.HumanPlayers[I]).CoopPlayerId = PlayerId) and not SlotOccupied(I) then
+          begin
+            Wanted := I;
+            SeatedBy := ' (its player id)';
+          end;
+    end;
     if (Previous >= 0) and (Previous = Wanted) and SlotOccupied(Wanted) then
       ReleaseSlotForReconnect(Peer, Wanted);
+    // p9-continue: a new player of a save takes a ranger nobody has, the one it asked for if free.
+    if ContinueRoom and ((Wanted < FirstGuestSlot) or (Wanted >= RoomPlayers) or SlotOccupied(Wanted) or RoomEnded[Wanted]) then
+    begin
+      Wanted := FreeSlot;
+      SeatedBy := ' (a free ranger)';
+    end;
     if (Wanted < FirstGuestSlot) or (Wanted >= RoomPlayers) or SlotOccupied(Wanted) or (ContinueRoom and RoomEnded[Wanted]) then
     begin
       SendReject(Peer, RejectSlot, 'ranger slot unavailable');
@@ -2234,9 +2353,12 @@ begin
     end;
     Peer.Slot := Wanted;
     Peer.PlayerName := Name;
-    // A campaign that has begun keeps the choice its ranger was made of.
+    // A campaign that has begun keeps the choice its ranger was made of; a save's guest plays its
+    // ranger by that ranger's name.
     if not ContinueRoom and not RoomLocked then
-      RoomChoices[Wanted] := Choice;
+      RoomChoices[Wanted] := Choice
+    else if ContinueRoom then
+      Peer.PlayerName := RoomChoices[Wanted].Name;
     RoomReady[Wanted] := Ready;
   end
   else
@@ -2250,8 +2372,12 @@ begin
     end
     else
       Peer.Slot := FreeSlot;
+    Key := Payload.ReadWideString;
+    PlayerId := '';
+    if not Payload.IsAtEnd then
+      PlayerId := Payload.ReadWideString;
   end;
-  Key := Payload.ReadWideString;
+  Peer.PlayerId := PlayerId;
   if Peer.Slot < 0 then
   begin
     SendReject(Peer, RejectFull, 'no free ranger');
@@ -2264,7 +2390,8 @@ begin
     else
       Peer.Admin := LoopbackAddress(Peer.Address);
   Peer.Welcomed := True;
-  Peer.NeedsSnapshot := True;
+  // p9-continue: a save's room that has not begun gives its galaxy when it starts.
+  Peer.NeedsSnapshot := not SaveRoomOpen;
   if (Peer.Slot < MaxHumanPlayers) then
   begin
     // A fresh process counts its commands from 1 again: no result of it was taken yet.
@@ -2278,8 +2405,8 @@ begin
     end;
     SlotWasJoined[Peer.Slot] := True;
   end;
-  LogGameMessage(gllInfo, 'net', Format('Peer %d (%s, %d-bit) joined as slot %d (before: %d)%s',
-      [Peer.Id, Peer.Address, Bits, Peer.Slot, Previous, AdminMark(Peer.Admin, ', the server''s administrator')]));
+  LogGameMessage(gllInfo, 'net', Format('Peer %d (%s, %d-bit) joined as slot %d%s (before: %d)%s',
+      [Peer.Id, Peer.Address, Bits, Peer.Slot, SeatedBy, Previous, AdminMark(Peer.Admin, ', the server''s administrator')]));
   PublishTurnStatus(True);
   Reply := TBufEC.Create;
   try
@@ -2690,6 +2817,13 @@ var
   Peer: TCoopPeer;
 begin
   StartedAt := GetTickCount64;
+  // p9-continue: each human remembers whose it is now (a save made later seats that player on it).
+  for I := 0 to Peers.Count - 1 do
+  begin
+    Peer := TCoopPeer(Peers[I]);
+    if Peer.Welcomed and (Peer.PlayerId <> '') and (PeerHuman(Peer) <> nil) then
+      PeerHuman(Peer).CoopPlayerId := Peer.PlayerId;
+  end;
   SavedScreen := SaveManagerReturnScreenId;
   SaveManagerReturnScreenId := CurrentScreenId;
   try
@@ -2958,6 +3092,9 @@ begin
   // a guest that comes back meanwhile gets the next game's galaxy, not that one (p8-tests:
   // net-serverroom's guest, back at once, was taken out of its own way to the main menu).
   if not Welcomed or (Galaxy = nil) or (CurrentScreenId = screenMainMenu) then
+    Exit;
+  // p9-continue: a save's room that has not begun sends no galaxy yet.
+  if SaveRoomOpen then
     Exit;
   if AwaitingOrders then
   begin
@@ -3781,6 +3918,7 @@ end;
 // become the server's newgame.txt, and its main menu opens the new game screen (Tick).
 procedure HostServerStart(Peer: TCoopPeer; Payload: TBufEC);
 var
+  I: Integer;
   Size: Cardinal;
   Bytes: TBytes;
   Stream: TFileStream;
@@ -3797,6 +3935,27 @@ begin
   if not CoopServerMode or not Peer.Admin then
   begin
     SendAdminReply(Peer, arDenied, '');
+    Exit;
+  end;
+  // p9-continue: a save's room that has not begun starts: every guest in it gets the galaxy, the
+  // rangers nobody took wait as a guest's that left (no day waits for them).
+  if SaveRoomOpen then
+  begin
+    if (Galaxy = nil) or not CoopRoomFull then
+    begin
+      LogGameMessage(gllWarning, 'net', Format('Peer %d starts the saved game, but the room is not ready for it', [Peer.Id]));
+      SendAdminReply(Peer, arBusy, '');
+      Exit;
+    end;
+    SaveRoomOpen := False;
+    RoomLocked := True;
+    GuestWait := False;
+    for I := 0 to Peers.Count - 1 do
+      if TCoopPeer(Peers[I]).Welcomed then
+        TCoopPeer(Peers[I]).NeedsSnapshot := True;
+    LogGameMessage(gllInfo, 'net', WideFormat('Server: the administrator (peer %d) starts the saved game %s of day %d',
+        [Peer.Id, SaveTitle, Galaxy.CurrentTurn]));
+    PublishRoster;
     Exit;
   end;
   if (Galaxy <> nil) or not MenuRoom or ContinueRoom or RoomLocked or ServerStartAsked or not CoopRoomFull then
@@ -4469,6 +4628,59 @@ end;
 
 { client }
 
+// p9-continue: this profile's player id, made once (coopid.txt in its user directory): 16 hex
+// digits from the clock and the process, not from the game's random numbers.
+{$PUSH}{$Q-}{$R-}
+function CoopPlayerId: UnicodeString;
+var
+  FileName: WideString;
+  Lines: TStringList;
+  Value: QWord;
+begin
+  if OwnPlayerId <> '' then
+    Exit(OwnPlayerId);
+  FileName := GetGameUserDirectory + 'coopid.txt';
+  Lines := TStringList.Create;
+  try
+    try
+      if FileExists(NativeGamePath(FileName)) then
+        Lines.LoadFromFile(NativeGamePath(FileName));
+    except
+      Lines.Clear;
+    end;
+    if (Lines.Count > 0) and (Length(Trim(Lines[0])) = 16) then
+      OwnPlayerId := UnicodeString(Trim(Lines[0]))
+    else
+    begin
+      Value := (GetTickCount64 * 6364136223846793005) xor (QWord(GetProcessID) shl 32) xor QWord(Trunc(Now * 86400000));
+      Value := Value xor (Value shr 29) xor PtrUInt(@Lines);
+      OwnPlayerId := UnicodeString(IntToHex(Value, 16));
+      Lines.Clear;
+      Lines.Add(AnsiString(OwnPlayerId));
+      try
+        Lines.SaveToFile(NativeGamePath(FileName));
+      except
+        on E: Exception do
+          LogGameMessage(gllWarning, 'net', 'Cannot write the player id: ' + E.Message);
+      end;
+    end;
+  finally
+    Lines.Free;
+  end;
+  Result := OwnPlayerId;
+end;
+{$POP}
+
+procedure CoopNewPlayerId;
+begin
+  OwnPlayerId := '';
+  try
+    DeleteFile(NativeGamePath(GetGameUserDirectory + 'coopid.txt'));
+  except
+  end;
+  LogGameMessage(gllInfo, 'net', 'A new player id: ' + CoopPlayerId);
+end;
+
 procedure SendHello;
 var
   Payload: TBufEC;
@@ -4490,6 +4702,8 @@ begin
     Payload.AddByte(LastSlot + 1);
     // The server administrator's key (p8-admin), '' none.
     Payload.AddWideStringZ(CoopAdminKey);
+    // p9-continue: this profile's player id.
+    Payload.AddWideStringZ(CoopPlayerId);
     Server.Send(cmHello, Payload);
   finally
     Payload.Free;
@@ -6257,6 +6471,9 @@ begin
   // A guest's command may have changed whom the day waits for (it left the game, went into a
   // minigame) with no orders of anyone's to tell: a host learns it at its own End Turn, a server
   // here (p8-tests: net-ending).
+  // p9-continue: no day before a save's room has begun.
+  if SaveRoomOpen then
+    Exit;
   if CoopServerMode and (CoopRole = crHost) then
     PublishTurnStatus;
   ServerReady := CoopServerMode and (CoopRole = crHost) and (StatusTurn = Galaxy.CurrentTurn)
@@ -6658,6 +6875,7 @@ end;
 procedure StartCoopSession;
 var
   Error: string;
+  I: Integer;
 begin
   if Started or (CoopRole = crNone) then
     Exit;
@@ -6675,6 +6893,12 @@ begin
     RoomRules := ReadCoopRules;
     if ContinueRoom and (Galaxy <> nil) then
     begin
+      // p9-continue: the save's settings as its galaxy has them (the advanced adjustment's options
+      // are not read back: only whether it is on).
+      RoomRules := DefaultCoopRules;
+      for I := 0 to 7 do
+        RoomRules[CoopRuleLevels + I] := Galaxy.DifficultyLevels[I];
+      RoomRules[CoopRuleCustom] := Ord(Galaxy.CustomRules.Enabled);
       RoomRules[CoopRuleCapsuleDays] := Galaxy.CoopCapsuleDays;
       RoomRules[CoopRuleCapsuleFee] := Galaxy.CoopCapsuleFeePercent;
       RoomRules[CoopRuleCapsuleCall] := Galaxy.CoopCapsuleCallFactor;
@@ -6833,7 +7057,13 @@ end;
 procedure OpenServerRoom(Continue: Boolean);
 var
   I: Integer;
+  Human: TPlayer;
+  Opening: Boolean;
 begin
+  // p9-continue: the save this server started with (the lobby's "Load game") opens a room that
+  // waits for its administrator; a load later on (/load, its main menu's) goes on at once, as before.
+  Opening := Continue and not Started;
+  SaveRoomOpen := Opening;
   // A save loaded from the server's own main menu: the guests of its room for a new campaign hear
   // it, as of an administrator's load, and come back by name with no "host lost" message
   // (p8-tests: net-serverroom's guest, in its game menu on its way out, had its Exit taken by it).
@@ -6844,8 +7074,8 @@ begin
   CoopRole := crHost;
   MenuRoom := True;
   ContinueRoom := Continue;
-  RoomLocked := Continue;
-  GuestWait := Continue;
+  RoomLocked := Continue and not Opening;
+  GuestWait := Continue and not Opening;
   RoomError := '';
   RoomRoster := '';
   PublishedTurn := -1;
@@ -6863,11 +7093,20 @@ begin
     RoomPlayers := Min(Galaxy.HumanPlayers.Count, MaxHumanPlayers);
     for I := 0 to RoomPlayers - 1 do
     begin
-      RoomChoices[I].Name := TPlayer(Galaxy.HumanPlayers[I]).Name;
-      RoomEnded[I] := TPlayer(Galaxy.HumanPlayers[I]).CoopEnded;
+      Human := TPlayer(Galaxy.HumanPlayers[I]);
+      RoomChoices[I].Name := Human.Name;
+      // p9-continue: the room shows each ranger as the save has it (no career preset: 0).
+      if Human.PilotRace <= oiGaal then
+        RoomChoices[I].Race := Human.PilotRace
+      else
+        RoomChoices[I].Race := oiHuman;
+      RoomChoices[I].Portrait := EnsureRange(Human.PortraitFaceId, 0, 255);
+      RoomEnded[I] := Human.CoopEnded;
     end;
-    LogGameMessage(gllInfo, 'net', Format('Server room for a saved game of day %d: %d rangers, all free',
-        [Galaxy.CurrentTurn, RoomPlayers]));
+    SaveTitle := UnicodeString(ChangeFileExt(ExtractFileName(PendingLoadFileName), ''));
+    SaveDay := Galaxy.CurrentTurn;
+    LogGameMessage(gllInfo, 'net', WideFormat('Server room for a saved game (%s) of day %d: %d rangers, all free%s',
+        [SaveTitle, Galaxy.CurrentTurn, RoomPlayers, AdminMark(Opening, '; it waits for its administrator')]));
   end
   else
   begin
@@ -6954,6 +7193,9 @@ begin
     RoomChoices[I].Name := TPlayer(Galaxy.HumanPlayers[I]).Name;
     RoomEnded[I] := TPlayer(Galaxy.HumanPlayers[I]).CoopEnded;
   end;
+  SaveRoomOpen := False;
+  SaveTitle := UnicodeString(ChangeFileExt(ExtractFileName(PendingLoadFileName), ''));
+  SaveDay := Galaxy.CurrentTurn;
   CoopRole := crHost;
   StartCoopSession;
   GuestWait := True;
@@ -7196,6 +7438,11 @@ begin
     Value := RoomChanges
   else if Name = 'roomadmin' then
     Value := Ord(CoopRoomOwnAdmin)
+  // p9-continue: 1 a save's room, 2 one that has not begun; its save's day.
+  else if Name = 'roomsave' then
+    Value := Ord(ViewSave) + Ord(ViewSave and ViewSaveOpen)
+  else if Name = 'roomsaveday' then
+    Value := ViewSaveDay
   else if Copy(Name, 1, 12) = 'roomsetting:' then
     Value := CoopRoomSetting(UnicodeString(Copy(Name, 13, MaxInt)))
   else if (Copy(Name, 1, 4) = 'room') and (Pos(':', Name) > 0) then
@@ -7212,6 +7459,7 @@ begin
     else if Key = 'roomnamed' then Value := Ord(ViewPlace[I].Choice.Name <> '')
     else if Key = 'roomreadyat' then Value := Ord(ViewPlace[I].Ready)
     else if Key = 'roomadminat' then Value := Ord(ViewPlace[I].Admin)
+    else if Key = 'roomtakenat' then Value := Ord(ViewPlace[I].Taken)
     else
       Exit(False);
   end

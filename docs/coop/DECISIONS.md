@@ -1276,3 +1276,22 @@ and has no place for a save's rangers or a chat; a new window would look foreign
   rule.
 - On a 16:9 screen the window has tabs "Ranger" / "Game"; three columns side by side need a screen
   about twice as wide as high (the three panels are ~1430 px of the 1024-wide design).
+
+## 2026-12-20: Continuing a saved game from the lobby (p9-continue)
+
+- A server started with a save waits in a room before the game goes on: the players see whose
+  rangers the save has, take theirs or a free one, and the administrator's Next continues. Before,
+  the game went on as soon as anyone came back and waited for every ranger's player each day.
+- A player is known by a player id of its profile (a file in its user directory), saved in the
+  galaxy per ranger: a returning player gets the ranger it played last even under another name;
+  the name still works (a player on another computer). A new player gets a free ranger, the one
+  it asked for if free.
+- The saved game may continue with free rangers: they stay where they are, like a guest who left,
+  and anyone may take one later, during the game too. Waiting for every ranger would let one
+  absent player block the others.
+- Only the server's startup load opens such a room. A `/load` during the game keeps the players
+  where they are (they are all in the game already) and the in-process host keeps its dialog: it
+  is the old way, kept for the tests and for a LAN game without a server.
+- The save's settings are seen in the room, not changed: they are the save's galaxy. Only the turn
+  timer, which is not saved, is the administrator's.
+- The save list shows every ranger's name of a co-op save (as many as fit, then "+n").

@@ -190,6 +190,7 @@ unit CoopAutotest;
 //   netcut <on|in|off>             the network as unplugged (on: no frame sent or taken, no connection;
 //                                  the link check closes the peers), only what comes in lost (in), or
 //                                  back (off); p7-reconnect
+//   newplayerid                    this profile a new player (p9-continue)
 //   @host <command>, @server <command>   the command only where the host plays its own ranger, or
 //                                  only on a server running a host's script (run-net.ps1 -Server)
 //   room ready <on|off>            p9-room: this guest's change of its room (RoomChange): its ready
@@ -278,6 +279,9 @@ unit CoopAutotest;
 // its administrator), roomsetting:<key>, and of place n roomrace:<n>, roompreset:<n>,
 // roomportrait:<n>, roomskills:<n> (skill * 10 + skill), roomitems:<n> (item * 100 + item),
 // roomnamed:<n>, roomreadyat:<n>, roomadminat:<n>.
+// p9-continue: net: roomsave (1 a save's room, 2 one that has not begun), roomsaveday (its save's
+// day), roomtakenat:<n> (a guest on place n). Command newplayerid: this profile becomes a new
+// player (its player id made again).
 
 interface
 
@@ -3827,6 +3831,11 @@ begin
         raise Exception.Create('room ready on|off, room place <n>, room set <key> <value>, '
             + 'room choice <name> <race> <preset> <portrait> <skill> <skill> <item> <item>');
       LogGameMessage(gllInfo, 'autotest', 'Room: ' + Line);
+    end
+    else if Command = 'newplayerid' then
+    begin
+      // p9-continue: this profile is a new player from now on (its player id made again).
+      CoopNewPlayerId;
     end
     else if Command = 'netcut' then
     begin

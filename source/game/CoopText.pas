@@ -55,6 +55,12 @@ const
     '    RoomAllReady=Все готовы. Нажмите «Далее», чтобы начать кампанию.' + #13#10 +
     '    StartHelp=Начать кампанию' + #13#10 +
     '    TabGame=Игра' + #13#10 +
+    '    SaveGame=Сохранённая игра' + #13#10 +
+    '    ContinueHelp=Продолжить сохранённую игру' + #13#10 +
+    '    RoomAllReadySave=Все готовы. Нажмите «Далее», чтобы продолжить игру.' + #13#10 +
+    '    RoomChooseSave=Выберите рейнджера сохранённой игры и отметьте «Готов».' + #13#10 +
+    '    TakeRanger=Играть этим рейнджером' + #13#10 +
+    '    PlaceEnded=ушёл на покой' + #13#10 +
     '    PlayersHelp=Сколько рейнджеров начнут кампанию' + #13#10 +
     '    TurnTimeHelp=Когда один рейнджер закончил ход, у остальных есть это время' + #13#10 +
     '    RuleCapsuleDays=Дней до спасателей' + #13#10 +
@@ -203,6 +209,12 @@ const
     '    RoomAllReady=Everyone is ready. Press Next to start the campaign.' + #13#10 +
     '    StartHelp=Start the campaign' + #13#10 +
     '    TabGame=Game' + #13#10 +
+    '    SaveGame=Saved game' + #13#10 +
+    '    ContinueHelp=Continue the saved game' + #13#10 +
+    '    RoomAllReadySave=Everyone is ready. Press Next to continue the game.' + #13#10 +
+    '    RoomChooseSave=Choose a ranger of the saved game and mark it Ready.' + #13#10 +
+    '    TakeRanger=Play this ranger' + #13#10 +
+    '    PlaceEnded=retired' + #13#10 +
     '    PlayersHelp=How many rangers start the campaign' + #13#10 +
     '    TurnTimeHelp=Once one ranger has ended the turn, the others have this much time' + #13#10 +
     '    RuleCapsuleDays=Days until rescue' + #13#10 +

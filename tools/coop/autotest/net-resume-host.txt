@@ -1,0 +1,108 @@
+# p9-continue, the creator: its lobby's "Create game" for 3 starts the server and joins it on place 2
+# (human 2); guest B (net-resume-client.txt) takes place 1, guest C (net-resume-client2.txt) place 3.
+# A day, /save resume1, it leaves stopping the server. The lobby's "Load game" with another name
+# (Z): the save list names the save's three rangers; the server opens the save's room, its places
+# named by the rangers, all free; this player is back on its own ranger by its player id, not by
+# the name. Guest B, also with another name, comes on its own by its id, moves to the free place 3
+# and back by clicks and marks itself Ready; the creator's Next starts the saved game with place 3
+# free. Days go on without it until guest C, now a new player (new id, new name), takes the free
+# ranger; a day, then the creator stops the server.
+# run-net.ps1 -Lobby -LaunchServer -Clients 2 -HostArgs '--coop-owner-idle=30' -HostScript tools/coop/autotest/net-resume-host.txt -ClientScript tools/coop/autotest/net-resume-client.txt -Client2Script tools/coop/autotest/net-resume-client2.txt -TimeoutSeconds 1500
+waitfor screen=mainmenu timeout=180
+waitfor idle
+click CoopLobby
+waitfor control=LobbyAccept
+click LobbyCount
+click LobbyName
+key END
+type A
+click LobbyAccept
+waitfor net:connected == 1 timeout=120
+waitfor control=RoomPlaces timeout=120
+assert net:roomplaces == 3
+waitfor net:roomfull == 1 timeout=300
+waitfor idle
+click Ok
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert humans == 3
+assert human == 2
+set d0 day
+endturns day > $d0 timeout=300
+waitfor idle
+key TAB
+waitfor control=ChatInput timeout=30
+type /save resume1
+key ENTER
+waitfor net:adminreply == 1 timeout=60
+key ESC
+waitfor idle
+set d1 day
+set m1 money 1
+set m3 money 3
+assert net:mismatched == 0
+# Leave and stop the server (its question, OK): the guests go to their menus.
+key ESC
+waitfor screen=gamemenu
+waitfor idle
+click Exit
+waitfor dialog
+key ENTER
+waitfor dialog
+key ENTER
+waitfor screen=mainmenu timeout=180
+waitfor idle
+# The lobby's "Load game" under another name.
+click CoopLobby
+waitfor control=LobbyGame
+click LobbyGame
+click LobbyName
+key END
+type Z
+click LobbyAccept
+waitfor screen=savemanager timeout=60
+waitfor idle
+shot savelist
+loadsave resume1
+waitfor control=RoomPlaces timeout=180
+waitfor net:roomsave == 2 timeout=60
+assert net:roomsaveday == $d1
+assert net:roomplaces == 3
+assert net:roomslot == 2
+assert net:roomadmin == 1
+assert net:roomnamed:1 == 1
+assert net:roomnamed:2 == 1
+assert net:roomnamed:3 == 1
+# Guest B back by its id on place 1, its moves, its Ready; place 3 stays free.
+waitfor net:roomtakenat:1 == 1 timeout=300
+waitfor net:roomreadyat:1 == 1 timeout=300
+assert net:roomtakenat:3 == 0
+waitfor net:roomfull == 1 timeout=30
+waitfor idle
+shot saveroom
+click Ok
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert humans == 3
+assert human == 2
+assert day == $d1
+assert money 1 == $m1
+assert money 3 == $m3
+# Human 3 has nobody: days go on without it until guest C takes it.
+waitfor net:offline != 0 timeout=60
+endturns net:offline == 0 timeout=900
+waitfor idle
+set d2 day
+endturns day > $d2 timeout=300
+waitfor idle
+assert net:mismatched == 0
+key ESC
+waitfor screen=gamemenu
+waitfor idle
+click Exit
+waitfor dialog
+key ENTER
+waitfor dialog
+key ENTER
+waitfor screen=mainmenu timeout=180
+end

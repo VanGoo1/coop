@@ -3400,8 +3400,8 @@ guest changes goes to the host as a command (protocol 40; message layouts in the
   Settings only from a server's administrator, or the host itself; `players` only if the places
   that go are free. A settings change takes no ready mark; each copy writes it into its chat in its
   own language, from the difference between two states (`Coop.RoomSettings`). Taking another
-  ranger of a save's room is refused for now (`rrNotNow`): a guest there has its galaxy at once,
-  which p9-continue changes.
+  ranger of a save's room was refused (`rrNotNow`) until p9-continue: a save's room that has not
+  begun allows it now.
 - Test: `net-room-*.txt` (`run-net.ps1 -Lobby -LaunchServer`): 37 s.
 
 ### The room window (2026-12-16, p9-window)
@@ -3410,8 +3410,8 @@ guest changes goes to the host as a command (protocol 40; message layouts in the
 layout (`InitializeFromConfig(UiStyleConfig, 'GameSettings')`), run modally over the main menu like
 the lobby's dialog. The lobby's dialog still asks for "create or join", the address, the name and
 the place wanted; once a guest knows its place in a new campaign's room (`CoopRoomOwnPlace`, not
-`CoopRoomIsSave`), the dialog closes (code 6) and the window opens. A save's room keeps the dialog
-(p9-continue); the in-process host (`--coop-lobby-host`) keeps it too, its guests get the window.
+`CoopRoomIsSave`), the dialog closes (code 6) and the window opens. A save's room that has begun keeps the dialog
+(p9-continue opens the window for one that has not); the in-process host (`--coop-lobby-host`) keeps it too, its guests get the window.
 
 - **Layout.** `InitializeFromConfig` builds the controls only: the loader (`fLoad`) calls each
   registered screen's `InitializeLayout` itself, so a screen made later has to call it (the
@@ -3495,6 +3495,49 @@ newgame.txt parameter, its form, range and default), in the screen's own order.
   capsulecall` read the campaign's settings; `net:roomsetting:<key>` the room's (keys case
   ignored). Test `net-settings-*.txt`: 49 s.
 
+### Continuing a saved game from the lobby (2026-12-20, p9-continue)
+
+A server started with a save (`--load`, the lobby's "Load game") opens a room for it before the
+game goes on (protocol 42). Before, its guests were seated by name and got the galaxy at once, and
+days waited until every ranger had its guest (`GuestWait`).
+
+- **The save's room.** `OpenServerRoom(True)` of a server that has not started yet sets
+  `SaveRoomOpen`; a `/load` in the game, the server's own menu and the in-process host keep the old
+  locked room. Its places are the save's humans: name, race (`PilotRace`, oiHuman if a pirate's),
+  portrait (`PortraitFaceId`), preset 0 (no career: the window shows none). The state's flags byte
+  has bit 1 for a room that has not begun, and after the places the save's title (the file name
+  without extension) and its day. Nothing runs while it is open: `HostTick` and the server's day
+  start return. `CoopRoomFull` there: someone is in, and every guest in it is ready or the
+  administrator; free rangers may stay free. The administrator's `cmServerStart` ends it
+  (`SaveRoomOpen` off, `RoomLocked` on, `GuestWait` off, every guest `NeedsSnapshot`; log "Server:
+  the administrator (peer N) starts the saved game T of day D"). A ranger nobody took plays on as
+  if its guest had left.
+- **Who sits where.** Hello carries the guest's player id after the admin key: 16 hex digits made
+  once per profile (`<user dir>\coopid.txt`, from the clock, the process and an address; not the
+  game's random numbers). The galaxy keeps per human the id of whoever played it last
+  (`TPlayer.CoopPlayerId`, written at each `Publish` from the welcomed peers, saved at the end of
+  the human players' block; an older save: none). Seating in a save's or a begun room: the ranger
+  of the guest's name, overridden by the free ranger of its player id; if neither (or it is taken
+  or retired), a save's room gives the place it asked for if free, else the first free ranger, so
+  a new player takes a free one. The log line "joined as slot N (its player id | its ranger's
+  name | a free ranger)" says which. The guest's player name becomes the ranger's.
+- **Moves.** In a save's room that has not begun `rcPlace` moves a guest to another free ranger
+  that has not retired (`rrPlaceTaken`, `rrInvalid` otherwise); the ready mark goes with it.
+- **The window.** `fCoopLobby` opens the room window for a save's room that has not begun too
+  (`CoopRoomSaveOpen`). It has only the game's part (no tabs, no ranger panels, places at the
+  game part's corner); the room panel's title is "Saved game" with the save's name and date, the
+  turn time (the administrator's), the capsule's rules and the advanced adjustment's state seen
+  only (the options' page button hidden), the difficulty panel seen only, the ready switch at the
+  panel's bottom. A free ranger's card says "free" and is taken by a click. The administrator's
+  Next sends `cmServerStart` without writing newgame.txt.
+- **Save list.** A save of several humans has all their names in the header's pilot field ("A, B,
+  C", `CoopSaveRangerNames`); the save list shows as many as fit in its 130 px and "+n" for the
+  rest, all in the help text (`FitRangerNames`, `MeasureLabelTextBounds`).
+- Autotest: `net:roomsave` (1 a save's room, 2 not begun), `net:roomsaveday`,
+  `net:roomtakenat:<n>`; command `newplayerid` (the profile's id made again). Tests:
+  `net-resume-*.txt` (3 rangers; the creator and guest B come back under other names by their
+  ids, B moves to the free place and back, the game starts with human 3 free, guest C as a new
+  player takes it after the start): ~2 min; `net-launch` now goes through the save's room.
 ## 5. MatrixGame.dll
 
 Sources: the port's `Robot.pas`, the decompilation's `Robot.pas`, the archived source

@@ -249,6 +249,23 @@ begin
   Start;
 end;
 
+// The save header's pilot name: the active human's, or every human's name of a co-op game.
+function CoopSaveRangerNames: WideString;
+var
+  I: Integer;
+begin
+  Result := GetPlayer.Name;
+  if (Galaxy = nil) or (Galaxy.HumanPlayers.Count < 2) then
+    Exit;
+  Result := '';
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+  begin
+    if I > 0 then
+      Result := Result + ', ';
+    Result := Result + TPlayer(Galaxy.HumanPlayers[I]).Name;
+  end;
+end;
+
 procedure CaptureSaveParts(
     const Description: WideString;
     WithPreviews: Boolean;
@@ -273,7 +290,9 @@ begin
     Header.AddWideStringZ(Description);
     Header.AddWideStringZ(IntToStr(Galaxy.CurrentTurn));
     Header.AddWideStringZ(IntToStr(GetPlayer.Money));
-    Header.AddWideStringZ(GetPlayer.Name);
+    // Co-op (checklist p9-continue): a game of several humans names them all, so the save list
+    // shows whose game it is (the field is shown, never read back).
+    Header.AddWideStringZ(CoopSaveRangerNames);
     if GetPlayer.OwnerId = oiPirate then
       Header.AddWideStringZ(OwnerInfo[oiPirate].InternalName + OwnerInfo[RaceToOwner(GetPlayer.PilotRace)].InternalName)
     else
