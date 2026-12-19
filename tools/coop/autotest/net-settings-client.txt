@@ -1,0 +1,59 @@
+# p9-settings, the guest of net-settings-host.txt: joins the creator's server on place 1 and marks
+# itself ready. Its "Game" part shows the creator's settings; its clicks on them change nothing
+# (no RoomChange sent), a setting by the room's protocol is refused. The creator's changes come
+# with chat lines and leave its ready mark. The campaign has the room's settings.
+waitfor screen=mainmenu timeout=180
+waitfor idle
+wait 5000
+click CoopLobby
+click LobbyJoin
+click LobbySlot
+click LobbySlot
+click LobbySlot
+click LobbyName
+key END
+type B
+click LobbyAccept
+waitfor control=RoomPlaces timeout=180
+waitfor net:roomslot == 1 timeout=60
+waitfor idle
+assert net:roomadmin == 0
+click RoomReady
+waitfor net:roomreadyat:1 == 1 timeout=30
+click RoomTabGame
+waitfor idle
+waitfor net:roomsetting:level0 == 2 && net:roomsetting:rules == 1 timeout=300
+# Its clicks on the difficulty and the advanced adjustment go nowhere.
+click Level1
+click ButExtended
+wait 1500
+assert net:roomsetting:level0 == 2
+assert net:roomsetting:rules == 1
+assert net:roomrefused == 0
+room set capsuledays 9
+waitfor net:roomrefused == 1 timeout=30
+waitfor net:roomsetting:capsulecall == 3 timeout=180
+assert net:roomsetting:rule.akrinmod == 50
+assert net:roomsetting:capsuledays == 4
+assert net:roomsetting:capsulefee == 25
+assert net:roomreadyat:1 == 1
+assert net:chats >= 6
+waitfor idle
+shot game-part
+waitfor net:applied >= 1 timeout=600
+waitfor idle
+shot game
+assert humans == 2
+assert human == 1
+assert galaxy:level0 == 2
+assert galaxy:level7 == 2
+assert galaxy:rules == 1
+assert galaxy:akrin == 50
+assert galaxy:capsuledays == 4
+assert galaxy:capsulefee == 25
+assert galaxy:capsulecall == 3
+assert net:mismatched == 0
+# The creator stops the server: this guest is told and goes to its main menu.
+endturns screen=mainmenu timeout=900
+assert net:sessionended == 1
+end

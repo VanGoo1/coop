@@ -1,7 +1,7 @@
 # p8-launch, the creator: its lobby's "Create game" starts the server (a hidden process, profile
 # host\CoopServer) and joins it as a guest on slot 1 (human 2); the guest (net-launch-client.txt)
-# takes slot 0. The room full, the creator sets the galaxy on its own new game screen, and the
-# server makes the campaign. A day; the creator leaves its game, keeps the server (its question,
+# takes slot 0. The room full, the creator's Next in the room window: the server makes the
+# campaign. A day; the creator leaves its game, keeps the server (its question,
 # Cancel), comes back by the Join tab with its name and gets its ranger. A day, /save, and it
 # leaves stopping the server (the guest is sent to its menu). The lobby's "Load game" starts a
 # new server with that save; both come back to their rangers by name, a day. Both gone, the
@@ -21,10 +21,6 @@ waitfor control=RoomPlaces timeout=120
 waitfor net:roomfull == 1 timeout=300
 waitfor idle
 shot full
-click Ok
-waitfor screen=newgame timeout=60
-waitfor idle
-shot setup
 click Ok
 waitfor net:applied >= 1 timeout=400
 waitfor idle

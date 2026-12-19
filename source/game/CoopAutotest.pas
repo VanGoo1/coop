@@ -225,7 +225,8 @@ unit CoopAutotest;
 // network session (CoopSessionValue: clients, sent, acked, connected, applied, day, ...).
 // More human fields: ended (the ending it left the game with, CoopEndings; 0 plays on); global:
 // gameover (the ending of the game for every human, 0 none), videos (a script's videos queued or
-// playing).
+// playing), galaxy:<setting> (the campaign's settings: level0..7, rules, akrin, capsuledays,
+// capsulefee, capsulecall).
 // More human fields: hails (ships' hails it answers after the day, CoopHails); piraterank (its pirate rank, 0..7), questsdone (its government quests done and
 // not yet turned in), questnews (galaxy news in its messages naming the planet of a government quest
 // any human has or had).
@@ -2437,6 +2438,27 @@ begin
     if (Galaxy <> nil) and Galaxy.CoopGameOver then
       Exit(Galaxy.CoopGameOverReason);
     Exit(0);
+  end;
+  if Copy(Word, 1, 7) = 'galaxy:' then
+  begin
+    // The campaign's settings (p9-settings): galaxy:level0..7, galaxy:rules (advanced adjustment
+    // on), galaxy:akrin (its Akrin modifier), galaxy:capsuledays, galaxy:capsulefee, galaxy:capsulecall.
+    if (Galaxy = nil) or CoopSnapshotLoadPending then
+      raise ENoGalaxy.Create('no galaxy');
+    Word := Copy(Word, 8, MaxInt);
+    if (Length(Word) = 6) and (Copy(Word, 1, 5) = 'level') and (Word[6] in ['0'..'7']) then
+      Exit(Galaxy.DifficultyLevels[Ord(Word[6]) - Ord('0')]);
+    if Word = 'rules' then
+      Exit(Ord(Galaxy.CustomRules.Enabled));
+    if Word = 'akrin' then
+      Exit(Galaxy.CustomRules.AcrynModifier);
+    if Word = 'capsuledays' then
+      Exit(Galaxy.CoopCapsuleDays);
+    if Word = 'capsulefee' then
+      Exit(Galaxy.CoopCapsuleFeePercent);
+    if Word = 'capsulecall' then
+      Exit(Galaxy.CoopCapsuleCallFactor);
+    raise Exception.CreateFmt('unknown value "galaxy:%s"', [Word]);
   end;
   if Copy(Word, 1, 6) = 'label:' then
     Exit(LabelNumber(Copy(Words[Index - 1], 7, MaxInt)));

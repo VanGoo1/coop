@@ -1254,3 +1254,25 @@ and has no place for a save's rangers or a chat; a new window would look foreign
   clicks, a typed name once it stops typing, so the others see the ranger as it is made.
 - The lobby's small dialog stays for the first step (create or join, address, name, place) and
   for a save's room until p9-continue.
+
+## 2026-12-19: The game's settings in the room (p9-settings)
+
+- The room carries the game's settings as its own keys (the difficulty's eight components, the
+  advanced adjustment and each of its options, the capsule's rules), not as a newgame.txt file:
+  every guest sees them, the chat names a change, a refusal is per key. The server writes them
+  over the administrator's newgame.txt only when it makes the campaign, so the new game screen
+  makes the galaxy as it always does.
+- The administrator starts the campaign from the room window: no separate new game screen after
+  Next any more. Everything that screen asked is in the room (its ranger, the difficulty, the
+  advanced adjustment), and a second screen would have let it change settings the guests did not
+  see.
+- The rescue capsule's rules (days until the rescuers come, the fee, how much dearer calling at
+  once is) are the campaign's, saved in the galaxy: a save keeps the rules it began with, and every
+  copy computes the same fee. The last ones are remembered in newgame.txt for the next room.
+- Settings change only in a new campaign's room; a save's room shows its galaxy's and changes only
+  the turn timer (the timer is not saved in the galaxy: tests set it with `--coop-turn-timer`).
+- The chat groups a change: the difficulty once in percent (a preset changes eight components),
+  the advanced adjustment on/off, the changed options by name (three, then a count), each capsule
+  rule.
+- On a 16:9 screen the window has tabs "Ranger" / "Game"; three columns side by side need a screen
+  about twice as wide as high (the three panels are ~1430 px of the 1024-wide design).

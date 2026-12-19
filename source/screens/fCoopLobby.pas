@@ -8,12 +8,11 @@ uses GI_MessageLoop;
 
 procedure AddCoopMenuButton(Parent: TMessageLoopGI; OnClick: TObjectNotifyEventGI);
 // The lobby's result: 1 the host sets up a new campaign, 3 a guest has the host's game,
-// 4 the host loads a saved game (CoopContinuePending; checklist p7-save), 5 the server's
-// administrator sets its campaign's galaxy on the new game screen (CoopServerSetup; p8-launch),
-// else nothing.
+// 4 the host loads a saved game (CoopContinuePending; checklist p7-save), else nothing. A
+// server's administrator asks for its campaign in the room window (p9-settings).
 function ShowCoopLobby(Parent: TMessageLoopGI): Integer;
-// p8-launch: the main menu opens the lobby again by itself (back from the new game screen of a
-// server's campaign, or from the save list with a save for the server).
+// p8-launch: the main menu opens the lobby again by itself (back from the save list with a save
+// for the server).
 function CoopLobbyResumeDue: Boolean;
 // p8-launch: the save list's load while the lobby's "Create game" waits for a save: the server is
 // started with it, and the main menu opens the lobby to join it. False: a load as usual.
@@ -32,9 +31,9 @@ const
   ServerAddress = '127.0.0.1';
 
 type
-  // p8-launch: how the lobby opens: as the player left it, or back on its server's room (from
-  // the new game screen), or joining the server just started with a save, or after that failed.
-  TLobbyResume = (lrNone, lrRoom, lrJoin, lrFailed);
+  // p8-launch: how the lobby opens: as the player left it, or joining the server just started
+  // with a save, or after that failed.
+  TLobbyResume = (lrNone, lrJoin, lrFailed);
 
 var
   // The lobby's choices, kept while the main menu reopens it (Resume).
@@ -375,17 +374,8 @@ var
 begin
   if Waiting then
   begin
-    if Launched then
-    begin
-      // The room is full: its galaxy is set on the new game screen, and the server makes it.
-      if CoopRoomReadyToStart then
-      begin
-        Resume := lrRoom;
-        CoopKeepMenuRoom;
-        RequestClose(5);
-      end;
-    end
-    else if Hosting and LockCoopRoom then RequestClose(1);
+    // A server's guest: its new campaign is asked for in the room window (p9-settings).
+    if not Launched and Hosting and LockCoopRoom then RequestClose(1);
     Exit;
   end;
   if Hosting and UseServer then
@@ -490,9 +480,8 @@ begin
   Status.SetText(CoopRoomStatus);
   if Launched then
   begin
-    Accept.SetActive(CoopRoomReadyToStart);
+    Accept.SetActive(False);
     if CoopJoinRefused then ActionLabel.SetText(LocalizedText('Coop.JoinFailed'))
-    else if CoopRoomReadyToStart then ActionLabel.SetText(LocalizedText('Coop.Configure'))
     else if CoopServerStartSent then ActionLabel.SetText(LocalizedText('Coop.ServerMaking'))
     else ActionLabel.SetText(LocalizedText('Coop.WaitPlayers'));
     if CoopRoomHasSnapshot then RequestClose(3);
@@ -517,51 +506,32 @@ var
   Code: Integer;
   Launched: Boolean;
 begin
-  if Resume = lrRoom then
-  begin
-    // Back from the new game screen: the same room, its galaxy set or not.
-    Resume := lrNone;
-    CoopTakeKeptRoom;
-    CoopServerSetup := False;
-    Launched := True;
-    Code := ShowCoopRoom(Parent, ChosenName, True);
-  end
-  else
-  begin
-    Parent.RootUiObject.OnModalSuspend;
-    Parent.CaptureCursorState(@Cursor);
-    Parent.SetCursorActive(False);
-    Parent.DrawQueuedUpdateRects;
-    Launched := False;
-    Dialog := TCoopLobby.Create;
-    Parent.ChildLoop := Dialog;
-    try
-      Dialog.ParentLoop := Parent;
-      Dialog.InitializeDefaults;
-      Code := Dialog.Run;
-      Launched := Dialog.Launched;
-    finally
-      Parent.ChildLoop := nil;
-      Dialog.Free;
-      Parent.InvalidateViewport;
-      Parent.RestoreCursorState(@Cursor);
-      Parent.UpdateCursorPosition;
-      Parent.RootUiObject.OnModalResume;
-    end;
-    if Code = 6 then
-      Code := ShowCoopRoom(Parent, ChosenName, False);
+  Parent.RootUiObject.OnModalSuspend;
+  Parent.CaptureCursorState(@Cursor);
+  Parent.SetCursorActive(False);
+  Parent.DrawQueuedUpdateRects;
+  Launched := False;
+  Dialog := TCoopLobby.Create;
+  Parent.ChildLoop := Dialog;
+  try
+    Dialog.ParentLoop := Parent;
+    Dialog.InitializeDefaults;
+    Code := Dialog.Run;
+    Launched := Dialog.Launched;
+  finally
+    Parent.ChildLoop := nil;
+    Dialog.Free;
+    Parent.InvalidateViewport;
+    Parent.RestoreCursorState(@Cursor);
+    Parent.UpdateCursorPosition;
+    Parent.RootUiObject.OnModalResume;
   end;
-  // The administrator sets the galaxy on the new game screen; the main menu brings it back to
-  // the room afterwards (ResumeCoopLobby).
-  if Code = 5 then
-  begin
-    Resume := lrRoom;
-    CoopKeepMenuRoom;
-  end;
+  if Code = 6 then
+    Code := ShowCoopRoom(Parent, ChosenName);
   // A server this lobby started and left before its game: it goes too.
-  if Launched and not (Code in [3, 5]) then
+  if Launched and (Code <> 3) then
     CoopStopOwnServer;
-  if not (Code in [1, 3, 4, 5]) then LeaveCoopRoom;
+  if not (Code in [1, 3, 4]) then LeaveCoopRoom;
   Result := Code;
 end;
 

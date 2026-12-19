@@ -3421,7 +3421,8 @@ the place wanted; once a guest knows its place in a new campaign's room (`CoopRo
   (`FormGameSet2.Common.Char<n>`), and the mark (administrator, host, no link, ready, not ready),
   a button over each card takes a free place. "Ready" sits where Iron Will is, in its art
   (`FormOptions2.2Switch{N,A,D}`); Iron Will is hidden. Next (`Ok`): the administrator's goes on to
-  the galaxy's settings when `CoopRoomReadyToStart`, a guest's marks it ready.
+  the galaxy's settings when `CoopRoomReadyToStart`, a guest's marks it ready (since p9-settings
+  the administrator's starts the campaign from the window, next section).
 - **Window styles** in `UiStyleConfig` (`Style.Window.2*`): Hull, Info, Item, MessageBox, Normal,
   Normal2, PQuestPar, Simple, Tips. Info, Normal and Normal2 are light blue, MessageBox the light
   dialogs; Hull, Item and Simple are dark and see-through, close to this screen's panels.
@@ -3438,6 +3439,61 @@ the place wanted; once a guest knows its place in a new campaign's room (`CoopRo
 - Test: `net-window-*.txt` (`run-net.ps1 -Lobby -LaunchServer`): the creator and the guest set
   their rangers by clicks on the panels, a taken name refused, the guest moves by a click on a
   free place and back, marks itself ready; the campaign has both rangers as chosen.
+
+### The game's settings in the room (2026-12-19, p9-settings)
+
+The room carries the new game screen's settings and the rescue capsule's rules as settings keys
+(protocol 41): `level0`..`level7` (the eight difficulty components, 0..`MaximumNewGameDifficulty`
+9), `rules` (the advanced adjustment on, 0/1), `rule.<Control>` for each of its 38 options, and
+`capsuledays` (1..30), `capsulefee` (0..50 %), `capsulecall` (1..5), next to `timer` and
+`players`. The table is `CoopRules.pas` (key, group, the control's name in `fGameSettings2`, the
+newgame.txt parameter, its form, range and default), in the screen's own order.
+
+- **Values are the controls'.** A value is what the screen's control holds: a slider's position,
+  a choice's switch value. The screen writes newgame.txt in three forms: flags as `ON`/`OFF` with
+  the switch 0 = on (`BoolToWideString(v = 0)`), the four Dominator/pirate sliders as value - 1
+  (`KlingStrength` and the like), the rest as is; `WriteCoopRules` writes them as `ApplyClicked`
+  does, `ReadCoopRules` reads them back (`ParseEnabledNameGI`). Some options have another
+  parameter name than the control (`RndType` -> `RndChaotic`, `SpeedCalc` -> `OldSpeedCalc`...).
+- **Controls by name.** `Get/SetExtendedOptionValue(name)` look in `ExtendedGroupPanels`
+  [`ActiveExtendedGroup`] only: set the group first. For a choice the setter calls
+  `ExtendedChoiceMouseDown` (needs `LeftButtonDownCallback`); for a slider `TCountBarGI.SetPosition`
+  fires `PositionChangedCallback`, which redraws the value label. A preset (`Level1`..`Level4`)
+  sets all eight components to its index - 1; the difficulty in percent is the mean of
+  50 + 50 * level. `TCountBarGI.SetPosition(Integer)` hides `TObjectGI.SetPosition(TPoint)`: place
+  a slider with `TObjectGI(Slider).SetPosition`.
+- **Server.** The room starts from the creator's newgame.txt (the server's profile copy,
+  `ReadCoopRules` when the session starts). `cmServerStart` still carries the administrator's
+  newgame.txt (its ranger's fields); the server writes the room's values over it
+  (`WriteCoopRules`), saves it and sets the capsule globals before its new game screen applies it
+  (log "Server: the campaign's settings: difficulty N%, ..."). Only a new campaign's room changes
+  them (`RoomOpenForChanges`); a save's room keeps its galaxy's.
+- **Capsule rules are the galaxy's.** `TGalaxy.CoopCapsuleDays`, `CoopCapsuleFeePercent`,
+  `CoopCapsuleCallFactor`, from `CoopNewCapsule*` at `TGalaxy.Create`, saved after the hails in
+  the human players' block (an older save: the old constants 10, 15 %, x2). `CapsuleDaysLeft` and
+  `CapsuleRescueFee` use them. newgame.txt keeps the last ones (`CoopCapsuleDays`,
+  `CoopCapsuleFee`, `CoopCapsuleCall`; the original ignores unknown parameters).
+- **A change is a batch.** `rcSetting` carries u16 count + (key, value) pairs, applied in order,
+  stopping at the first refused: a preset's eight components are one change and one chat line.
+  The chat groups the difference of two states: the difficulty once (in %), the advanced adjustment
+  on/off, the options changed by name (three, then "(+N)"), each capsule rule.
+- **Window.** "Ranger" (`PanelChar`, places, `PanelSkills`) and "Game" (places moved left, the
+  room's panel `RoomRules` under them: places, turn time with steps of 30 s..60 min, the capsule,
+  the advanced adjustment's state and a button to its page; `PanelLevels`) switch by tabs
+  (`RoomTabRanger`, `RoomTabGame`, the look of `ButGroup0`); with `ExtraScreenWidth` >= 500 (a
+  ~2:1 screen, 1800x768 in the test) the three columns show side by side, no tabs. The advanced
+  adjustment is its own page, as in the original (`ButCloseExt`, Esc or Next go back). The window
+  keeps per key the value it applied and the room's: a room revision applies only the keys whose
+  room value changed (all after a refusal); the administrator's own changes go 0.35 s after its last
+  one, a guest's controls go back to the room's (its clicks on the levels and the switch do
+  nothing; its sliders and the option panels are hit-test disabled). The game font has no `×`:
+  "x3".
+- **Next.** The administrator's Next in the room sends its last changes, writes its newgame.txt
+  (ranger and the room's values) and sends `cmServerStart`; the window stays until the first
+  snapshot. The separate new game screen of the administrator (`CoopServerSetup`, result 5) is gone.
+- Autotest: `galaxy:level0..7`, `galaxy:rules`, `galaxy:akrin`, `galaxy:capsuledays|capsulefee|
+  capsulecall` read the campaign's settings; `net:roomsetting:<key>` the room's (keys case
+  ignored). Test `net-settings-*.txt`: 49 s.
 
 ## 5. MatrixGame.dll
 

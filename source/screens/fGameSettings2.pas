@@ -1522,15 +1522,6 @@ begin
         FreeOwnedChildren;
       ReleaseAllTextureSurfaces;
       NewGameSettingsConfig.SaveTextFile(PWideChar(FileName), True, False);
-      // p8-launch: a server's guest only sets its campaign's galaxy here; the server makes it.
-      if CoopServerSetup then
-      begin
-        CoopServerSetup := False;
-        CoopSendServerStart;
-        RequestedScreenId := screenMainMenu;
-        RequestClose(1);
-        Exit;
-      end;
       if NewGameGenerationThread <> nil then
       begin
         NewGameGenerationThread.Free;

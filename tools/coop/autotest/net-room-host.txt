@@ -52,9 +52,6 @@ waitfor net:roomfull == 1 timeout=30
 waitfor idle
 shot ready
 click Ok
-waitfor screen=newgame timeout=60
-waitfor idle
-click Ok
 waitfor net:applied >= 1 timeout=400
 waitfor idle
 shot game

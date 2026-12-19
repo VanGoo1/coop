@@ -413,11 +413,28 @@ function IsCapsuleInSpace(Ship: TObject): Boolean;
 function CountCarriedCapsules(Human: TObject): Integer;
 
 const
-  // Days the rescue service takes to reach a capsule, and the share of money it charges.
+  // Days the rescue service takes to reach a capsule, and the share of money it charges: the
+  // defaults of a game's rules (TGalaxy.CoopCapsule*, the lobby room's; checklist p9-settings).
   CoopCapsuleRescueDays = 10;
   CoopCapsuleRescueFeePercent = 15;
   // Calling the rescue service at once (the capsule panel) costs this many times the fee.
   CoopCapsuleCallFeeFactor = 2;
+  // The ranges the lobby room offers.
+  CoopCapsuleMinDays = 1;
+  CoopCapsuleMaxDays = 30;
+  CoopCapsuleMaxFeePercent = 50;
+  CoopCapsuleMinCallFactor = 1;
+  CoopCapsuleMaxCallFactor = 5;
+
+var
+  // The rescue capsule's rules of the next new galaxy on this copy (the lobby room sets them).
+  CoopNewCapsuleDays: Integer = CoopCapsuleRescueDays;
+  CoopNewCapsuleFeePercent: Integer = CoopCapsuleRescueFeePercent;
+  CoopNewCapsuleCallFactor: Integer = CoopCapsuleCallFeeFactor;
+
+function ValidCoopCapsuleRules(Days, FeePercent, CallFactor: Integer): Boolean;
+
+const
   // A teammate takes a capsule on board at the end of a day it is this close to it (after it
   // ordered its ship there), and gets this share of the rescued ranger's money on delivery.
   CoopCapsulePickupRange = 150;
@@ -623,6 +640,13 @@ end;
 function CoopCapsulesEnabled: Boolean;
 begin
   Result := HumanPlayerCount > 1;
+end;
+
+function ValidCoopCapsuleRules(Days, FeePercent, CallFactor: Integer): Boolean;
+begin
+  Result := (Days >= CoopCapsuleMinDays) and (Days <= CoopCapsuleMaxDays) and (FeePercent >= 0)
+      and (FeePercent <= CoopCapsuleMaxFeePercent) and (CallFactor >= CoopCapsuleMinCallFactor)
+      and (CallFactor <= CoopCapsuleMaxCallFactor);
 end;
 
 function IsHumanCapsuleCandidate(Ship: TObject): Boolean;
@@ -1691,16 +1715,16 @@ end;
 
 function TPlayer.CapsuleRescueFee(Called: Boolean): Integer;
 begin
-  Result := Int64(Money) * CoopCapsuleRescueFeePercent div 100;
+  Result := Int64(Money) * Galaxy.CoopCapsuleFeePercent div 100;
   if Called then
-    Result := Min(Money, Result * CoopCapsuleCallFeeFactor);
+    Result := Min(Money, Result * Galaxy.CoopCapsuleCallFactor);
 end;
 
 function TPlayer.CapsuleDaysLeft: Integer;
 begin
   Result := 0;
   if CapsuleDay > 0 then
-    Result := Max(0, CoopCapsuleRescueDays - (Galaxy.CurrentTurn - CapsuleDay));
+    Result := Max(0, Galaxy.CoopCapsuleDays - (Galaxy.CurrentTurn - CapsuleDay));
 end;
 
 function TPlayer.RescueDue: Boolean;

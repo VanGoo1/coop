@@ -34,14 +34,16 @@ unit CoopSession;
 //                             str the server's administrator key ('' none)
 //   RoomState host -> client  (p9-room) u32 revision, u8 places, u8 1 a loaded save's room, u8 first
 //                             guest place (1, or 0 on a server), u8 the receiver's place ($FF none),
-//                             u16 settings, each str key, i32 value ("timer" s, "players"); then per
+//                             u16 settings, each str key, i32 value ("timer" s, "players", the game's
+//                             settings of CoopRules: difficulty, advanced adjustment, capsule); then per
 //                             place the ranger's choice: str name ('' free), u8 race, u8 career preset
 //                             1..5, u8 portrait, u8 skill, u8 skill, u8 item, u8 item (the new game
 //                             screen's choices 1..12), and u8 flags: 1 taken, 2 ready, 4 the
 //                             administrator, 8 its ranger left the game, 16 the host's own place
 //   RoomChange client -> host  u8 kind: 1 choice (as above; a new campaign's room only), 2 ready (u8),
-//                             3 place (u8; a free place of a new campaign's room), 4 setting (str key,
-//                             i32 value; the administrator's). Every change goes to all as RoomState.
+//                             3 place (u8; a free place of a new campaign's room), 4 settings (u16
+//                             count, each str key, i32 value; the administrator's, applied in order).
+//                             Every change goes to all as RoomState.
 //   RoomRefused host -> client  u8 kind, u8 reason (1 not now, 2 invalid, 3 name taken, 4 place taken,
 //                             5 not the administrator); a RoomState follows
 //   Welcome   host -> client  u16 protocol, u8 slot, u8 host pointer size
@@ -72,8 +74,10 @@ unit CoopSession;
 //                             with ParkAnswer (a planetary battle, one per planet; p5-lock)
 //   ParkAnswer host -> client  u8 minigame, u8 1 granted / 0 refused, u8 the slot that holds it
 //                             ($FF none)
-//   ServerStart client -> server  u32 bytes, the galaxy's settings (newgame.txt as a file); only
-//                             the administrator's, a full new campaign's room (p8-launch)
+//   ServerStart client -> server  u32 bytes, the administrator's newgame.txt as a file (p8-launch);
+//                             only the administrator's, a full new campaign's room. The room's own
+//                             settings (difficulty, advanced adjustment, capsule) override the file's
+//                             (p9-settings)
 //   Chat      client -> host  str text (checklist p4-chat)
 //             host -> client  u8 slot, str name, str text; every line of anyone, the sender's too,
 //                             so every copy shows the chat in the host's order
@@ -144,7 +148,9 @@ type
   end;
 
 const
-  // Room settings (key, value): the turn timer in seconds, the number of places.
+  // Room settings (key, value): the turn timer in seconds, the number of places; the game's
+  // settings of a new campaign (CoopRules: level0..level7, rules, rule.<option>, capsuledays,
+  // capsulefee, capsulecall; p9-settings).
   CoopRoomSettingTimer = 'timer';
   CoopRoomSettingPlayers = 'players';
 
@@ -166,6 +172,12 @@ var
 procedure CoopRoomSetReady(Ready: Boolean);
 procedure CoopRoomTakePlace(Index: Integer);
 procedure CoopRoomChangeSetting(const Key: UnicodeString; Value: Integer);
+// p9-settings: the administrator's settings as one change (the room window sends what changed
+// together: a difficulty preset is eight of them).
+procedure CoopRoomChangeSettings(const Keys: array of UnicodeString; const Values: array of Integer);
+// A setting's name and its value as the room says them (the chat's lines, the room window).
+function CoopRoomSettingCaption(const Key: UnicodeString): UnicodeString;
+function CoopRoomSettingValueText(const Key: UnicodeString; Value: Integer): UnicodeString;
 
 const
   // RoomRefused reasons (p9-room).
@@ -193,12 +205,10 @@ function CoopLoadBlocked(Screen: TObject): Boolean;
 
 // p8-launch (CoopServerLaunch): the lobby's "Create game" starts a server and joins it as a guest.
 // CoopServerStartPending: the server's administrator made the campaign; its new game screen and
-// introduction go on by themselves. CoopServerSetup: this guest's new game screen only sets the
-// galaxy of the server's campaign: its Ok sends the settings (CoopSendServerStart) and goes back to
-// the main menu, which keeps the room (CoopKeepMenuRoom) and reopens the lobby.
+// introduction go on by themselves. The administrator asks for the campaign from its room window
+// (CoopSendServerStart, p9-settings: the room has the galaxy's settings).
 var
   CoopServerStartPending: Boolean = False;
-  CoopServerSetup: Boolean = False;
   // --coop-lobby-host: the lobby's "Create game" hosts in this process (slot 0 the player's), as
   // before p8-launch; the tests of that host use it.
   CoopLobbyInProcess: Boolean = False;
@@ -217,8 +227,6 @@ function CoopClientLoading: Boolean;
 function CoopRoomReadyToStart: Boolean;
 // Guest: the campaign was asked for (CoopSendServerStart).
 function CoopServerStartSent: Boolean;
-procedure CoopKeepMenuRoom;
-function CoopTakeKeptRoom: Boolean;
 // Leaving the game: the server this game started is still running (its player is asked whether
 // to stop it), and stopping it: its administrator's /stop, the process ended if it lingers.
 function CoopAskStopOwnServer: Boolean;
@@ -461,6 +469,7 @@ uses
   aScript,
   CoopCommands,
   CoopDialogs,
+  CoopRules,
   CoopFilms,
   CoopHotSeat,
   CoopEndings,
@@ -758,9 +767,6 @@ var
   // p8-launch: a server's administrator asked for the new campaign (cmServerStart); its main menu
   // opens the new game screen.
   ServerStartAsked: Boolean = False;
-  // A guest whose lobby goes to its own new game screen to set the server's galaxy: the main menu
-  // keeps its room, and reopens the lobby when it comes back.
-  KeepMenuRoom: Boolean = False;
   // Guest: the server's room is a new campaign's with every ranger chosen (its roster); the
   // campaign was asked for.
   RosterFull: Boolean = False;
@@ -777,6 +783,9 @@ var
   ViewPlace: array[0..MaxHumanPlayers - 1] of TCoopRoomPlace;
   ViewTimer: Integer = 0;
   ViewKnown: Boolean = False;
+  // p9-settings: the game's settings (CoopRules), the host's and as last published.
+  RoomRules: TCoopRuleValues;
+  ViewRules: TCoopRuleValues;
   RoomRefusals: Integer = 0;
   RoomRefusalReason: Integer = 0;
   RoomChanges: Integer = 0;
@@ -902,6 +911,7 @@ begin
   ViewOwn := -1;
   ViewTimer := 0;
   ViewKnown := False;
+  ViewRules := DefaultCoopRules;
   for I := 0 to High(ViewPlace) do
     ViewPlace[I] := Default(TCoopRoomPlace);
 end;
@@ -982,8 +992,6 @@ var
   I: Integer;
 begin
   CoopContinuePending := False;
-  if KeepMenuRoom then
-    Exit;
   // A server leaves no room: back in its main menu it opens a new one, unless the one it has is
   // still a new campaign's that no game was made of (its guests stay).
   if CoopServerMode then
@@ -1005,7 +1013,6 @@ begin
   RoomRoster := '';
   RosterFull := False;
   StartSent := False;
-  CoopServerSetup := False;
   Slot := -1;
   RequestedSlot := 0;
   ReconnectAt := 0;
@@ -1503,19 +1510,66 @@ begin
   Result := False;
 end;
 
-function RoomSettingText(const Key: UnicodeString; Value: Integer): UnicodeString;
+function CoopRoomSettingCaption(const Key: UnicodeString): UnicodeString;
+var
+  Index: Integer;
 begin
+  Index := CoopRuleIndex(Key);
+  if Key = CoopRoomSettingTimer then
+    Result := LocalizedText('Coop.TurnTime')
+  else if Key = CoopRoomSettingPlayers then
+    Result := LocalizedText('Coop.Players')
+  else if Index = CoopRuleCapsuleDays then
+    Result := LocalizedText('Coop.RuleCapsuleDays')
+  else if Index = CoopRuleCapsuleFee then
+    Result := LocalizedText('Coop.RuleCapsuleFee')
+  else if Index = CoopRuleCapsuleCall then
+    Result := LocalizedText('Coop.RuleCapsuleCall')
+  else if Index = CoopRuleCustom then
+    Result := LocalizedText('FormGameSet2.Extended.Button')
+  else if (Index >= CoopRuleFirstOption) and (Index <= CoopRuleLastOption) then
+    Result := LocalizedText('FormGameSet2.Extended.ParameterNames.' + CoopRule(Index).Caption)
+  else if (Index >= CoopRuleLevels) and (Index < CoopRuleLevels + 8) then
+    Result := LocalizedText('FormGameSet2.Common.Level')
+  else
+    Result := Key;
+end;
+
+function CoopRoomSettingValueText(const Key: UnicodeString; Value: Integer): UnicodeString;
+var
+  Index: Integer;
+begin
+  Index := CoopRuleIndex(Key);
   if Key = CoopRoomSettingTimer then
   begin
-    if Value > 0 then
-      Result := LocalizedText('Coop.TurnTime') + ': ' + IntToStr(Value div 60) + ' ' + LocalizedText('Coop.Minutes')
+    if Value <= 0 then
+      Result := LocalizedText('Coop.TurnTimeOff')
+    else if Value mod 60 = 0 then
+      Result := IntToStr(Value div 60) + ' ' + LocalizedText('Coop.Minutes')
+    else if Value < 60 then
+      Result := IntToStr(Value) + ' ' + LocalizedText('Coop.Seconds')
     else
-      Result := LocalizedText('Coop.TurnTime') + ': ' + LocalizedText('Coop.TurnTimeOff');
+      Result := IntToStr(Value div 60) + ' ' + LocalizedText('Coop.Minutes') + ' ' + IntToStr(Value mod 60) + ' '
+          + LocalizedText('Coop.Seconds');
   end
-  else if Key = CoopRoomSettingPlayers then
-    Result := LocalizedText('Coop.Players') + ' ' + IntToStr(Value)
+  else if Index = CoopRuleCapsuleFee then
+    Result := IntToStr(Value) + '%'
+  else if Index = CoopRuleCapsuleCall then
+    Result := 'x' + IntToStr(Value)
+  else if Index = CoopRuleCustom then
+  begin
+    if Value <> 0 then
+      Result := LocalizedText('FormGameSet2.Extended.On')
+    else
+      Result := LocalizedText('FormGameSet2.Extended.Off');
+  end
   else
-    Result := Key + ' ' + IntToStr(Value);
+    Result := IntToStr(Value);
+end;
+
+function RoomSettingText(const Key: UnicodeString; Value: Integer): UnicodeString;
+begin
+  Result := CoopRoomSettingCaption(Key) + ': ' + CoopRoomSettingValueText(Key, Value);
 end;
 
 // RoomState (p9-room): u32 revision, u8 places, u8 1 a loaded save's room (p7-save), u8 the first
@@ -1541,11 +1595,16 @@ begin
     Buffer.AddByte($FF)
   else
     Buffer.AddByte(Own);
-  Buffer.AddWord(2);
+  Buffer.AddWord(2 + CoopRuleCount);
   Buffer.AddWideStringZ(CoopRoomSettingTimer);
   Buffer.AddInt32(CoopTurnTimerSeconds);
   Buffer.AddWideStringZ(CoopRoomSettingPlayers);
   Buffer.AddInt32(RoomPlayers);
+  for I := 0 to CoopRuleCount - 1 do
+  begin
+    Buffer.AddWideStringZ(CoopRule(I).Key);
+    Buffer.AddInt32(RoomRules[I]);
+  end;
   for I := 0 to RoomPlayers - 1 do
   begin
     WriteRangerChoice(Buffer, RoomChoices[I]);
@@ -1563,12 +1622,57 @@ begin
   end;
 end;
 
+// A settings change is written into the chat of every copy (in its own language); no ready mark
+// goes with it. The difficulty is one line (its percent), the advanced adjustment's options one
+// line of their names, every other setting a line of its own.
+procedure WriteRoomSettingsChat(OldTimer, OldPlayers: Integer; const OldRules: TCoopRuleValues);
+var
+  I, Count: Integer;
+  Prefix, Names: UnicodeString;
+begin
+  Prefix := LocalizedText('Coop.RoomSettings') + ': ';
+  if OldTimer <> ViewTimer then
+    AddChatLine(Prefix + RoomSettingText(CoopRoomSettingTimer, ViewTimer));
+  if OldPlayers <> ViewPlaces then
+    AddChatLine(Prefix + RoomSettingText(CoopRoomSettingPlayers, ViewPlaces));
+  for I := CoopRuleLevels to CoopRuleLevels + 7 do
+    if OldRules[I] <> ViewRules[I] then
+    begin
+      AddChatLine(Prefix + LocalizedText('FormGameSet2.Common.Level') + ': '
+          + IntToStr(CoopRulesDifficultyPercent(ViewRules)) + '%');
+      Break;
+    end;
+  if OldRules[CoopRuleCustom] <> ViewRules[CoopRuleCustom] then
+    AddChatLine(Prefix + RoomSettingText(CoopRule(CoopRuleCustom).Key, ViewRules[CoopRuleCustom]));
+  Names := '';
+  Count := 0;
+  for I := CoopRuleFirstOption to CoopRuleLastOption do
+    if OldRules[I] <> ViewRules[I] then
+    begin
+      Inc(Count);
+      if Count <= 3 then
+      begin
+        if Names <> '' then
+          Names := Names + ', ';
+        Names := Names + CoopRoomSettingCaption(CoopRule(I).Key);
+      end;
+    end;
+  if Count > 3 then
+    Names := Names + ' (+' + IntToStr(Count - 3) + ')';
+  if Count > 0 then
+    AddChatLine(Prefix + LocalizedText('FormGameSet2.Extended.Button') + ': ' + Names);
+  for I := CoopRuleCapsuleDays to CoopRuleCapsuleCall do
+    if OldRules[I] <> ViewRules[I] then
+      AddChatLine(Prefix + LocalizedText('Coop.Capsule') + '. ' + RoomSettingText(CoopRule(I).Key, ViewRules[I]));
+end;
+
 procedure ReadRoomState(Buffer: TBufEC);
 var
-  I, Count, First, Own, Settings, Value, OldTimer, OldPlayers: Integer;
+  I, Count, First, Own, Settings, Value, OldTimer, OldPlayers, Index: Integer;
   Key, Name: UnicodeString;
   Flags: Byte;
   Place: TCoopRoomPlace;
+  OldRules: TCoopRuleValues;
 begin
   ViewRevision := Buffer.GetUInt32;
   Count := Buffer.GetByte;
@@ -1583,6 +1687,7 @@ begin
     Own := -1;
   OldTimer := ViewTimer;
   OldPlayers := ViewPlaces;
+  OldRules := ViewRules;
   ViewPlaces := Count;
   ViewFirst := First;
   ViewOwn := Own;
@@ -1591,8 +1696,11 @@ begin
   begin
     Key := Buffer.ReadWideString;
     Value := Buffer.GetInt32;
+    Index := CoopRuleIndex(Key);
     if Key = CoopRoomSettingTimer then
-      ViewTimer := Value;
+      ViewTimer := Value
+    else if (Index >= 0) and ValidCoopRuleValue(Index, Value) then
+      ViewRules[Index] := Value;
   end;
   for I := 0 to High(ViewPlace) do
     ViewPlace[I] := Default(TCoopRoomPlace);
@@ -1607,12 +1715,8 @@ begin
     Place.Host := Flags and RoomFlagHost <> 0;
     ViewPlace[I] := Place;
   end;
-  // A settings change is written into the chat of every copy (in its own language); no ready
-  // mark goes with it.
-  if ViewKnown and (OldTimer <> ViewTimer) then
-    AddChatLine(LocalizedText('Coop.RoomSettings') + ': ' + RoomSettingText(CoopRoomSettingTimer, ViewTimer));
-  if ViewKnown and (OldPlayers <> ViewPlaces) then
-    AddChatLine(LocalizedText('Coop.RoomSettings') + ': ' + RoomSettingText(CoopRoomSettingPlayers, ViewPlaces));
+  if ViewKnown then
+    WriteRoomSettingsChat(OldTimer, OldPlayers, OldRules);
   ViewKnown := True;
   // A guest: its place may have moved (its own change), its choice is the room's.
   if (CoopRole = crClient) and (Own >= 0) and (Slot >= 0) then
@@ -1724,11 +1828,26 @@ end;
 // A settings change of the room's administrator: 0 done, else a RoomRefused reason.
 function ApplyRoomSetting(const Key: UnicodeString; Value: Integer): Integer;
 var
-  I: Integer;
+  I, Index: Integer;
 begin
   if not MenuRoom or (CoopRole <> crHost) then
     Exit(rrNotNow);
-  if Key = CoopRoomSettingTimer then
+  Index := CoopRuleIndex(Key);
+  if Index >= 0 then
+  begin
+    // The galaxy and the capsule are a new campaign's (a save keeps its own).
+    if not RoomOpenForChanges then
+      Exit(rrNotNow);
+    if not ValidCoopRuleValue(Index, Value) then
+      Exit(rrInvalid);
+    RoomRules[Index] := Value;
+    case Index of
+      CoopRuleCapsuleDays: CoopNewCapsuleDays := Value;
+      CoopRuleCapsuleFee: CoopNewCapsuleFeePercent := Value;
+      CoopRuleCapsuleCall: CoopNewCapsuleCallFactor := Value;
+    end;
+  end
+  else if Key = CoopRoomSettingTimer then
   begin
     if (Value < 0) or (Value > 3600) then
       Exit(rrInvalid);
@@ -1756,13 +1875,29 @@ begin
   Result := 0;
 end;
 
+// The administrator's settings, in order, as one change: published once; the first refused stops
+// it (those before it stay).
+function ApplyRoomSettings(const Keys: array of UnicodeString; const Values: array of Integer): Integer;
+var
+  I: Integer;
+begin
+  Result := 0;
+  for I := 0 to High(Keys) do
+  begin
+    Result := ApplyRoomSetting(Keys[I], Values[I]);
+    if Result <> 0 then
+      Exit;
+  end;
+end;
+
 // RoomChange client -> host: u8 kind; rcChoice: the choice (WriteRangerChoice); rcReady: u8 1 ready;
-// rcPlace: u8 the place; rcSetting: str key, i32 value (the administrator's).
+// rcPlace: u8 the place; rcSetting: u16 count, each str key and i32 value (the administrator's).
 procedure HostRoomChange(Peer: TCoopPeer; Payload: TBufEC);
 var
-  Kind, Index, Value, Reason: Integer;
+  Kind, Index, Value, Reason, I: Integer;
   Choice: TCoopRangerChoice;
-  Key: UnicodeString;
+  Keys: array of UnicodeString;
+  Values: array of Integer;
 begin
   if not Peer.Welcomed or (Peer.Slot < 0) or (Peer.Slot >= MaxHumanPlayers) then
     Exit;
@@ -1826,13 +1961,21 @@ begin
       end;
     rcSetting:
       begin
-        Key := Payload.ReadWideString;
-        Value := Payload.GetInt32;
+        Value := Payload.GetWord;
+        if Value > 2 * CoopRuleCount then
+          raise Exception.Create('invalid room settings');
+        SetLength(Keys, Value);
+        SetLength(Values, Value);
+        for I := 0 to Value - 1 do
+        begin
+          Keys[I] := Payload.ReadWideString;
+          Values[I] := Payload.GetInt32;
+        end;
         if not (CoopServerMode and Peer.Admin) then
           SendRoomRefused(Peer, Kind, rrNotAdmin)
         else
         begin
-          Reason := ApplyRoomSetting(Key, Value);
+          Reason := ApplyRoomSettings(Keys, Values);
           if Reason <> 0 then
             SendRoomRefused(Peer, Kind, Reason)
           else
@@ -1900,27 +2043,42 @@ begin
   end;
 end;
 
-procedure CoopRoomChangeSetting(const Key: UnicodeString; Value: Integer);
+procedure CoopRoomChangeSettings(const Keys: array of UnicodeString; const Values: array of Integer);
 var
   Buffer: TBufEC;
+  I: Integer;
 begin
+  if Length(Keys) = 0 then
+    Exit;
   // The host is its room's administrator: its change applies at once.
   if (CoopRole = crHost) and MenuRoom then
   begin
-    if ApplyRoomSetting(Key, Value) = 0 then
-      PublishRoster
-    else
+    I := ApplyRoomSettings(Keys, Values);
+    if I <> 0 then
+    begin
       Inc(RoomRefusals);
+      RoomRefusalReason := I;
+    end;
+    PublishRoster;
     Exit;
   end;
   Buffer := TBufEC.Create;
   try
-    Buffer.AddWideStringZ(Key);
-    Buffer.AddInt32(Value);
+    Buffer.AddWord(Length(Keys));
+    for I := 0 to High(Keys) do
+    begin
+      Buffer.AddWideStringZ(Keys[I]);
+      Buffer.AddInt32(Values[I]);
+    end;
     SendRoomChange(rcSetting, Buffer);
   finally
     Buffer.Free;
   end;
+end;
+
+procedure CoopRoomChangeSetting(const Key: UnicodeString; Value: Integer);
+begin
+  CoopRoomChangeSettings([Key], [Value]);
 end;
 
 function CoopRoomRevision: Cardinal;
@@ -1952,11 +2110,16 @@ begin
 end;
 
 function CoopRoomSetting(const Key: UnicodeString): Integer;
+var
+  Index: Integer;
 begin
+  Index := CoopRuleIndex(Key);
   if Key = CoopRoomSettingTimer then
     Result := ViewTimer
   else if Key = CoopRoomSettingPlayers then
     Result := ViewPlaces
+  else if Index >= 0 then
+    Result := ViewRules[Index]
   else
     Result := 0;
 end;
@@ -3654,6 +3817,16 @@ begin
     NewGameSettingsConfig.Clear;
     NewGameSettingsConfig.LoadFromTextFileWithEncodingProbe(PWideChar(FileName), True);
   end;
+  // p9-settings: the galaxy is the room's as everyone saw it, whatever the file says; its new game
+  // screen opens on it.
+  WriteCoopRules(RoomRules);
+  NewGameSettingsConfig.SaveTextFile(PWideChar(FileName), True, False);
+  CoopNewCapsuleDays := RoomRules[CoopRuleCapsuleDays];
+  CoopNewCapsuleFeePercent := RoomRules[CoopRuleCapsuleFee];
+  CoopNewCapsuleCallFactor := RoomRules[CoopRuleCapsuleCall];
+  LogGameMessage(gllInfo, 'net', Format('Server: the campaign''s settings: difficulty %d%%, advanced adjustment %d, capsule %d days, fee %d%%, call x%d',
+      [CoopRulesDifficultyPercent(RoomRules), RoomRules[CoopRuleCustom], CoopNewCapsuleDays, CoopNewCapsuleFeePercent,
+      CoopNewCapsuleCallFactor]));
   ServerStartAsked := True;
   LogGameMessage(gllInfo, 'net', Format('Server: the administrator (peer %d) makes the campaign, settings %d bytes',
       [Peer.Id, Size]));
@@ -3705,11 +3878,6 @@ begin
   Result := StartSent;
 end;
 
-procedure CoopKeepMenuRoom;
-begin
-  KeepMenuRoom := True;
-end;
-
 function CoopAskStopOwnServer: Boolean;
 begin
   Result := CoopOwnServer and (CoopRole = crClient) and CoopOwnServerRunning;
@@ -3722,12 +3890,6 @@ begin
     CoopSendChat('/stop');
   CoopStopOwnServer(AdminDropMs + 3000);
   CoopOwnServer := False;
-end;
-
-function CoopTakeKeptRoom: Boolean;
-begin
-  Result := KeepMenuRoom;
-  KeepMenuRoom := False;
 end;
 
 // Guest: what the server's command did, as a chat line in this copy's language.
@@ -6505,6 +6667,18 @@ begin
     MenuRoom := True;
     RoomPlayers := EnsureRange(CoopNewGamePlayers, 2, MaxHumanPlayers);
     LogGameMessage(gllInfo, 'net', Format('Server room for a new campaign: %d rangers', [RoomPlayers]));
+  end;
+  // p9-settings: a room's game settings start from this copy's last new game (a server launched
+  // by the lobby has its creator's newgame.txt); a save's capsule rules are its galaxy's.
+  if (CoopRole = crHost) and MenuRoom then
+  begin
+    RoomRules := ReadCoopRules;
+    if ContinueRoom and (Galaxy <> nil) then
+    begin
+      RoomRules[CoopRuleCapsuleDays] := Galaxy.CoopCapsuleDays;
+      RoomRules[CoopRuleCapsuleFee] := Galaxy.CoopCapsuleFeePercent;
+      RoomRules[CoopRuleCapsuleCall] := Galaxy.CoopCapsuleCallFactor;
+    end;
   end;
   Started := True;
   Peers := TList.Create;

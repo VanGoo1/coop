@@ -533,12 +533,6 @@ begin
   case ShowCoopLobby(Self) of
     1: NewGameClicked(Sender);
     4: LoadGameClicked(Sender);   // a saved game for the LAN room (p7-save)
-    5:
-      begin
-        // The server's campaign: the new game screen sets only its galaxy (p8-launch).
-        CoopServerSetup := True;
-        NewGameClicked(Sender);
-      end;
   end;
 end;
 

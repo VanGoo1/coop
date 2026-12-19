@@ -252,6 +252,12 @@ type
     // the Terron's conversion) ended the game for every human; its EndGame number. Saved.
     CoopGameOver: Boolean;
     CoopGameOverReason: Integer;
+    // Co-op rescue capsule rules of this game (the lobby room's, checklist p9-settings): days until
+    // the rescuers come, their fee in percent of the ranger's money, the factor of "call now".
+    // A new galaxy takes the CoopNewCapsule* values; saved at the end of the co-op block.
+    CoopCapsuleDays: Integer;
+    CoopCapsuleFeePercent: Integer;
+    CoopCapsuleCallFactor: Integer;
     // Co-op: stars that the last Galaxy.NextDay left out because a human other than the
     // active player is there (TStar, not owned). Like the player's star they are simulated
     // after the orders: ProcessPlayerStarTurn calls RunDeferredHumanStars. Saved in the
@@ -1151,6 +1157,9 @@ begin
   GameEndReason := gerDefault;
   HumanPlayers := TList.Create;
   CoopTeamJournal := TList.Create;
+  CoopCapsuleDays := CoopNewCapsuleDays;
+  CoopCapsuleFeePercent := CoopNewCapsuleFeePercent;
+  CoopCapsuleCallFactor := CoopNewCapsuleCallFactor;
   DeferredHumanStars := TList.Create;
   PreparedDeferredStars := TList.Create;
   for I := 0 to 8 do
@@ -3772,6 +3781,10 @@ begin
   // DECISIONS.md 2026-12-15 (CoopHails): the hails each human answers after the day.
   for I := 0 to HumanPlayers.Count - 1 do
     SaveCoopHails(Buffer, TPlayer(HumanPlayers[I]));
+  // Checklist p9-settings: the rescue capsule's rules of this game.
+  Buffer.AddInt32(CoopCapsuleDays);
+  Buffer.AddInt32(CoopCapsuleFeePercent);
+  Buffer.AddInt32(CoopCapsuleCallFactor);
 end;
 
 // Checklist p6-owner: each script's owner in Scripts order (the human's ship id, 0 for a script
@@ -4581,6 +4594,18 @@ begin
   if not Buffer.IsAtEnd then
     for I := 0 to HumanPlayers.Count - 1 do
       LoadCoopHails(Buffer, TPlayer(HumanPlayers[I]));
+  // Saves made before p9-settings have the rules every game had then.
+  CoopCapsuleDays := CoopCapsuleRescueDays;
+  CoopCapsuleFeePercent := CoopCapsuleRescueFeePercent;
+  CoopCapsuleCallFactor := CoopCapsuleCallFeeFactor;
+  if not Buffer.IsAtEnd then
+  begin
+    CoopCapsuleDays := Buffer.GetInt32;
+    CoopCapsuleFeePercent := Buffer.GetInt32;
+    CoopCapsuleCallFactor := Buffer.GetInt32;
+    if not ValidCoopCapsuleRules(CoopCapsuleDays, CoopCapsuleFeePercent, CoopCapsuleCallFactor) then
+      raise EAbort.Create('Err in human players load: capsule rules');
+  end;
   // Stage 48 refreshed only the active player's star (the global Galaxy is not set during
   // the load, so TStar.RefreshMovementStepParameters cannot see the other humans).
   for I := 0 to HumanPlayers.Count - 1 do

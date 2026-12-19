@@ -2,8 +2,8 @@
 # window opens on place 2, its administrator's. Its ranger is set by clicks on the window's own
 # panels (a Feyan, the mercenary, the second portrait, leadership for trading, the seventh item for
 # the first); the room has it. No ready switch for the administrator, Next disabled until the
-# guest (net-window-client.txt) is ready and the room has 2 places. Next opens the new game
-# screen, back to the room while the server makes the galaxy, and the campaign has both rangers.
+# guest (net-window-client.txt) is ready and the room has 2 places. Next asks the server for the
+# campaign (the room's settings), and the campaign has both rangers.
 # run-net.ps1 -Lobby -LaunchServer -HostArgs '--coop-owner-idle=30' -HostScript tools/coop/autotest/net-window-host.txt -ClientScript tools/coop/autotest/net-window-client.txt -TimeoutSeconds 1200
 waitfor screen=mainmenu timeout=180
 waitfor idle
@@ -35,9 +35,6 @@ waitfor net:roomplaces == 2 timeout=30
 waitfor net:roomfull == 1 timeout=30
 waitfor idle
 shot ready
-click Ok
-waitfor screen=newgame timeout=60
-waitfor idle
 click Ok
 waitfor net:applied >= 1 timeout=400
 waitfor idle

@@ -2,31 +2,39 @@ unit fCoopRoom;
 
 {$I GameOptions.inc}
 
-// The lobby's room window (checklist p9-window; DECISIONS.md 2026-12-16 "The real lobby"). It is
-// the new game screen with the same layout from the game's data: the player's own ranger on its
-// own panels (PanelChar: name, race, career, portrait; PanelSkills: starting skills and
-// equipment), the room's places where the difficulty panel is (portrait, name, race, career, and
-// ready, administrator or no link), a "Ready" switch where Iron Will is (no Iron Will in a network
-// game), and Next for the administrator, which goes on to the galaxy's settings. The window reads
-// the room only from its messages (CoopRoomPlace), the same on every guest, and sends its changes
-// as RoomChange: the ranger as it changes (the name once typed), the ready mark, a free place
-// clicked. A save's room keeps the lobby's dialog until p9-continue; so does the in-process host.
+// The lobby's room window (checklists p9-window, p9-settings; DECISIONS.md 2026-12-16 "The real
+// lobby", 2026-12-19). It is the new game screen with the same layout from the game's data, in two
+// parts. "Ranger": the player's own ranger on its own panels (PanelChar: name, race, career,
+// portrait; PanelSkills: starting skills and equipment), the room's places where the difficulty
+// panel is (portrait, name, race, career, and ready, administrator or no link), a "Ready" switch
+// where Iron Will is (no Iron Will in a network game). "Game": the game's settings, the
+// administrator's, seen by all: the difficulty panel (PanelLevels) in its place, its advanced
+// adjustment (PanelExtended, a page of its own as in the original), and a panel of the room's own:
+// places, turn time, the rescue capsule's rules. The places move to the left there. On a small
+// screen tabs at the top switch the two parts; a wide one shows both side by side. Next of the
+// administrator asks the server for the campaign once every guest is ready.
+//
+// The window reads the room only from its messages (CoopRoomPlace, CoopRoomSetting), the same on
+// every guest, and sends its changes as RoomChange: the ranger as it changes (the name once typed),
+// the ready mark, a free place clicked, the administrator's settings once it stops changing them
+// (a difficulty preset's eight values as one change). A guest's settings controls follow the room:
+// it cannot change them. A save's room keeps the lobby's dialog until p9-continue; so does the
+// in-process host.
 
 interface
 
 uses GI_MessageLoop;
 
 // The room window over Parent, for a guest of a new campaign's room. Name: the lobby's ranger
-// name; FromRoom: back from the new game screen, the ranger as the room has it. The result: 2 the
-// player left the room, 3 the campaign's first snapshot came, 5 the administrator goes on to set
-// the galaxy (CoopServerSetup).
-function ShowCoopRoom(Parent: TMessageLoopGI; const Name: WideString; FromRoom: Boolean): Integer;
+// name. The result: 2 the player left the room, 3 the campaign's first snapshot came.
+function ShowCoopRoom(Parent: TMessageLoopGI; const Name: WideString): Integer;
 
 implementation
 
 uses
-  Classes, SysUtils, Types, aConst, aGalaxyStruct, CoopSession, EC_Str, GameInput, Globals, GlobalsV,
-  GR_Main, GI_Main, GI_Window, GI_GraphButton, GI_Label, GI_Image, GI_Panel, GI_Edit, fGameSettings2;
+  Classes, SysUtils, Types, Math, aConst, aGalaxyStruct, aMyFunction, CoopRules, CoopSession, EC_Str, EC_Struct,
+  GameInput, Globals, GlobalsV, GR_Main, GI_Main, GI_Window, GI_GraphButton, GI_Label, GI_Image,
+  GI_Panel, GI_Edit, GI_CountBar, fGameSettings2;
 
 const
   PlacesHeight = 212;
@@ -34,14 +42,39 @@ const
   CardGap = 6;
   FaceWidth = 99;
   FaceHeight = 110;
-  // A typed name goes to the room once the player stops typing for this long.
+  // The room's own settings panel under the places on the "Game" part.
+  RulesHeight = 340;
+  RulesPadding = 16;
+  SliderWidth = 199;
+  // A typed name goes to the room once the player stops typing for this long; so do the
+  // administrator's settings once it stops changing them.
   NameSettleMs = 700;
+  SettingSettleMs = 350;
   RefusalShownMs = 6000;
+  // A screen this much wider than 1024 shows both parts side by side, each moved half of it out.
+  WideExtraWidth = 500;
+  WideShift = 245;
+  // The turn timer's slider: seconds at each position (0: no limit).
+  TimerSteps: array[0..14] of Integer = (0, 30, 60, 90, 120, 180, 240, 300, 420, 600, 900, 1200, 1800, 2700, 3600);
 
 type
+  TRowKind = (rowLevel, rowCustom, rowOption, rowSlider);
+
+  // A setting of the room and its control in this window. Applied: the control's value as the room
+  // has it (or as this administrator sent it); LastRaw: as it was last seen, for the settle time.
+  TSettingRow = record
+    Key: UnicodeString;
+    Kind: TRowKind;
+    Group: Integer;
+    Control: WideString;
+    Slider: TCountBarGI;
+    ValueLabel: TLabelGI;
+    Shown, Applied, LastRaw, Room: Integer;
+    Known: Boolean;
+  end;
+
   TfCoopRoom = class(TfGameSettings2)
     LobbyName: WideString;
-    FromRoom: Boolean;
     Places: TPanelGI;
     PlaceButtons: array[0..MaxHumanPlayers - 1] of TGraphButtonGI;
     Faces: array[0..MaxHumanPlayers - 1] of TImageGI;
@@ -49,6 +82,22 @@ type
     Status: TLabelGI;
     ReadyImage: TImageGI;
     ReadyLabel: TLabelGI;
+    // p9-settings: the parts, the room's own settings panel.
+    Wide: Boolean;
+    Page: Integer;
+    ExtendedOpen: Boolean;
+    PlacesRangerAt, PlacesGameAt: TPoint;
+    TabRanger, TabGame: TGraphButtonGI;
+    Rules: TPanelGI;
+    CustomLabel: TLabelGI;
+    OpenButton: TGraphButtonGI;
+    Hint: TLabelGI;
+    Rows: array of TSettingRow;
+    Applying: Boolean;
+    LevelsDirty: Boolean;
+    LastEditAt: QWord;
+    AdminShown: Integer;
+    CustomShown: Integer;
     // The choice this window last sent (or found in the room).
     Sent: TCoopRangerChoice;
     NameShown: WideString;
@@ -62,6 +111,10 @@ type
     procedure InitializeLayout; override;
     procedure OnOpen; override;
     procedure ProcessCallbackTimers; override;
+    procedure BuildRules;
+    function AddRuleRow(const Key: UnicodeString; Minimum, Maximum, Y: Integer; const Help: WideString): Integer;
+    function NewButton(Owner: TObjectGI; const Name: WideString; Source: TGraphButtonGI; const Caption: WideString): TGraphButtonGI;
+    procedure ShowPage;
     function NameEdit: TEditGI;
     function OwnReady: Boolean;
     function CurrentChoice: TCoopRangerChoice;
@@ -69,6 +122,22 @@ type
     procedure SendChoice(NameSettled: Boolean);
     procedure RefreshPlaces;
     procedure RefreshControls;
+    function RowRaw(Index: Integer): Integer;
+    function RowValue(Index, Raw: Integer): Integer;
+    function RowRawOf(Index, Value: Integer): Integer;
+    procedure SetRowRaw(Index, Raw: Integer);
+    procedure ShowRowValue(Index: Integer);
+    procedure ApplyRoomSettings(Force: Boolean);
+    procedure SendSettings(Now: QWord; Settled: Boolean);
+    procedure RefreshSettingsControls;
+    procedure SaveNewGameSettings;
+    procedure RuleSliderChanged(Sender: TObjectGI);
+    procedure RoomLevelClicked(Sender: TObjectGI);
+    procedure RoomPresetClicked(Sender: TObjectGI);
+    procedure RoomCustomClicked(Sender: TObjectGI);
+    procedure TabClicked(Sender: TObjectGI);
+    procedure OpenExtendedClicked(Sender: TObjectGI);
+    procedure CloseExtendedClicked(Sender: TObjectGI);
     procedure ReadyMouseDown(Sender: TObjectGI; KeyState: Cardinal; Point: TPoint);
     procedure ReadyMouseEnter(Sender: TObjectGI);
     procedure ReadyMouseLeave(Sender: TObjectGI);
@@ -108,10 +177,52 @@ begin
   Result := (Own >= 0) and CoopRoomPlace(Own).Ready;
 end;
 
+// A button in the look of one of the screen's own (the advanced adjustment's group buttons).
+function TfCoopRoom.NewButton(Owner: TObjectGI; const Name: WideString; Source: TGraphButtonGI;
+    const Caption: WideString): TGraphButtonGI;
+
+  function PathOf(Image: TImageGI): WideString;
+  begin
+    if Image = nil then
+      Result := ''
+    else
+      Result := Image.GetImagePath;
+  end;
+
+begin
+  Result := TGraphButtonGI.Create(Owner);
+  Result.SetName(Name);
+  Result.SetKind(Source.Kind);
+  if PathOf(Source.ImageNormal) <> '' then Result.SetImageNormalPath(PathOf(Source.ImageNormal));
+  if PathOf(Source.ImageNormalActive) <> '' then Result.SetImageNormalActivePath(PathOf(Source.ImageNormalActive));
+  if PathOf(Source.ImageDown) <> '' then Result.SetImageDownPath(PathOf(Source.ImageDown));
+  if PathOf(Source.ImageDownActive) <> '' then Result.SetImageDownActivePath(PathOf(Source.ImageDownActive));
+  if PathOf(Source.ImageDisabled) <> '' then Result.SetImageDisabledPath(PathOf(Source.ImageDisabled));
+  if PathOf(Source.ImageDisabledActive) <> '' then Result.SetImageDisabledActivePath(PathOf(Source.ImageDisabledActive));
+  Result.NormalOffset := Source.NormalOffset;
+  Result.NormalActiveOffset := Source.NormalActiveOffset;
+  Result.DownOffset := Source.DownOffset;
+  Result.DownActiveOffset := Source.DownActiveOffset;
+  Result.DisabledOffset := Source.DisabledOffset;
+  Result.DisabledActiveOffset := Source.DisabledActiveOffset;
+  Result.EnterSound := Source.EnterSound;
+  Result.LeaveSound := Source.LeaveSound;
+  Result.ClickSound := Source.ClickSound;
+  Result.CaptionOffsets := Source.CaptionOffsets;
+  Result.CaptionColors := Source.CaptionColors;
+  Result.CaptionShadowColors := Source.CaptionShadowColors;
+  Result.CaptionAlignX := Source.CaptionAlignX;
+  Result.CaptionAlignY := Source.CaptionAlignY;
+  Result.SetSize(Source.ClientSize);
+  Result.SetCaptionFontName(RangerFontName);
+  Result.SetCaption(Caption);
+  Result.SetDepth(5);
+end;
+
 procedure TfCoopRoom.InitializeLayout;
 var
   Origin: TPoint;
-  I: Integer;
+  I, J: Integer;
   Owner: TObjectGI;
 
   function TextLabel(Name: WideString; Font: WideString): TLabelGI;
@@ -124,13 +235,38 @@ var
     Result.SetDepth(5);
   end;
 
+  procedure Shift(const PanelName: WideString; DX: Integer);
+  begin
+    with GetByName(PanelName) do
+      SetPosition(Classes.Point(LocalPosition.X + DX, LocalPosition.Y));
+  end;
+
 begin
   inherited InitializeLayout;
   GetByName('MainPanel').KeyDownCallback := RoomKeyDown;
   (GetByName('Ok') as TGraphButtonGI).UpCallback := NextClicked;
   (GetByName('Cancel') as TGraphButtonGI).UpCallback := LeaveClicked;
-  // The places take the difficulty panel's corner; the game's settings come with p9-settings.
-  Origin := GetByName('PanelLevels').LocalPosition;
+  // The parts: side by side on a wide screen (the ranger's to the left, the game's to the right),
+  // else one at a time. The places are above the starting bonuses on the ranger's part, at the top
+  // of the left column on the game's.
+  Wide := ExtraScreenWidth >= WideExtraWidth;
+  if Wide then
+  begin
+    Shift('PanelChar', -WideShift);
+    Shift('PanelSkills', -WideShift);
+    Shift('PanelLevels', WideShift);
+    PlacesRangerAt := GetByName('PanelLevels').LocalPosition;
+    PlacesRangerAt.X := PlacesRangerAt.X - 2 * WideShift;
+    PlacesGameAt := PlacesRangerAt;
+  end
+  else
+  begin
+    PlacesRangerAt := GetByName('PanelLevels').LocalPosition;
+    with GetByName('PanelChar') do
+      PlacesGameAt := Classes.Point(LocalPosition.X + (ClientSize.X - GetByName('PanelLevels').ClientSize.X) div 2,
+          PlacesRangerAt.Y);
+  end;
+  Origin := PlacesRangerAt;
   Places := TPanelGI.Create(GetByName('MainPanel'));
   Places.SetName('RoomPlaces');
   Places.SetPosition(Origin);
@@ -195,11 +331,204 @@ begin
   ReadyLabel.LeftButtonDownCallback := ReadyMouseDown;
   ReadyLabel.MouseEnterCallback := ReadyMouseEnter;
   ReadyLabel.MouseLeaveCallback := ReadyMouseLeave;
+  // The game's settings follow the room: a guest's clicks on them change nothing (the help texts
+  // still show), the administrator's go to the room.
+  for I := 1 to 4 do
+  begin
+    for J := 0 to 7 do
+      with GetByName('Level' + IntToStr(I) + '_' + IntToStr(J)) as TGraphButtonGI do
+      begin
+        UpCallback := RoomLevelClicked;
+        DownCallback := RoomLevelClicked;
+      end;
+    with GetByName('Level' + IntToStr(I)) as TGraphButtonGI do
+    begin
+      UpCallback := RoomPresetClicked;
+      DownCallback := RoomPresetClicked;
+    end;
+  end;
+  with GetByName('ButExtended') as TGraphButtonGI do
+  begin
+    UpCallback := RoomCustomClicked;
+    DownCallback := RoomCustomClicked;
+  end;
+  (GetByName('ButCloseExt') as TGraphButtonGI).UpCallback := CloseExtendedClicked;
+  BuildRules;
+  if not Wide then
+  begin
+    TabRanger := NewButton(GetByName('MainPanel'), 'RoomTabRanger', GetByName('ButGroup0') as TGraphButtonGI,
+        LocalizedText('Coop.Ranger'));
+    TabGame := NewButton(GetByName('MainPanel'), 'RoomTabGame', GetByName('ButGroup0') as TGraphButtonGI,
+        LocalizedText('Coop.TabGame'));
+    TabRanger.SetPosition(Classes.Point(GameScreenWidth div 2 - TabRanger.ClientSize.X - 6, 10));
+    TabGame.SetPosition(Classes.Point(GameScreenWidth div 2 + 6, 10));
+    TabRanger.UserValue := 0;
+    TabGame.UserValue := 1;
+    TabRanger.UpCallback := TabClicked;
+    TabRanger.DownCallback := TabClicked;
+    TabGame.UpCallback := TabClicked;
+    TabGame.DownCallback := TabClicked;
+    TabRanger.SetDepth(50);
+    TabGame.SetDepth(50);
+  end;
+end;
+
+// The room's own settings: places, turn time, the rescue capsule; the advanced adjustment's state
+// with a button to its page; for a guest, who changes them.
+procedure TfCoopRoom.BuildRules;
+var
+  I, Width: Integer;
+  Title: TLabelGI;
+begin
+  SetLength(Rows, CoopRuleCount + 2);
+  for I := 0 to CoopRuleCount - 1 do
+  begin
+    Rows[I] := Default(TSettingRow);
+    Rows[I].Key := CoopRule(I).Key;
+    Rows[I].Group := CoopRule(I).Group;
+    Rows[I].Control := CoopRule(I).Control;
+    case CoopRule(I).Kind of
+      crkLevel: Rows[I].Kind := rowLevel;
+      crkCustom: Rows[I].Kind := rowCustom;
+      crkOption: Rows[I].Kind := rowOption;
+    else
+      Rows[I].Kind := rowSlider;
+    end;
+  end;
+  Rows[CoopRuleCount] := Default(TSettingRow);
+  Rows[CoopRuleCount].Key := CoopRoomSettingPlayers;
+  Rows[CoopRuleCount].Kind := rowSlider;
+  Rows[CoopRuleCount + 1] := Default(TSettingRow);
+  Rows[CoopRuleCount + 1].Key := CoopRoomSettingTimer;
+  Rows[CoopRuleCount + 1].Kind := rowSlider;
+  Width := GetByName('PanelLevels').ClientSize.X;
+  Rules := TPanelGI.Create(GetByName('MainPanel'));
+  Rules.SetName('RoomRules');
+  if Wide then
+    Rules.SetPosition(Classes.Point(GetByName('PanelLevels').LocalPosition.X, PlacesGameAt.Y + PlacesHeight + 8))
+  else
+    Rules.SetPosition(Classes.Point(PlacesGameAt.X, PlacesGameAt.Y + PlacesHeight + 8));
+  Rules.SetSize(Classes.Point(Width, RulesHeight));
+  Rules.SetDepth(45);
+  with TWindowGI.Create(Rules) do
+  begin
+    SetDepth(20);
+    SetConfigPath('Style.Window.' + GiResourceSuffix + 'Simple');
+    SetSize(Rules.ClientSize);
+    UpdateAutoGeometry;
+  end;
+  Title := TLabelGI.Create(Rules);
+  Title.SetName('RoomRulesTitle');
+  Title.SetFontName(RangerFontName);
+  Title.SetPosition(Classes.Point(RulesPadding, 14));
+  Title.SetSize(Classes.Point(Width - 2 * RulesPadding, 18));
+  Title.SetTextAlignX(taxCenter);
+  Title.SetTextColor(CurrentPixelFormat.PackRgbBytes(97, 149, 168));
+  Title.SetText(WideUpperCase(LocalizedText('Coop.RoomSettings')));
+  Title.SetDepth(5);
+  AddRuleRow(CoopRoomSettingPlayers, 2, MaxHumanPlayers, 46, LocalizedText('Coop.PlayersHelp'));
+  AddRuleRow(CoopRoomSettingTimer, 0, High(TimerSteps), 80, LocalizedText('Coop.TurnTimeHelp'));
+  Title := TLabelGI.Create(Rules);
+  Title.SetName('RoomRulesCapsule');
+  Title.SetFontName(RangerFontName);
+  Title.SetPosition(Classes.Point(RulesPadding, 124));
+  Title.SetSize(Classes.Point(Width - 2 * RulesPadding, 18));
+  Title.SetTextAlignX(taxCenter);
+  Title.SetTextColor(CurrentPixelFormat.PackRgbBytes(97, 149, 168));
+  Title.SetText(WideUpperCase(LocalizedText('Coop.Capsule')));
+  Title.SetDepth(5);
+  AddRuleRow(CoopRule(CoopRuleCapsuleDays).Key, CoopRule(CoopRuleCapsuleDays).Minimum,
+      CoopRule(CoopRuleCapsuleDays).Maximum, 152, LocalizedText('Coop.RuleCapsuleDaysHelp'));
+  AddRuleRow(CoopRule(CoopRuleCapsuleFee).Key, CoopRule(CoopRuleCapsuleFee).Minimum,
+      CoopRule(CoopRuleCapsuleFee).Maximum, 186, LocalizedText('Coop.RuleCapsuleFeeHelp'));
+  AddRuleRow(CoopRule(CoopRuleCapsuleCall).Key, CoopRule(CoopRuleCapsuleCall).Minimum,
+      CoopRule(CoopRuleCapsuleCall).Maximum, 220, LocalizedText('Coop.RuleCapsuleCallHelp'));
+  OpenButton := NewButton(Rules, 'RoomRulesOpen', GetByName('ButReset') as TGraphButtonGI, LocalizedText('Coop.RulesOpen'));
+  OpenButton.SetKind(gbkNormal);
+  OpenButton.SetPosition(Classes.Point(Width - RulesPadding - OpenButton.ClientSize.X, 270));
+  OpenButton.UpCallback := OpenExtendedClicked;
+  OpenButton.HelpText := LocalizedText('Coop.RulesOpenHelp');
+  CustomLabel := TLabelGI.Create(Rules);
+  CustomLabel.SetName('RoomRulesCustom');
+  CustomLabel.SetFontName(NormalFontName);
+  CustomLabel.SetPosition(Classes.Point(RulesPadding, 270));
+  CustomLabel.SetSize(Classes.Point(OpenButton.LocalPosition.X - RulesPadding - 8, OpenButton.ClientSize.Y));
+  CustomLabel.SetTextAlignX(taxLeft);
+  CustomLabel.SetTextAlignY(tayCenterEx);
+  CustomLabel.SetTextColor(CurrentPixelFormat.PackRgbBytes(205, 205, 205));
+  CustomLabel.HelpText := LocalizedText('FormGameSet2.Extended.HelpButton');
+  CustomLabel.SetDepth(5);
+  Hint := TLabelGI.Create(Rules);
+  Hint.SetName('RoomRulesHint');
+  Hint.SetFontName(RangerFontName);
+  Hint.SetPosition(Classes.Point(RulesPadding, RulesHeight - 34));
+  Hint.SetSize(Classes.Point(Width - 2 * RulesPadding, 18));
+  Hint.SetTextAlignX(taxCenter);
+  Hint.SetTextColor(CurrentPixelFormat.PackRgbBytes(97, 149, 168));
+  Hint.SetDepth(5);
+end;
+
+// A setting with a slider in the look of the advanced adjustment's: its name and value at the
+// left, the slider at the right.
+function TfCoopRoom.AddRuleRow(const Key: UnicodeString; Minimum, Maximum, Y: Integer; const Help: WideString): Integer;
+var
+  Slider: TCountBarGI;
+  ValueLabel: TLabelGI;
+begin
+  Result := 0;
+  while Rows[Result].Key <> Key do
+    Inc(Result);
+  ValueLabel := TLabelGI.Create(Rules);
+  ValueLabel.SetName('RoomSetLabel_' + Key);
+  ValueLabel.SetFontName(NormalFontName);
+  ValueLabel.SetPositionModeW(False);
+  ValueLabel.SetPosition(Classes.Point(RulesPadding, Y));
+  ValueLabel.SetSize(Classes.Point(Rules.ClientSize.X - 2 * RulesPadding - SliderWidth - 8, 20));
+  ValueLabel.SetTextAlignX(taxLeft);
+  ValueLabel.SetTextAlignY(tayCenterEx);
+  ValueLabel.SetTextColor(CurrentPixelFormat.PackRgbBytes(205, 205, 205));
+  ValueLabel.HelpText := Help;
+  ValueLabel.SetDepth(5);
+  Slider := TCountBarGI.Create(Rules);
+  Slider.SetPositionModeW(False);
+  Slider.SetSize(Classes.Point(SliderWidth, 20));
+  TObjectGI(Slider).SetPosition(Classes.Point(Rules.ClientSize.X - RulesPadding - SliderWidth, Y));
+  Slider.DecreaseButton.SetKind(gbkDisable);
+  Slider.DecreaseButton.SetImageNormalPath('GI,Bm.FormOptions2.2TrackLeftN');
+  Slider.DecreaseButton.SetImageNormalActivePath('GI,Bm.FormOptions2.2TrackLeftA');
+  Slider.DecreaseButton.SetImageDownPath('GI,Bm.FormOptions2.2TrackLeftD');
+  Slider.DecreaseButton.SetImageDisabledPath('GI,Bm.FormOptions2.2TrackLeftH');
+  Slider.DecreaseButton.EnterSound := 'Sound.ButtonEnter';
+  Slider.DecreaseButton.LeaveSound := 'Sound.ButtonLeave';
+  Slider.DecreaseButton.ClickSound := 'Sound.ButtonClick';
+  Slider.IncreaseButton.SetKind(gbkDisable);
+  Slider.IncreaseButton.SetImageNormalPath('GI,Bm.FormOptions2.2TrackRightN');
+  Slider.IncreaseButton.SetImageNormalActivePath('GI,Bm.FormOptions2.2TrackRightA');
+  Slider.IncreaseButton.SetImageDownPath('GI,Bm.FormOptions2.2TrackRightD');
+  Slider.IncreaseButton.SetImageDisabledPath('GI,Bm.FormOptions2.2TrackRightH');
+  Slider.IncreaseButton.EnterSound := 'Sound.ButtonEnter';
+  Slider.IncreaseButton.LeaveSound := 'Sound.ButtonLeave';
+  Slider.IncreaseButton.ClickSound := 'Sound.ButtonClick';
+  Slider.MarkerImage.SetImagePath('GI,Bm.FormOptions2.2TrackUp');
+  Slider.MarkerImage.SetSize(Slider.MarkerImage.GetContentSize);
+  Slider.MarkerImage.SetOrigin(HalfPoint(Slider.MarkerImage.ClientSize));
+  Slider.AfterThumbImage.SetImagePath('GI,Bm.FormOptions2.2TrackLeft');
+  Slider.BeforeThumbImage.SetImagePath('GI,Bm.FormOptions2.2TrackRight');
+  Slider.ThumbButton.SetImageNormalPath('GI,Bm.FormOptions2.2TrackPol');
+  Slider.ThumbButton.SetImageNormalActivePath('GI,Bm.FormOptions2.2TrackPol');
+  Slider.ThumbButton.SetImageDownPath('GI,Bm.FormOptions2.2TrackPol');
+  Slider.UpdateLayout;
+  Slider.SetRange(Minimum, Maximum);
+  Slider.SetPositionInternal(Minimum);
+  Slider.SetName('RoomSet_' + Key);
+  Slider.UserValue := Result;
+  Slider.SetDepth(5);
+  Slider.PositionChangedCallback := RuleSliderChanged;
+  Rows[Result].Slider := Slider;
+  Rows[Result].ValueLabel := ValueLabel;
 end;
 
 procedure TfCoopRoom.OnOpen;
-var
-  Own: Integer;
 begin
   inherited OnOpen;
   if AutoApplyTimer <> nil then
@@ -211,30 +540,61 @@ begin
   IronWill := False;
   IronWillImage.SetActive(False);
   IronWillLabel.SetActive(False);
-  GetByName('PanelLevels').SetActive(False);
-  GetByName('PanelExtended').SetActive(False);
   // The ranger's own choices start from the player's last new game (newgame.txt), its name from
-  // the lobby; back from the new game screen, as the room has them.
+  // the lobby; the game's settings are the room's.
   PlayerNameEdited := True;
-  Own := CoopRoomOwnPlace;
   Sent := Default(TCoopRangerChoice);
-  if Own >= 0 then
-    Sent := CoopRoomPlace(Own).Choice;
-  if FromRoom and (Sent.Name <> '') and ValidCoopRangerChoice(Sent) then
-    ApplyChoice(Sent)
-  else
-  begin
-    NameEdit.SetText(LobbyName);
-    PlayerNameChanged(nil);
-  end;
+  if CoopRoomOwnPlace >= 0 then
+    Sent := CoopRoomPlace(CoopRoomOwnPlace).Choice;
+  NameEdit.SetText(LobbyName);
+  PlayerNameChanged(nil);
   NameShown := NameEdit.Text;
   NameChangedAt := 0;
   RefusalsSeen := CoopRoomRefusals;
   ShownRevision := High(Cardinal);
   ShownReady := -1;
   ShownStatus := '#';
+  AdminShown := -1;
+  CustomShown := -1;
+  Page := 0;
+  ExtendedOpen := False;
+  ApplyRoomSettings(True);
+  ShowPage;
   RefreshPlaces;
   RefreshControls;
+  RefreshSettingsControls;
+end;
+
+// The parts as the screen and the tabs have them; the advanced adjustment's page over all.
+procedure TfCoopRoom.ShowPage;
+var
+  Ranger, Game: Boolean;
+begin
+  Ranger := not ExtendedOpen and (Wide or (Page = 0));
+  Game := not ExtendedOpen and (Wide or (Page = 1));
+  GetByName('PanelExtended').SetActive(ExtendedOpen);
+  GetByName('PanelChar').SetActive(Ranger);
+  GetByName('PanelSkills').SetActive(Ranger);
+  GetByName('PanelLevels').SetActive(Game);
+  Rules.SetActive(Game);
+  Places.SetActive(not ExtendedOpen);
+  if Ranger then
+    Places.SetPosition(PlacesRangerAt)
+  else
+    Places.SetPosition(PlacesGameAt);
+  if TabRanger <> nil then
+  begin
+    TabRanger.SetActive(not ExtendedOpen);
+    TabGame.SetActive(not ExtendedOpen);
+    TabRanger.SetDown(Page = 0);
+    TabGame.SetDown(Page = 1);
+  end;
+  with GetByName('MainPanel') do
+  begin
+    UpdateAbsolutePosition;
+    UpdateSubtreeHitBounds;
+    Invalidate;
+  end;
 end;
 
 function TfCoopRoom.CurrentChoice: TCoopRangerChoice;
@@ -410,7 +770,7 @@ begin
   Ok := GetByName('Ok') as TGraphButtonGI;
   if Admin then
   begin
-    Ok.HelpText := LocalizedText('FormGameSet2.Common.HelpOk');
+    Ok.HelpText := LocalizedText('Coop.StartHelp');
     Ok.SetDisabled(not Valid or not CoopRoomReadyToStart);
   end
   else
@@ -433,6 +793,227 @@ begin
     ShownStatus := Text;
     Status.SetTextColor(CurrentPixelFormat.PackRgbBytes(97, 149, 168));
     Status.SetText(Text);
+  end;
+end;
+
+// A setting's control value now.
+function TfCoopRoom.RowRaw(Index: Integer): Integer;
+var
+  OldGroup: Integer;
+begin
+  case Rows[Index].Kind of
+    rowLevel:
+      Result := DifficultyLevels[Rows[Index].Group];
+    rowCustom:
+      Result := Ord((GetByName('ButExtended') as TGraphButtonGI).Down);
+    rowOption:
+      begin
+        OldGroup := ActiveExtendedGroup;
+        ActiveExtendedGroup := Rows[Index].Group;
+        try
+          try
+            Result := GetExtendedOptionValue(Rows[Index].Control);
+          except
+            Result := Rows[Index].Applied;
+          end;
+        finally
+          ActiveExtendedGroup := OldGroup;
+        end;
+      end;
+  else
+    Result := Rows[Index].Slider.Position;
+  end;
+end;
+
+// The room's value of a control value, and back: the same but for the turn timer's steps.
+function TfCoopRoom.RowValue(Index, Raw: Integer): Integer;
+begin
+  if Rows[Index].Key = CoopRoomSettingTimer then
+    Result := TimerSteps[EnsureRange(Raw, 0, High(TimerSteps))]
+  else
+    Result := Raw;
+end;
+
+function TfCoopRoom.RowRawOf(Index, Value: Integer): Integer;
+var
+  I: Integer;
+begin
+  Result := Value;
+  if Rows[Index].Key = CoopRoomSettingTimer then
+  begin
+    Result := 0;
+    for I := 1 to High(TimerSteps) do
+      if Abs(TimerSteps[I] - Value) < Abs(TimerSteps[Result] - Value) then
+        Result := I;
+  end;
+end;
+
+procedure TfCoopRoom.SetRowRaw(Index, Raw: Integer);
+var
+  OldGroup: Integer;
+begin
+  Applying := True;
+  try
+    case Rows[Index].Kind of
+      rowLevel:
+        begin
+          DifficultyLevels[Rows[Index].Group] := Raw;
+          LevelsDirty := True;
+        end;
+      rowCustom:
+        (GetByName('ButExtended') as TGraphButtonGI).SetDown(Raw <> 0);
+      rowOption:
+        begin
+          OldGroup := ActiveExtendedGroup;
+          ActiveExtendedGroup := Rows[Index].Group;
+          try
+            SetExtendedOptionValue(Rows[Index].Control, Raw);
+          finally
+            ActiveExtendedGroup := OldGroup;
+          end;
+        end;
+    else
+      Rows[Index].Slider.SetPosition(Raw);
+    end;
+  finally
+    Applying := False;
+  end;
+end;
+
+procedure TfCoopRoom.ShowRowValue(Index: Integer);
+begin
+  with Rows[Index] do
+    if ValueLabel <> nil then
+      ValueLabel.SetText(CoopRoomSettingCaption(Key) + ' ' + TextHighlightColorTag
+          + CoopRoomSettingValueText(Key, Shown) + EndColorTag);
+end;
+
+procedure TfCoopRoom.RuleSliderChanged(Sender: TObjectGI);
+var
+  Index: Integer;
+begin
+  Index := Sender.UserValue;
+  if (Index < 0) or (Index > High(Rows)) or Applying then
+    Exit;
+  Rows[Index].Shown := RowValue(Index, TCountBarGI(Sender).Position);
+  ShowRowValue(Index);
+end;
+
+// The room's settings into the controls: those it changed (all when Force: a refusal, the first
+// time). The administrator's own change not sent yet stays as it is: it goes to the room later.
+procedure TfCoopRoom.ApplyRoomSettings(Force: Boolean);
+var
+  I, Value, Raw, Current: Integer;
+  Admin: Boolean;
+begin
+  Admin := CoopRoomOwnAdmin;
+  LevelsDirty := False;
+  for I := 0 to High(Rows) do
+  begin
+    Value := CoopRoomSetting(Rows[I].Key);
+    if not Force and Rows[I].Known and (Value = Rows[I].Room) then
+      Continue;
+    Rows[I].Room := Value;
+    Rows[I].Known := True;
+    Raw := RowRawOf(I, Value);
+    Current := RowRaw(I);
+    if Force or not Admin or (Current = Rows[I].Applied) then
+    begin
+      if Current <> Raw then
+        SetRowRaw(I, Raw);
+      Rows[I].Applied := Raw;
+      Rows[I].LastRaw := Raw;
+      Rows[I].Shown := Value;
+      ShowRowValue(I);
+    end;
+  end;
+  if LevelsDirty then
+  begin
+    RefreshDifficultyHelp;
+    RefreshDifficulty;
+    LevelsDirty := False;
+  end;
+end;
+
+// The administrator's changes go to the room once it has stopped making them (Settled: at once);
+// a guest's controls go back to the room's values.
+procedure TfCoopRoom.SendSettings(Now: QWord; Settled: Boolean);
+var
+  I, Raw, Count: Integer;
+  Keys: array of UnicodeString;
+  Values: array of Integer;
+begin
+  if not CoopRoomOwnAdmin then
+  begin
+    LevelsDirty := False;
+    for I := 0 to High(Rows) do
+      if Rows[I].Known and (RowRaw(I) <> Rows[I].Applied) then
+        SetRowRaw(I, Rows[I].Applied);
+    if LevelsDirty then
+    begin
+      RefreshDifficultyHelp;
+      RefreshDifficulty;
+      LevelsDirty := False;
+    end;
+    Exit;
+  end;
+  for I := 0 to High(Rows) do
+  begin
+    Raw := RowRaw(I);
+    if Raw <> Rows[I].LastRaw then
+    begin
+      Rows[I].LastRaw := Raw;
+      LastEditAt := Now;
+    end;
+  end;
+  if not Settled and (Now - LastEditAt < SettingSettleMs) then
+    Exit;
+  Count := 0;
+  SetLength(Keys, Length(Rows));
+  SetLength(Values, Length(Rows));
+  for I := 0 to High(Rows) do
+    if Rows[I].Known and (Rows[I].LastRaw <> Rows[I].Applied) then
+    begin
+      Keys[Count] := Rows[I].Key;
+      Values[Count] := RowValue(I, Rows[I].LastRaw);
+      Rows[I].Applied := Rows[I].LastRaw;
+      Inc(Count);
+    end;
+  if Count = 0 then
+    Exit;
+  SetLength(Keys, Count);
+  SetLength(Values, Count);
+  CoopRoomChangeSettings(Keys, Values);
+end;
+
+// Who may change the settings, and the advanced adjustment's state in the room's panel.
+procedure TfCoopRoom.RefreshSettingsControls;
+var
+  Admin: Boolean;
+  I, Custom: Integer;
+begin
+  Admin := CoopRoomOwnAdmin;
+  if Ord(Admin) <> AdminShown then
+  begin
+    AdminShown := Ord(Admin);
+    for I := 0 to High(Rows) do
+      if Rows[I].Slider <> nil then
+        Rows[I].Slider.SetHitTestDisabled(not Admin);
+    for I := 0 to 2 do
+      if ExtendedGroupPanels[I] <> nil then
+        ExtendedGroupPanels[I].SetHitTestDisabled(not Admin);
+    GetByName('ButReset').SetActive(Admin);
+    if Admin then
+      Hint.SetText('')
+    else
+      Hint.SetText(LocalizedText('Coop.RulesAdmin'));
+  end;
+  Custom := Ord((GetByName('ButExtended') as TGraphButtonGI).Down);
+  if Custom <> CustomShown then
+  begin
+    CustomShown := Custom;
+    CustomLabel.SetText(CoopRoomSettingCaption(CoopRule(CoopRuleCustom).Key) + ' ' + TextHighlightColorTag
+        + CoopRoomSettingValueText(CoopRule(CoopRuleCustom).Key, Custom) + EndColorTag);
   end;
 end;
 
@@ -470,13 +1051,83 @@ begin
       RefusalText := LocalizedText('Coop.CommandRefused');
     end;
     RefusalUntil := Now + RefusalShownMs;
+    // A refused setting: the controls show the room's again.
+    ApplyRoomSettings(True);
   end;
   if CoopRoomRevision <> ShownRevision then
   begin
     ShownRevision := CoopRoomRevision;
     RefreshPlaces;
+    ApplyRoomSettings(False);
   end;
+  SendSettings(Now, False);
   RefreshControls;
+  RefreshSettingsControls;
+end;
+
+// The administrator's newgame.txt as it asks for the campaign: its ranger and the room's settings,
+// as the new game screen's Ok saves them; the server makes the galaxy of the room's settings.
+procedure TfCoopRoom.SaveNewGameSettings;
+var
+  I: Integer;
+  Values: TCoopRuleValues;
+begin
+  NewGameSettingsConfig.SetOrAddParam('Name', TrimWideString(NameEdit.Text));
+  NewGameSettingsConfig.SetOrAddParam('Race', OwnerInfo[RaceToOwner(PlayerRace)].InternalName);
+  NewGameSettingsConfig.SetOrAddParam('Char', IntToStr(CharacterPreset));
+  NewGameSettingsConfig.SetOrAddParam('Face', IntToStr(CaptainPortraitIndex));
+  NewGameSettingsConfig.SetOrAddParam('Skill1', IntToStr(Ord(StartingSkills[0])));
+  NewGameSettingsConfig.SetOrAddParam('Skill2', IntToStr(Ord(StartingSkills[1])));
+  NewGameSettingsConfig.SetOrAddParam('Item1', IntToStr(StartingItemChoices[0]));
+  NewGameSettingsConfig.SetOrAddParam('Item2', IntToStr(StartingItemChoices[1]));
+  for I := 0 to CoopRuleCount - 1 do
+    Values[I] := CoopRoomSetting(CoopRule(I).Key);
+  WriteCoopRules(Values);
+  NewGameSettingsConfig.SaveTextFile(PWideChar(GetGameUserDirectory + 'newgame.txt'), True, False);
+end;
+
+procedure TfCoopRoom.RoomLevelClicked(Sender: TObjectGI);
+begin
+  if CoopRoomOwnAdmin then
+    DifficultyComponentClicked(Sender)
+  else
+    RefreshDifficulty;
+end;
+
+procedure TfCoopRoom.RoomPresetClicked(Sender: TObjectGI);
+begin
+  if CoopRoomOwnAdmin then
+    DifficultyPresetClicked(Sender)
+  else
+    RefreshDifficulty;
+end;
+
+procedure TfCoopRoom.RoomCustomClicked(Sender: TObjectGI);
+var
+  Index: Integer;
+begin
+  Index := CoopRuleCustom;
+  if not CoopRoomOwnAdmin then
+    (GetByName('ButExtended') as TGraphButtonGI).SetDown(Rows[Index].Applied <> 0);
+end;
+
+procedure TfCoopRoom.TabClicked(Sender: TObjectGI);
+begin
+  Page := Sender.UserValue;
+  ShowPage;
+end;
+
+procedure TfCoopRoom.OpenExtendedClicked(Sender: TObjectGI);
+begin
+  ExtendedOpen := True;
+  RefreshExtendedGroup;
+  ShowPage;
+end;
+
+procedure TfCoopRoom.CloseExtendedClicked(Sender: TObjectGI);
+begin
+  ExtendedOpen := False;
+  ShowPage;
 end;
 
 procedure TfCoopRoom.ReadyMouseDown(Sender: TObjectGI; KeyState: Cardinal; Point: TPoint);
@@ -515,14 +1166,24 @@ end;
 
 procedure TfCoopRoom.NextClicked(Sender: TObjectGI);
 begin
+  if ExtendedOpen then
+  begin
+    CloseExtendedClicked(nil);
+    Exit;
+  end;
   if (GetByName('Ok') as TGraphButtonGI).Disabled then
     Exit;
   SendChoice(True);
   if CoopRoomOwnAdmin then
   begin
-    // The room is full: the galaxy is set on the new game screen, and the server makes it.
+    // The room is full: the server makes the campaign of the room's settings (its own changes
+    // go first).
     if CoopRoomReadyToStart then
-      RequestClose(5);
+    begin
+      SendSettings(GetTickCount64, True);
+      SaveNewGameSettings;
+      CoopSendServerStart;
+    end;
   end
   else if not OwnReady then
     CoopRoomSetReady(True);
@@ -530,7 +1191,10 @@ end;
 
 procedure TfCoopRoom.LeaveClicked(Sender: TObjectGI);
 begin
-  RequestClose(2);
+  if ExtendedOpen then
+    CloseExtendedClicked(nil)
+  else
+    RequestClose(2);
 end;
 
 procedure TfCoopRoom.RoomKeyDown(Sender: TObjectGI; Key: Cardinal);
@@ -543,7 +1207,7 @@ begin
     LeaveClicked(nil);
 end;
 
-function ShowCoopRoom(Parent: TMessageLoopGI; const Name: WideString; FromRoom: Boolean): Integer;
+function ShowCoopRoom(Parent: TMessageLoopGI; const Name: WideString): Integer;
 var
   Room: TfCoopRoom;
   Cursor: TCursorStateGI;
@@ -557,7 +1221,6 @@ begin
   try
     Room.ParentLoop := Parent;
     Room.LobbyName := Name;
-    Room.FromRoom := FromRoom;
     Room.InitializeFromConfig(UiStyleConfig, 'GameSettings', True);
     // The loader lays out the registered screens itself (fLoad); this one is not one of them.
     Room.InitializeLayout;
