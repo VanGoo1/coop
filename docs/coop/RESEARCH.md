@@ -3584,6 +3584,35 @@ longer filled; the dialog that waits for orders still lists recent lines.
 - Autotest: key name `SLASH`; `keydown <key>` / `keyup <key>` hold a key (for TAB). Tests that
   opened the chat with `key TAB` now use `key SLASH`. `net-chat-client.txt` checks the states,
   the triangle and the table (`client-table.png`).
+
+### The room's chat (2026-12-20, p9-chat, the lobby's part)
+
+- **Where.** `fCoopRoom` has a panel of its own (`RoomChat`) under the difficulty panel on the game's
+  part, as high as the room's settings panel beside it (on a wide screen under that panel, at the
+  right): the window frame of the room's other panels, the title `Coop.Chat`, the lines
+  (`RoomChatLines`, word wrap), the game's list scroll bar (`Style.ScrollBar.<suffix>PQS2`,
+  `RoomChatBar`) and the input line (`RoomChatInput`). It is not on the ranger's part (no room
+  there on a 1024 screen). Its lines are the copy's chat history: what guests write and the room's
+  settings changes (`WriteRoomSettingsChat`).
+- **Lines in view.** From the newest one (minus the lines scrolled back) up, as many as fit
+  wrapped (`GetRenderedLineCount`); scrolled to the first line, the room left takes the next ones.
+  The bar's range is the lines, its page the lines in view. The wheel over the panel scrolls a
+  line (`TfCoopRoom.ProcessMouseWheel`; the loop's own wheel goes to the settings page only).
+- **Keys.** The new game screen keeps the name's edit box in focus, so a "/" check for "no edit
+  box in focus" never fired: "/" goes to the chat whenever the chat is in view. Keys reach the
+  screen's `KeyDownCallback` (`BroadcastKeyDown`) before the focused control, so `RoomKeyDown`
+  takes Enter (send, keep the focus; an empty one or Esc leaves it) before it can mean Next.
+- **Before the galaxy.** `CoopRoomChatAvailable` (a room's guest with its slot, or the host)
+  lets `CoopSendChat` send before the client has a galaxy; the host names the speaker by its room
+  place (`RoomChoices`) while it has no galaxy.
+- **Cleared at the start.** `CoopClearChat` empties the history (not `net:chats`, which counts
+  every line): on the guest when its room window ends with the campaign's snapshot, on the host
+  when the room locks (`LockCoopRoom`) or a save's room starts (`cmServerStart`). The log says
+  "The room's N chat lines cleared". `net:chatlines`: lines in the history now.
+- Test: `net-window-*.txt`: the guest clicks the input line and writes, the creator presses "/"
+  and writes, Enter does not start the campaign, both have `net:chatlines == 0` in the game.
+  Scrolling (15 long lines, the bar's arrows) was checked once by screenshots
+  (`20261220-121807-net`).
 ## 5. MatrixGame.dll
 
 Sources: the port's `Robot.pas`, the decompilation's `Robot.pas`, the archived source

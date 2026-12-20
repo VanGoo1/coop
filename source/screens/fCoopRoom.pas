@@ -14,6 +14,11 @@ unit fCoopRoom;
 // screen tabs at the top switch the two parts; a wide one shows both side by side. Next of the
 // administrator asks the server for the campaign once every guest is ready.
 //
+// p9-chat: the room's chat is a panel of its own under the difficulty panel (the game's part): the
+// lines written in the room and its settings' changes, the game's own scroll bar, an input line
+// ("/" or a click puts it in focus, Enter sends and keeps it, Esc leaves it). What is written in
+// the room stays there: the history is cleared when the game begins (CoopClearChat).
+//
 // The window reads the room only from its messages (CoopRoomPlace, CoopRoomSetting), the same on
 // every guest, and sends its changes as RoomChange: the ranger as it changes (the name once typed),
 // the ready mark, a free place clicked, the administrator's settings once it stops changing them
@@ -40,7 +45,7 @@ implementation
 uses
   Classes, SysUtils, Types, Math, aConst, aGalaxy, aGalaxyStruct, aMyFunction, CoopRules, CoopSession, EC_Str, EC_Struct,
   GameInput, Globals, GlobalsV, GR_Main, GI_Main, GI_Window, GI_GraphButton, GI_Label, GI_Image,
-  GI_Panel, GI_Edit, GI_CountBar, fGameSettings2;
+  GI_Panel, GI_Edit, GI_CountBar, GI_ScrollBar, fGameSettings2;
 
 const
   PlacesHeight = 212;
@@ -62,6 +67,12 @@ const
   WideShift = 245;
   // The turn timer's slider: seconds at each position (0: no limit).
   TimerSteps: array[0..14] of Integer = (0, 30, 60, 90, 120, 180, 240, 300, 420, 600, 900, 1200, 1800, 2700, 3600);
+  // p9-chat: the room's chat panel.
+  ChatTop = 56;          // under the window's dotted line
+  ChatInputHeight = 22;
+  ChatWideHeight = 200;
+  VkSlash = $BF;         // the "/ ?" key (VK_OEM_2)
+  VkDivide = $6F;        // numeric keypad "/"
 
 type
   TRowKind = (rowLevel, rowCustom, rowOption, rowSlider);
@@ -117,6 +128,22 @@ type
     // p9-continue: a save's room that has not begun; its save's name and day.
     SaveRoom: Boolean;
     SaveLabel: TLabelGI;
+    // p9-chat: the room's chat. ChatBack: lines hidden under the newest one; ChatFirst, ChatShown:
+    // the lines in view; ChatTotalShown: CoopChatTotal when they were laid out.
+    Chat: TPanelGI;
+    ChatHistory: TLabelGI;
+    ChatBar: TScrollBarGI;
+    ChatInput: TEditGI;
+    ChatFit, ChatBack, ChatFirst, ChatShown, ChatTotalShown, ChatBackShown: Integer;
+    ChatSwallowUntil: QWord;
+    procedure BuildChat;
+    procedure RefreshChat(Force: Boolean);
+    procedure ChatBarChanged(Sender: TObjectGI);
+    procedure ChatHistoryDown(Sender: TObjectGI; KeyState: Cardinal; Point: TPoint);
+    function ChatAcceptChar(Sender: TObjectGI; Character: WideChar): Boolean;
+    function ChatFocused: Boolean;
+    procedure FocusChat;
+    procedure ProcessMouseWheel(KeyState: Cardinal; Point: TPoint; Delta: Integer); override;
     procedure InitializeLayout; override;
     procedure OnOpen; override;
     procedure ProcessCallbackTimers; override;
@@ -385,6 +412,7 @@ begin
   end;
   (GetByName('ButCloseExt') as TGraphButtonGI).UpCallback := CloseExtendedClicked;
   BuildRules;
+  BuildChat;
   if SaveRoom then
     MakeReady(Rules, RulesPadding, RulesHeight - 36);
   if not Wide and not SaveRoom then
@@ -526,6 +554,199 @@ begin
   end;
 end;
 
+// p9-chat: the room's chat under the difficulty panel, as high as the room's settings panel beside
+// it (on a wide screen, where that panel is under the difficulty, under it).
+procedure TfCoopRoom.BuildChat;
+var
+  Width, Height, BarWidth, HistoryHeight: Integer;
+  Title: TLabelGI;
+begin
+  Width := GetByName('PanelLevels').ClientSize.X;
+  Chat := TPanelGI.Create(GetByName('MainPanel'));
+  Chat.SetName('RoomChat');
+  if Wide then
+  begin
+    Height := ChatWideHeight;
+    Chat.SetPosition(Classes.Point(GetByName('PanelLevels').LocalPosition.X, Rules.LocalPosition.Y + RulesHeight + 8));
+  end
+  else
+  begin
+    Height := RulesHeight;
+    Chat.SetPosition(Classes.Point(GetByName('PanelLevels').LocalPosition.X, Rules.LocalPosition.Y));
+  end;
+  Chat.SetSize(Classes.Point(Width, Height));
+  Chat.SetDepth(45);
+  with TWindowGI.Create(Chat) do
+  begin
+    SetDepth(20);
+    SetConfigPath('Style.Window.' + GiResourceSuffix + 'Simple');
+    SetSize(Chat.ClientSize);
+    UpdateAutoGeometry;
+  end;
+  Title := TLabelGI.Create(Chat);
+  Title.SetName('RoomChatTitle');
+  Title.SetFontName(RangerFontName);
+  Title.SetPosition(Classes.Point(RulesPadding, 14));
+  Title.SetSize(Classes.Point(Width - 2 * RulesPadding, 18));
+  Title.SetTextAlignX(taxCenter);
+  Title.SetTextColor(CurrentPixelFormat.PackRgbBytes(97, 149, 168));
+  Title.SetText(WideUpperCase(LocalizedText('Coop.Chat')));
+  Title.SetDepth(5);
+  HistoryHeight := Height - ChatTop - ChatInputHeight - RulesPadding - 10;
+  // The game's own scroll bar (its lists' look) at the right of the lines.
+  ChatBar := TScrollBarGI.Create(Chat);
+  ChatBar.SetName('RoomChatBar');
+  ChatBar.SetOrientation(soVertical);
+  ChatBar.SetKindCalcMode(1);
+  ChatBar.SetConfigPath('Style.ScrollBar.' + GiResourceSuffix + 'PQS2');
+  ChatBar.UpdateSizeForOrientation;
+  BarWidth := ChatBar.ClientSize.X;
+  TObjectGI(ChatBar).SetPosition(Classes.Point(Width - RulesPadding - BarWidth, ChatTop));
+  ChatBar.SetSize(Classes.Point(BarWidth, HistoryHeight));
+  ChatBar.SetSmallChange(1);
+  ChatBar.SetDepth(5);
+  ChatBar.PositionChangedCallback := ChatBarChanged;
+  ChatHistory := TLabelGI.Create(Chat);
+  ChatHistory.SetName('RoomChatLines');
+  ChatHistory.SetFontName(NormalFontName);
+  ChatHistory.SetPosition(Classes.Point(RulesPadding, ChatTop));
+  ChatHistory.SetSize(Classes.Point(Width - 2 * RulesPadding - BarWidth - 6, HistoryHeight));
+  ChatHistory.SetWordWrapEnabled(True);
+  ChatHistory.SetTextAlignX(taxLeft);
+  ChatHistory.SetTextAlignY(tayBottom);
+  ChatHistory.SetDepth(5);
+  ChatHistory.LeftButtonDownCallback := ChatHistoryDown;
+  ChatFit := Max(1, HistoryHeight div Max(12, ChatHistory.GetLineHeight));
+  ChatInput := TEditGI.Create(Chat);
+  ChatInput.SetName('RoomChatInput');
+  ChatInput.SetPosition(Classes.Point(RulesPadding, Height - RulesPadding - ChatInputHeight));
+  ChatInput.SetSize(Classes.Point(Width - 2 * RulesPadding, ChatInputHeight));
+  ChatInput.SetFontName(NormalFontName);
+  ChatInput.SetTextColor(CurrentPixelFormat.PackRgbBytes(236, 246, 250));
+  ChatInput.SetBorderEnabled(True);
+  ChatInput.SetBorderLightColor(CurrentPixelFormat.PackRgbBytes(97, 149, 168));
+  ChatInput.SetBorderDarkColor(CurrentPixelFormat.PackRgbBytes(28, 52, 64));
+  ChatInput.MaxLength := CoopChatMaxLength;
+  ChatInput.ClearFocusOnEnter := False;
+  ChatInput.AcceptCharCallback := ChatAcceptChar;
+  ChatInput.HelpText := LocalizedText('Coop.ChatEmpty');
+  ChatInput.SetDepth(5);
+  ChatInput.SetText('');
+  ChatTotalShown := -1;
+  ChatBackShown := -1;
+end;
+
+// The lines from the newest in view (ChatBack from the end) back, as many as fit wrapped.
+procedure TfCoopRoom.RefreshChat(Force: Boolean);
+var
+  Count, Total, Last, I: Integer;
+  Text, Candidate: UnicodeString;
+begin
+  if Chat = nil then
+    Exit;
+  Count := CoopChatCount;
+  Total := CoopChatTotal;
+  if not Force and (Total = ChatTotalShown) and (ChatBack = ChatBackShown) then
+    Exit;
+  // New lines keep a scrolled view where it is.
+  if (ChatTotalShown >= 0) and (Total > ChatTotalShown) and (ChatBack > 0) then
+    Inc(ChatBack, Total - ChatTotalShown);
+  ChatBack := EnsureRange(ChatBack, 0, Max(0, Count - 1));
+  ChatTotalShown := Total;
+  ChatBackShown := ChatBack;
+  Last := Count - 1 - ChatBack;
+  ChatFirst := Last + 1;
+  Text := '';
+  for I := Last downto 0 do
+  begin
+    Candidate := CoopChatLine(I);
+    if Text <> '' then
+      Candidate := Candidate + #13#10 + Text;
+    ChatHistory.SetText(Candidate);
+    if (Text <> '') and (ChatHistory.GetRenderedLineCount > ChatFit) then
+      Break;
+    Text := Candidate;
+    ChatFirst := I;
+  end;
+  // Scrolled up to the first line: the room left at the bottom takes the next ones.
+  if ChatFirst = 0 then
+    while Last + 1 < Count do
+    begin
+      Candidate := Text + #13#10 + CoopChatLine(Last + 1);
+      ChatHistory.SetText(Candidate);
+      if ChatHistory.GetRenderedLineCount > ChatFit then
+        Break;
+      Text := Candidate;
+      Inc(Last);
+      Dec(ChatBack);
+      ChatBackShown := ChatBack;
+    end;
+  ChatShown := Last - ChatFirst + 1;
+  if Count = 0 then
+  begin
+    ChatHistory.SetTextColor(CurrentPixelFormat.PackRgbBytes(97, 149, 168));
+    Text := LocalizedText('Coop.ChatEmpty');
+  end
+  else
+    ChatHistory.SetTextColor(CurrentPixelFormat.PackRgbBytes(205, 205, 205));
+  ChatHistory.SetText(Text);
+  ChatBar.SetRange(0, Max(0, Count - 1));
+  ChatBar.SetPageSize(Max(1, ChatShown));
+  ChatBar.SetLargeChange(Max(1, ChatShown));
+  ChatBar.SetPositionInternal(Max(0, ChatFirst));
+  Chat.Invalidate;
+end;
+
+procedure TfCoopRoom.ChatBarChanged(Sender: TObjectGI);
+begin
+  ChatBack := Max(0, CoopChatCount - (ChatBar.Position + Max(1, ChatShown)));
+  RefreshChat(True);
+end;
+
+procedure TfCoopRoom.ChatHistoryDown(Sender: TObjectGI; KeyState: Cardinal; Point: TPoint);
+begin
+  FocusChat;
+end;
+
+// The character of the "/" key that put the input line in focus stays out of it.
+function TfCoopRoom.ChatAcceptChar(Sender: TObjectGI; Character: WideChar): Boolean;
+begin
+  Result := GetTickCount64 >= ChatSwallowUntil;
+  ChatSwallowUntil := 0;
+end;
+
+function TfCoopRoom.ChatFocused: Boolean;
+begin
+  Result := (ChatInput <> nil) and (FocusedControl = ChatInput);
+end;
+
+procedure TfCoopRoom.FocusChat;
+begin
+  if (Chat <> nil) and Chat.Active then
+    SetFocusedControl(ChatInput);
+end;
+
+procedure TfCoopRoom.ProcessMouseWheel(KeyState: Cardinal; Point: TPoint; Delta: Integer);
+var
+  P: TPoint;
+begin
+  if (Chat <> nil) and Chat.Active then
+  begin
+    P := Chat.ScreenToLogicalPoint(Point);
+    if (P.X >= Chat.AbsolutePosition.X) and (P.Y >= Chat.AbsolutePosition.Y)
+        and (P.X < Chat.AbsolutePosition.X + Chat.ClientSize.X) and (P.Y < Chat.AbsolutePosition.Y + Chat.ClientSize.Y) then
+    begin
+      if Delta > 0 then
+        Inc(ChatBack)
+      else if Delta < 0 then
+        Dec(ChatBack);
+      RefreshChat(True);
+      Exit;
+    end;
+  end;
+  inherited ProcessMouseWheel(KeyState, Point, Delta);
+end;
+
 // A setting with a slider in the look of the advanced adjustment's: its name and value at the
 // left, the slider at the right.
 function TfCoopRoom.AddRuleRow(const Key: UnicodeString; Minimum, Maximum, Y: Integer; const Help: WideString): Integer;
@@ -636,6 +857,9 @@ begin
   GetByName('PanelSkills').SetActive(Ranger);
   GetByName('PanelLevels').SetActive(Game);
   Rules.SetActive(Game);
+  Chat.SetActive(Game);
+  if not Game and ChatFocused then
+    SetFocusedControl(nil);
   Places.SetActive(not ExtendedOpen);
   if Ranger then
     Places.SetPosition(PlacesRangerAt)
@@ -1113,6 +1337,7 @@ begin
     RequestClose(3);
     Exit;
   end;
+  RefreshChat(False);
   if (CoopRole = crNone) or CoopJoinRefused then
   begin
     RequestClose(2);
@@ -1286,8 +1511,36 @@ end;
 
 procedure TfCoopRoom.RoomKeyDown(Sender: TObjectGI; Key: Cardinal);
 begin
+  // p9-chat: the chat's input line: Enter sends the line and keeps the focus, an empty one or Esc
+  // leaves it.
+  if ChatFocused then
+  begin
+    if Key = VK_RETURN then
+    begin
+      if Trim(ChatInput.Text) <> '' then
+      begin
+        CoopSendChat(ChatInput.Text);
+        ChatInput.SetText('');
+        ChatBack := 0;
+        RefreshChat(True);
+      end
+      else
+        SetFocusedControl(nil);
+    end
+    else if Key = VK_ESCAPE then
+      SetFocusedControl(nil);
+    Exit;
+  end;
   if IsVirtualKeyDown(VK_CONTROL) or IsVirtualKeyDown(VK_SHIFT) or IsVirtualKeyDown(VK_MENU) then
     Exit;
+  // "/" goes to the chat while it is in view, the name's edit box too (the screen keeps it in focus,
+  // and a name has no "/").
+  if ((Key = VkSlash) or (Key = VkDivide)) and (Chat <> nil) and Chat.Active then
+  begin
+    ChatSwallowUntil := GetTickCount64 + 200;
+    FocusChat;
+    Exit;
+  end;
   if Key = VK_RETURN then
     NextClicked(nil)
   else if Key = VK_ESCAPE then
@@ -1312,6 +1565,9 @@ begin
     // The loader lays out the registered screens itself (fLoad); this one is not one of them.
     Room.InitializeLayout;
     Result := Room.Run;
+    // p9-chat: the game begins; what was written in the room stays there.
+    if Result = 3 then
+      CoopClearChat;
   finally
     Parent.ChildLoop := nil;
     Room.Free;

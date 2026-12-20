@@ -3,6 +3,8 @@
 # own name back. It moves to the free place 3 and back by clicks on the places, sets its ranger on
 # the window's panels (a Peleng, the pirate, the third portrait, technics for accuracy, the treton
 # for the fuel tank) and marks itself ready. The campaign has its ranger as it chose it.
+# p9-chat: before it is ready it writes in the room's chat (the game's part, a click on its input
+# line); the game begins with the room's history cleared.
 waitfor screen=mainmenu timeout=180
 waitfor idle
 wait 5000
@@ -45,11 +47,22 @@ waitfor net:roomskills:1 == 23 && net:roomitems:1 == 1202 timeout=30
 assert net:roomreadyat:1 == 0
 assert net:roomrefused == 1
 shot room
+click RoomTabGame
+waitfor idle
+click RoomChatInput
+type Я тоже здесь
+key ENTER
+waitfor net:chatsent == 1 timeout=30
+waitfor idle
+shot guest-chat
+click RoomTabRanger
+waitfor idle
 click RoomReady
 waitfor net:roomreadyat:1 == 1 timeout=30
 waitfor net:applied >= 1 timeout=600
 waitfor idle
 shot game
+assert net:chatlines == 0
 assert humans == 2
 assert human == 1
 assert race 1 == 1

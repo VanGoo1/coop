@@ -414,9 +414,15 @@ function CoopLeaveCapturedPlanet(Screen: TObject): Boolean;
 const
   CoopChatMaxLength = 200;
 function CoopChatAvailable: Boolean;
+// The lobby's room (p9-chat): a guest of a room may chat before the game has a galaxy.
+function CoopRoomChatAvailable: Boolean;
 procedure CoopSendChat(const Text: UnicodeString);
 function CoopChatCount: Integer;
 function CoopChatLine(Index: Integer): UnicodeString;
+// Every chat line this copy got so far (the history keeps only the last ones).
+function CoopChatTotal: Integer;
+// The game begins: what was written in the room stays in the room.
+procedure CoopClearChat;
 // The game screen may show the chat panel now (not the main menu, not a load screen).
 function CoopChatPanelAllowed: Boolean;
 // "/" over a small dialog: the chat window, when the dialog is the wait for orders or the screen
@@ -1013,6 +1019,7 @@ function LockCoopRoom: Boolean;
 begin
   if not CoopRoomFull then Exit(False);
   RoomLocked := True;
+  CoopClearChat;
   CoopNewGamePlayers := RoomPlayers;
   Result := True;
 end;
@@ -3498,7 +3505,10 @@ function ChatSpeaker(Index: Integer; const Fallback: UnicodeString): UnicodeStri
 begin
   Result := Fallback;
   if (Galaxy <> nil) and (Index >= 0) and (Index < Galaxy.HumanPlayers.Count) then
-    Result := TPlayer(Galaxy.HumanPlayers[Index]).Name;
+    Result := TPlayer(Galaxy.HumanPlayers[Index]).Name
+  // A room with no galaxy yet: its places' names.
+  else if (Galaxy = nil) and MenuRoom and (Index >= 0) and (Index < MaxHumanPlayers) and (RoomChoices[Index].Name <> '') then
+    Result := RoomChoices[Index].Name;
   if Result = '' then
     Result := LocalizedText('Coop.Ranger') + ' ' + IntToStr(Index + 1);
 end;
@@ -3551,6 +3561,18 @@ end;
 function CoopChatAvailable: Boolean;
 begin
   Result := Started and (Galaxy <> nil) and ((CoopRole = crHost) or ((Server <> nil) and (Slot >= 0)));
+end;
+
+function CoopRoomChatAvailable: Boolean;
+begin
+  Result := Started and MenuRoom and ((CoopRole = crHost) or ((Server <> nil) and (Slot >= 0)));
+end;
+
+procedure CoopClearChat;
+begin
+  if Length(ChatLines) > 0 then
+    LogGameMessage(gllInfo, 'chat', Format('The room''s %d chat lines cleared: the game begins', [Length(ChatLines)]));
+  ChatLines := nil;
 end;
 
 { the players' table (p9-chat) }
@@ -3728,7 +3750,7 @@ var
   Payload: TBufEC;
 begin
   Clean := CleanChatText(Text);
-  if (Clean = '') or not CoopChatAvailable then
+  if (Clean = '') or not (CoopChatAvailable or CoopRoomChatAvailable) then
     Exit;
   Inc(ChatsSent);
   if CoopRole = crHost then
@@ -3753,6 +3775,11 @@ end;
 function CoopChatLine(Index: Integer): UnicodeString;
 begin
   Result := ChatLines[Index].Text;
+end;
+
+function CoopChatTotal: Integer;
+begin
+  Result := ChatsShown;
 end;
 
 { server administrator (checklist p8-admin) }
@@ -4142,6 +4169,7 @@ begin
     SaveRoomOpen := False;
     RoomLocked := True;
     GuestWait := False;
+    CoopClearChat;
     for I := 0 to Peers.Count - 1 do
       if TCoopPeer(Peers[I]).Welcomed then
         TCoopPeer(Peers[I]).NeedsSnapshot := True;
@@ -7692,6 +7720,8 @@ begin
   end
   else if Name = 'chats' then
     Value := ChatsShown
+  else if Name = 'chatlines' then
+    Value := Length(ChatLines)
   else if Name = 'chatpanel' then
     Value := CoopChatPanelState
   else if Name = 'playertable' then

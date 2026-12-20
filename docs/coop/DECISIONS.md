@@ -1311,5 +1311,8 @@ and has no place for a save's rangers or a chat; a new window would look foreign
   the link. It replaces the TAB chat window.
 - In the lobby's room the chat is a full panel of the room window, in its style (not
   semi-transparent), at the right under the difficulty panel. The room's lines are not carried
-  into the game: its history is cleared when the game starts.
+  into the game: its history is cleared when the game starts. Being under the difficulty panel, it
+  is on the room's game part only (the ranger's part has no room for it on a 1024 screen); the
+  room's settings changes stay in it as lines. "/" there goes to the chat even though the screen
+  keeps the name's box in focus.
 - The bot ranger (p9-bot) is put aside for now.

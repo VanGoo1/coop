@@ -4,6 +4,9 @@
 # the first); the room has it. No ready switch for the administrator, Next disabled until the
 # guest (net-window-client.txt) is ready and the room has 2 places. Next asks the server for the
 # campaign (the room's settings), and the campaign has both rangers.
+# p9-chat: the room's chat under the difficulty panel (the game's part): "/" puts its input line in
+# focus, Enter sends the line and does not start the campaign; the guest's line comes; the game
+# begins with the room's history cleared.
 # run-net.ps1 -Lobby -LaunchServer -HostArgs '--coop-owner-idle=30' -HostScript tools/coop/autotest/net-window-host.txt -ClientScript tools/coop/autotest/net-window-client.txt -TimeoutSeconds 1200
 waitfor screen=mainmenu timeout=180
 waitfor idle
@@ -19,6 +22,7 @@ waitfor net:roomslot == 2 timeout=60
 waitfor idle
 assert net:roomadmin == 1
 assert net:roomplaces == 3
+set c0 net:chats
 click RaceFei
 click Char2
 click FaceRight
@@ -34,11 +38,23 @@ room set players 2
 waitfor net:roomplaces == 2 timeout=30
 waitfor net:roomfull == 1 timeout=30
 waitfor idle
+click RoomTabGame
+waitfor idle
+key SLASH
+type Привет из комнаты
+key ENTER
+waitfor net:chatsent == 1 timeout=30
+set c1 $c0 + 2
+waitfor net:chats >= $c1 timeout=30        # the guest's line and this one, back from the server
+waitfor idle
+shot roomchat
+assert net:applied == 0
 shot ready
 click Ok
 waitfor net:applied >= 1 timeout=400
 waitfor idle
 shot game
+assert net:chatlines == 0
 assert humans == 2
 assert human == 2
 assert race 1 == 1
