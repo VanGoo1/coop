@@ -206,6 +206,8 @@ type
     procedure SaveSpaceImageState(SpaceImage: TSpaceImgGI);
     procedure SaveSpaceBackground;
     procedure DeferredEndTurn(Timer: PCallbackTimerGI; UserData: PtrInt);
+    function NetworkTurnStop: string;
+    procedure StandingTurnEnd;
     procedure CapsuleBeacon(Timer: PCallbackTimerGI; UserData: PtrInt);
     procedure EndTurnClicked(Sender: TObjectGI);
     procedure MapKeyDown(Sender: TObjectGI; Key: Cardinal);
@@ -1555,6 +1557,68 @@ begin
     DeferredEndTurnTimer := nil;
   end;
   EndTurnClicked(nil);
+end;
+
+// Co-op network client, at the end of a day's film in space: why its turn does not end by itself
+// ('' when it does). A long flight goes on by the original's rules (ShouldContinuePlayerTravel);
+// with standing orders (p10-standing) a ship that stands still or has arrived keeps its orders too,
+// and only what stopped a long flight in the original stops it: the player's break, a hail,
+// broken equipment, a pursuit below 25 % hull, a battle or an event of the day. (Until the
+// auto-pause of p10-stops, a battle stops it every day.)
+function TfStarMap.NetworkTurnStop: string;
+var
+  TipDue: Boolean;
+begin
+  if BreakRequested then
+    Exit('break');
+  // ShouldContinuePlayerTravel shows this tip once and stops for it.
+  TipDue := (GetPlayer.Order = soJumpHole) and not HasShownPlayerTip(18);
+  if ShouldContinuePlayerTravel then
+    Exit('');
+  if not CoopStandingOrders then
+    Exit('travel over');
+  // The first day in space after a take-off: the player has given no order in space yet.
+  if CoopLastOrdersDocked then
+    Exit('the take-off');
+  if TipDue then
+    Exit('a tip');
+  if Length(GetPlayer.CoopHails) > 0 then
+    Exit('a hail');
+  if GetPlayer.EquipmentBrokenThisTurn then
+    Exit('broken equipment');
+  if (GetPlayer.FollowTarget <> nil) and (GetPlayer.GetHullIntegrityPercent < 25) then
+    Exit('hull below 25 %');
+  if PlayerStar.PlayerCombatOccurred then
+    Exit('a battle');
+  if PlayerStar.InterruptLongTravel then
+    Exit('an event');
+  Result := '';
+end;
+
+// Co-op network client in order mode on its star map after the film of a new day: its turn ends
+// by itself unless NetworkTurnStop says why not. A day with no film (the take-off's, a comeback in
+// space) stops for the orders, as in the original: right after a take-off the player chooses
+// where to fly, and there is no film to break off.
+procedure TfStarMap.StandingTurnEnd;
+var
+  StopReason: string;
+begin
+  if (DeferredEndTurnTimer <> nil) or (GetPlayer = nil) or (Mode <> smmOrders) then
+    Exit;
+  StopReason := NetworkTurnStop;
+  if StopReason = '' then
+  begin
+    LogGameMessage(gllInfo, 'net', WideFormat('%s keeps its orders: the turn of day %d ends by itself',
+        [GetPlayer.Name, Galaxy.CurrentTurn]));
+    CoopNoteAutoTravel;
+    DeferredEndTurnTimer := ScheduleCallbackTimer(200, 200, DeferredEndTurn);
+  end
+  else if CoopStandingOrders then
+  begin
+    LogGameMessage(gllInfo, 'net', WideFormat('%s stops for orders on day %d: %s',
+        [GetPlayer.Name, Galaxy.CurrentTurn, StopReason]));
+    CoopNoteStandingStop;
+  end;
 end;
 
 procedure TfStarMap.EndTurnClicked(Sender: TObjectGI);
@@ -7339,16 +7403,10 @@ begin
         begin
           AnimateSpacePanelOnResume := True;
           StartOrderMode;
-          // A long flight (checklist p4-autotravel): the turn ends by itself, as the film of the
-          // next day would follow in the original, unless the player broke it off during the
-          // film or the day stopped it (arrival, a battle, an event).
-          if not BreakRequested and ShouldContinuePlayerTravel and (DeferredEndTurnTimer = nil) then
-          begin
-            LogGameMessage(gllInfo, 'net', WideFormat('%s flies on: the turn of day %d ends by itself',
-                [GetPlayer.Name, Galaxy.CurrentTurn]));
-            CoopNoteAutoTravel;
-            DeferredEndTurnTimer := ScheduleCallbackTimer(200, 200, DeferredEndTurn);
-          end;
+          // A long flight (checklist p4-autotravel), and with standing orders (p10-standing) any
+          // day in space: the turn ends by itself, as the film of the next day would follow in the
+          // original, unless the player broke it off during the film or the day stopped it.
+          StandingTurnEnd;
         end
         else
         begin

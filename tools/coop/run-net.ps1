@@ -41,13 +41,16 @@ the server and the clients ended, its result does not count. -StandInScript give
 rangers-fpc-crashed.log, printed as "client-crashed".
 -ClientSound gives the (first) client the sound and mutes the host instead: for playtests in which
 you play the client's planetary battle (net-manual-*.txt, with -Visible).
+-StandingOrders (p10-standing): the guests keep their orders, and their turn in space ends by
+itself after each film, as in a real game. Without it every copy gets --coop-hold-orders: the
+scripted tests that give orders on the star map between films keep the old way.
 .EXAMPLE
 ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-host.txt -ClientScript tools/coop/autotest/net-client.txt -HostArgs '--coop-players=2'
 .EXAMPLE
 ./tools/coop/run-net.ps1 -Interactive -HostArgs '--coop-players=2'   # play the host, watch the client
 #>
 param([string]$HostScript = '', [string]$ClientScript = '', [string]$Client2Script = '', [string]$RestartScript = '', [string]$StandInScript = '', [string[]]$HostArgs = @(), [string[]]$ClientArgs = @(), [string[]]$Client2Args = @(),
-      [string]$Load = '', [int]$Port = 47100, [switch]$Visible, [switch]$Interactive, [switch]$Client32, [switch]$Lobby, [switch]$LaunchServer, [switch]$Server, [switch]$Fast, [int]$Clients = 1, [switch]$ClientSound,
+      [string]$Load = '', [int]$Port = 47100, [switch]$Visible, [switch]$Interactive, [switch]$Client32, [switch]$Lobby, [switch]$LaunchServer, [switch]$Server, [switch]$Fast, [int]$Clients = 1, [switch]$ClientSound, [switch]$StandingOrders,
       [int]$TimeoutSeconds = 900, [string]$Language = 'russian', [int]$Width = 1024, [int]$Height = 768)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
@@ -124,6 +127,10 @@ if ($Lobby) {
     if (-not $LaunchServer -and -not ($HostArgs -contains '--coop-server')) { $hostExtra = @('--coop-lobby-host') + $HostArgs }
 }
 if ($Load) { $hostExtra += "`"--load=$Load`"" }
+if (-not $StandingOrders) {
+    $hostExtra += '--coop-hold-orders'; $clientExtra += '--coop-hold-orders'
+    if ($Server) { $standInArgs += '--coop-hold-orders' }
+}
 if ($Fast) {
     $hostExtra += '--coop-test-fast'; $clientExtra += '--coop-test-fast'
     if ($Server) { $standInArgs += '--coop-test-fast' }

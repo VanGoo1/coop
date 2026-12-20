@@ -1373,3 +1373,20 @@ The player's answers to stage 10's open questions, and the approach chosen with 
 - A server on another PC with no player is not a priority. The host player's game already starts
   the server in the background (the lobby's Create) and the others join by address, e.g. over
   Hamachi (not tried yet).
+## 2026-12-20: Standing orders (p10-standing, step 10.2)
+
+- A guest's ranger in space is ready by default: after each film its turn ends by itself with its
+  last orders, also standing still. The server keeps waiting for every guest's orders, so the days
+  go at the films' pace and one guest who stops stops everyone (as the pause will).
+- The first day in space after a take-off stops for orders (the player has given none in space
+  yet); End Turn with no order then leaves the ship standing with standing orders.
+- Until the auto-pause (10.6), the original's long-flight interruptions stop it: the player's break
+  during the film, a hail, broken equipment, a pursuit below 25 % hull, a battle, an event. The
+  battle stop is temporary: the decision is no per-day pause in battle, with the auto-pause when an
+  enemy targets the ranger.
+- A ranger landed or docked is waited for as before, until it takes off or ends its turn: its
+  screens go with step 10.5 (the server drops orders of a past day, and the planet screens would
+  reopen every day).
+- The scripted network tests keep the old way (`--coop-hold-orders`, passed by `run-net.ps1`
+  unless `-StandingOrders`): they give orders on the star map between films and test features,
+  not the clock. New tests of continuous time use `-StandingOrders`.

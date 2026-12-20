@@ -400,6 +400,12 @@ procedure CoopStartLoadedFilm;
 procedure CoopNetworkFilmFinished;
 // Client: its flight goes on, and the star map ends the turn by itself (checklist p4-autotravel).
 procedure CoopNoteAutoTravel;
+// Client (p10-standing): its turn did not end by itself after a film in space (a break, a hail,
+// a battle...).
+procedure CoopNoteStandingStop;
+// Client (p10-standing): its last orders were sent landed or docked (the take-off): its first day
+// in space stops for orders.
+function CoopLastOrdersDocked: Boolean;
 
 // Co-op (any role, hot-seat too; DECISIONS.md 2026-12-07), the planet or government screen opens,
 // or a day ends on it, while the Klissans hold the star of the planet where the active ranger is
@@ -771,6 +777,10 @@ var
   // leaves out): bit 1 of the film's flags.
   PendingFilmInterrupted, LoadingFilmInterrupted: Boolean;
   AutoTravelDays: Integer;
+  // Client (p10-standing): days its turn did not end by itself after a film in space.
+  StandingStops: Integer;
+  // Client (p10-standing): CoopLastOrdersDocked.
+  LastOrdersDocked: Boolean = False;
   // Client: the sequence numbers of the dialogue traces sent and not answered yet, and the traces
   // the host did.
   DialogueSequences: array of Cardinal;
@@ -1138,6 +1148,10 @@ begin
   // Client: every new day through the game load screen, as before p10-inplace (comparisons).
   else if Argument = '--coop-day-load-screen' then
     InPlaceDays := False
+  // Client (p10-standing): the old way, its orders after every film in space (the network tests
+  // that drive the star map between films; run-net.ps1 passes it unless -StandingOrders).
+  else if Argument = '--coop-hold-orders' then
+    CoopStandingOrders := False
   // p7-delta experiment (host): log what each new day changes ([delta] lines).
   else if Argument = '--coop-measure-delta' then
     MeasureDeltas := True
@@ -5076,6 +5090,7 @@ begin
       Payload.AddInt32(Galaxy.CurrentTurn);
       WriteHumanOrders(GetPlayer, Payload);
       Server.Send(cmOrders, Payload);
+      LastOrdersDocked := (GetPlayer.CurrentPlanet <> nil) or (GetPlayer.DockedTo <> nil);
     finally
       Payload.Free;
     end;
@@ -6180,6 +6195,16 @@ begin
   Inc(AutoTravelDays);
 end;
 
+procedure CoopNoteStandingStop;
+begin
+  Inc(StandingStops);
+end;
+
+function CoopLastOrdersDocked: Boolean;
+begin
+  Result := LastOrdersDocked;
+end;
+
 procedure CoopNetworkFilmFinished;
 begin
   Inc(FilmsFinished);
@@ -7246,6 +7271,11 @@ begin
     end
     else
       LogGameMessage(gllInfo, 'net', 'The host''s days load through the load screen (--coop-day-load-screen)');
+  if CoopRole = crClient then
+    if CoopStandingOrders then
+      LogGameMessage(gllInfo, 'net', 'Standing orders: in space the turn ends by itself after each film')
+    else
+      LogGameMessage(gllInfo, 'net', 'Orders after every film (--coop-hold-orders)');
 end;
 
 procedure StopCoopSession;
@@ -7664,6 +7694,8 @@ begin
     Value := UnansweredLost + OfflineDropped
   else if Name = 'autotravel' then
     Value := AutoTravelDays
+  else if Name = 'standingstops' then
+    Value := StandingStops
   else if Name = 'timer' then
   begin
     // ms left of the turn timer, -1 when none runs this day

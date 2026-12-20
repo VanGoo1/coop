@@ -867,6 +867,10 @@ var
   // Tests (--coop-test-fast, p8-tests): the day's film runs through as on a server, 20 of its
   // steps a frame; nothing else of the game changes.
   CoopTestFast: Boolean = False;
+  // Co-op network client (p10-standing): its ranger in space keeps its orders and its turn ends
+  // by itself after each day's film, unless something stops it (TfStarMap.NetworkTurnStop).
+  // False (--coop-hold-orders): the old way, the client gives its orders after every film.
+  CoopStandingOrders: Boolean = True;
   // Co-op server (CoopSession, p8-admin): its administrator asked for a load, so the active
   // human's long flight stops at its next day for the server to load at its orders.
   CoopServerHoldTravel: Boolean = False;

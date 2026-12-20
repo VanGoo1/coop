@@ -1,0 +1,20 @@
+# p10-standing, guest B (human 2): it takes off and stands in space; its turn always ends by
+# itself, also while guest A holds the day (it waits then) and after A has left.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300       # the take-off's day: no film, it stops for orders
+waitfor idle
+assert docked 2 == 0
+assert net:autotravel == 0
+click PM_EndTurn                           # no order: it stands still, its turns end by themselves
+waitfor net:autotravel >= 9 timeout=600
+assert net:standingstops == 0
+assert docked 2 == 0
+assert net:mismatched == 0
+end

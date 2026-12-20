@@ -1,0 +1,41 @@
+# p10-standing, guest A (human 1): it takes off, stops for its orders on the take-off's day (no
+# film) and ends that turn with no order. Its ship stands still in space,
+# and its turn ends by itself after every film (the old way stopped it for orders: no flight). A
+# break during a film keeps its next turn for the orders, and the day waits for it; End Turn,
+# and the turns end by themselves again.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 1
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300       # the take-off's day: no film, it stops for orders
+waitfor idle
+assert docked 1 == 0
+assert net:autotravel == 0
+click PM_EndTurn                           # no order: it stands still, its turns end by themselves
+waitfor net:autotravel >= 3 timeout=300    # standing still, the turns end by themselves
+assert net:standingstops == 0
+set f net:films
+waitfor net:films > $f timeout=120         # a new film: break it off
+click PM_Break
+set g net:films
+waitfor net:filmsdone >= $g timeout=120
+wait 2000
+set a net:autotravel
+set d day
+assert net:standingstops == 1
+waitfor idle
+shot client-held
+wait 4000
+assert net:autotravel == $a                # held for the orders
+assert day == $d                           # the day waits for it
+click PM_EndTurn                           # standing orders again
+set b $a + 2
+waitfor net:autotravel >= $b timeout=120
+assert docked 1 == 0
+assert net:mismatched == 0
+assert net:refused == 0
+end

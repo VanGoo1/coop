@@ -454,6 +454,48 @@ started with `--coop-inplace-day` applies days without `fGameLoad`.
   (249 images on day 302, 29-30 on hyperspace arrivals), 107 of 107 fingerprints matched, a day
   shown 171-172 ms (median) after it began to apply, 906 ms at most.
 
+### Standing orders (2026-12-20, checklist `p10-standing`)
+
+DECISIONS.md, 2026-12-20 "Standing orders". A network client's ranger in space keeps its last
+orders: after each day's film its turn ends by itself, as a long flight's did (`p4-autotravel`), also
+when the ship stands still or has arrived. The server's barrier is unchanged: it still waits for
+every guest's orders, which now come by themselves about 200 ms after each film, so the days go at
+the pace of the films.
+
+- Where: `TfStarMap.StandingTurnEnd` (`DeferredEndTurn` 200 ms later), called at the end of a
+  network film (stage 31 of `ProcessTurnFilm`). A day that comes with no film stops for orders, as
+  in the original (a comeback in space; the take-off's day on a server, where nothing else made a
+  film of that star). The first day in space after a take-off stops too, with a film or without
+  (`CoopLastOrdersDocked`: the last orders were sent landed or docked): the player has given no
+  order in space yet. End Turn with no order leaves the ship standing, and its turns go on by
+  themselves.
+- Tried and dropped: ending that turn by itself as well. Orders given after the turn ended and
+  before the next snapshot are lost: the snapshot puts back the server's ranger (run
+  `20261220-145355-net`, `net-travel` with `-StandingOrders`: the script's landing order came
+  0.5 s after the take-off's turn ended by itself, and the server got "none" every day; on a host
+  the take-off's day had a film, and the same happened after it, run `20261220-170831-net`). Orders
+  at any time are step 10.7; until then a player gives them while stopped (the take-off, a break).
+- What stops it (`TfStarMap.NetworkTurnStop`, logged "X stops for orders on day N: reason"):
+  `PM_Break` during the film, the take-off, a hail of the server's day (`CoopHails`), the jump-hole tip, broken
+  equipment, a pursuit below 25 % hull, a battle of the day (`PlayerCombatOccurred`), an event that
+  interrupts a long flight (`InterruptLongTravel`). A long flight's own rules
+  (`ShouldContinuePlayerTravel`) come first, so an automatic pursuit goes on through a battle as in
+  the original. A stopped client is at its orders, the day waits for it (and for everyone), and
+  its End Turn brings the standing orders back.
+- Only the star map: a ranger landed or docked is still waited for until it takes off or ends
+  its turn there (step 10.5). The in-process host's own ranger is not changed.
+- `--coop-hold-orders` brings back the old way (orders after every film). `run-net.ps1` passes it
+  to every copy unless `-StandingOrders`: the scripted tests drive the star map between films.
+- Run `20261220-144819-net` (`net-standing`, server and 2 guests, `-StandingOrders`): both took
+  off and gave no order; days 302-310 went by themselves, one every 3.9 s (the film and ~0.2 s);
+  guest A's break in the film of day 304 held day 305 for 7.8 s, for guest B too, and A's End Turn
+  let the days go on. No mismatch.
+- Run `20261220-171954-net` (`net-travel` on a host with `-StandingOrders`): the client stopped
+  on the day after its take-off ("the take-off"), ordered the landing, its flight went on by itself,
+  stopped once for its break and landed. The other network tests (with `--coop-hold-orders`) pass
+  as before (runs from `20261220-144937-net` and `20261220-172139-net`).
+- Autotest values: `net:autotravel` (turns that ended by themselves), `net:standingstops`.
+
 ### A lost connection and the way back (2026-12-09, checklist `p7-reconnect`)
 
 DECISIONS.md, 2026-12-09 "A lost connection and the way back". Protocol 35.
