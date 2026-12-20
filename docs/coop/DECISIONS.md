@@ -1337,3 +1337,37 @@ load screen is kept only where it shows real loading.
   switches to battle music, as in the original.
 - `--coop-day-load-screen` brings back the load screen for every day (comparisons);
   `--coop-inplace-day` stays accepted and changes nothing.
+## 2026-12-20: Continuous time: the day stays the tick, films run on, pause at once (p10-design)
+
+The player's answers to stage 10's open questions, and the approach chosen with them.
+
+- The day stays the game's tick. Nearly everything is counted per day (a ship's speed, one shot of
+  each weapon a day, repairs, the economy), the day is computed whole (200 movement steps in a
+  star with a human) and its film is the record of it. A half-day or finer step would mean a new
+  balance for the whole game or a new simulation core: months of work, desyncs, and a game that no
+  longer feels like the original. Rejected. EU4 counts days too; what makes it real time is that
+  the days run on and the pause is instant.
+- Films run one after another with no stop; the server computes the next day near the end of
+  the current film (a day is 25 ms), so an order given before the last half second of a film
+  makes it into the next day. A film cannot be skipped.
+- Film speed: 5 speeds chosen during the game, as in EU4, by anyone; shown to everybody. The
+  values (seconds per day) are found in playtests; the default is slower than the original's
+  2-3.6 s, and a battle does not speed the film up as the original does.
+- Pause: anyone pauses and anyone lifts it; it stops everyone at once, in the middle of a film
+  (the film is only a record). No pause limit for now.
+- Orders at any time, during the film and in pause: the route shows at once, the ship follows it
+  from the next day. Step 10.7 is therefore central, not optional.
+- Auto-pause when any enemy ship takes a human as its target: the ships' AI picks its target at
+  the start of the day (`TStar.PrepareNextDay` -> `TShip.NextDay` -> `NextDayLogic`), before the
+  day is computed, so the server stops everyone before the attack begins, with a message naming
+  the attacker. Hails, arrivals and a captured planet stop the clock the same way.
+- Rangers in a minigame (arcade, planetary battle, text quest) are not stopped by a pause; when
+  every ranger is in one, the clock pauses by itself.
+- A ranger in a shop, at a station or in a government: the world goes on; its ship is docked and
+  safe, and its copy catches up with the current day when it leaves the screen. Nobody is sent
+  away from a planet, and there is no limit to that lag.
+- The speed and the pause sit at the bottom right: the End Turn button becomes play/pause and the
+  speed switch is placed next to it (its look to be agreed on a mock-up).
+- A server on another PC with no player is not a priority. The host player's game already starts
+  the server in the background (the lobby's Create) and the others join by address, e.g. over
+  Hamachi (not tried yet).
