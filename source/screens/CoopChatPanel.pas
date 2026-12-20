@@ -66,7 +66,7 @@ const
   TableFaceHeight = 110;
   TableRowHeight = 118;
   TableWidth = 760;
-  TableHeader = 40;
+  TableHeader = 66;      // the title, then the columns' names
 
 type
   TCoopChatBack = class;
@@ -232,10 +232,10 @@ begin
   if HardwareRenderingEnabled then
   begin
     Bounds := HitTestBounds;
-    FillRect(Bounds, 0, 190, @ClipRect);
+    FillRect(Bounds, 0, 235, @ClipRect);
     DrawColoredRect(Bounds.Left, Bounds.Top, Bounds.Right - Bounds.Left, Bounds.Bottom - Bounds.Top, $8CB4C8, 160, False,
         @ClipRect);
-    for I := 1 to RowCount - 1 do
+    for I := 0 to RowCount - 1 do
       DrawColoredRect(Bounds.Left + 8, Bounds.Top + TableHeader + I * TableRowHeight - 2, Bounds.Right - Bounds.Left - 16, 1,
           $8CB4C8, 70, True, @ClipRect);
   end;
@@ -486,10 +486,11 @@ begin
   Head := TextColor(140, 180, 200);
   Light := TextColor(220, 236, 244);
   Own := TextColor(255, 230, 150);
-  AddLabel(Table, 16, 8, 300, 26, LocalizedText('Coop.TableTitle'), NormalBoldFontName, Head);
-  AddLabel(Table, 130, 8, 220, 26, LocalizedText('Coop.TableRanger'), NormalFontName, Head);
-  AddLabel(Table, 360, 8, 150, 26, LocalizedText('Coop.TableRace'), NormalFontName, Head);
-  AddLabel(Table, 520, 8, 230, 26, LocalizedText('Coop.TableLink'), NormalFontName, Head);
+  AddLabel(Table, 16, 6, TableWidth - 32, 26, LocalizedText('Coop.TableTitle'), NormalBoldFontName, Light)
+      .SetTextAlignX(taxCenter);
+  AddLabel(Table, 16, 34, 330, 26, LocalizedText('Coop.TableRanger'), NormalFontName, Head);
+  AddLabel(Table, 360, 34, 150, 26, LocalizedText('Coop.TableRace'), NormalFontName, Head);
+  AddLabel(Table, 520, 34, 230, 26, LocalizedText('Coop.TableLink'), NormalFontName, Head);
   for I := 0 to High(Rows) do
   begin
     Y := TableHeader + I * TableRowHeight;
