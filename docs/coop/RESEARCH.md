@@ -3574,7 +3574,9 @@ longer filled; the dialog that waits for orders still lists recent lines.
 - **Players' table.** TAB held (no Shift, no focused edit box) shows a table: portrait
   (`'GI,'+GetCaptainPortraitResourceBase+'i'`, 99x110), ranger name (own row yellow), race
   (`FormGameSet2.Common.<owner>`), state (ready, giving orders, busy in a quest or battle, no link,
-  free, retired) and link (game host, ping N ms, online). It goes when TAB is up
+  free, retired) and link (game host, ping N ms, online), dark text on the light dialog page
+  (`Style.Window.2MessageBox`: of the light styles only it is opaque; Info, Normal and Normal2 are
+  see-through blue, Tips and PQuestPar dark). It goes when TAB is up
   (`IsVirtualKeyDown`). `net:playertable` is its row count.
 - **Ping.** Protocol 43: the link check `cmPing` (5) carries the sender's u32 tick; the reader
   answers `cmPingEcho` (8) with it, the reader that gets the echo sets `Peer.RoundTripMs`. The

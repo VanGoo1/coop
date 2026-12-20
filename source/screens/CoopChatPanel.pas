@@ -43,7 +43,7 @@ implementation
 
 uses
   Classes, SysUtils, Math, aConst, CoopSession, GameInput, Globals, GlobalsV, GR_Main, GR_DX,
-  GI_Main, GI_Label, GI_Edit, GI_Image;
+  GI_Main, GI_Label, GI_Edit, GI_Image, GI_Window;
 
 const
   PanelName = 'CoopChatPanel';
@@ -91,6 +91,7 @@ type
 
   TCoopPlayerTable = class(TObjectGI)
     RowCount: Integer;
+    Origin: TPoint;        // the content's corner inside the window's frame
     procedure Draw(ClipRect: TRect); override;
   end;
 
@@ -229,17 +230,16 @@ var
   Bounds: TRect;
   I: Integer;
 begin
+  inherited Draw(ClipRect);
+  // the rows' lines over the window's page
   if HardwareRenderingEnabled then
   begin
     Bounds := HitTestBounds;
-    FillRect(Bounds, 0, 235, @ClipRect);
-    DrawColoredRect(Bounds.Left, Bounds.Top, Bounds.Right - Bounds.Left, Bounds.Bottom - Bounds.Top, $8CB4C8, 160, False,
-        @ClipRect);
+    ResetVertices;
     for I := 0 to RowCount - 1 do
-      DrawColoredRect(Bounds.Left + 8, Bounds.Top + TableHeader + I * TableRowHeight - 2, Bounds.Right - Bounds.Left - 16, 1,
-          $8CB4C8, 70, True, @ClipRect);
+      DrawColoredRect(Bounds.Left + Origin.X + 8, Bounds.Top + Origin.Y + TableHeader + I * TableRowHeight - 2,
+          TableWidth - 16, 1, $3C6E82, 150, True, @ClipRect);
   end;
-  inherited Draw(ClipRect);
 end;
 
 { the panel }
@@ -462,15 +462,21 @@ begin
   Result.SetTextAlignY(tayCenter);
   Result.SetPosition(Classes.Point(X, Y));
   Result.SetSize(Classes.Point(W, H));
+  Result.SetDepth(5);
   Result.SetText(Text);
 end;
 
+// The table on the game's light dialog page (Style.Window.<suffix>MessageBox: opaque, a dark blue
+// frame, the look of a tablet), dark text on it.
 procedure BuildTable(Loop: TMessageLoopGI; const Rows: TCoopPlayerRows);
 var
   Table: TCoopPlayerTable;
+  Window: TWindowGI;
   Face: TImageGI;
-  I, Y, Height: Integer;
-  Head, Light, Own: Cardinal;
+  I, X, Y, Height: Integer;
+  Size: TPoint;
+  Insets: TRect;
+  Head, Dark, Own: Cardinal;
 begin
   Table := FindTable(Loop);
   if Table <> nil then
@@ -481,33 +487,46 @@ begin
   Table.SetDepth(-1001);
   Table.HitTestDisabled := True;
   Table.RowCount := Length(Rows);
-  Table.SetPosition(Classes.Point((GameScreenWidth - TableWidth) div 2, Max(10, (GameScreenHeight - Height) div 2 - 40)));
-  Table.SetSize(Classes.Point(TableWidth, Height));
-  Head := TextColor(140, 180, 200);
-  Light := TextColor(220, 236, 244);
-  Own := TextColor(255, 230, 150);
-  AddLabel(Table, 16, 6, TableWidth - 32, 26, LocalizedText('Coop.TableTitle'), NormalBoldFontName, Light)
+  Window := TWindowGI.Create(Table);
+  Window.HitTestDisabled := True;
+  Window.SetDepth(20);
+  Window.SetConfigPath('Style.Window.' + GiResourceSuffix + 'MessageBox');
+  Insets := Window.WorkSubRect;
+  Window.SetSize(Classes.Point(TableWidth + Insets.Left + Insets.Right, Height + Insets.Top + Insets.Bottom));
+  Window.UpdateAutoGeometry;
+  Size := Window.ClientSize;
+  Table.Origin := Classes.Point(Insets.Left + (Size.X - Insets.Left - Insets.Right - TableWidth) div 2,
+      Insets.Top + (Size.Y - Insets.Top - Insets.Bottom - Height) div 2);
+  Table.SetPosition(Classes.Point((GameScreenWidth - Size.X) div 2, Max(10, (GameScreenHeight - Size.Y) div 2 - 40)));
+  Table.SetSize(Size);
+  X := Table.Origin.X;
+  Y := Table.Origin.Y;
+  Head := TextColor(40, 88, 108);
+  Dark := TextColor(8, 28, 35);
+  Own := TextColor(170, 60, 0);
+  AddLabel(Table, X + 16, Y + 6, TableWidth - 32, 26, LocalizedText('Coop.TableTitle'), NormalBoldFontName, Dark)
       .SetTextAlignX(taxCenter);
-  AddLabel(Table, 16, 34, 330, 26, LocalizedText('Coop.TableRanger'), NormalFontName, Head);
-  AddLabel(Table, 360, 34, 150, 26, LocalizedText('Coop.TableRace'), NormalFontName, Head);
-  AddLabel(Table, 520, 34, 230, 26, LocalizedText('Coop.TableLink'), NormalFontName, Head);
+  AddLabel(Table, X + 16, Y + 34, 330, 26, LocalizedText('Coop.TableRanger'), NormalFontName, Head);
+  AddLabel(Table, X + 360, Y + 34, 150, 26, LocalizedText('Coop.TableRace'), NormalFontName, Head);
+  AddLabel(Table, X + 520, Y + 34, 230, 26, LocalizedText('Coop.TableLink'), NormalFontName, Head);
   for I := 0 to High(Rows) do
   begin
-    Y := TableHeader + I * TableRowHeight;
+    Y := Table.Origin.Y + TableHeader + I * TableRowHeight;
     if Rows[I].Portrait <> '' then
     begin
       Face := TImageGI.Create(Table);
       Face.HitTestDisabled := True;
       Face.SetSize(Classes.Point(TableFaceWidth, TableFaceHeight));
-      Face.SetPosition(Classes.Point(16, Y + 2));
+      Face.SetPosition(Classes.Point(X + 16, Y + 2));
+      Face.SetDepth(5);
       Face.SetImagePath(Rows[I].Portrait);
     end;
     if Rows[I].Own then
-      AddLabel(Table, 130, Y, 220, TableRowHeight - 4, Rows[I].Name, NormalBoldFontName, Own)
+      AddLabel(Table, X + 130, Y, 220, TableRowHeight - 4, Rows[I].Name, NormalBoldFontName, Own)
     else
-      AddLabel(Table, 130, Y, 220, TableRowHeight - 4, Rows[I].Name, NormalBoldFontName, Light);
-    AddLabel(Table, 360, Y, 150, TableRowHeight - 4, Rows[I].Race, NormalFontName, Light);
-    AddLabel(Table, 520, Y, 230, TableRowHeight - 4, Rows[I].State + #13#10 + Rows[I].Link, NormalFontName, Light);
+      AddLabel(Table, X + 130, Y, 220, TableRowHeight - 4, Rows[I].Name, NormalBoldFontName, Dark);
+    AddLabel(Table, X + 360, Y, 150, TableRowHeight - 4, Rows[I].Race, NormalFontName, Dark);
+    AddLabel(Table, X + 520, Y, 230, TableRowHeight - 4, Rows[I].State + #13#10 + Rows[I].Link, NormalFontName, Dark);
   end;
   Table.UpdateAbsolutePosition;
   Table.UpdateSubtreeHitBounds;
