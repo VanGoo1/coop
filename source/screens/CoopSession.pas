@@ -520,6 +520,7 @@ uses
   CoopAutotest,
   GameWindow,
   GR_DX,
+  GR_Music,
   SyncObjs;
 
 const
@@ -713,9 +714,13 @@ var
   DeltaPrevTurn: Integer = -1;
   DeltaDays: Integer = 0;
   DeltaSumImage, DeltaSumObjectsZ, DeltaSumStarOwn, DeltaSumOutside: Int64;
-  // p7-delta experiment (client): days applied with no load screen, and how long each day took
-  // from the start of its applying to the first screen that shows it.
-  InPlaceDays: Boolean = False;
+  // Client (p10-inplace; p7-delta's experiment before): days applied with no load screen, and how
+  // long each day took from the start of its applying to the first screen that shows it.
+  // --coop-day-load-screen brings back fGameLoad for every day.
+  InPlaceDays: Boolean = True;
+  // Days whose star had this many images not cached yet show the short load screen.
+  InPlaceImageLimit: Integer = 8;
+  InPlaceLoadScreens: Integer = 0;
   MeasureDeltas: Boolean = False;
   InPlaceApplied: Integer = 0;
   ApplyStartedAt: QWord = 0;
@@ -1126,10 +1131,13 @@ begin
   // fingerprint (one planet and the host's first human's money), as a desync would.
   else if Copy(Argument, 1, 19) = '--coop-test-desync=' then
     TestDesyncTurn := StrToIntDef(Copy(Argument, 20, MaxInt), -1)
-  // p7-delta experiment (client): the host's new day loads between two screens, with no game
-  // load screen (CoopApplyDayHook).
+  // Client (p10-inplace): the host's new day loads between two screens, with no game load screen
+  // (CoopApplyDayHook); the default now, the switch stays for old scripts.
   else if Argument = '--coop-inplace-day' then
     InPlaceDays := True
+  // Client: every new day through the game load screen, as before p10-inplace (comparisons).
+  else if Argument = '--coop-day-load-screen' then
+    InPlaceDays := False
   // p7-delta experiment (host): log what each new day changes ([delta] lines).
   else if Argument = '--coop-measure-delta' then
     MeasureDeltas := True
@@ -6058,22 +6066,51 @@ begin
       [GetPlayer.Name, PrimaryFilm.Turn, PlayerStar.Name, PrimaryFilm.CommandCount, Bound, PrimaryFilm.ObjectCount, Unmatched]));
 end;
 
-// p7-delta experiment (--coop-inplace-day): what fGameLoad does for a snapshot, done between two
-// screens on this thread, with no load screen: the old screen has closed (as before a memory
-// snapshot's restore), the snapshot loads, and the screen of the new day opens. The images of a
-// space screen that are not cached yet load here too, as the load screen would have loaded them.
+// Client (p10-inplace; the p7-delta experiment before): what fGameLoad does for a snapshot, done
+// between two screens on this thread, with no load screen: the old screen has closed (as before a
+// memory snapshot's restore), the snapshot loads, and the screen of the new day opens. The first
+// snapshot of a session (from the main menu, no galaxy yet) still goes through fGameLoad.
+// Images of a space screen not cached yet: a few (a new ship in the star) load here, at most
+// ~0.1 s; more (the first day in a star, 1.5-3.5 s) load on the short load screen with its progress
+// bar, as after a take-off. Music: the screen that opens chooses it by the ranger's place
+// (SelectMusic in the OnOpen of the planet, hangar and station screens; the star map's with the
+// day's film, or the message loop's when nothing plays), and a track of the same category goes on.
+var
+  InPlaceMusicFile: WideString = '';
+
 function ApplyDayInPlace: Boolean;
 var
   StartedAt, AssetsAt: QWord;
   Target: TGameScreenId;
   Loads: TList;
-  Missing: Integer;
+  Missing, I: Integer;
+  Way: string;
+  MusicFile: WideString;
 begin
   Result := False;
   if not InPlaceDays or (CoopRole <> crClient) or (Loading = nil) then
     Exit;
+  if (Galaxy = nil) or (CurrentScreenId = screenMainMenu) then
+    Exit;
   Result := True;
   StartedAt := GetTickCount64;
+  // What the screens of the last day chose (the track changes only with the ranger's place).
+  if MusicEnabled then
+  begin
+    // The music thread sets it under this lock.
+    MusicManager.ControlLock.Enter;
+    try
+      MusicFile := MusicManager.CurrentFileName;
+    finally
+      MusicManager.ControlLock.Leave;
+    end;
+    if MusicFile <> InPlaceMusicFile then
+    begin
+      InPlaceMusicFile := MusicFile;
+      LogGameMessage(gllInfo, 'audio', WideFormat('Music before day %d applies: %s on screen %d',
+          [Galaxy.CurrentTurn + 1, ExtractFileName(MusicFile), Ord(CurrentScreenId)]));
+    end;
+  end;
   if not CoopLoadPendingSnapshot then
   begin
     LogGameMessage(gllError, 'net', 'The host''s day could not be loaded in place; back to the main menu');
@@ -6086,6 +6123,7 @@ begin
   Target := RequestedScreenId;
   AssetsAt := GetTickCount64;
   Missing := 0;
+  Way := 'in place';
   if ScreenUsesCompositeLoadAssets(Target) then
   begin
     if CacheLoader.IsRunning then
@@ -6094,14 +6132,27 @@ begin
     try
       QueueSpaceLoadingAssets(Loads, GameLoadScreen.RootUiObject);
       Missing := Loads.Count;
-      LoadPendingAssets(Loads);
+      if Missing > InPlaceImageLimit then
+      begin
+        // The load screen queues them again for its own progress bar.
+        for I := 0 to Loads.Count - 1 do
+          TObject(Loads[I]).Free;
+        Loads.Clear;
+        ScreenLoadMode := 2;
+        PostLoadScreenId := Target;
+        RequestedScreenId := screenLoad;
+        Inc(InPlaceLoadScreens);
+        Way := 'with the short load screen';
+      end
+      else
+        LoadPendingAssets(Loads);
     finally
       Loads.Free;
     end;
   end;
   Inc(InPlaceApplied);
-  LogGameMessage(gllInfo, 'net', Format('Day %d applied in place in %d ms (%d images not cached, %d ms of it); next screen %d',
-      [Galaxy.CurrentTurn, GetTickCount64 - StartedAt, Missing, GetTickCount64 - AssetsAt, Ord(Target)]));
+  LogGameMessage(gllInfo, 'net', Format('Day %d applied %s in %d ms (%d images not cached, %d ms of it); next screen %d',
+      [Galaxy.CurrentTurn, Way, GetTickCount64 - StartedAt, Missing, GetTickCount64 - AssetsAt, Ord(Target)]));
 end;
 
 // The first screen that shows a new day after it began to apply (both ways of applying).
@@ -7187,11 +7238,14 @@ begin
   CoopPublishNowHook := PublishNow;
   AchievementRoute := RouteAchievement;
   AchievementSend := QueueAchievement;
-  if InPlaceDays and (CoopRole = crClient) then
-  begin
-    CoopApplyDayHook := ApplyDayInPlace;
-    LogGameMessage(gllInfo, 'net', 'Test (p7-delta): the host''s days load in place, with no load screen');
-  end;
+  if CoopRole = crClient then
+    if InPlaceDays then
+    begin
+      CoopApplyDayHook := ApplyDayInPlace;
+      LogGameMessage(gllInfo, 'net', 'The host''s days load in place, with no load screen');
+    end
+    else
+      LogGameMessage(gllInfo, 'net', 'The host''s days load through the load screen (--coop-day-load-screen)');
 end;
 
 procedure StopCoopSession;
@@ -7203,6 +7257,7 @@ begin
   GameNetworkTick := nil;
   GameKeyPreview := nil;
   GameMousePreview := nil;
+  CoopApplyDayHook := nil;
   CoopChatPanelRemoveAll;
   RobotBattleIdleHook := nil;
   CoopSendGameEndHook := nil;
@@ -7529,9 +7584,12 @@ begin
         if TCoopPeer(Peers[I]).Welcomed and TCoopPeer(Peers[I]).Admin then
           Inc(Value);
   end
-  // p7-delta experiment: days applied in place, days measured on the host, days shown.
+  // p7-delta, p10-inplace: days applied in place (with the short load screen too), those with the
+  // short load screen, days measured on the host, days shown.
   else if Name = 'inplace' then
     Value := InPlaceApplied
+  else if Name = 'loadscreens' then
+    Value := InPlaceLoadScreens
   else if Name = 'deltadays' then
     Value := DeltaDays
   else if Name = 'shown' then

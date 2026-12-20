@@ -425,7 +425,34 @@ started with `--coop-inplace-day` applies days without `fGameLoad`.
   galaxy; changed objects whole 441 KB zlib; by fields 25 KB of 2.0 MB differ, the stream 87 KB
   zlib on average (104 days). The host's warnings (the roam bot's `MS_Begin` dialogue refused)
   were in the soak before this change as well (`20261209-172649-net`).
-- Autotest values: `net:deltadays`, `net:inplace`, `net:shown`.
+- Autotest values: `net:deltadays`, `net:inplace`, `net:shown`, `net:loadscreens`.
+- Made the default (2026-12-20, checklist `p10-inplace`; DECISIONS.md "A guest's day applies in
+  place by default"): every client applies its days in place unless started with
+  `--coop-day-load-screen`. `ApplyDayInPlace` now declines when there is no galaxy or the
+  current screen is the main menu: the session's first snapshot goes through `fGameLoad` (it is
+  also where `CoopAfterGameLoaded` runs). The images a day's star lacks are counted first: more
+  than 8 go to the short load screen (`ScreenLoadMode := 2`, `PostLoadScreenId := target`,
+  `RequestedScreenId := screenLoad`, the take-off's way; `fLoad` queues them again for its bar and
+  leaves `StarMapScreen.ResumeMode` and the film alone). Measured groups: 0 (nearly every day),
+  1-2 (a new ship's images, 15-94 ms), 23-30 and 251-252 (a new star, 1.5-3.5 s): nothing near 8.
+  Runs `20261220-133002-net` (`net-film`) and `20261220-133059-net` (`net-planet`): day 302,
+  the first after the take-off, 252 images, went through the short load screen and showed 938 ms
+  after it began to apply; the next days 109-156 ms in place.
+- Music on the in-place path: nothing to add. The screen that opens chooses by the ranger's
+  place: `SelectMusic` in the `OnOpen` of `fPlanet`, `fPlanetNO`, `fHangar` and the stations'
+  `fRuinsTalk`; the star map's with the day's film (`smrTurnFilm`); the message loop's when nothing
+  plays. `PlayCategory` keeps a playing track of the same category (`ChooseMusicFile` returns ''
+  then), so the track goes on across days while the place stays. Choosing the place's music in
+  `ApplyDayInPlace` (tried first) was wrong: on the day of a landing the snapshot has the ranger on
+  the planet while the star map still plays the landing film, so the planet's music started over
+  the film. Run `20261220-140056-net` (`net-planet` with `-ClientSound`; `[audio] Music before day
+  N applies` lines): hangar `theo-inside`, star map `starflight` on days 302-304, the uninhabited
+  planet's `cosmic` after the landing film, kept on the next days. Network autotests run with
+  music off otherwise (`music=False` in their profiles).
+- The 4-player soak with in place by default (run `20261220-135229-net`, with `-Fast`, days
+  301-405, PASSED): every client 104-105 days in place, 1-2 of them through the short load screen
+  (249 images on day 302, 29-30 on hyperspace arrivals), 107 of 107 fingerprints matched, a day
+  shown 171-172 ms (median) after it began to apply, 906 ms at most.
 
 ### A lost connection and the way back (2026-12-09, checklist `p7-reconnect`)
 

@@ -320,8 +320,8 @@ var
 
   ScreenLoadMode: Byte;
 
-  // Co-op client (p7-delta experiment): called between two screens when the next one is the
-  // game load screen; True if it applied the host's new day itself and set RequestedScreenId.
+  // Co-op client (p10-inplace): called between two screens when the next one is the game load
+  // screen; True if it applied the host's new day itself and set RequestedScreenId.
   CoopApplyDayHook: function: Boolean = nil;
 
   ScriptTemplates: TList;

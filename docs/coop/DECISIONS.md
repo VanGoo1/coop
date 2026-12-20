@@ -1316,3 +1316,24 @@ and has no place for a save's rangers or a chat; a new window would look foreign
   room's settings changes stay in it as lines. "/" there goes to the chat even though the screen
   keeps the name's box in focus.
 - The bot ranger (p9-bot) is put aside for now.
+
+## 2026-12-20: A guest's day applies in place by default (p10-inplace, step 10.1)
+
+The `p7-delta` prototype becomes the way every guest shows the server's (or host's) new day; the
+load screen is kept only where it shows real loading.
+
+- The first snapshot of a session (a join, a comeback, a saved game from the main menu) still
+  goes through the game load screen: there is no galaxy yet, its progress bar is the only feedback
+  for 1-4 s, and it chooses the music of the ranger's place.
+- Every later day loads between two screens with no load screen. When the day's star has more
+  than 8 images not cached yet (the first day in a star: 23-252 images, 1.5-3.5 s in the 4-player
+  soak), the short load screen of a take-off shows its progress bar instead of a frozen screen;
+  up to 8 (a new ship type in the star: 1-2 images, up to 94 ms) load at once. The limit of 8 is
+  far from both groups.
+- Music follows the place, not the day. The old way picked a new track every day (the load screen
+  faded the music out and chose again). Now the track goes on: the screen that opens chooses by the
+  ranger's place, as in single play (planet, hangar and station screens on opening, the star map
+  with the day's film), and a track of the same category is kept. A battle in the film still
+  switches to battle music, as in the original.
+- `--coop-day-load-screen` brings back the load screen for every day (comparisons);
+  `--coop-inplace-day` stays accepted and changes nothing.

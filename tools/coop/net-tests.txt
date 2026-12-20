@@ -23,7 +23,7 @@ hail	-HostScript tools/coop/autotest/net-hail-host.txt -ClientScript tools/coop/
 serverhail	[server] -Clients 2 -HostArgs '--coop-server','--coop-players=2','--coop-test-pirates' -HostScript tools/coop/autotest/net-serverhail-host.txt -ClientScript tools/coop/autotest/net-serverhail-client.txt
 servernohost	[server] -Clients 2 -HostArgs '--coop-server','--coop-players=2','--coop-test-battles','--coop-test-quests' -ClientArgs '--coop-test-battles','--coop-test-quests' -HostScript tools/coop/autotest/net-servernohost-host.txt -ClientScript tools/coop/autotest/net-servernohost-client.txt -Client2Script tools/coop/autotest/net-servernohost-client2.txt -TimeoutSeconds 3600
 film	[film] -HostScript tools/coop/autotest/net-film-host.txt -ClientScript tools/coop/autotest/net-film-client.txt -HostArgs '--coop-players=2'
-delta	[film] -HostScript tools/coop/autotest/net-film-host.txt -ClientScript tools/coop/autotest/net-film-client.txt -HostArgs '--coop-players=2','--coop-measure-delta' -ClientArgs '--coop-inplace-day'
+delta	[film] -HostScript tools/coop/autotest/net-film-host.txt -ClientScript tools/coop/autotest/net-film-client.txt -HostArgs '--coop-players=2','--coop-measure-delta'
 orders	-HostScript tools/coop/autotest/net-orders-host.txt -ClientScript tools/coop/autotest/net-orders-client.txt -HostArgs '--coop-players=2'
 goods	-HostScript tools/coop/autotest/net-goods-host.txt -ClientScript tools/coop/autotest/net-goods-client.txt -HostArgs '--coop-players=2'
 equip	-HostScript tools/coop/autotest/net-equip-host.txt -ClientScript tools/coop/autotest/net-equip-client.txt -HostArgs '--coop-players=2'
