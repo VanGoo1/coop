@@ -1366,8 +1366,10 @@ The player's answers to stage 10's open questions, and the approach chosen with 
 - A ranger in a shop, at a station or in a government: the world goes on; its ship is docked and
   safe, and its copy catches up with the current day when it leaves the screen. Nobody is sent
   away from a planet, and there is no limit to that lag.
-- The speed and the pause sit at the bottom right: the End Turn button becomes play/pause and the
-  speed switch is placed next to it (its look to be agreed on a mock-up).
+- The speed and the pause sit at the bottom right: the End Turn button becomes play/pause (Space)
+  and keeps its size; the speed switch, 5 segments, sits above it in place of the dark ribbed strip
+  (mock-up A, chosen over a smaller button with the switch under it). A click on a segment sets that
+  speed; + and - step it.
 - A server on another PC with no player is not a priority. The host player's game already starts
   the server in the background (the lobby's Create) and the others join by address, e.g. over
   Hamachi (not tried yet).
