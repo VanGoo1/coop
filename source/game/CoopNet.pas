@@ -18,6 +18,10 @@ unit CoopNet;
 // an empty cmPing frame, which the other side's reader drops. A reader that has heard nothing for
 // CoopLinkTimeoutMs closes its peer with LinkLost set: a pulled cable or a peer that froze is
 // noticed by both sides, as TCP alone may wait for many minutes.
+//
+// Ping (p9-chat): a link check frame carries the writer's tick (4 bytes); the other side's reader
+// sends it back at once as cmPingEcho, and the reader that takes the echo keeps the round trip in
+// RoundTripMs. Neither frame reaches the UI thread, so a busy screen does not count.
 
 interface
 
@@ -29,7 +33,7 @@ uses
   CoopSocket;
 
 const
-  CoopProtocolVersion = 42;
+  CoopProtocolVersion = 43;
   CoopDefaultPort = 47100;
   PingIntervalMs = 2000;
   CoopFrameMagic = $50435253;   // "SRCP"
@@ -44,6 +48,7 @@ const
   cmPing = 5;           // empty; the reader drops it (link check)
   cmRoomChange = 6;     // client -> host: a change of its place, choice, ready mark, or a setting (p9-room)
   cmRoomRefused = 7;    // host -> client: that change was refused (p9-room)
+  cmPingEcho = 8;       // a link check's tick sent back (p9-chat); the reader drops it
   cmSnapshot = 10;
   cmSnapshotAck = 11;
   cmFilm = 12;
@@ -60,6 +65,7 @@ const
   cmAchievement = 41;   // host -> client: an achievement of the client's human (p6-ratings)
   cmAdminReply = 42;    // server -> client: what a server command did (p8-admin)
   cmServerStart = 43;   // client -> server: its administrator makes the full room's campaign (p8-launch)
+  cmPings = 44;         // host -> clients: each slot's link and round trip, every few seconds (p9-chat)
 
   // Inbox events, never sent.
   cmConnected = $FF00;
@@ -116,6 +122,8 @@ type
     Admin: Boolean;       // a server's guest that may give it commands (CoopSession, p8-admin)
     PlayerId: UnicodeString;  // the guest's profile's player id (CoopSession, p9-continue)
     DropAt: QWord;        // told to leave (kicked, server stopped): closed at this tick, 0 never
+    // The last link check's round trip in ms, -1 none yet (p9-chat); the reader sets it.
+    RoundTripMs: LongInt;
     constructor Create(ASocket: TCoopSocket; const AAddress: string);
     destructor Destroy; override;
     // Queues one frame with a copy of Payload (nil: empty); any thread. Dropped once closed.
@@ -237,6 +245,7 @@ begin
   SentTurn := -1;
   OrdersTurn := -1;
   ResultTurn := -1;
+  RoundTripMs := -1;
   Commands := TList.Create;
   FLock := TCriticalSection.Create;
   FOutbox := TList.Create;
@@ -410,7 +419,11 @@ begin
         end;
         Payload.SetPosition(0);
       end;
-      if (Header.Kind = cmPing) or (CoopNetCut <> 0) then
+      if (CoopNetCut = 0) and (Header.Kind = cmPing) and (Payload <> nil) and (Header.Size = 4) then
+        Peer.Send(cmPingEcho, Payload)
+      else if (CoopNetCut = 0) and (Header.Kind = cmPingEcho) and (Payload <> nil) and (Header.Size = 4) then
+        Peer.RoundTripMs := LongInt((Cardinal(GetTickCount64) - Payload.GetUInt32) and $7FFFFFFF);
+      if (Header.Kind = cmPing) or (Header.Kind = cmPingEcho) or (CoopNetCut <> 0) then
         Payload.Free
       else
         Post(Peer, Header.Kind, Payload);
@@ -432,6 +445,7 @@ var
   Failed: Boolean;
   LastSent: QWord;
   Header: TFrameHeader;
+  Tick: Cardinal;
 begin
   Failed := False;
   LastSent := GetTickCount64;
@@ -448,10 +462,12 @@ begin
         if CoopNetCut <> 1 then
         begin
           Header.Magic := CoopFrameMagic;
-          Header.Size := 0;
+          Header.Size := 4;
           Header.Kind := cmPing;
           Header.Reserved := 0;
-          if not CoopSendAll(Peer.FSocket, @Header, SizeOf(Header)) then
+          Tick := Cardinal(GetTickCount64);
+          if not CoopSendAll(Peer.FSocket, @Header, SizeOf(Header))
+              or not CoopSendAll(Peer.FSocket, @Tick, SizeOf(Tick)) then
           begin
             Failed := True;
             Peer.Close;

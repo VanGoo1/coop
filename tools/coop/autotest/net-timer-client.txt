@@ -48,7 +48,7 @@ waitfor idle
 set a net:applied
 set r net:ready
 waitfor net:timer >= 0 timeout=120
-key TAB
+key SLASH
 waitfor control=ChatInput timeout=30
 wait 35000                                 # 20 s and the grace of 10 s
 assert net:applied == $a

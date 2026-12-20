@@ -30,7 +30,7 @@ assert human == 2
 set d0 day
 endturns day > $d0 timeout=300
 waitfor idle
-key TAB
+key SLASH
 waitfor control=ChatInput timeout=30
 type /save resume1
 key ENTER

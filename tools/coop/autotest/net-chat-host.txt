@@ -19,7 +19,7 @@ waitfor net:acked >= 1 timeout=120
 waitfor net:chats >= 1 timeout=180         # the client's first line
 wait 1000
 shot host-overlay
-key TAB
+key SLASH
 waitfor control=ChatInput timeout=30
 type Привет, рейнджер! Жду твой ход.
 key ENTER

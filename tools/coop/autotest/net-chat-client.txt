@@ -1,21 +1,37 @@
-# p4-chat, client side (with net-chat-host.txt): the second human writes on its station screen,
-# sees the host's answer at the top of the screen, takes off and, while it waits for the host's
-# orders, opens the chat over the waiting dialog and writes again.
+# p4-chat, p9-chat, client side (with net-chat-host.txt): the second human opens the chat panel
+# with "/" on its station screen and writes, leaves the input line (ESC), collapses the panel (its
+# triangle), sees the host's answer pop up in it, holds TAB for the players' table (both rangers, a
+# ping), takes off and, while it waits for the host's orders, opens the chat window over the
+# waiting dialog with "/" and writes again.
 waitfor net:connected == 1 timeout=180
 waitfor net:applied >= 1 timeout=400
 waitfor idle
 assert human == 2
-key TAB
+assert net:chatpanel == 1                  # collapsed, nothing to show
+key SLASH
 waitfor control=ChatInput timeout=30
+assert net:chatpanel == 7                  # expanded, the input line in focus
 type Hello from the second ranger
 key ENTER
 waitfor net:chats >= 1 timeout=30          # the line comes back from the host
+assert net:chatpanel == 7                  # the input line keeps the focus
 shot client-chat
 key ESC
 waitfor idle
+assert net:chatpanel == 3
+click 19 671                               # the triangle collapses it
+wait 500
+assert net:chatpanel == 2                  # collapsed, the last lines still shown
 waitfor net:chats >= 2 timeout=300         # the host's answer
 wait 1000
+assert net:chatpanel == 2
 shot client-overlay
+waitfor net:ping >= 0 timeout=60
+keydown TAB
+waitfor net:playertable == 2 timeout=10
+shot client-table
+keyup TAB
+waitfor net:playertable == 0 timeout=10
 click PR_Hangar
 waitfor screen=hangar
 waitfor idle
@@ -23,7 +39,7 @@ click ButTakeOff                           # ends the turn: the dialog waits for
 waitfor net:ready >= 1 timeout=60
 wait 2000
 shot client-wait
-key TAB
+key SLASH
 waitfor control=ChatInput timeout=30
 type Взлетаю, жду тебя
 key ENTER

@@ -65,7 +65,7 @@ set d2 day
 endturns day > $d2 timeout=300
 waitfor idle
 # The administrator's save goes to this player's Save folder.
-key TAB
+key SLASH
 waitfor control=ChatInput timeout=30
 type /save launch1
 key ENTER

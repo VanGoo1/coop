@@ -42,6 +42,8 @@ type
     AutoHeightPadding: Integer;
     CreateEmbeddedControl: TCreateLabelControlEventGI;
     TextTexture: TTextureGR;
+    // Co-op chat panel (p9-chat): 0 opaque .. 255 invisible; hardware rendering only.
+    Transparency: Byte;
     procedure Clear; override;
     procedure UpdateHitTestBounds; override;
     procedure SetSize(Size: TPoint); override;
@@ -811,7 +813,7 @@ begin
               Texture,
               AbsolutePosition.X + TextShadowOffset,
               AbsolutePosition.Y + TextShadowOffset,
-              255,
+              255 - Transparency,
               Color565ToArgb(TextShadowColor),
               @ClipRect,
               False,
@@ -824,7 +826,7 @@ begin
               Texture,
               AbsolutePosition.X - TextBorderWidth,
               AbsolutePosition.Y - TextBorderWidth,
-              255,
+              255 - Transparency,
               Color,
               @ClipRect,
               False,
@@ -834,7 +836,7 @@ begin
               Texture,
               AbsolutePosition.X + TextBorderWidth,
               AbsolutePosition.Y - TextBorderWidth,
-              255,
+              255 - Transparency,
               Color,
               @ClipRect,
               False,
@@ -844,7 +846,7 @@ begin
               Texture,
               AbsolutePosition.X - TextBorderWidth,
               AbsolutePosition.Y + TextBorderWidth,
-              255,
+              255 - Transparency,
               Color,
               @ClipRect,
               False,
@@ -854,7 +856,7 @@ begin
               Texture,
               AbsolutePosition.X + TextBorderWidth,
               AbsolutePosition.Y + TextBorderWidth,
-              255,
+              255 - Transparency,
               Color,
               @ClipRect,
               False,
@@ -880,7 +882,7 @@ begin
           RemoveUnusedEmbeddedControls(Font);
           TextTexture.SetSurface(Texture, 0);
         end;
-        DrawTexture(Texture, AbsolutePosition.X, AbsolutePosition.Y, 255, RgbWhite, @ClipRect, False, False);
+        DrawTexture(Texture, AbsolutePosition.X, AbsolutePosition.Y, 255 - Transparency, RgbWhite, @ClipRect, False, False);
         if BorderEnabled then
         begin
           Color := Color565ToArgb(BorderLightColor);

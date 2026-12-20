@@ -4,7 +4,7 @@ waitfor net:connected == 1 timeout=180
 waitfor net:applied >= 1 timeout=400
 waitfor idle
 assert human == 1
-key TAB
+key SLASH
 waitfor control=ChatInput timeout=30
 type /help
 key ENTER
@@ -23,7 +23,7 @@ key ESC
 waitfor idle
 waitfor net:chats >= 5 timeout=600              # guest B's line after its refused command
 set n net:applied
-key TAB
+key SLASH
 waitfor control=ChatInput timeout=30
 type /load admintest
 key ENTER                                       # the chat closes with the link
@@ -34,7 +34,7 @@ waitfor idle
 assert human == 1
 assert net:reconnects == 1
 assert net:mismatched == 0
-key TAB
+key SLASH
 waitfor control=ChatInput timeout=30
 type /timer 45
 key ENTER

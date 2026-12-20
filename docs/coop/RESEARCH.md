@@ -574,7 +574,9 @@ in front and sends u8 slot, str name, str text to every client, the sender too. 
 shows the lines in the host's order. The host's own lines go the same way. Each copy keeps
 the last 50 lines and writes each to its log as `[chat]`.
 
-- TAB opens the chat window (`fCoopChat`). It works with no modifier and no focused edit box,
+- (Since p9-chat "/" opens the chat panel instead, TAB shows the players' table, and the
+  window is left only over small dialogs: see "The chat panel and the players' table".)
+- TAB opened the chat window (`fCoopChat`). It works with no modifier and no focused edit box,
   on the screen that is up when that screen is at rest (`ScreenAtRest`), or over the dialog
   that waits for the others' orders (`WaitParent.ChildLoop`). The key goes through the new
   `GI_MessageLoop.GameKeyPreview` hook, so the screen's own controls never see it. TAB is
@@ -3538,6 +3540,50 @@ days waited until every ranger had its guest (`GuestWait`).
   `net-resume-*.txt` (3 rangers; the creator and guest B come back under other names by their
   ids, B moves to the free place and back, the game starts with human 3 free, guest C as a new
   player takes it after the start): ~2 min; `net-launch` now goes through the save's room.
+
+### The chat panel and the players' table (2026-12-20, p9-chat, the game's part)
+
+The game's chat is a panel at the bottom left (`CoopChatPanel.pas`, 420 px wide, 11 lines, its
+bottom at y 684, above the bottom bar). The top overlay of new lines (`SetChatOverlay`) is no
+longer filled; the dialog that waits for orders still lists recent lines.
+
+- **Where.** The panel is a child of the top loop's `OverlayPanel` (depth -1000, name
+  `CoopChatPanel`), made by `CoopChatPanelTick` from `CoopSession.Tick` on every full-screen loop
+  of the session: star map, planet, station, hangar, government, the wait for orders' parent.
+  A loop whose `ViewportRect` is smaller than the screen (message boxes, the wait dialog itself)
+  draws only inside it, so the panel cannot show there; over such a loop "/" opens the old modal
+  window (`CoopOpenChatWindow`). Not on the load screens, the main menu, or while `Loading`.
+- **States.** Collapsed: only the triangle button at (10, 662), new lines still show for 10 s and
+  then fade over 1.5 s (`GI_Label.Transparency`, hardware only; the background goes with it).
+  Expanded: lines with a scroll bar and the input row, kept 30 s after the last activity, then it
+  fades and collapses. Focused input or text in it: fully shown. `net:chatpanel` is 0 none,
+  1 collapsed and hidden, 2 collapsed with lines, 3 expanded, +4 with the input focused.
+- **Keys and mouse.** "/" ($BF, or numpad $6F) with no modifier expands and focuses; its own
+  WM_CHAR is swallowed (200 ms). ENTER sends and keeps the focus, an empty ENTER or ESC leaves it.
+  The new hook `GI_MessageLoop.GameMousePreview` sees the wheel and button messages before the
+  loop's children: mouse messages go to every child that contains the point, so without it the
+  screen under the panel would get the click too. The triangle toggles, the wheel scrolls by 2,
+  a click on the scroll strip jumps, any other click on the shown panel focuses the input, a
+  click elsewhere drops the focus and goes on to the screen. `ScreenAtRest` is false while the
+  input has focus (nothing opens over it, a client's new day waits), as with the old window.
+- **Drawing pitfall.** `GR_DX.DrawColoredRect`/`DrawColoredTriangle` set only X, Y and colour of
+  `DrawVertices` and keep the texture bound: after a label's draw the fill came out with that
+  texture or wrong Z/RHW. The panel resets them (`SetTexture(0, nil)`, Z 0, RHW 1) and fills with
+  two triangles. Its background alpha is 170: over the dark wait dialog it is subtle by design
+  (pixels sampled: 53,66,77 under the panel, 115,153,180 beside it).
+- **Players' table.** TAB held (no Shift, no focused edit box) shows a table: portrait
+  (`'GI,'+GetCaptainPortraitResourceBase+'i'`, 99x110), ranger name (own row yellow), race
+  (`FormGameSet2.Common.<owner>`), state (ready, giving orders, busy in a quest or battle, no link,
+  free, retired) and link (game host, ping N ms, online). It goes when TAB is up
+  (`IsVirtualKeyDown`). `net:playertable` is its row count.
+- **Ping.** Protocol 43: the link check `cmPing` (5) carries the sender's u32 tick; the reader
+  answers `cmPingEcho` (8) with it, the reader that gets the echo sets `Peer.RoundTripMs`. The
+  host sends `cmPings` (44) every 2 s: u8 count, per slot u8 flags (1 played now, 2 the host's
+  own ranger) and i16 round trip ms (-1 unknown); a client shows its own link from its host peer.
+  `net:ping` (own round trip, -1 unknown), `net:pingstaken`.
+- Autotest: key name `SLASH`; `keydown <key>` / `keyup <key>` hold a key (for TAB). Tests that
+  opened the chat with `key TAB` now use `key SLASH`. `net-chat-client.txt` checks the states,
+  the triangle and the table (`client-table.png`).
 ## 5. MatrixGame.dll
 
 Sources: the port's `Robot.pas`, the decompilation's `Robot.pas`, the archived source

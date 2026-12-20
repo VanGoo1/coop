@@ -37,7 +37,7 @@ assert dockdays 2 == $dd
 cheat dominate 2                           # the Klissans take the client's star
 assert dominated 2 == 1
 shot host-dominated
-key TAB
+key SLASH
 waitfor control=ChatInput timeout=30
 type Клисаны взяли систему
 key ENTER

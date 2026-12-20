@@ -408,14 +408,29 @@ procedure CoopNoteAutoTravel;
 // does; the screen leaves the death out.
 function CoopLeaveCapturedPlanet(Screen: TObject): Boolean;
 
-// Chat between the rangers (checklist p4-chat): TAB opens the window (fCoopChat) on a game
-// screen or over the wait for orders; new lines show for a while at the top of the screen.
+// Chat between the rangers (checklists p4-chat, p9-chat): the panel at the bottom left of every
+// full-screen game screen (CoopChatPanel), "/" puts its input line in focus; over a small dialog
+// (the wait for orders) "/" opens the chat window (fCoopChat). TAB held shows the players' table.
 const
   CoopChatMaxLength = 200;
 function CoopChatAvailable: Boolean;
 procedure CoopSendChat(const Text: UnicodeString);
 function CoopChatCount: Integer;
 function CoopChatLine(Index: Integer): UnicodeString;
+// The game screen may show the chat panel now (not the main menu, not a load screen).
+function CoopChatPanelAllowed: Boolean;
+// "/" over a small dialog: the chat window, when the dialog is the wait for orders or the screen
+// is at rest. True when it opened.
+function CoopOpenChatWindow(Loop: TObject): Boolean;
+
+type
+  // A row of the players' table (p9-chat): the session's rangers, slot by slot.
+  TCoopPlayerRow = record
+    Name, Race, Portrait, State, Link: UnicodeString;
+    Own: Boolean;
+  end;
+  TCoopPlayerRows = array of TCoopPlayerRow;
+function CoopPlayerRows: TCoopPlayerRows;
 
 // Autotest values net:<name>: clients, sent, acked, mismatched, orders (applied), rejected,
 // aimed (orders with weapon targets), commands (applied), refused (commands) (host); connected,
@@ -458,6 +473,7 @@ uses
   GI_GraphButton,
   GI_MessageBox,
   GI_MessageLoop,
+  CoopChatPanel,
   GI_Edit,
   GI_Label,
   GameInput,
@@ -1439,6 +1455,10 @@ begin
   if (Screen = nil) or (GetInnermostScreenLoop <> Screen) then
     Exit;
   if (ActiveLoadPanel <> nil) and ActiveLoadPanel.IsAnimatingShutters then
+    Exit;
+  // Someone typing in the chat panel's input line (p9-chat): as with the chat window before,
+  // nothing new opens over it, and a client's new day waits until the line is left.
+  if CoopChatPanelFocused then
     Exit;
   Result := True;
 end;
@@ -3064,12 +3084,15 @@ end;
 
 procedure UpdateKellerHeld; forward;
 
+procedure HostSendPings; forward;
+
 procedure HostTick;
 var
   I: Integer;
   Waiting, Welcomed: Boolean;
 begin
   HostSendAchievements;
+  HostSendPings;
   UpdateKellerHeld;
   // CoopEndings: the game is over for all (a client's world ending): every client gets it.
   if (Galaxy <> nil) and Galaxy.CoopGameOver and not GameOverSent then
@@ -3530,6 +3553,175 @@ begin
   Result := Started and (Galaxy <> nil) and ((CoopRole = crHost) or ((Server <> nil) and (Slot >= 0)));
 end;
 
+{ the players' table (p9-chat) }
+
+const
+  PingsEveryMs = 2000;
+  LinkPlaying = 1;   // a guest (or the host's own ranger) plays the slot now
+  LinkHost = 2;      // the host's own ranger
+
+var
+  // Client: the host's last cmPings; host: what it sent. Ping -1: not known.
+  SlotLinks: array[0..MaxHumanPlayers - 1] of Byte;
+  SlotPings: array[0..MaxHumanPlayers - 1] of SmallInt;
+  PingsSentAt: QWord = 0;
+  PingsTaken: Integer = 0;
+
+function SlotPeer(Index: Integer): TCoopPeer;
+var
+  I: Integer;
+begin
+  Result := nil;
+  if Peers = nil then Exit;
+  for I := 0 to Peers.Count - 1 do
+    if TCoopPeer(Peers[I]).Welcomed and not TCoopPeer(Peers[I]).IsClosed and (TCoopPeer(Peers[I]).Slot = Index) then
+      Exit(TCoopPeer(Peers[I]));
+end;
+
+procedure HostMeasureLinks;
+var
+  I: Integer;
+  Peer: TCoopPeer;
+begin
+  FillChar(SlotLinks, SizeOf(SlotLinks), 0);
+  for I := 0 to MaxHumanPlayers - 1 do
+  begin
+    SlotPings[I] := -1;
+    if (I = 0) and not CoopServerMode then
+    begin
+      SlotLinks[I] := LinkPlaying or LinkHost;
+      SlotPings[I] := 0;
+      Continue;
+    end;
+    Peer := SlotPeer(I);
+    if Peer <> nil then
+    begin
+      SlotLinks[I] := LinkPlaying;
+      SlotPings[I] := Min(Peer.RoundTripMs, 30000);
+    end;
+  end;
+end;
+
+// Host: every few seconds each slot's link and round trip goes to every guest (cmPings: u8 count,
+// then per slot u8 flags (1 played now, 2 the host's own ranger), i16 round trip ms, -1 unknown).
+procedure HostSendPings;
+var
+  I: Integer;
+  Payload: TBufEC;
+begin
+  if (Galaxy = nil) or (GetTickCount64 - PingsSentAt < PingsEveryMs) then Exit;
+  PingsSentAt := GetTickCount64;
+  HostMeasureLinks;
+  Payload := TBufEC.Create;
+  try
+    Payload.AddByte(MaxHumanPlayers);
+    for I := 0 to MaxHumanPlayers - 1 do
+    begin
+      Payload.AddByte(SlotLinks[I]);
+      Payload.AddWord(Word(SlotPings[I]));
+    end;
+    for I := 0 to Peers.Count - 1 do
+      if TCoopPeer(Peers[I]).Welcomed then TCoopPeer(Peers[I]).Send(cmPings, Payload);
+  finally
+    Payload.Free;
+  end;
+end;
+
+procedure ClientPings(Payload: TBufEC);
+var
+  I, Count: Integer;
+  Link: Byte;
+  Ping: SmallInt;
+begin
+  Count := Payload.GetByte;
+  FillChar(SlotLinks, SizeOf(SlotLinks), 0);
+  for I := 0 to MaxHumanPlayers - 1 do
+    SlotPings[I] := -1;
+  for I := 0 to Count - 1 do
+  begin
+    Link := Payload.GetByte;
+    Ping := SmallInt(Payload.GetWord);
+    if I < MaxHumanPlayers then
+    begin
+      SlotLinks[I] := Link;
+      SlotPings[I] := Ping;
+    end;
+  end;
+  Inc(PingsTaken);
+end;
+
+function OwnRoundTrip: Integer;
+var
+  I: Integer;
+begin
+  Result := -1;
+  if (CoopRole = crClient) and (Server <> nil) then
+    Result := Server.RoundTripMs
+  else if (CoopRole = crHost) and (Peers <> nil) then
+    for I := 0 to Peers.Count - 1 do
+      if TCoopPeer(Peers[I]).Welcomed and (TCoopPeer(Peers[I]).RoundTripMs >= 0) then
+        Exit(TCoopPeer(Peers[I]).RoundTripMs);
+end;
+
+function CoopPlayerRows: TCoopPlayerRows;
+var
+  I, Ping, OwnSlot: Integer;
+  Human: TPlayer;
+  Missing: Byte;
+  Link: Byte;
+begin
+  Result := nil;
+  if Galaxy = nil then Exit;
+  if CoopRole = crHost then
+    HostMeasureLinks;
+  OwnSlot := Slot;
+  if (CoopRole = crHost) and not CoopServerMode then
+    OwnSlot := 0;
+  Missing := 0;
+  if StatusTurn = Galaxy.CurrentTurn then
+    Missing := MissingMask;
+  if (CoopRole = crClient) and (SubmittedTurn = StatusTurn) and (Slot >= 0) then
+    Missing := Missing and not (1 shl Slot);
+  SetLength(Result, Min(Galaxy.HumanPlayers.Count, MaxHumanPlayers));
+  for I := 0 to High(Result) do
+  begin
+    Human := TPlayer(Galaxy.HumanPlayers[I]);
+    Result[I].Name := Human.Name;
+    Result[I].Race := LocalizedText('FormGameSet2.Common.' + OwnerInfo[RaceToOwner(Human.PilotRace)].InternalName);
+    Result[I].Portrait := 'GI,' + Human.GetCaptainPortraitResourceBase + 'i';
+    Result[I].Own := I = OwnSlot;
+    Link := SlotLinks[I];
+    Ping := SlotPings[I];
+    if (CoopRole = crClient) and (I = Slot) then
+    begin
+      Link := Link or LinkPlaying;
+      Ping := OwnRoundTrip;
+    end;
+    if Human.CoopEnded then
+      Result[I].State := LocalizedText('Coop.PlaceEnded')
+    else if Link and LinkPlaying = 0 then
+    begin
+      if OfflineMask and (1 shl I) <> 0 then
+        Result[I].State := LocalizedText('Coop.TableOffline')
+      else
+        Result[I].State := LocalizedText('Coop.TableFree');
+    end
+    else if ParkedMask and (1 shl I) <> 0 then
+      Result[I].State := LocalizedText('Coop.TableMinigame')
+    else if Missing and (1 shl I) <> 0 then
+      Result[I].State := LocalizedText('Coop.TableOrders')
+    else
+      Result[I].State := LocalizedText('Coop.TableReady');
+    if Link and LinkHost <> 0 then
+      Result[I].Link := LocalizedText('Coop.TableHost')
+    else if (Link and LinkPlaying <> 0) and (Ping >= 0) then
+      Result[I].Link := WideFormat(LocalizedText('Coop.TablePing'), [Ping])
+    else if Link and LinkPlaying <> 0 then
+      Result[I].Link := LocalizedText('Coop.TableLinked')
+    else
+      Result[I].Link := '';
+  end;
+end;
 procedure CoopSendChat(const Text: UnicodeString);
 var
   Clean: UnicodeString;
@@ -6271,6 +6463,9 @@ begin
         cmOrdersTaken:
           if CoopRole = crClient then
             ClientOrdersTaken(Message.Payload);
+        cmPings:
+          if CoopRole = crClient then
+            ClientPings(Message.Payload);
         cmTurnStatus:
           if CoopRole = crClient then
           begin
@@ -6403,27 +6598,48 @@ begin
   end;
 end;
 
-// TAB (no modifier) opens the chat on a game screen at rest or over the wait for orders.
-function ChatKey(Loop: TMessageLoopGI; Key: Cardinal): Boolean;
+function CoopChatPanelAllowed: Boolean;
+begin
+  Result := (Loading = nil) and (Galaxy <> nil) and not CoopChatOpen
+      and not (CurrentScreenId in [screenNone, screenLoad, screenGameLoad, screenMainMenu]);
+end;
+
+// p9-chat: "/" over a small dialog opens the chat window, over the wait for orders or a game
+// screen at rest (the full-screen loops have the panel: CoopChatPanel).
+function CoopOpenChatWindow(Loop: TObject): Boolean;
 var
-  Screen: TMessageLoopGI;
+  Screen, Dialog: TMessageLoopGI;
 begin
   Result := False;
-  if (Key <> VK_TAB) or CoopChatOpen or not CoopChatAvailable or (Loading <> nil) then Exit;
-  if IsVirtualKeyDown(VK_CONTROL) or IsVirtualKeyDown(VK_SHIFT) or IsVirtualKeyDown(VK_MENU) then Exit;
-  if (Loop.ExitCode <> 0) or (Loop.ChildLoop <> nil) or (Loop.RootUiObject = nil) then Exit;
-  if Loop.FocusedControl is TEditGI then Exit;
-  if CurrentScreenId in [screenNone, screenLoad, screenGameLoad, screenMainMenu] then Exit;
+  if not (Loop is TMessageLoopGI) or CoopChatOpen or not CoopChatAvailable or not CoopChatPanelAllowed then Exit;
+  Dialog := TMessageLoopGI(Loop);
+  if (Dialog.ExitCode <> 0) or (Dialog.ChildLoop <> nil) or (Dialog.RootUiObject = nil) then Exit;
   Screen := TMessageLoopGI(RegisteredScreens[CurrentScreenId]);
-  if Loop = Screen then
+  if Dialog = Screen then
   begin
     if not ScreenAtRest then Exit;
-    SetChatOverlay(Loop, '');
   end
-  else if (WaitParent = nil) or (Loop <> WaitParent.ChildLoop) then
+  else if (WaitParent = nil) or (Dialog <> WaitParent.ChildLoop) then
     Exit;
   Result := True;
-  ShowCoopChat(Loop);
+  ShowCoopChat(Dialog);
+end;
+
+// Keys of the chat (p9-chat): its panel's input line, "/", TAB held for the players' table.
+function ChatKey(Loop: TMessageLoopGI; Key: Cardinal): Boolean;
+begin
+  Result := False;
+  if CoopChatOpen or not CoopChatAvailable or (Loading <> nil) then Exit;
+  if (Loop.ExitCode <> 0) or (Loop.ChildLoop <> nil) or (Loop.RootUiObject = nil) then Exit;
+  if not CoopChatPanelAllowed then Exit;
+  Result := CoopChatPanelKey(Loop, Key);
+end;
+
+function ChatMouse(Loop: TMessageLoopGI; Message: Cardinal; Point: TPoint; Delta: Integer): Boolean;
+begin
+  Result := False;
+  if CoopChatOpen or (Loop.ChildLoop <> nil) or (Loop.RootUiObject = nil) then Exit;
+  Result := CoopChatPanelMouse(Loop, Message, Point, Delta);
 end;
 
 // When the turn time is up and this copy's human has not ended the turn, End Turn is pressed
@@ -6684,7 +6900,7 @@ begin
   Screen.RequestClose(1);
 end;
 
-procedure Tick;
+procedure TickSession;
 var
   Screen: TMessageLoopGI;
   Text, Timer: UnicodeString;
@@ -6844,9 +7060,17 @@ begin
         Text := Text + #13#10 + Timer;
     SetTurnBanner(Screen, Text);
   end;
-  if CurrentScreenId in [screenStarMap, screenRuinsTalk, screenPlanet, screenPlanetNO,
-      screenHangar, screenGovernment] then
-    SetChatOverlay(Screen, RecentChatText(ChatShowMs));
+end;
+
+procedure Tick;
+begin
+  TickSession;
+  try
+    CoopChatPanelTick;
+  except
+    on E: Exception do
+      LogCurrentGameException('net', 'Co-op chat panel');
+  end;
 end;
 
 // Robot.RobotBattleIdleHook: a client's planetary battle (robot_host) can last half an hour, and
@@ -6929,6 +7153,7 @@ begin
   end;
   GameNetworkTick := Tick;
   GameKeyPreview := ChatKey;
+  GameMousePreview := ChatMouse;
   RobotBattleIdleHook := BattleIdle;
   CoopSendGameEndHook := SendGameEnd;
   CoopPublishNowHook := PublishNow;
@@ -6949,6 +7174,8 @@ begin
     Exit;
   GameNetworkTick := nil;
   GameKeyPreview := nil;
+  GameMousePreview := nil;
+  CoopChatPanelRemoveAll;
   RobotBattleIdleHook := nil;
   CoopSendGameEndHook := nil;
   CoopPublishNowHook := nil;
@@ -7465,6 +7692,14 @@ begin
   end
   else if Name = 'chats' then
     Value := ChatsShown
+  else if Name = 'chatpanel' then
+    Value := CoopChatPanelState
+  else if Name = 'playertable' then
+    Value := CoopPlayerTableRows
+  else if Name = 'ping' then
+    Value := OwnRoundTrip
+  else if Name = 'pingstaken' then
+    Value := PingsTaken
   else if Name = 'chatsent' then
     Value := ChatsSent
   else if Name = 'achievementssent' then

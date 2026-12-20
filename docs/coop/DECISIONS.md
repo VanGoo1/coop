@@ -1295,3 +1295,21 @@ and has no place for a save's rangers or a chat; a new window would look foreign
 - The save's settings are seen in the room, not changed: they are the save's galaxy. Only the turn
   timer, which is not saved, is the administrator's.
 - The save list shows every ranger's name of a co-op save (as many as fit, then "+n").
+
+## 2026-12-20: The chat and the players' table (p9-chat, the player's design)
+
+- The game's chat is a small panel at the left of the screen with a dark semi-transparent
+  background and a scroll bar, as in Minecraft. It is on every screen of the game.
+- After a long time with no new line the panel fades out completely. A new line brings it back
+  with the new line and as many earlier lines as fit.
+- It can be collapsed and expanded. Collapsed, a triangle button is left (no unread counter); new
+  lines still show the panel for a while.
+- The input line gets the focus with a click on the panel, when the panel is expanded, or with the
+  `/` key (which also expands it; a typed command starts with `/` anyway).
+- The lines at the top of the screen (the old overlay) go.
+- TAB, held down, shows a table of the players: portrait, name, race, and the ping or the state of
+  the link. It replaces the TAB chat window.
+- In the lobby's room the chat is a full panel of the room window, in its style (not
+  semi-transparent), at the right under the difficulty panel. The room's lines are not carried
+  into the game: its history is cleared when the game starts.
+- The bot ranger (p9-bot) is put aside for now.

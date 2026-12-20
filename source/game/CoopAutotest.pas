@@ -11,7 +11,8 @@ unit CoopAutotest;
 //   wait <ms>
 //   waitfor <condition> [timeout=<s>]   default timeout 60 s
 //   key <name>                     SPACE ENTER ESC TAB BACK LEFT RIGHT UP DOWN HOME END
-//                                  PGUP PGDN DEL INS F1..F12 A..Z 0..9
+//                                  PGUP PGDN DEL INS F1..F12 A..Z 0..9 SLASH
+//   keydown <name> | keyup <name>  the key held down until its keyup (TAB: the players' table)
 //   type <text>                    characters, for edit boxes
 //   click <x> <y> | click <control>   left click; rclick the same with the right button
 //   move <x> <y>
@@ -2669,6 +2670,7 @@ begin
   if (Upper = 'ENTER') or (Upper = 'RETURN') then Exit(VK_RETURN);
   if (Upper = 'ESC') or (Upper = 'ESCAPE') then Exit(VK_ESCAPE);
   if Upper = 'TAB' then Exit(VK_TAB);
+  if Upper = 'SLASH' then Exit($BF);   // the "/ ?" key (the chat panel, p9-chat)
   if Upper = 'BACK' then Exit(VK_BACK);
   if Upper = 'LEFT' then Exit(VK_LEFT);
   if Upper = 'RIGHT' then Exit(VK_RIGHT);
@@ -3336,6 +3338,9 @@ begin
       AddMicro(mkKey, 0, 0, KeyCode(Words[1]), True, 80);
       AddMicro(mkKey, 0, 0, KeyCode(Words[1]), False, StepPause);
     end
+    else if (Command = 'keydown') or (Command = 'keyup') then
+      // A key held down until its keyup (TAB for the players' table, p9-chat).
+      AddMicro(mkKey, 0, 0, KeyCode(Words[1]), Command = 'keydown', StepPause)
     else if Command = 'type' then
     begin
       // The script is UTF-8: one character per WM_CHAR, as a keyboard layout sends them.

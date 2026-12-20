@@ -4,7 +4,7 @@ waitfor net:connected == 1 timeout=180
 waitfor net:applied >= 1 timeout=400
 waitfor idle
 assert human == 2
-key TAB
+key SLASH
 waitfor control=ChatInput timeout=30
 type /stop
 key ENTER

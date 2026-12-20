@@ -396,6 +396,10 @@ var
   // from them (the chat hotkey, CoopSession).
   GameKeyPreview: function(Loop: TMessageLoopGI; Key: Cardinal): Boolean = nil;
 
+  // Co-op chat panel (p9-chat): sees every button press, release and wheel turn (Message: its
+  // WM_ code, Point: in the loop's view) before the loop's controls; True keeps it from them.
+  GameMousePreview: function(Loop: TMessageLoopGI; Message: Cardinal; Point: TPoint; Delta: Integer): Boolean = nil;
+
 procedure PushMessageLoop(Loop: TMessageLoopGI);
 
 procedure PopMessageLoop(Loop: TMessageLoopGI);
@@ -2692,14 +2696,17 @@ begin
       Point := Classes.Point(SmallInt(LParam), SmallInt(LParam shr 16));
 
       ConvertMousePointToViewport;
-      ProcessMouseWheel(Word(WParam), Point, SmallInt(WParam shr 16));
+      if not (Assigned(GameMousePreview) and GameMousePreview(Self, Message, Point, SmallInt(WParam shr 16))) then
+        ProcessMouseWheel(Word(WParam), Point, SmallInt(WParam shr 16));
     end
     else if Message = WM_LBUTTONDOWN then
     begin
       Stage := 12;
       Point := Classes.Point(Word(LParam), Word(LParam shr 16));
       ConvertMousePointToViewport;
-      if RootUiObject.ContainsPoint(Point) then
+      if Assigned(GameMousePreview) and GameMousePreview(Self, Message, Point, 0) then
+        // the chat panel took it
+      else if RootUiObject.ContainsPoint(Point) then
       begin
         Stage := 13;
         RootUiObject.ProcessLeftButtonDown(WParam, Point);
@@ -2710,7 +2717,9 @@ begin
       Stage := 14;
       Point := Classes.Point(Word(LParam), Word(LParam shr 16));
       ConvertMousePointToViewport;
-      if FocusedControl <> nil then
+      if Assigned(GameMousePreview) and GameMousePreview(Self, Message, Point, 0) then
+        // the chat panel took it
+      else if FocusedControl <> nil then
       begin
         Stage := 15;
         FocusedControl.ProcessLeftButtonUp(WParam, Point);
@@ -2726,7 +2735,9 @@ begin
       Stage := 17;
       Point := Classes.Point(Word(LParam), Word(LParam shr 16));
       ConvertMousePointToViewport;
-      if RootUiObject.ContainsPoint(Point) then
+      if Assigned(GameMousePreview) and GameMousePreview(Self, Message, Point, 0) then
+        // the chat panel took it
+      else if RootUiObject.ContainsPoint(Point) then
       begin
         Stage := 18;
         RootUiObject.ProcessRightButtonDown(WParam, Point);
@@ -2755,7 +2766,9 @@ begin
       Stage := 21;
       Point := Classes.Point(Word(LParam), Word(LParam shr 16));
       ConvertMousePointToViewport;
-      if RootUiObject.ContainsPoint(Point) then
+      if Assigned(GameMousePreview) and GameMousePreview(Self, Message, Point, 0) then
+        // the chat panel took it
+      else if RootUiObject.ContainsPoint(Point) then
       begin
         Stage := 22;
         RootUiObject.ProcessRightButtonUp(WParam, Point);
@@ -2766,7 +2779,9 @@ begin
       Stage := 23;
       Point := Classes.Point(Word(LParam), Word(LParam shr 16));
       ConvertMousePointToViewport;
-      if RootUiObject.ContainsPoint(Point) then
+      if Assigned(GameMousePreview) and GameMousePreview(Self, Message, Point, 0) then
+        // the chat panel took it
+      else if RootUiObject.ContainsPoint(Point) then
       begin
         Stage := 24;
         BreakAfterDoubleClick := True;
@@ -2787,7 +2802,9 @@ begin
       Stage := 26;
       Point := Classes.Point(Word(LParam), Word(LParam shr 16));
       ConvertMousePointToViewport;
-      if RootUiObject.ContainsPoint(Point) then
+      if Assigned(GameMousePreview) and GameMousePreview(Self, Message, Point, 0) then
+        // the chat panel took it
+      else if RootUiObject.ContainsPoint(Point) then
       begin
         Stage := 27;
         BreakAfterDoubleClick := True;
