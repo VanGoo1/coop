@@ -163,6 +163,9 @@ type
     FollowTarget: TShip;                 // was PendingPlayerFollowTarget
     AutomaticControl: Boolean;           // was PlayerAutomaticControl
     EquipmentBrokenThisTurn: Boolean;    // was PlayerEquipmentBrokenThisTurn
+    // Co-op host (p10-stops), not saved: as above, until the auto-pause has seen it (the next day's
+    // preparation clears the flag above).
+    CoopBrokenNoted: Boolean;
     OldQuests: TList;                    // was PlayerOldQuests, of PPlayerOldQuest, owned
     TurnsSinceLastRequest: Cardinal;     // was TurnsSinceLastRequestToPlayer
     TurnsSinceLastShipMessage: Cardinal; // was TurnsSinceLastShipMessage

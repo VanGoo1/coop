@@ -22,14 +22,14 @@ endturns planet 2 == 0 && docked 2 == 0 timeout=600   # the client has taken off
 set m money 2
 cheat hail 2 money
 endturns money 2 < $m timeout=300          # the client paid after the day
-assert hails 2 == 0
+endturns hails 2 == 0 timeout=60            # a pirate may hail by itself the same day
 set m money 2
 cheat hail 2 truce
 endturns money 2 > $m timeout=300          # the client took the truce money
 set c net:commands
 cheat hail 2 attack
 endturns net:commands > $c timeout=300     # the client's answer: declined
-assert hails 2 == 0
+endturns hails 2 == 0 timeout=60            # a pirate may hail by itself the same day
 endturns net:clients == 0 timeout=600      # until the client has left
 assert net:refused == 0
 assert net:mismatched == 0

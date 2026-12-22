@@ -1443,3 +1443,22 @@ The player's answers to stage 10's open questions, and the approach chosen with 
 - A quest's deadline runs on while its ranger is in a shop; the pause is there for that.
 - A host with a ranger of its own still holds the day while that ranger is docked, as in 10.4: the lobby
   always starts a server. The scripted tests with `--coop-hold-orders` keep the old way.
+
+## 2026-12-22: The clock pauses by itself (p10-stops, step 10.6)
+
+- One pause for everybody, at the end of the day's film, with its reasons under "Paused": who it is
+  about and what happened. Anyone lifts it (Space, End Turn); the turns then end by themselves.
+  For a second after somebody else lifted it the pause button does nothing: two players often press at once.
+- What pauses: an enemy has taken a ranger as its target (before its first shot), a ship hails a ranger,
+  a ranger lands, docks or comes to a new star, has carried out its order, its planet is captured, its
+  equipment breaks, its hull falls below 25 %.
+- A fight pauses once, not every day: again only in another star or after more than 3 days with no
+  enemy on that ranger. The per-day stops of the original's long flight (a battle, an event, a hail,
+  broken equipment, a pursuit with a weak hull) are gone with standing orders.
+- A hailed ranger's turn does not end until it has answered, also with the pause lifted.
+- No pause when no guest is in space: with everyone docked, landed or in a minigame the time stands
+  anyway (10.5), with nothing to lift. A ranger in a minigame is not reported either.
+- A pause during a minigame does not touch it: the player finds the clock as it is when back.
+- Only a server knows the enemies' targets in every ranger's star before the day. A host with a ranger of its
+  own learns of an attack in another star a day later; the lobby always starts a server.
+- `--coop-no-auto-pause` is for tests of the clock itself; chance hails are then declined at once.

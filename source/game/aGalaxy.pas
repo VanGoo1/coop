@@ -384,6 +384,7 @@ type
     function HasOtherHuman(Star: TObject): Boolean;
     function HasOtherHumanInSpace(Star: TObject): Boolean;
     procedure RunDeferredHumanStars(SkipStar: TObject);
+    procedure PrepareDeferredHumanStars;
     function FilmedOtherHuman(Star: TObject): TObject;
     procedure RecordStarDayFilm(Star, Viewer: TObject);
     function TakePendingStarFilm(Star, Viewer: TObject; out View: TPointF): Boolean;
@@ -871,6 +872,9 @@ var
   // by itself after each day's film, unless something stops it (TfStarMap.NetworkTurnStop).
   // False (--coop-hold-orders): the old way, the client gives its orders after every film.
   CoopStandingOrders: Boolean = True;
+  // Co-op host (p10-stops): the clock pauses by itself for an attack, a hail, an arrival and so on
+  // (CoopSession). False (--coop-no-auto-pause): never, for tests of the clock itself.
+  CoopAutoPause: Boolean = True;
   // Co-op server (CoopSession, p8-admin): its administrator asked for a load, so the active
   // human's long flight stops at its next day for the server to load at its orders.
   CoopServerHoldTravel: Boolean = False;
@@ -4091,6 +4095,24 @@ begin
     Globals.PlayerStarDayPrepared := Prepared;
     DeferredHumanStars.Clear;
     PreparedDeferredStars.Clear;
+  end;
+end;
+
+// Co-op server (p10-stops): the stars of the other humans prepare their day along with the player's
+// star, so every ship has chosen its target before the guests get the day, and the auto-pause comes
+// before the attack. RunDeferredHumanStars then runs them as prepared.
+procedure TGalaxy.PrepareDeferredHumanStars;
+var
+  I: Integer;
+  Star: TStar;
+begin
+  for I := 0 to DeferredHumanStars.Count - 1 do
+  begin
+    Star := TStar(DeferredHumanStars[I]);
+    if (Star = PlayerStar) or (PreparedDeferredStars.IndexOf(Star) >= 0) then
+      Continue;
+    PreparedDeferredStars.Add(Star);
+    Star.PrepareNextDay;
   end;
 end;
 

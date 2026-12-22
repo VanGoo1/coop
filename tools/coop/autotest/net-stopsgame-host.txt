@@ -1,0 +1,16 @@
+# p10-stops, server side: guest A in a text quest, guest B docked: the server starts no day.
+# run-net.ps1 -StandingOrders -Clients 2 -HostArgs '--coop-server','--coop-players=2','--coop-test-battles','--coop-test-quests' -ClientArgs '--coop-test-battles','--coop-test-quests' -HostScript tools/coop/autotest/net-stopsgame-host.txt -ClientScript tools/coop/autotest/net-stopsgame-client.txt -Client2Script tools/coop/autotest/net-stopsgame-client2.txt
+waitfor screen=mainmenu timeout=120
+waitfor net:clients == 2 timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300
+click Ok
+waitfor net:clients == 1 timeout=900        # A is done
+assert net:mismatched == 0
+assert net:refused == 0
+end

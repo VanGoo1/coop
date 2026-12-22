@@ -27,6 +27,8 @@ function CoopClockKey(Loop: TMessageLoopGI; Key: Cardinal): Boolean;
 // is there for a moment each day) or a screen that closes: the switch and the button work. True when it
 // took it.
 function CoopClockMouse(Loop: TMessageLoopGI; Message: Cardinal; Point: TPoint): Boolean;
+// The switch covers this point of the star map: a click there is no order to fly.
+function CoopClockCovers(Loop: TMessageLoopGI; Point: TPoint): Boolean;
 procedure CoopClockRemoveAll;
 
 implementation
@@ -293,7 +295,7 @@ begin
     PauseLabel.SetFontName(NormalBoldFontName);
     PauseLabel.SetTextBorderWidth(1);
     PauseLabel.SetPosition(Classes.Point(12, 56));
-    PauseLabel.SetSize(Classes.Point(GameScreenWidth - 24, 24));
+    PauseLabel.SetSize(Classes.Point(GameScreenWidth - 24, 120));
     PauseLabel.SetTextAlignX(taxCenter);
     PauseLabel.SetTextAlignY(tayTop);
   end
@@ -487,6 +489,19 @@ begin
     CoopSetPaused(not CoopClockPaused);
     Result := True;
   end;
+end;
+
+function CoopClockCovers(Loop: TMessageLoopGI; Point: TPoint): Boolean;
+var
+  Panel: TfPanelMain;
+  Switch: TCoopClockSwitch;
+begin
+  Result := False;
+  Panel := MainPanelOf(Loop);
+  if Panel = nil then
+    Exit;
+  Switch := FindSwitch(Panel);
+  Result := (Switch <> nil) and PtInRect(Switch.Plate.HitTestBounds, Point);
 end;
 
 procedure CoopClockRemoveAll;

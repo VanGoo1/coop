@@ -118,7 +118,8 @@ var
   I: Integer;
 begin
   Result := not CoopHailReplay and CoopHailGoesToGuest(Human);
-  if not Result then
+  // --coop-no-auto-pause (tests of the clock): declined at once, so a chance hail stops nobody.
+  if not Result or not CoopAutoPause then
     Exit;
   Player := TPlayer(Human);
   I := FindHail(Player, Ship.Id, Kind);

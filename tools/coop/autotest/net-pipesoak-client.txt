@@ -7,8 +7,7 @@ set h human
 assert $h >= 1
 click CoopSpeed5
 waitfor net:speed == 5 timeout=30
-roam day >= 405 timeout=6600
-waitfor idle timeout=300
+roam day >= 405 timeout=6600                # no "idle" after it: the days go on by themselves
 assert human == $h
 assert net:mismatched == 0
 assert net:helddays >= 1

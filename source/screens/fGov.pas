@@ -1269,6 +1269,9 @@ procedure TfGov.SelectMusic;
 begin
   if (ActiveLoadPanel <> nil) and (ActiveLoadPanel.GetShutterDirection = -1) then
     Exit;
+  // Co-op server: its active guest may have left the planet already (p10-stops), as in TfPlanet.
+  if (GetPlayer = nil) or (GetPlayer.CurrentPlanet = nil) then
+    Exit;
   if not MusicInPlanetEnabled then
     MusicManager.RequestFadeOut
   else if GetPlayer.CurrentPlanet.OwnerId = oiPirate then

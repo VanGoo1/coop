@@ -10459,6 +10459,7 @@ begin
         idkForce: AddOrUpdatePlayerBubbleFor(Self, pmShipNegative, Galaxy.CurrentTurn, Item.GetBrokenByForceText, '').Targets[0].ShipId := Id;
       end;
       TPlayer(Self).EquipmentBrokenThisTurn := True;
+      TPlayer(Self).CoopBrokenNoted := True;
     end;
     if (GetPlayer = Self) and (Item is TSatellite) and ((Item as TSatellite).TargetPlanet <> nil) then
     begin

@@ -1,6 +1,6 @@
 # p10-pipeline, server side: the hard cases of orders sent during a film (net-pipehold-client.txt,
 # net-pipehold-client2.txt).
-# run-net.ps1 -StandingOrders -Clients 2 -HostArgs '--coop-server','--coop-players=2' -HostScript tools/coop/autotest/net-pipehold-host.txt -ClientScript tools/coop/autotest/net-pipehold-client.txt -Client2Script tools/coop/autotest/net-pipehold-client2.txt
+# run-net.ps1 -StandingOrders -Clients 2 -HostArgs '--coop-server','--coop-no-auto-pause','--coop-players=2' -HostScript tools/coop/autotest/net-pipehold-host.txt -ClientScript tools/coop/autotest/net-pipehold-client.txt -Client2Script tools/coop/autotest/net-pipehold-client2.txt
 waitfor screen=mainmenu timeout=120
 waitfor net:clients == 2 timeout=120
 waitfor idle

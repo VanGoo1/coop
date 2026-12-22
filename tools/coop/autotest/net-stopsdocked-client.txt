@@ -1,0 +1,13 @@
+# p10-stops, guest A (human 1, the server's active guest), with net-stopsdocked-client2.txt: stays docked
+# at its station; the attack on guest B stops its clock too.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 1
+waitfor net:alertattack >= 1 && net:autopaused == 1 timeout=900
+wait 1000
+shot client-docked
+assert net:alertattack >= 1
+waitfor net:autopaused == 0 timeout=120      # guest B
+assert net:mismatched == 0
+end

@@ -1,0 +1,82 @@
+# p10-stops, guest A (human 1), with net-stopsgame-host.txt: guest B stays docked and A plays a text quest:
+# nobody moves, so the time stands by itself, with no pause to lift; back from the quest A takes off and
+# the days go on.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert net:mismatched == 0
+assert human == 1
+assert docked 1 == 1
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff                           # ends the turn
+waitfor net:applied >= 2 timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+planets
+land gov
+set p target 1
+endturns planet 1 == $p timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+govanswer quest                            # a planetary battle first (--coop-test-battles)
+wait 1500
+govanswer declineall
+wait 1500
+govanswer declineallyes
+wait 1500
+waitfor idle
+assert nobattles 1 == 1
+govanswer quest                            # a text quest (--coop-test-quests)
+wait 1500
+govanswer accept
+wait 1500
+waitfor idle
+assert quests 1 == 1
+assert net:refused == 0
+govanswer exit
+waitfor screen=planet timeout=60
+waitfor idle
+click PP_Hangar
+waitfor screen=hangar
+waitfor idle
+set n net:applied
+click ButTakeOff                           # ends the turn
+waitfor net:applied > $n timeout=300
+waitfor screen=starmap timeout=120
+waitfor idle
+assert quests 1 == 1
+land quest
+set q target 1
+endturns planet 1 == $q timeout=900
+waitfor screen=planet timeout=120
+waitfor idle
+assert net:mismatched == 0
+set d day
+set n net:applied
+waitfor control=QuestInfo_Run timeout=30
+click QuestInfo_Run
+wait 3000
+questplay screen=quest timeout=60          # ENTER if the game asks first
+assert net:parked == 1
+set e net:autopauses
+wait 8000
+assert net:parkedsnapshots == 0             # the server has begun no day
+assert net:paused == 0
+assert day == $d
+cheat questend failure
+questplay screen=planet timeout=300
+waitfor idle
+assert net:parked == 0
+waitfor net:applied > $n timeout=120
+waitfor idle
+endturns day > $d timeout=120
+assert net:autopauses == $e
+assert net:mismatched == 0
+assert net:refused == 0
+end

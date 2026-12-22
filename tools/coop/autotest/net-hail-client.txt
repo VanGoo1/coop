@@ -41,7 +41,7 @@ wait 1500
 answers
 shot client-hail-attack
 talkanswer FastExit
-waitfor nodialog timeout=60
+endturns nodialog timeout=60                # and one a pirate made by itself that day
 waitfor idle
 set n net:applied
 endturns net:applied > $n timeout=300

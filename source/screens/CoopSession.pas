@@ -426,8 +426,8 @@ procedure CoopNoteFilmEnd;
 function CoopTakeOrdersBack: Boolean;
 // Client: its flight goes on, and the star map ends the turn by itself (checklist p4-autotravel).
 procedure CoopNoteAutoTravel;
-// Client (p10-standing): its turn did not end by itself after a film in space (a break, a hail,
-// a battle...).
+// Client (p10-standing): its turn did not end by itself after a film in space (a break,
+// the take-off).
 procedure CoopNoteStandingStop;
 // Client (p10-standing): its last orders were sent landed or docked (the take-off): its first day
 // in space stops for orders.
@@ -445,6 +445,11 @@ const
 function CoopClockRuns: Boolean;
 function CoopClockSpeed: Integer;
 function CoopClockPaused: Boolean;
+// The film stands still: a pause, but not the auto-pause of this day or the next (p10-stops), which lets
+// every copy play its film to the end and stop at its orders.
+function CoopFilmHeld: Boolean;
+// Client (p10-stops): this day begins with an auto-pause the host has not made yet; no turn ends.
+function CoopAlertDue: Boolean;
 // ms between two of the 200 steps of a day's film at the session's speed.
 function CoopClockFrameMs: Integer;
 // "Paused: <ranger>" while paused, else ''.
@@ -654,6 +659,29 @@ type
   end;
   TStateDiffs = array of TStateDiff;
 
+const
+  // What stops the clock by itself (p10-stops).
+  akAttack = 0;
+  akHail = 1;
+  akArrival = 2;
+  akIdle = 3;
+  akCaptured = 4;
+  akBroken = 5;
+  akHull = 6;
+
+type
+  TCoopAlert = record
+    Kind: Byte;
+    Slot: Byte;
+    Name: UnicodeString;   // the ship, the planet, the star
+  end;
+
+  TDayStart = record
+    Turn: Integer;
+    Star, Place: Cardinal;
+    Flying, Ordered, HullLow: Boolean;
+  end;
+
 var
   Started: Boolean = False;
   // The clock (p10-clock): the host's, or what the host told last. PausedAt: when this copy paused.
@@ -661,7 +689,29 @@ var
   ClockPaused: Boolean = False;
   ClockPausedAt: QWord = 0;
   ClockBy: Integer = -1;
+  ResumedAt: QWord = 0;     // the last pause's end (GetTickCount64) and whose press it was
+  ResumedBy: Integer = -1;
+  PausedBy: Integer = -1;   // whose pause it is: a change of speed in it changes ClockBy only
   ClockChanges: Integer = 0;
+  // The auto-pause (p10-stops). Alerts: what stops the clock, of the day AlertTurn (host) or of the
+  // pause on (client). AlertDoneTurn: the last day whose auto-pause was made. AutoPauseTurn: the day
+  // of the auto-pause that is on, -1 none. Client: DueAlertTurn, the loaded day if it has alerts;
+  // AlertAskedTurn, the day it asked the host to pause for.
+  Alerts: array of TCoopAlert;
+  AlertTurn: Integer = -1;
+  AlertDoneTurn: Integer = -1;
+  AutoPauseTurn: Integer = -1;
+  DueAlertTurn: Integer = -1;
+  AlertAskedTurn: Integer = -1;
+  PendingAlert: Boolean = False;
+  AutoPauses: Integer = 0;
+  AlertsMade: array[akAttack..akHull] of Integer;
+  // Host: each human as the day began; the last day enemies had it as their target, and where.
+  DayStart: array[0..MaxHumanPlayers - 1] of TDayStart;
+  TargetedTurn: array[0..MaxHumanPlayers - 1] of Integer;
+  TargetedStar: array[0..MaxHumanPlayers - 1] of Cardinal;
+  // The captured planet each human was on when the last day went out (CoopPlaceKey), 0 none.
+  CapturedPlace: array[0..MaxHumanPlayers - 1] of Cardinal;
   FilmStartedAt: QWord = 0;
   LastFilmMs: Integer = 0;
   // Client (p10-pipeline): orders sent during a film, days held until the film was over; the time
@@ -1246,6 +1296,12 @@ begin
   else if Argument = '--coop-hold-orders' then
   begin
     CoopStandingOrders := False;
+    CoopServerExtraArgs := CoopServerExtraArgs + ' ' + UnicodeString(Argument);
+  end
+  // Host (p10-stops): the clock never pauses by itself (tests of the clock, long runs).
+  else if Argument = '--coop-no-auto-pause' then
+  begin
+    CoopAutoPause := False;
     CoopServerExtraArgs := CoopServerExtraArgs + ' ' + UnicodeString(Argument);
   end
   // p7-delta experiment (host): log what each new day changes ([delta] lines).
@@ -2652,6 +2708,7 @@ end;
 const
   ClockPause = 1;
   ClockSetSpeed = 2;
+  ClockAlert = 3;     // the auto-pause of the day whose low byte is the value
   // Seconds a day's film takes at each speed: 8, 6, 4.4, 3, 1.6 (the original: 2 to 3.6, faster in
   // a battle).
   ClockFrameMs: array[1..CoopClockSpeeds] of Integer = (40, 30, 22, 15, 8);
@@ -2672,15 +2729,22 @@ var
 begin
   ClockSpeed := EnsureRange(Speed, 1, CoopClockSpeeds);
   ClockBy := By;
+  if not Paused then
+    AutoPauseTurn := -1;
   if Paused = ClockPaused then
     Exit;
   if Paused then
-    ClockPausedAt := GetTickCount64
+  begin
+    PausedBy := By;
+    ClockPausedAt := GetTickCount64;
+  end
   else
   begin
     Held := GetTickCount64 - ClockPausedAt;
     TimerDeadline := TimerDeadline + Held;
     ClientDeadline := ClientDeadline + Held;
+    ResumedAt := GetTickCount64;
+    ResumedBy := By;
   end;
   ClockPaused := Paused;
 end;
@@ -2696,6 +2760,20 @@ begin
     Payload.AddByte(ClockSpeed);
     Payload.AddByte(Ord(ClockPaused));
     Payload.AddByte(Byte(ClockBy));
+    Payload.AddInt32(AlertDoneTurn);
+    Payload.AddInt32(AutoPauseTurn);
+    if AutoPauseTurn < 0 then
+      Payload.AddByte(0)
+    else
+    begin
+      Payload.AddByte(Length(Alerts));
+      for I := 0 to High(Alerts) do
+      begin
+        Payload.AddByte(Alerts[I].Kind);
+        Payload.AddByte(Alerts[I].Slot);
+        Payload.AddWideStringZ(Alerts[I].Name);
+      end;
+    end;
     if Peer <> nil then
       Peer.Send(cmClock, Payload)
     else
@@ -2722,6 +2800,21 @@ begin
         if (Value < 1) or (Value > CoopClockSpeeds) then
           raise Exception.CreateFmt('speed %d', [Value]);
         Speed := Value;
+      end;
+    ClockAlert:
+      begin
+        // The first guest whose film is over asks; the others, and one that comes late, get the
+        // state only.
+        if (AlertTurn < 0) or (AlertTurn = AlertDoneTurn) or (Value <> AlertTurn and $FF) then
+          Exit;
+        AlertDoneTurn := AlertTurn;
+        AutoPauseTurn := AlertTurn;
+        Inc(AutoPauses);
+        ApplyClock(ClockSpeed, True, -1);
+        Inc(ClockChanges);
+        LogGameMessage(gllInfo, 'net', Format('Clock: auto-pause of day %d', [AlertTurn]));
+        SendClock(nil);
+        Exit;
       end;
   else
     raise Exception.CreateFmt('clock change %d', [What]);
@@ -2756,7 +2849,14 @@ begin
 end;
 
 procedure CoopSetPaused(Value: Boolean);
+const
+  LiftGraceMs = 1000;
 begin
+  // Two players lift the same auto-pause: the later one's press comes when the clock runs again, and
+  // the same button would pause it anew (p10-stops).
+  if Value and not ClockPaused and (ResumedBy >= 0) and (ResumedBy <> Max(Slot, 0))
+      and (GetTickCount64 - ResumedAt < LiftGraceMs) then
+    Exit;
   if Value <> ClockPaused then
     RequestClock(ClockPause, Ord(Value));
 end;
@@ -2782,6 +2882,19 @@ begin
   Result := Started and ClockPaused;
 end;
 
+function CoopFilmHeld: Boolean;
+begin
+  // A guest with no film that day (its take-off's) makes the auto-pause while the others may still be
+  // in the film before: theirs run on until they are at their orders on the day of the pause.
+  Result := CoopClockPaused and ((Galaxy = nil) or (AutoPauseTurn < Galaxy.CurrentTurn));
+end;
+
+function CoopAlertDue: Boolean;
+begin
+  Result := (CoopRole = crClient) and (Galaxy <> nil) and (DueAlertTurn = Galaxy.CurrentTurn)
+      and (AlertDoneTurn <> DueAlertTurn);
+end;
+
 function CoopClockFrameMs: Integer;
 begin
   Result := ClockFrameMs[ClockSpeed];
@@ -2789,14 +2902,28 @@ end;
 
 function SlotRangerName(Index: Integer): UnicodeString; forward;
 
+function AlertText(const Alert: TCoopAlert): UnicodeString;
+const
+  Keys: array[akAttack..akHull] of UnicodeString = ('Attack', 'Hail', 'Arrival', 'Idle', 'Captured', 'Broken', 'Hull');
+begin
+  Result := LocalizedText('Coop.Alert' + Keys[Min(Alert.Kind, akHull)]);
+  Result := UnicodeStringReplace(Result, '<Ranger>', SlotRangerName(Alert.Slot), []);
+  Result := UnicodeStringReplace(Result, '<Name>', Alert.Name, []);
+end;
+
 function CoopPauseText: UnicodeString;
+var
+  I: Integer;
 begin
   Result := '';
   if not CoopClockPaused then
     Exit;
   Result := LocalizedText('Coop.ClockPaused');
-  if ClockBy >= 0 then
-    Result := Result + ': ' + SlotRangerName(ClockBy);
+  if (PausedBy >= 0) and (AutoPauseTurn < 0) then
+    Result := Result + ': ' + SlotRangerName(PausedBy);
+  if AutoPauseTurn >= 0 then
+    for I := 0 to High(Alerts) do
+      Result := Result + #13#10 + AlertText(Alerts[I]);
 end;
 
 function CoopIsOrderWait(Loop: TObject): Boolean;
@@ -3179,6 +3306,219 @@ begin
     Result := not Human.InHyperspace and (HumanPlaceSince[Peer.Slot] = Galaxy.CurrentTurn);
 end;
 
+{ the auto-pause (checklist p10-stops) }
+
+function HostParkedMask: Byte; forward;
+
+const
+  // An attack on a human that enemies had as their target within this many days in the same star is
+  // the same fight: no pause of its own.
+  FightGapDays = 3;
+  MaxAlerts = 4;
+
+// A human's order that a day can carry out.
+function HasFlightOrder(Human: TPlayer): Boolean;
+begin
+  Result := (Human.Order in [soLand, soJump, soJumpHole, soFollowShip]) or ((Human.Order = soMove)
+      and (PointDistanceSquared(Human.Position, Human.OrderDestination) > 19600));
+end;
+
+// Host, a day starts and the orders are in: what NoteAlerts compares the day's end with.
+procedure RememberDayStart;
+var
+  I: Integer;
+  Human: TPlayer;
+begin
+  for I := 0 to Min(Galaxy.HumanPlayers.Count, MaxHumanPlayers) - 1 do
+  begin
+    Human := TPlayer(Galaxy.HumanPlayers[I]);
+    DayStart[I].Turn := Galaxy.CurrentTurn;
+    DayStart[I].Star := 0;
+    if Human.CurrentStar <> nil then
+      DayStart[I].Star := Human.CurrentStar.Id;
+    DayStart[I].Place := CoopPlaceKey(Human);
+    DayStart[I].Flying := Human.InNormalSpace;
+    DayStart[I].Ordered := HasFlightOrder(Human);
+    DayStart[I].HullLow := Human.GetHullIntegrityPercent < 25;
+  end;
+end;
+
+// The nearest ship that has chosen Human as its target for the day about to start; Count: how many.
+function HumanAttacker(Human: TPlayer; out Count: Integer): TShip;
+var
+  I, J: Integer;
+  Ship: TShip;
+  Aims: Boolean;
+  Distance, Best: Single;
+begin
+  Result := nil;
+  Count := 0;
+  Best := 0;
+  if (Human.CurrentStar = nil) or not Human.InNormalSpace then
+    Exit;
+  for I := 0 to Human.CurrentStar.Ships.Count - 1 do
+  begin
+    Ship := TShip(Human.CurrentStar.Ships[I]);
+    if (Ship = Human) or IsHumanPlayer(Ship) or not Ship.InNormalSpace or Ship.IsHullDestroyed then
+      Continue;
+    Aims := (Ship.EnemyShip = Human) and (Ship.Order = soFollowShip) and (Ship.OrderTarget = Human);
+    for J := 1 to Ship.WeaponCount do
+      Aims := Aims or (Ship.Weapons[J].Target = Human);
+    if not Aims then
+      Continue;
+    Inc(Count);
+    Distance := PointDistanceSquared(Ship.Position, Human.Position);
+    if (Result = nil) or (Distance < Best) then
+    begin
+      Result := Ship;
+      Best := Distance;
+    end;
+  end;
+end;
+
+// Host, a new day goes to the guests: what of it stops the clock. The pause itself comes when the
+// first guest in space has played the day's film to its end and asks for it (ClockAlert), so the film
+// is seen whole and everybody stops at its orders before the next day begins.
+procedure NoteAlerts;
+var
+  I, Count: Integer;
+  Human: TPlayer;
+  Attacker, Hailer: TShip;
+  Present: Boolean;
+  Name: UnicodeString;
+  Watched: Boolean;
+
+  procedure Add(Kind: Byte; const AName: UnicodeString);
+  begin
+    Inc(AlertsMade[Kind]);
+    LogGameMessage(gllInfo, 'net', WideFormat('Day %d: alert %d for %s: %s', [Galaxy.CurrentTurn, Kind, Human.Name, AName]));
+    if Length(Alerts) >= MaxAlerts then
+      Exit;
+    SetLength(Alerts, Length(Alerts) + 1);
+    Alerts[High(Alerts)].Kind := Kind;
+    Alerts[High(Alerts)].Slot := I;
+    Alerts[High(Alerts)].Name := AName;
+  end;
+
+begin
+  // The text of a pause that is still on stays (a day may come in one: a guest's End Turn on a planet).
+  if AutoPauseTurn >= 0 then
+    Exit;
+  Alerts := nil;
+  AlertTurn := -1;
+  if not CoopStandingOrders or not CoopAutoPause or Galaxy.CoopGameOver then
+    Exit;
+  // Somebody in space, or the time stands anyway (ServerNobodyMoves).
+  Watched := False;
+  for I := 0 to Peers.Count - 1 do
+  begin
+    Human := PeerHuman(TCoopPeer(Peers[I]));
+    if (Human <> nil) and not TCoopPeer(Peers[I]).IsClosed and (TCoopPeer(Peers[I]).Parked = ParkNone)
+        and not Human.CoopEnded and Human.InNormalSpace then
+      Watched := True;
+  end;
+  for I := 0 to Min(Galaxy.HumanPlayers.Count, MaxHumanPlayers) - 1 do
+  begin
+    Human := TPlayer(Galaxy.HumanPlayers[I]);
+    Present := (SlotOccupied(I) or ((I = 0) and not CoopServerMode)) and not Human.CoopEnded
+        and (HostParkedMask and (1 shl I) = 0) and (Human.CapsuleDay = 0);
+    Attacker := nil;
+    if Present then
+      Attacker := HumanAttacker(Human, Count);
+    if (Attacker <> nil) and Watched then
+      if (TargetedStar[I] <> Human.CurrentStar.Id) or (TargetedTurn[I] < 0)
+          or (Abs(Galaxy.CurrentTurn - TargetedTurn[I]) > FightGapDays) then
+      begin
+        Name := Attacker.GetFullName(' ');
+        if Count > 1 then
+          Name := Name + ' (+' + IntToStr(Count - 1) + ')';
+        Add(akAttack, Name);
+      end;
+    if Attacker <> nil then
+    begin
+      TargetedTurn[I] := Galaxy.CurrentTurn;
+      TargetedStar[I] := Human.CurrentStar.Id;
+    end;
+    if Present and Watched then
+    begin
+      if Length(Human.CoopHails) > 0 then
+      begin
+        Hailer := TShip(Galaxy.IdToShip(Human.CoopHails[0].ShipId, False));
+        if Hailer <> nil then
+          Add(akHail, Hailer.GetFullName(' '));
+      end;
+      if DayStart[I].Turn = Galaxy.CurrentTurn - 1 then
+      begin
+        if (DayStart[I].Place = 0) and (CoopPlaceKey(Human) <> 0) then
+        begin
+          if Human.CurrentPlanet <> nil then
+            Add(akArrival, Human.CurrentPlanet.Name)
+          else if Human.DockedTo <> nil then
+            Add(akArrival, Human.DockedTo.GetFullName(' '));
+        end
+        else if (DayStart[I].Place = 0) and Human.InNormalSpace and (Human.CurrentStar <> nil)
+            and (not DayStart[I].Flying or (DayStart[I].Star <> Human.CurrentStar.Id)) then
+          Add(akArrival, Human.CurrentStar.Name)
+        else if DayStart[I].Flying and DayStart[I].Ordered and Human.InNormalSpace
+            and not HasFlightOrder(Human) then
+          Add(akIdle, '');
+        if (DayStart[I].Place <> 0) and PlaceCaptured(Human) and (CapturedPlace[I] <> CoopPlaceKey(Human)) then
+          Add(akCaptured, Human.CurrentPlanet.Name);
+        if not DayStart[I].HullLow and Human.InNormalSpace and (Human.GetHullIntegrityPercent < 25) then
+          Add(akHull, '');
+      end;
+      if Human.CoopBrokenNoted then
+        Add(akBroken, '');
+    end;
+    Human.CoopBrokenNoted := False;
+    CapturedPlace[I] := 0;
+    if PlaceCaptured(Human) then
+      CapturedPlace[I] := CoopPlaceKey(Human);
+  end;
+  if Alerts <> nil then
+  begin
+    AlertTurn := Galaxy.CurrentTurn;
+    // A save of an earlier day was loaded.
+    if AlertDoneTurn = AlertTurn then
+      AlertDoneTurn := -1;
+  end;
+end;
+
+procedure ResetAlerts;
+var
+  I: Integer;
+begin
+  Alerts := nil;
+  AlertTurn := -1;
+  AlertDoneTurn := -1;
+  AutoPauseTurn := -1;
+  DueAlertTurn := -1;
+  AlertAskedTurn := -1;
+  PendingAlert := False;
+  for I := 0 to MaxHumanPlayers - 1 do
+  begin
+    DayStart[I].Turn := -1;
+    TargetedTurn[I] := -1;
+    TargetedStar[I] := 0;
+    CapturedPlace[I] := 0;
+  end;
+end;
+
+// Server (p10-stops): the star map prepares the stars as its film ends (QueuePlayerStarPreparation);
+// with the active guest landed or docked, or just taken off, nothing did, and the guests in space learnt
+// of an attack after its first shot. Done here before the day goes out; its film, not sent yet, stays (ProcessPlayerStarTurn).
+procedure PrepareStarsAtRest;
+begin
+  if not CoopServerMode or not CoopStandingOrders or Galaxy.CoopGameOver or (Galaxy.StasisModEnabled = 1)
+      or (GetPlayer = nil) or (GetCurrentThreadId <> MainThreadID) or IsTurnCalculationRunning then
+    Exit;
+  if GetPlayer.InHyperspace or (PlayerStar = nil) or PlayerStarDayPrepared then
+    Exit;
+  PlayerStarDayPrepared := True;
+  PlayerStar.PrepareNextDay;
+  Galaxy.PrepareDeferredHumanStars;
+end;
+
 procedure Publish(NewTurn: Boolean);
 var
   Header, Preview, SecondaryPreview, GameState, Films, Image, Payload: TBufEC;
@@ -3190,6 +3530,8 @@ var
   Peer: TCoopPeer;
 begin
   StartedAt := GetTickCount64;
+  if NewTurn then
+    PrepareStarsAtRest;
   // A loaded galaxy has its storages sorted (BuildStorageBubbles), and the day may add items to the end
   // (a station's gift of micromodules a year after the start).
   for I := 0 to Galaxy.HumanPlayers.Count - 1 do
@@ -3225,6 +3567,8 @@ begin
     Films.Free;
   end;
   CaptureMs := GetTickCount64 - StartedAt;
+  if NewTurn then
+    NoteAlerts;
   Inc(SnapshotSequence);
   Sent[SnapshotSequence mod Length(Sent)].Sequence := SnapshotSequence;
   DialogChangedHumans := 0;
@@ -3238,6 +3582,7 @@ begin
     Payload.AddByte(Galaxy.HumanPlayers.Count);
     for I := 0 to Galaxy.HumanPlayers.Count - 1 do
       WriteHumanPlace(Payload, I);
+    Payload.AddByte(Ord((AlertTurn = Galaxy.CurrentTurn) and (AlertDoneTurn <> AlertTurn)));
     WriteStateTable(Payload, Table);
     Payload.AddBytes(Image.Data, Image.DataSize);
     Count := 0;
@@ -5305,6 +5650,7 @@ begin
     HoldParkedDeadlines;
     HoldGuestPlaces;
     RememberDayViews;
+    RememberDayStart;
   finally
     AwaitingOrders := False;
   end;
@@ -5480,6 +5826,7 @@ begin
       PendingPlaceFlags := Flags;
     end;
   end;
+  PendingAlert := Payload.GetByte <> 0;
   ReadStateTable(Payload, PendingTable);
   Size := Payload.DataSize - Payload.Position;
   Pending := TBufEC.Create;
@@ -5541,6 +5888,9 @@ begin
   ReturnScreenId := screenNone;
   CatchUpNow := False;
   OrdersForTurn := -1;
+  DueAlertTurn := -1;
+  if PendingAlert then
+    DueAlertTurn := PendingTurn;
   Loading := Pending;
   LoadingSlot := Slot;
   LoadingSequence := PendingSequence;
@@ -6545,6 +6895,13 @@ begin
     FlushDialogTrace;
   NoteDayShown;
   DayRequestTick;
+  // p10-stops: the film of the day is over, this copy stands at its orders: the auto-pause now.
+  if CoopAlertDue and (AlertAskedTurn <> DueAlertTurn) and (CurrentScreenId = screenStarMap)
+      and (StarMapScreen.Mode = smmOrders) and (Loading = nil) then
+  begin
+    AlertAskedTurn := DueAlertTurn;
+    RequestClock(ClockAlert, DueAlertTurn and $FF);
+  end;
   if (Pending <> nil) and ClientCanApply then
   begin
     Shop := CurrentScreenId;
@@ -7296,6 +7653,19 @@ begin
             Reason := Message.Payload.GetByte;
             Unanswered := ShortInt(Message.Payload.GetByte);
             ApplyClock(I, Reason <> 0, Unanswered);
+            AlertDoneTurn := Message.Payload.GetInt32;
+            AutoPauseTurn := Message.Payload.GetInt32;
+            SetLength(Alerts, Message.Payload.GetByte);
+            for I := 0 to High(Alerts) do
+            begin
+              Alerts[I].Kind := Message.Payload.GetByte;
+              Alerts[I].Slot := Message.Payload.GetByte;
+              Alerts[I].Name := Message.Payload.ReadWideString;
+              if AutoPauseTurn >= 0 then
+                Inc(AlertsMade[Min(Alerts[I].Kind, akHull)]);
+            end;
+            if AutoPauseTurn >= 0 then
+              Inc(AutoPauses);
             Inc(ClockChanges);
             LogGameMessage(gllInfo, 'net', Format('Clock: speed %d, paused %d (slot %d)', [ClockSpeed, Ord(ClockPaused), ClockBy]));
           end;
@@ -8058,6 +8428,7 @@ begin
   ClockSpeed := CoopClockDefaultSpeed;
   ClockPaused := False;
   ClockBy := -1;
+  ResetAlerts;
   RobotBattleIdleHook := nil;
   CoopSendGameEndHook := nil;
   CoopPublishNowHook := nil;
@@ -8478,6 +8849,21 @@ begin
     Value := Ord(ClockPaused)
   else if Name = 'clockby' then
     Value := ClockBy + 1
+  // p10-stops: auto-pauses made (host) or seen, the one that is on, and the alerts of each kind.
+  else if Name = 'autopauses' then
+    Value := AutoPauses
+  else if Name = 'autopaused' then
+    Value := Ord(CoopClockPaused and (AutoPauseTurn >= 0))
+  else if Name = 'alertattack' then
+    Value := AlertsMade[akAttack]
+  else if Name = 'alerthail' then
+    Value := AlertsMade[akHail]
+  else if Name = 'alertarrival' then
+    Value := AlertsMade[akArrival]
+  else if Name = 'alertidle' then
+    Value := AlertsMade[akIdle]
+  else if Name = 'alertcaptured' then
+    Value := AlertsMade[akCaptured]
   else if Name = 'clockchanges' then
     Value := ClockChanges
   else if Name = 'filmstep' then

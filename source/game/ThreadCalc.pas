@@ -126,7 +126,8 @@ var
 begin
   Stage := 0;
   try
-    if not PlayerStarDayPrepared then
+    // A server may have prepared the day with the last film still in it (CoopSession.PrepareStarsAtRest).
+    if not PlayerStarDayPrepared or CoopServerMode then
       PrimaryFilm.Clear;
     Stage := 1;
     RecordFilm := IsHumanFilmed(GetPlayer);
@@ -246,7 +247,11 @@ begin
       PlayerStarDayPrepared := True;
       PrimaryFilm.Clear;
       if Galaxy.StasisModEnabled <> 1 then
+      begin
         PlayerStar.PrepareNextDay;
+        if CoopServerMode and CoopStandingOrders then
+          Galaxy.PrepareDeferredHumanStars;
+      end;
       CoopPreparationMs := GamePreciseMs - Started;
       TurnCalculationPhase := tcpPlayerStarPrepared;
     end;

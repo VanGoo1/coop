@@ -341,6 +341,7 @@ uses
   CoopHotSeat,
   fCoopCapsule,
   CoopSession,
+  CoopClockPanel,
   GameDiagnostics,
   GameWindow,
   GameGraphics,
@@ -1562,7 +1563,10 @@ procedure TfStarMap.DeferredEndTurn(Timer: PCallbackTimerGI; UserData: PtrInt);
 begin
   // p10-clock: a turn that ends by itself waits for the pause to be lifted; its player may give
   // orders meanwhile. The screen may be closing for a day that has just come.
-  if CoopClockPaused or (ExitCode <> 0) then
+  // p10-stops: nor before the day's auto-pause is made, nor with a hail not answered yet (its talk
+  // opens at once, CoopSession.ShowHail).
+  if CoopClockPaused or CoopAlertDue or (ExitCode <> 0)
+      or ((GetPlayer <> nil) and CoopStandingOrders and CoopIsNetworkClient and (Length(GetPlayer.CoopHails) > 0)) then
     Exit;
   if DeferredEndTurnTimer <> nil then
   begin
@@ -1575,9 +1579,8 @@ end;
 // Co-op network client, at the end of a day's film in space: why its turn does not end by itself
 // ('' when it does). A long flight goes on by the original's rules (ShouldContinuePlayerTravel);
 // with standing orders (p10-standing) a ship that stands still or has arrived keeps its orders too,
-// and only what stopped a long flight in the original stops it: the player's break, a hail,
-// broken equipment, a pursuit below 25 % hull, a battle or an event of the day. (Until the
-// auto-pause of p10-stops, a battle stops it every day.)
+// and only its player stops it: a break, the take-off. What stopped a long flight in the original (a
+// hail, an attack, broken equipment) stops everybody's clock instead (p10-stops: CoopSession.NoteAlerts).
 function TfStarMap.NetworkTurnStop: string;
 var
   TipDue: Boolean;
@@ -1595,16 +1598,6 @@ begin
     Exit('the take-off');
   if TipDue then
     Exit('a tip');
-  if Length(GetPlayer.CoopHails) > 0 then
-    Exit('a hail');
-  if GetPlayer.EquipmentBrokenThisTurn then
-    Exit('broken equipment');
-  if (GetPlayer.FollowTarget <> nil) and (GetPlayer.GetHullIntegrityPercent < 25) then
-    Exit('hull below 25 %');
-  if PlayerStar.PlayerCombatOccurred then
-    Exit('a battle');
-  if PlayerStar.InterruptLongTravel then
-    Exit('an event');
   Result := '';
 end;
 
@@ -1618,6 +1611,9 @@ begin
   if not CoopReplayingFilm or CoopDepartureReplay or (Mode <> smmTurnFilm) or not CoopClockRuns
       or not CoopIsNetworkClient or (GetPlayer = nil) or (FilmCheckedTurn = Galaxy.CurrentTurn)
       or ((200 - FilmStepIndex) * CoopClockFrameMs > CoopOrdersLeadMs) then
+    Exit;
+  // The clock stops at this film's end (p10-stops), or has stopped and only the film runs on.
+  if CoopAlertDue or CoopClockPaused or (Length(GetPlayer.CoopHails) > 0) then
     Exit;
   FilmCheckedTurn := Galaxy.CurrentTurn;
   // Another screen follows the film, or a tip that stops the flight is due: the film's end sees to it.
@@ -3503,6 +3499,8 @@ begin
   if MainPanel.QuestButton.HitTest(Point) then
     Exit;
   if MainPanel.EndTurnButton.HitTest(Point) then
+    Exit;
+  if CoopClockCovers(Self, Point) then
     Exit;
   if MainPanel.MenuButton.HitTest(Point) then
     Exit;
@@ -7682,7 +7680,7 @@ var
 begin
   // p10-clock: a pause stops the film where it is (the first frame, Timer = nil, puts the ships in
   // place). A server's own film, which nobody sees, runs on.
-  if (Timer <> nil) and CoopClockPaused and not CoopServerMode then
+  if (Timer <> nil) and CoopFilmHeld and not CoopServerMode then
     Exit;
   SendOrdersInFilm;
   ProcessTurnFilm;

@@ -1,0 +1,27 @@
+# p10-stops, guest B (human 2): docked when the attack on guest A stops the clock (a take-off at the same
+# moment would leave one of them in its hangar in the pause); takes off after A has lifted it. It lifts
+# the pauses of A's landing and of the captured planet, its own film first played to its end.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+waitfor net:alertattack >= 1 && net:autopaused == 1 timeout=600
+shot client2-attack
+assert net:alertattack >= 1
+waitfor net:autopaused == 0 timeout=120      # guest A
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+endturns net:alertarrival >= 1 timeout=900
+wait 1000
+assert net:filmstep == 0 || net:filmstep >= 200
+shot client2-arrival
+endturns net:alertcaptured >= 1 timeout=300
+wait 2000
+shot client2-captured
+endturns docked 1 == 0 && planet 1 == 0 timeout=300
+assert net:mismatched == 0
+end

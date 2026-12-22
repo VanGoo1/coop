@@ -1,6 +1,6 @@
 # p10-screens, server side: guest A in a planet's government while guest B's days go by, then the
 # Klissans take that planet (net-screensgov-client.txt, net-screensgov-client2.txt).
-# run-net.ps1 -StandingOrders -Clients 2 -HostArgs '--coop-server','--coop-players=2' -HostScript tools/coop/autotest/net-screensgov-host.txt -ClientScript tools/coop/autotest/net-screensgov-client.txt -Client2Script tools/coop/autotest/net-screensgov-client2.txt
+# run-net.ps1 -StandingOrders -Clients 2 -HostArgs '--coop-server','--coop-no-auto-pause','--coop-players=2' -HostScript tools/coop/autotest/net-screensgov-host.txt -ClientScript tools/coop/autotest/net-screensgov-client.txt -Client2Script tools/coop/autotest/net-screensgov-client2.txt
 waitfor screen=mainmenu timeout=120
 waitfor net:clients == 2 timeout=120
 waitfor idle

@@ -1,0 +1,7 @@
+# p10-stops, guest B (human 2), with net-stopsgame-client.txt: stays docked at its station.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+waitfor net:offline != 0 timeout=900
+end

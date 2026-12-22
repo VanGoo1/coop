@@ -595,6 +595,43 @@ All of it only with `CoopStandingOrders`; protocol 45.
   `net:lateorders`. Tests `screens`, `screensgov`. A random hail in space can still fail `pipeline`,
   `clock` and `standing` (they count the stops).
 
+### The auto-pause (2026-12-22, checklist `p10-stops`)
+
+Protocol 46. Why: DECISIONS.md "The clock pauses by itself". Code: `NoteAlerts`, `HostSetClock`,
+`SendClock`, `CoopFilmHeld`, `CoopAlertDue` (CoopSession), `DeferredEndTurn`, `NetworkTurnStop`,
+`SendOrdersInFilm` (fStarMap).
+
+- The AI picks its targets in `TStar.PrepareNextDay`, which the game runs for the player's star only
+  after a day; the other stars get it as the next day starts. A server with standing orders prepares every
+  human's star in the same job (`PrepareDeferredHumanStars`, called by ThreadCalc), so the targets
+  of the coming day are known before the snapshot goes out. That job runs only on the star map; with
+  the active guest landed, docked or just taken off `PrepareStarsAtRest` does it as the day is published (test
+  `stopsdocked`). A human's own `NextDay` runs once a day (`LastProcessedTurn`), so its orders may come
+  after. `PrimaryFilm` may still hold the take-off's film then: a server clears it as the next day
+  starts.
+- `NoteAlerts` runs as a new day is published: it compares each human with `DayStart` (kept as the
+  day began) and looks for ships that aim at it (`HumanAttacker`). The snapshot's header carries a
+  byte: this day starts with an auto-pause.
+- With that byte a guest sends no orders during the film. The first guest at its orders on the star map
+  sends `cmClock` with action 3 (`ClockAlert`); the host pauses once for that day and `cmClock` goes to
+  all with the reasons (kind, slot, name; at most `MaxAlerts`), each copy words them in its language
+  (`Coop.Alert*`). The films up to that day still play to their end in the
+  pause: a guest that has just taken off has no film and may ask while the others are a film behind.
+- For 1 s after another player lifted a pause a press does not pause again (`CoopSetPaused`): several
+  players answer the same auto-pause at once, and their button is play/pause.
+- `PausedBy` is whose pause it is; `ClockBy` also changes with the speed.
+- A click on the speed switch also reached the star map under it and gave an order to fly there;
+  `CoopClockCovers` keeps it from the map.
+- `TfRuinsTalk.SelectMusic` and `TfGov.SelectMusic` read the place of the server's active guest after it
+  had left (an AV in pipesoak, day 307): guarded as `TfPlanet`'s since 2026-12-16.
+- Names in alerts need `UnicodeStringReplace`: `StringReplace` turned Cyrillic into "?".
+- `run-net-suite.ps1 -BasePort N`: a second suite at the same time on its own ports (the lobby tests share
+  port 47100, so not both in those).
+- Test values: `net:autopauses`, `autopaused`, `alertattack`, `alerthail`, `alertarrival`,
+  `alertidle`, `alertcaptured`. Tests: `stops`, `stopsdocked`, `stopsgame`, `stopsoak`
+  (4 guests to day 405 with the auto-pause on); the older `-StandingOrders` tests pass
+  `--coop-no-auto-pause`.
+
 ### A lost connection and the way back (2026-12-09, checklist `p7-reconnect`)
 
 DECISIONS.md, 2026-12-09 "A lost connection and the way back". Protocol 35.

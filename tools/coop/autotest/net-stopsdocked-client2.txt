@@ -1,0 +1,21 @@
+# p10-stops, guest B (human 2): the only one in space. A pirate takes it as its target: the clock stops
+# before the first shot, as when the server's active guest flies.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+set h hull 2
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+endturns net:alertattack >= 1 && net:autopaused == 1 timeout=600
+wait 1000
+shot client2-attack
+assert net:alertattack >= 1
+assert hull 2 == $h                          # nobody has fired yet
+endturns net:autopaused == 0 timeout=60      # a hail comes with the attack at times: turned down first
+assert net:mismatched == 0
+end

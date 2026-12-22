@@ -108,6 +108,13 @@ const
     '    TableOrders=отдаёт приказы' + #13#10 +
     '    TableMinigame=занят квестом или боем' + #13#10 +
     '    ClockPaused=Пауза' + #13#10 +
+    '    AlertAttack=<Ranger>: нападает <Name>' + #13#10 +
+    '    AlertHail=<Ranger>: на связи <Name>' + #13#10 +
+    '    AlertArrival=<Ranger>: прибытие, <Name>' + #13#10 +
+    '    AlertIdle=<Ranger>: приказ выполнен' + #13#10 +
+    '    AlertCaptured=<Ranger>: доминаторы захватили планету <Name>' + #13#10 +
+    '    AlertBroken=<Ranger>: сломалось оборудование' + #13#10 +
+    '    AlertHull=<Ranger>: корпус ниже 25%' + #13#10 +
     '    ClockPauseHelp=Пауза (Space). Приказы в конце дня: Shift+Space' + #13#10 +
     '    ClockResumeHelp=Продолжить (Space)' + #13#10 +
     '    ClockSpeedHelp=Скорость игры' + #13#10 +
@@ -279,6 +286,13 @@ const
     '    TableOrders=giving orders' + #13#10 +
     '    TableMinigame=busy in a quest or battle' + #13#10 +
     '    ClockPaused=Paused' + #13#10 +
+    '    AlertAttack=<Ranger>: attacked by <Name>' + #13#10 +
+    '    AlertHail=<Ranger>: hailed by <Name>' + #13#10 +
+    '    AlertArrival=<Ranger>: arrived, <Name>' + #13#10 +
+    '    AlertIdle=<Ranger>: order carried out' + #13#10 +
+    '    AlertCaptured=<Ranger>: the Dominators took planet <Name>' + #13#10 +
+    '    AlertBroken=<Ranger>: equipment broke down' + #13#10 +
+    '    AlertHull=<Ranger>: hull below 25%' + #13#10 +
     '    ClockPauseHelp=Pause (Space). Orders at the day''s end: Shift+Space' + #13#10 +
     '    ClockResumeHelp=Resume (Space)' + #13#10 +
     '    ClockSpeedHelp=Game speed' + #13#10 +

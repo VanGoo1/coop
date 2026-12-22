@@ -11,7 +11,7 @@ soak) run only with -Long.
 
 Speed: every test runs with run-net.ps1 -Fast (the day's films run through) but those tagged
 [film] (they watch or break a film off), unless -NoFast. -Parallel N runs N tests at once, each on
-its own port (47200, 47210, ...); lobby tests (-Lobby: the lobby's fixed port 47100) and [solo]
+its own port (-BasePort 47200, 47210, ...: give a second suite at the same time another one); lobby tests (-Lobby: the lobby's fixed port 47100) and [solo]
 ones run alone after them. Each copy of the game takes about 0.5-1 GB: mind the memory.
 
 -Only takes names (wildcards) to run, -From the name to start at (after a stop). -MaxSeconds caps
@@ -24,7 +24,7 @@ summary (in the list's order); exit code 0 when every test run passed.
 ./tools/coop/run-net-suite.ps1 -Server -Only goods,equip,'script*'
 #>
 param([switch]$Server, [switch]$Long, [string[]]$Only = @(), [string]$From = '', [int]$MaxSeconds = 0,
-      [int]$StopAfter = 0, [int]$Parallel = 1, [switch]$NoFast)
+      [int]$StopAfter = 0, [int]$Parallel = 1, [int]$BasePort = 47200, [switch]$NoFast)
 $ErrorActionPreference = 'Stop'
 $list = Join-Path $PSScriptRoot 'net-tests.txt'
 $runNet = Join-Path $PSScriptRoot 'run-net.ps1'
@@ -89,7 +89,7 @@ while ($queue.Count -or $running.Count) {
     }
     while ($queue.Count -and $running.Count -lt $slots -and -not (Test-Stop)) {
         $used = @($running | ForEach-Object { $_.Port })
-        $port = @(0..($slots - 1) | ForEach-Object { 47200 + 10 * $_ } | Where-Object { $used -notcontains $_ })[0]
+        $port = @(0..($slots - 1) | ForEach-Object { $BasePort + 10 * $_ } | Where-Object { $used -notcontains $_ })[0]
         $running.Add((Start-Test $queue.Dequeue() $port))
         Start-Sleep -Seconds 5        # the copies' starts (galaxy, loading) do not all fall together
     }

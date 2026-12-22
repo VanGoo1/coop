@@ -1450,6 +1450,9 @@ begin
     MusicManager.RequestFadeOut;
     Exit;
   end;
+  // Co-op server: its active guest may have left the station already (p10-stops), as in TfPlanet.
+  if (GetPlayer = nil) or (GetPlayer.DockedTo = nil) then
+    Exit;
   if GetPlayer.DockedTo.TypeId in [rstRangerCenter..rstCustomStation] then
   begin
     if (GetPlayer.GetHull.CapitalShip = 1) and (RandomIntRange(0, 100) < 40) then
