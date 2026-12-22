@@ -556,9 +556,10 @@ film is over. The protocol and the server are unchanged.
   seen again; the cause is not known.
 - Soak (run `20261222-153854-net`, `net-pipesoak`: 4 roam guests, speed 5, to day 405): no mismatch;
   635 gaps, median 188 ms, 10 over 500 ms, 922 ms at most.
-- `realbattle`, `battlecrash` and `terron` could not be checked that day: `robot_host` got
-  `D3DERR_DEVICELOST` (0x88760868) from CreateDevice, also outside the game (`run-battle.ps1`), while
-  osu! was running (probably full screen).
+- The real battle engine does not start while another program holds the display: `robot_host` got
+  `D3DERR_DEVICELOST` (0x88760868, in its `robot_host.log`) from CreateDevice, also outside the game
+  (`run-battle.ps1`), all the time osu! was running. With osu! closed `realbattle`, `battlecrash` and
+  `terron` pass (runs `20261222-163212-net`, `20261222-163222-net`, `20261222-163217-net`).
 - Autotest: `net:filmorders`, `net:helddays`, `net:filmgap`, `net:filmgapmax`. Tests: `net-pipeline` (two
   guests in space; a late pause, a late break, speed 5), `net-pipehold` (orders taken back, the
   network lost just after the orders went).
