@@ -2610,7 +2610,9 @@ begin
           for I := 0 to CurrentStar.Ships.Count - 1 do
           begin
             Ship := CurrentStar.Ships[I];
-            if Ship.CurrentPlanet = Self then
+            // Co-op (p10-screens): not a human still here (no player was, it died); it goes up to orbit
+            // when its own copy sees the planet captured.
+            if (Ship.CurrentPlanet = Self) and not IsHumanPlayer(Ship) then
               Ship.OrderTakeoff;
           end;
       end;
@@ -3358,6 +3360,9 @@ begin
   if GetPlayer = nil then
     Exit;
   if ShopUpdateMode in [1, 2] then
+    Exit;
+  // Co-op (p10-screens): a guest trades here on its copy of an older day.
+  if CoopPlaceHeld(Self) then
     Exit;
   for ItemType := 0 to 7 do
   begin
@@ -5262,6 +5267,8 @@ var
   ItemType: TItemType;
 begin
   if TShopUpdateMode(ShopUpdateMode) in [sumDisabled, sumGoodsOnly] then
+    Exit;
+  if CoopPlaceHeld(Self) then
     Exit;
   if (aGalaxy.Galaxy.CurrentTurn + Integer(GenerationSeed)) mod 7 = 0 then
   begin

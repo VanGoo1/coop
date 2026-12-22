@@ -323,6 +323,9 @@ var
   // Co-op client (p10-inplace): called between two screens when the next one is the game load
   // screen; True if it applied the host's new day itself and set RequestedScreenId.
   CoopApplyDayHook: function: Boolean = nil;
+  // Co-op network client (p10-screens): one screen has closed and RequestedScreenId is about to open;
+  // the day held while its ranger is landed or docked may load here.
+  CoopScreenChangeHook: procedure = nil;
 
   ScriptTemplates: TList;
 
@@ -2088,6 +2091,8 @@ begin
   LastLoggedScreen := screenNone;
   while not ExitScreenLoop and (RequestedScreenId <> screenNone) do
   begin
+    if Assigned(CoopScreenChangeHook) then
+      CoopScreenChangeHook();
     if (RequestedScreenId = screenGameLoad) and Assigned(CoopApplyDayHook) and CoopApplyDayHook() then
       Continue;
     CurrentScreenId := RequestedScreenId;

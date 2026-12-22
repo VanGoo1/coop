@@ -10866,8 +10866,10 @@ begin
       RestoreTemporaryShopStock;
       RestoreStock := True;
     end;
+    // Co-op (p10-screens): a shop that stands still for a guest sells nothing to the others.
     if Galaxy.IsAIShoppingEnabled
         and not ForceGeneratedOffers
+        and not CoopPlaceHeld(CurrentPlanet)
         and (not (Self is TWarrior) or ((Self as TWarrior).WarriorType <> wtFlagship)) then
       Offers := CurrentPlanet.EquipmentShop
     else
@@ -10885,6 +10887,7 @@ begin
     end;
     if Galaxy.IsAIShoppingEnabled
         and not ForceGeneratedOffers
+        and not CoopPlaceHeld(DockedTo)
         and (not (Self is TWarrior) or ((Self as TWarrior).WarriorType <> wtFlagship)) then
       Offers := TRuins(DockedTo).EquipmentShop
     else

@@ -1421,3 +1421,25 @@ The player's answers to stage 10's open questions, and the approach chosen with 
   galaxy in memory or a load off the main thread; the game keeps one galaxy in globals.
 - Only guests with standing orders do this. A host with a ranger of its own computes the day at its
   film's end as before: the lobby always starts a server.
+
+## 2026-12-22: Screens while the days go by (p10-screens, step 10.5)
+
+- With standing orders the server does not wait for a guest landed or docked. Its copy keeps the new
+  days (only the newest) and takes that one between two screens of the place, not under the player's
+  hands. A banner says how many days have gone by. No limit to the lag, nobody is sent away.
+- The time does not run for nobody: when every guest is landed, docked or in a minigame, the server
+  waits until one takes off or ends its turn. End Turn on a planet or at a station still gives a day.
+- What a guest does on an older copy counts today, as long as its ranger has stayed at that place
+  since: the host repeats the command with that day's date. Its orders count for the first day that has
+  not begun.
+- The market and the equipment shop of a place where such a guest is stand still for everyone, NPC
+  buyers too, until it ends its turn or leaves: it buys what it sees at the price it sees. The other way,
+  a refusal when the stock or a price has changed, would hit every long visit.
+- Prices that follow the galaxy (a bribe, a map, services) drift from day to day: from an older copy the
+  host lets a difference of up to 10 % (at least 2) through; the next snapshot shows the exact money. On
+  the same day the prices must be equal, as before.
+- Seen at the next change of screen and not before: a captured planet (the ranger then goes up to orbit),
+  a script's request, a game over, a refused command. The host leaves a ranger on a captured planet alone.
+- A quest's deadline runs on while its ranger is in a shop; the pause is there for that.
+- A host with a ranger of its own still holds the day while that ranger is docked, as in 10.4: the lobby
+  always starts a server. The scripted tests with `--coop-hold-orders` keep the old way.

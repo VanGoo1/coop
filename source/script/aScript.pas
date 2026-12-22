@@ -711,6 +711,8 @@ function ScriptRequestIsLocal(Script: TScript): Boolean;
 procedure ClearPendingScriptRequests;
 
 function HasPendingScriptRequests: Boolean;
+// Co-op host (p10-screens): a script waits for Human to play or see something (whichever copy shows it).
+function HumanHasScriptRequest(Human: TObject): Boolean;
 
 function TryShowQueuedArcadeBattle: Boolean;
 
@@ -1384,6 +1386,30 @@ begin
           or HasLocalRequest(QueuedVideos)
           or (ScriptTakeoffRequested and ScriptHumanIsLocal(ScriptTakeoffHuman))
           or (ScriptEndTurnRequested and ScriptHumanIsLocal(ScriptEndTurnHuman));
+end;
+
+function HumanHasScriptRequest(Human: TObject): Boolean;
+
+  function InQueue(Queue: TList): Boolean;
+  var
+    I: Integer;
+    Owner: TObject;
+  begin
+    for I := 0 to Queue.Count - 1 do
+    begin
+      Owner := QueuedRequestHuman(Queue, I);
+      if (Owner = nil) and (QueuedRequestScript(Queue, I) <> nil) then
+        Owner := QueuedRequestScript(Queue, I).CoopOwner;
+      if Owner = Human then
+        Exit(True);
+    end;
+    Result := False;
+  end;
+
+begin
+  Result := InQueue(QueuedArcadeBattles) or InQueue(QueuedTextQuests) or InQueue(QueuedPlanetaryBattles)
+      or InQueue(QueuedVideos) or (ScriptTakeoffRequested and (ScriptTakeoffHuman = Human))
+      or (ScriptEndTurnRequested and (ScriptEndTurnHuman = Human));
 end;
 
 function TryShowQueuedArcadeBattle: Boolean;

@@ -983,7 +983,9 @@ begin
   end;
   Result := True;
   Text := WideFormat('%d dialogue steps of screen %d at %s%s', [Count, Screen, UnicodeString(LocationName(Human)), Dropped]);
-  if DialogChangedHumans and not (Cardinal(1) shl Galaxy.HumanPlayers.IndexOf(Human)) <> 0 then
+  if CoopFromOlderDay then
+    Text := Text + '; made on an older day: the scripts'' state not compared'
+  else if DialogChangedHumans and not (Cardinal(1) shl Galaxy.HumanPlayers.IndexOf(Human)) <> 0 then
     Text := Text + '; another human acted since the snapshot: the scripts'' state not compared'
   else if ScriptsFingerprint <> Fingerprint then
   begin

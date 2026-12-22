@@ -1,0 +1,86 @@
+# p10-screens, guest A (human 1), docked at its station. While both guests are docked no day goes by;
+# its End Turn there brings one, with no film. Then B flies: A stays in the goods shop, the days are
+# held and its purchase counts; on the way to the next screen it catches up. Another purchase and the
+# take-off are made on a copy some days old.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 1
+assert docked 1 == 1
+set d0 day
+wait 5000
+assert net:behind == 0                      # both docked: the time stands still
+assert day == $d0
+click PM_EndTurn                            # its own day passes without waiting for B
+waitfor day == $d0 + 1 timeout=60
+waitfor screen=ruinstalk timeout=60
+waitfor idle
+assert net:films == 0                       # docked before and after: no film
+set d1 day
+set m0 money 1
+set c0 cargo 1
+click PR_Goods
+waitfor screen=goodsshop
+waitfor idle
+waitfor net:behind >= 4 timeout=300         # B flies, the days go by
+assert screen=goodsshop
+assert day == $d1
+shot client-goods-behind
+click Tov0
+waitfor dialog
+click Ok
+waitfor nodialog
+waitfor idle
+waitfor net:actions >= 1 timeout=60         # the host did it, on a later day
+assert net:refused == 0
+assert money 1 < $m0
+assert cargo 1 < $c0
+click Tov10                                 # sold back, all of it
+waitfor dialog
+click Ok
+waitfor nodialog
+waitfor idle
+waitfor net:actions >= 2 timeout=60
+assert net:refused == 0
+set m1 money 1
+set c1 cargo 1
+assert $c1 == $c0
+set k net:helddocked + 2
+waitfor net:helddocked >= $k timeout=120    # a day with the purchase in it is held
+click PR_Shop
+waitfor screen=equipmentshop timeout=60
+waitfor idle
+assert net:caughtup >= 1
+set d2 day
+assert $d2 > $d1 + 3
+assert money 1 == $m1
+assert cargo 1 == $c1
+waitfor net:behind >= 3 timeout=120
+shopbuy
+waitfor dialog
+key ENTER
+waitfor nodialog
+waitfor idle
+waitfor net:actions >= 3 timeout=60
+assert net:refused == 0
+set m2 money 1
+set i2 items 1
+click PR_Hangar
+waitfor screen=hangar timeout=60
+waitfor idle
+waitfor net:behind >= 2 timeout=120
+wait 1500
+shot client-hangar-behind
+assert screen=hangar
+set f net:films
+click ButTakeOff                            # from an older day
+waitfor screen=starmap timeout=120
+waitfor idle timeout=60
+assert docked 1 == 0
+assert net:behind == 0
+assert money 1 == $m2
+assert items 1 == $i2
+endturns net:autotravel >= 3 timeout=120
+assert net:mismatched == 0
+assert net:refused == 0
+end

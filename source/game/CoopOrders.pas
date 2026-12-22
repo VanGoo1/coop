@@ -178,10 +178,14 @@ var
   Follow, Interceptor: TShip;
   Weapons: array of TWeaponTarget;
   Weapon: TWeapon;
+  Docked: Boolean;
   I: Integer;
 begin
   Result := False;
   Aimed := 0;
+  // A landed or docked ranger may give its orders on a copy of an older day (p10-screens): what its
+  // weapons were last aimed at may be gone.
+  Docked := (Human.CurrentPlanet <> nil) or (Human.DockedTo <> nil);
   try
     Id := Buffer.GetUInt32;
     if Id <> Human.Id then
@@ -214,7 +218,7 @@ begin
       else
         raise Exception.CreateFmt('unknown weapon target kind %d', [Kind]);
       end;
-      if (Kind <> 0) and (Weapons[I].Target = nil) then
+      if (Kind <> 0) and (Weapons[I].Target = nil) and not Docked then
         raise Exception.CreateFmt('weapon target %d is gone', [Id]);
     end;
     Afterburner := Buffer.GetBoolean;

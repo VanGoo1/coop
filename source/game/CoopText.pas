@@ -148,6 +148,7 @@ const
     '    BattleResultSent=Итоги боя переданы ведущему. Ждём ответа…' + #13#10 +
     '    ArcadeResultSent=Итоги перелёта через чёрную дыру переданы ведущему. Ждём ответа…' + #13#10 +
     '    TimeDebt=Рейнджер ещё занят квестом, осталось дней' + #13#10 +
+    '    DaysBehind=Пока вы здесь, прошло дней' + #13#10 +
     '    Capsule=Спасательная капсула' + #13#10 +
     '    CapsuleDays=Спасатели прибудут через, дней' + #13#10 +
     '    CapsuleFee=Плата за спасение, cr' + #13#10 +
@@ -318,6 +319,7 @@ const
     '    BattleResultSent=The battle''s outcome has gone to the host. Waiting for the reply…' + #13#10 +
     '    ArcadeResultSent=The black hole flight''s outcome has gone to the host. Waiting for the reply…' + #13#10 +
     '    TimeDebt=The ranger is still busy with the quest, days left' + #13#10 +
+    '    DaysBehind=Days gone by while you are here' + #13#10 +
     '    Capsule=Rescue capsule' + #13#10 +
     '    CapsuleDays=Rescuers arrive in, days' + #13#10 +
     '    CapsuleFee=Rescue fee, cr' + #13#10 +

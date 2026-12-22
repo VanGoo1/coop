@@ -564,6 +564,37 @@ film is over. The protocol and the server are unchanged.
   guests in space; a late pause, a late break, speed 5), `net-pipehold` (orders taken back, the
   network lost just after the orders went).
 
+### Days held while docked (2026-12-22, p10-screens)
+
+All of it only with `CoopStandingOrders`; protocol 45.
+
+- **Places.** `CoopPlaceKey(Human)` (aPlayer): the planet's id, or the station's with bit 31; 0 in space,
+  hyperspace and at the Terron. Each snapshot's header has every human's key and flags (captured, a
+  script's request, game over), so a client can judge a snapshot without loading it.
+- **Host.** `PeerOwesOrders` skips docked guests; `ServerNobodyMoves` keeps the day from starting with
+  nobody in space. `LateFromPlace` accepts commands and orders of an older day (`HumanPlaceSince`);
+  the command runs with `Galaxy.CurrentTurn` set back to its day, which the integrity checks do not see
+  (`ComputeIntegrityChecksum` is 0). `cmOrdersTaken` says for which day the orders count. The scripts'
+  state after a late dialogue is not compared.
+- **Held places** (`CoopHeldPlaces`): `UpdateMarketState`, `RefreshEquipmentShopInventory`, their two
+  counterparts in aRuins, the dominion's micromodules and the NPCs' purchases skip them.
+- **Client.** `ClientHoldsDays`; `CatchUpBetweenScreens` (`CoopScreenChangeHook`, the top of
+  `RunMainScreenStateLoop`) applies the newest day in place in 0.11-0.16 s and opens the screen asked
+  for. A snapshot from before a command's answer is dropped and a new one asked for (`cmDayRequest`).
+- **Item ids** a client made are forgotten at its ack now, not when the snapshot is sent: the old copy may
+  live on for many days.
+- Found by the tests:
+  - `GovernmentBribeCost` follows `AverageRangerCapital`: 1173 became 1176 in 4 days (`QuoteHolds`);
+  - the server's active guest taking off left that day's film in `PrimaryFilm` (no star map screen to
+    swap it), so guests in space got none and their turns did not end (`FindHumanDayFilm`);
+  - the main panel's End Turn does nothing on a captured or hostile planet or with a station's jump
+    queued: with the server's active guest there the server announced the day and hung. `CoopUnattended`
+    passes these checks on a server;
+  - a dominators' planet orders every ship on it to take off, a human's too (`TPlanet.NextDay`).
+- Test values: `net:behind`, `net:helddocked`, `net:caughtup`, `net:dayrequests`, `net:latecommands`,
+  `net:lateorders`. Tests `screens`, `screensgov`. A random hail in space can still fail `pipeline`,
+  `clock` and `standing` (they count the stops).
+
 ### A lost connection and the way back (2026-12-09, checklist `p7-reconnect`)
 
 DECISIONS.md, 2026-12-09 "A lost connection and the way back". Protocol 35.

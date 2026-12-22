@@ -966,6 +966,10 @@ function FilmStar: TStar;
 // Co-op (checklist p2-film): Human's star is filmed today, by the original's rule for the
 // player: in normal space, taking off, or arriving from hyperspace today.
 function IsHumanFilmed(Human: TObject): Boolean;
+// Co-op server: nobody sits at this copy's screens, they only follow its active guest. What a screen
+// makes its player settle before the day ends (a hostile or captured planet, a talk that waits, a
+// station's jump) is that guest's, on its own copy, and must not hold the others' days (p10-screens).
+function CoopUnattended: Boolean;
 
 // Releases one entry of TGalaxy.JumpGates (the caller removes it from the list).
 procedure FreeJumpGate(Entry: PJumpGateEntry);
@@ -5031,6 +5035,11 @@ begin
     Result := CoopFilmStar
   else
     Result := PlayerStar;
+end;
+
+function CoopUnattended: Boolean;
+begin
+  Result := CoopServerMode and CoopNetworkHost;
 end;
 
 function IsHumanFilmed(Human: TObject): Boolean;

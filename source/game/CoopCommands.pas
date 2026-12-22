@@ -987,6 +987,15 @@ begin
   Result := UnicodeString(Item.GetDisplayName);
 end;
 
+// The price the client saw stands. Some follow the galaxy (the rangers' average capital, the technology)
+// and drift from day to day: for a command made on a copy of an older day (p10-screens) a small
+// difference is let through, and the next snapshot shows what the host took or paid.
+function QuoteHolds(Host, Client: Integer): Boolean;
+begin
+  Result := (Host = Client)
+      or (CoopFromOlderDay and (Client > 0) and (Host > 0) and (Abs(Int64(Host) - Client) <= Max(2, Client div 10)));
+end;
+
 // Checks a trade against the host's galaxy; '' when it can be made.
 function CheckGoodsTrade(Human: TPlayer; Buy: Boolean; Good: Byte; Count, UnitPrice: Integer): UnicodeString;
 var
@@ -1000,7 +1009,7 @@ begin
   if Buy then
   begin
     Price := Human.ShopGoodsPurchasePrice(Good, nil);
-    if Price <> UnitPrice then
+    if not QuoteHolds(Price, UnitPrice) then
       Exit(WideFormat('the price is %d, the client saw %d', [Price, UnitPrice]));
     if Human.GetLocationGoodsEntry(Good).Count < Count then
       Exit(WideFormat('the market has %d', [Human.GetLocationGoodsEntry(Good).Count]));
@@ -1012,7 +1021,7 @@ begin
   else
   begin
     Price := Human.ShopGoodsSellPrice(Good, nil);
-    if Price <> UnitPrice then
+    if not QuoteHolds(Price, UnitPrice) then
       Exit(WideFormat('the price is %d, the client saw %d', [Price, UnitPrice]));
     if Human.CargoGoods[Good].Count < Count then
       Exit(WideFormat('the hold has %d', [Human.CargoGoods[Good].Count]));
@@ -1137,7 +1146,7 @@ begin
     Item := List[Index];
     Cost := ShopItemPurchasePrice(Item);
     Human.GetCargoFreeSpace;
-    if Cost <> Price then
+    if not QuoteHolds(Cost, Price) then
       Text := WideFormat('%s costs %d, the client paid %d', [ItemName(Item), Cost, Price])
     else if Human.Money < Cost then
       Text := WideFormat('%s costs %d, the ranger has %d', [ItemName(Item), Cost, Human.Money])
@@ -1314,7 +1323,7 @@ begin
     end;
     Part := TCountableItem(Item).Split(Count);
     Got := Part.CalculateResaleValue(Human.GetEffectiveSkillLevel(psTrading));
-    if Got <> Price then
+    if not QuoteHolds(Got, Price) then
     begin
       // Back as it was.
       Inc(TCountableItem(Item).StackCount, Part.StackCount);
@@ -1332,7 +1341,7 @@ begin
     Exit(True);
   end;
   Got := Item.CalculateResaleValue(Human.GetEffectiveSkillLevel(psTrading));
-  if Got <> Price then
+  if not QuoteHolds(Got, Price) then
   begin
     Text := WideFormat('%s fetches %d, the client got %d', [ItemName(Item), Got, Price]);
     Exit;
@@ -1413,7 +1422,7 @@ begin
       Exit;
     end;
   end;
-  if Cost <> Price then
+  if not QuoteHolds(Cost, Price) then
   begin
     Text := WideFormat('the service costs %d, the client paid %d', [Cost, Price]);
     Exit;
@@ -1530,9 +1539,9 @@ begin
   Expected := 0;
   if NodeCost > 0 then
     Expected := Max(1, Round(NodeCost * 0.0025));
-  if Cost + NodeCost <> Price then
+  if not QuoteHolds(Cost + NodeCost, Price) then
     Text := WideFormat('the repair costs %d, the client paid %d', [Cost + NodeCost, Price])
-  else if Nodes <> Expected then
+  else if not QuoteHolds(Expected, Nodes) then
     Text := WideFormat('the repair needs %d nodes, the client used %d', [Expected, Nodes])
   else if Human.Money < Price then
     Text := WideFormat('the repair costs %d, the ranger has %d', [Price, Human.Money])
@@ -1608,7 +1617,7 @@ begin
   end;
   if (Units < 1) or (Units > Room) then
     Text := WideFormat('%s has room for %d, the client bought %d', [ItemName(Item), Room, Units])
-  else if Cost <> Price then
+  else if not QuoteHolds(Cost, Price) then
     Text := WideFormat('%d cost %d, the client paid %d', [Units, Cost, Price])
   else if Human.Money < Cost then
     Text := WideFormat('%d cost %d, the ranger has %d', [Units, Cost, Human.Money]);
@@ -2921,7 +2930,7 @@ begin
   else
   begin
     Price := Human.ShopGoodsSellPrice(Good, nil);
-    if Price <> UnitPrice then
+    if not QuoteHolds(Price, UnitPrice) then
       Text := WideFormat('the price is %d, the client saw %d', [Price, UnitPrice])
     else if (Count <= 0) or (Ship.CargoGoods[Good].Count <> Count) then
       Text := WideFormat('%s has %d, the client sold %d', [UnicodeString(Ship.GetName), Ship.CargoGoods[Good].Count, Count])
@@ -3139,7 +3148,7 @@ begin
         Cost := GovernmentBribeCost;
         if (Planet.GetRelationLevelToShip(Human) > rlNormal) or Planet.IsMainPiratePlanet or (Planet.OwnerId = oiPirate) then
           Text := 'the government takes no bribe'
-        else if Cost <> Money then
+        else if not QuoteHolds(Cost, Money) then
           Text := WideFormat('the bribe is %d, the client paid %d', [Cost, Money])
         else if Human.Money < Cost then
           Text := WideFormat('the bribe is %d, the ranger has %d', [Cost, Human.Money])
@@ -3158,7 +3167,7 @@ begin
           Text := 'the government has no map to sell'
         else if Constellation.Id <> ObjectId then
           Text := WideFormat('the government sells the map of constellation %d, the client bought %d', [Constellation.Id, ObjectId])
-        else if Cost <> Money then
+        else if not QuoteHolds(Cost, Money) then
           Text := WideFormat('the map costs %d, the client paid %d', [Cost, Money])
         else if Human.Money < Cost then
           Text := WideFormat('the map costs %d, the ranger has %d', [Cost, Human.Money])
@@ -3174,9 +3183,9 @@ begin
         Ship := Galaxy.IdToShip(ObjectId, False);
         if not (Ship is TShip) or (TShip(Ship).CurrentStar <> Human.CurrentStar) or not IsBailablePrisoner(TShip(Ship)) then
           Text := WideFormat('ship %d is no prisoner here', [ObjectId])
-        else if TShip(Ship).GetPrisonReleaseCost <> Money then
+        else if not QuoteHolds(TShip(Ship).GetPrisonReleaseCost, Money) then
           Text := WideFormat('the bail is %d, the client paid %d', [TShip(Ship).GetPrisonReleaseCost, Money])
-        else if Human.Money < Money then
+        else if Human.Money < TShip(Ship).GetPrisonReleaseCost then
           Text := WideFormat('the bail is %d, the ranger has %d', [Money, Human.Money])
         else
         begin
@@ -3188,6 +3197,8 @@ begin
     gaAcceptQuest:
       if NegotiatedQuestOffer(Human, Level, Offer, Text) and SameQuest(Offer, Value, Number, Text) then
       begin
+        if QuoteHolds(Offer.RewardMoney, Money) then
+          Offer.RewardMoney := Money;
         if (Offer.RewardMoney <> Money) or (Offer.DeadlineTurn <> Deadline) then
           Text := WideFormat('the quest pays %d by day %d, the client took it for %d by day %d', [Offer.RewardMoney,
               Offer.DeadlineTurn, Money, Deadline])
@@ -3384,9 +3395,16 @@ var
       Text := WideFormat('it costs %d, the ranger has %d', [Sum, Human.Money]);
   end;
 
-  function SamePrice(Host, Client: Integer; const What: UnicodeString): Boolean;
+  function SameThing(Host, Client: Integer; const What: UnicodeString): Boolean;
   begin
     Result := Host = Client;
+    if not Result then
+      Text := WideFormat('%s is %d here, %d at the client', [What, Host, Client]);
+  end;
+
+  function SamePrice(Host, Client: Integer; const What: UnicodeString): Boolean;
+  begin
+    Result := QuoteHolds(Host, Client);
     if not Result then
       Text := WideFormat('%s is %d here, %d at the client', [What, Host, Client]);
   end;
@@ -3487,7 +3505,7 @@ begin
         if (Value < 1) or (Value > 3) then
           Exit(Wrong(WideFormat('no offer %d', [Value])));
         RangerCenterModuleOffers(Modules, Costs);
-        if not SamePrice(Modules[Value], Extra, 'the micromodule') or not SamePrice(Costs[Value], Money, 'the price in nodes') then
+        if not SameThing(Modules[Value], Extra, 'the micromodule') or not SamePrice(Costs[Value], Money, 'the price in nodes') then
           Exit;
         if Human.BaseNodes < Money then
           Exit(Wrong(WideFormat('it costs %d nodes, the ranger has %d', [Money, Human.BaseNodes])));
@@ -3520,7 +3538,7 @@ begin
           Exit(Wrong(WideFormat('no offer %d', [Value])));
         BusinessLoanQuotes(Amounts, Debts, DueTurns);
         if not SamePrice(Amounts[Value], Money, 'the loan') or not SamePrice(Debts[Value], Extra, 'the debt')
-            or not SamePrice(DueTurns[Value], Day, 'the day it is due') then
+            or not SameThing(DueTurns[Value], Day, 'the day it is due') then
           Exit;
         TakeBusinessLoan(Money, Extra, Day);
         Text := WideFormat('a loan of %d taken, %d due on day %d', [Money, Extra, Day]);
@@ -3618,7 +3636,7 @@ begin
         if Human.CaptainHealth[TCaptainHealthEffect(Value)].Progress = 100 then
           Exit(Wrong('the captain takes that one already'));
         if not SamePrice(StimulantCost(Value), Money, 'the stimulant')
-            or not SamePrice(Galaxy.CurrentTurn + StimulantDuration(Value), Day, 'the day it wears off') or not NeedMoney(Money) then
+            or not SameThing(Galaxy.CurrentTurn + StimulantDuration(Value), Day, 'the day it wears off') or not NeedMoney(Money) then
           Exit;
         TakeStimulant(Value, Money);
         Text := WideFormat('stimulant %d bought for %d', [Value, Money]);
@@ -3642,7 +3660,7 @@ begin
         Hull := NewStationSpecialHull;
         Cost := Hull.GetConditionAdjustedCost;
         Hull.Free;
-        if not SamePrice(Cost, Money, 'the special ship') or not NeedMoney(Money) then
+        if not SamePrice(Cost, Money, 'the special ship') or not NeedMoney(Cost) then
           Exit;
         BuyStationSpecialHull;
         Text := WideFormat('the special ship bought for %d', [Money]);
@@ -3663,7 +3681,7 @@ begin
           Target := Investments[Project].Planet.Id
         else
           Target := 0;
-        if not SamePrice(Target, ObjectId, 'the project''s place') or not SamePrice(Investments[Project].Cost, Money, 'the project')
+        if not SameThing(Target, ObjectId, 'the project''s place') or not SamePrice(Investments[Project].Cost, Money, 'the project')
             or not NeedMoney(Money) then
           Exit;
         MakeInvestment(Project, Investments[Project]);
@@ -3800,7 +3818,7 @@ begin
         if Human.DockedTo.NodeReserve <= 0 then
           Exit(Wrong('the base has no nodes'));
         PirateNodeQuote(Count, Cost);
-        if not SamePrice(Count, Value, 'the batch of nodes') or not SamePrice(Cost, Money, 'the nodes') or not NeedMoney(Money) then
+        if not SameThing(Count, Value, 'the batch of nodes') or not SamePrice(Cost, Money, 'the nodes') or not NeedMoney(Money) then
           Exit;
         StationServices.BuyPirateNodes(Count, Cost);
         Text := WideFormat('%d nodes bought for %d', [Count, Cost]);

@@ -1,0 +1,23 @@
+# p10-screens, guest B (human 2): once A's day has gone by without it, it takes off from its older copy
+# and stands in space at speed 5, so the days go by for A too.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+waitfor net:behind >= 1 timeout=120
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+assert docked 2 == 0
+click CoopSpeed5
+waitfor net:speed == 5 timeout=10
+click PM_EndTurn
+endturns docked 1 == 0 timeout=600         # answers a ship's hail, should one come
+set a net:autotravel + 4
+endturns net:autotravel >= $a timeout=120
+assert docked 2 == 0
+assert net:mismatched == 0
+end

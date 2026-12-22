@@ -1,11 +1,24 @@
-# p10-pipeline, guest B (human 2), docked all along: it ends its turns by hand up to day 305, holds
-# that day until A chooses speed 5, then goes on.
+# p10-pipeline, guest B (human 2), in space too: it breaks off the film that leads to day 305 and stands
+# there, holding the day (a docked guest holds nobody, p10-screens), until A chooses speed 5; then its
+# turns end by themselves.
 waitfor net:connected == 1 timeout=180
 waitfor net:applied >= 1 timeout=400
 waitfor idle
 assert human == 2
-endturns day >= 305 timeout=300
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+click PM_EndTurn
+waitfor day >= 305 timeout=300
+rclick PM_Break
+waitfor net:standingstops >= 1 timeout=30
+waitfor idle
+assert day == 305
 waitfor net:speed == 5 timeout=200
-endturns day >= 320 timeout=600
+click PM_EndTurn
+waitfor day >= 320 timeout=600
 assert net:mismatched == 0
 end

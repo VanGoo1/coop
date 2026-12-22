@@ -978,7 +978,8 @@ procedure TfRuinsTalk.EndTurnClicked(Sender: TObjectGI);
 var
   Player: TObject;
 begin
-  if (GetPlayer = nil) or (GetPlayer.PendingDockDialogue > 1) or (StationBridgeMode > 0) or (GetPlayer.QueuedTravelTarget <> nil) then
+  if (GetPlayer = nil) or (not CoopUnattended
+      and ((GetPlayer.PendingDockDialogue > 1) or (StationBridgeMode > 0) or (GetPlayer.QueuedTravelTarget <> nil))) then
     Exit;
   if GetPlayer.IsDockedToShip
       and (GetPlayer.DockedTo.TypeId = rstDominion)

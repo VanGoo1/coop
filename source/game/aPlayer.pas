@@ -403,6 +403,18 @@ function IsHumanInMinigame(Ship: TObject): Boolean;
 
 var
   CoopMinigameHumanIds: array of Cardinal = nil;
+  // Co-op host (p10-screens, CoopSession): the planets and stations (CoopPlaceKey) whose market and
+  // equipment shop stand still in the day computed: a guest is there with a copy of an older day and
+  // trades by the prices and items it sees.
+  CoopHeldPlaces: array of Cardinal = nil;
+  // Co-op host (p10-screens): the command being repeated was made on a copy of an older day.
+  CoopFromOlderDay: Boolean = False;
+
+// Where Human is landed or docked: the planet's id, or the station's with CoopStationPlace set; 0 in
+// space, in hyperspace and docked with the Terron (its battle starts from the star map).
+function CoopPlaceKey(Human: TPlayer): Cardinal;
+// The planet or station Place is one of CoopHeldPlaces.
+function CoopPlaceHeld(Place: TObject): Boolean;
 
 // Co-op rescue capsule (DECISIONS.md 2026-12-07): with more than one human a destroyed human
 // ship becomes a rescue capsule instead of ending the game. Single play keeps the original.
@@ -638,6 +650,39 @@ begin
     Exit;
   for I := 0 to High(CoopMinigameHumanIds) do
     if CoopMinigameHumanIds[I] = TPlayer(Ship).Id then
+      Exit(True);
+end;
+
+const
+  CoopStationPlace = $80000000;
+
+function CoopPlaceKey(Human: TPlayer): Cardinal;
+begin
+  Result := 0;
+  if (Human = nil) or Human.InHyperspace then
+    Exit;
+  if Human.DockedTo is TRuins then
+    Result := Human.DockedTo.Id or CoopStationPlace
+  else if Human.CurrentPlanet <> nil then
+    Result := Human.CurrentPlanet.Id;
+end;
+
+function CoopPlaceHeld(Place: TObject): Boolean;
+var
+  I: Integer;
+  Key: Cardinal;
+begin
+  Result := False;
+  if Length(CoopHeldPlaces) = 0 then
+    Exit;
+  if Place is TPlanet then
+    Key := TPlanet(Place).Id
+  else if Place is TRuins then
+    Key := TRuins(Place).Id or CoopStationPlace
+  else
+    Exit;
+  for I := 0 to High(CoopHeldPlaces) do
+    if CoopHeldPlaces[I] = Key then
       Exit(True);
 end;
 

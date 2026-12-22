@@ -564,15 +564,20 @@ begin
     Exit;
   if GetPlayer = nil then
     Exit;
-  if (GetPlayer.CurrentPlanet <> nil) and (GetPlayer.CurrentPlanet.OwnerId = oiDominator) then
-    Exit;
-  if GetPlayer.QueuedTravelTarget <> nil then
-    Exit;
-  if GetPlayer.RuinsMode <> 0 then
-    Exit;
+  // Co-op server: what its guest has to settle here is on the guest's copy (CoopUnattended).
+  if not CoopUnattended then
+  begin
+    if (GetPlayer.CurrentPlanet <> nil) and (GetPlayer.CurrentPlanet.OwnerId = oiDominator) then
+      Exit;
+    if GetPlayer.QueuedTravelTarget <> nil then
+      Exit;
+    if GetPlayer.RuinsMode <> 0 then
+      Exit;
+  end;
   if Screen.ParentLoop <> nil then
     Exit;
   if (GetPlayer <> nil)
+      and not CoopUnattended
       and (GetPlayer.CurrentPlanet <> nil)
       and (GetPlayer.CurrentPlanet.GetRelationLevelToShip(GetPlayer) = rlHostile) then
   begin
@@ -646,6 +651,8 @@ begin
   else
   begin
     PostMouseMoveMessage;
+    if CoopUnattended then
+      Exit;
     if (GetPlayer.PendingDockDialogue > 0) and (GetPlayer.DockedTo <> nil) then
     begin
       RequestedScreenId := screenRuinsTalk;

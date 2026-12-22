@@ -33,7 +33,7 @@ uses
   CoopSocket;
 
 const
-  CoopProtocolVersion = 44;
+  CoopProtocolVersion = 45;
   CoopDefaultPort = 47100;
   PingIntervalMs = 2000;
   CoopFrameMagic = $50435253;   // "SRCP"
@@ -68,6 +68,7 @@ const
   cmPings = 44;         // host -> clients: each slot's link and round trip, every few seconds (p9-chat)
 
   cmClock = 45;         // both ways: the game's speed and pause (p10-clock)
+  cmDayRequest = 46;    // client -> host: the day as it is now, please (p10-screens)
 
   // Inbox events, never sent.
   cmConnected = $FF00;
@@ -114,6 +115,7 @@ type
     NeedsSnapshot: Boolean;
     SentTurn: Integer;    // the day of the last snapshot sent, -1 none
     OrdersTurn: Integer;  // the day of Orders, -1 none
+    OrdersFrom: Integer;  // the day of the client's copy they were given on (p10-screens)
     Orders: TBufEC;       // the client's last orders (CoopOrders), owned
     Commands: TList;      // the client's commands not applied yet (CoopSession), TBufEC, owned
     Parked: Byte;         // the client's ranger is in a minigame (CoopSession, cmPark), 0 none
@@ -246,6 +248,7 @@ begin
   Slot := -1;
   SentTurn := -1;
   OrdersTurn := -1;
+  OrdersFrom := -1;
   ResultTurn := -1;
   RoundTripMs := -1;
   Commands := TList.Create;

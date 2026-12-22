@@ -48,7 +48,9 @@ unit CoopSession;
 //                             5 not the administrator); a RoomState follows
 //   Welcome   host -> client  u16 protocol, u8 slot, u8 host pointer size
 //   Reject    host -> client  u16 reason, str text; the client stops trying
-//   Snapshot  host -> client  u32 sequence, u32 day, u32 fingerprint, the state table (p7-hash:
+//   Snapshot  host -> client  u32 sequence, u32 day, u32 fingerprint, u8 humans, of each u32 where it
+//                             is landed or docked (CoopPlaceKey) and u8 what a guest that holds its
+//                             days there must not miss (PlaceFlag*; p10-screens), the state table (p7-hash:
 //                             u32 entries, each u8 kind (sk*), u32 id, u32 CRC32, u32 bytes), save
 //                             file bytes
 //   SnapshotAck client -> host  u32 sequence, u32 day, u32 fingerprint, u32 load ms, u16 objects
@@ -56,7 +58,11 @@ unit CoopSession;
 //                             matches), each u8 kind, u32 id, u32 host CRC, u32 host bytes, u32
 //                             client CRC, u32 client bytes (a CRC 0 with 0 bytes: no such object)
 //   Orders    client -> host  u32 day, the orders (CoopOrders); the client is ready for the day
-//   OrdersTaken host -> client  u32 day, u8 1 taken / 0 too late, str text
+//   OrdersTaken host -> client  u32 day, u8 1 taken / 0 too late, str text, i32 the day they count for
+//                             (later than the client's own when its ranger gave them landed or docked on a
+//                             copy of an older day; p10-screens)
+//   DayRequest client -> host  empty: the guest landed or docked needs the day as it is now, with its
+//                             own commands in it (p10-screens)
 //   TurnStatus host -> client  u32 day, u8 mask of slots whose order is still needed, u32 ms left
 //                             of the turn timer ($FFFFFFFF: no timer runs this day; checklist p4-timer),
 //                             u8 mask of slots in a minigame (p5-parked); for each of them in slot
@@ -681,6 +687,28 @@ var
   HostDiffs: Integer;
   OrdersApplied, OrdersRejected, OrdersAimed: Integer;
   CommandsApplied, CommandsRefused: Integer;
+  // p10-screens. Host: where each human is landed or docked and since which day (taken with every
+  // snapshot): a guest's commands and orders made there on a copy of an older day are taken; how many
+  // were. Client: the newest day the host sent; the place and flags of the snapshot that waits; a day
+  // that has to be applied although the ranger is docked; the day asked for, when the last command
+  // was answered; commands and orders the host has not answered yet; the day the orders count for (snapshots
+  // up to it are from before them); where the ranger was before the snapshot being loaded; the screen that opens
+  // again after it; days held and caught up with.
+  HumanPlace: array[0..MaxHumanPlayers - 1] of Cardinal;
+  HumanPlaceSince: array[0..MaxHumanPlayers - 1] of Integer;
+  LateCommands, LateOrders: Integer;
+  NewestDay: Integer = -1;
+  PendingPlace: Cardinal = 0;
+  PendingPlaceFlags: Byte = 0;
+  CatchUpNow: Boolean = False;
+  DayWanted: Boolean = False;
+  LastAnswerAt: QWord = 0;
+  CommandsOut: Integer = 0;
+  OrdersUnanswered: Boolean = False;
+  OrdersForTurn: Integer = -1;
+  LoadingFromPlace: Cardinal = 0;
+  ReturnScreenId: TGameScreenId = screenNone;
+  DaysHeldDocked, DaysCaughtUp, DayRequests: Integer;
   // Host: the applied commands that carried a client's dialogue steps (ckDialog).
   DialoguesApplied: Integer;
   // Host: the films of the last day sent to clients (cmFilm), and where each human's ship was
@@ -1214,8 +1242,12 @@ begin
     InPlaceDays := False
   // Client (p10-standing): the old way, its orders after every film in space (the network tests
   // that drive the star map between films; run-net.ps1 passes it unless -StandingOrders).
+  // A server its lobby starts goes the same way.
   else if Argument = '--coop-hold-orders' then
-    CoopStandingOrders := False
+  begin
+    CoopStandingOrders := False;
+    CoopServerExtraArgs := CoopServerExtraArgs + ' ' + UnicodeString(Argument);
+  end
   // p7-delta experiment (host): log what each new day changes ([delta] lines).
   else if Argument = '--coop-measure-delta' then
     MeasureDeltas := True
@@ -2536,6 +2568,33 @@ begin
   end;
 end;
 
+function PeerHuman(Peer: TCoopPeer): TPlayer; forward;
+
+const
+  // A guest that needs the day again asks for it this long after its last command was answered.
+  DayRequestMs = 1000;
+  // The snapshot's flags of a human's place (p10-screens).
+  PlaceFlagCaptured = 1;   // the planet is the Dominators' now
+  PlaceFlagRequest = 2;    // a script asks this human for a quest, a battle, a video, a take-off
+  PlaceFlagGameOver = 4;
+  // The screens of a planet or a station whose place in the shop, hangar and so on is only a view: a new
+  // day may load between two of them.
+  DockedScreens = [screenPlanet, screenPlanetNO, screenRuinsTalk, screenHangar, screenGoodsShop,
+      screenEquipmentShop, screenInfo, screenGovernment];
+
+// The planet the human is on is in the Dominators' hands (it goes up to orbit, p5-conflicts).
+function PlaceCaptured(Human: TPlayer): Boolean;
+begin
+  Result := (Human.CurrentPlanet <> nil) and (Human.CurrentStar <> nil)
+      and ((Human.CurrentStar.ControlFaction = sfDominators) or (Human.CurrentPlanet.OwnerId = oiDominator));
+end;
+
+// p10-screens: the days go on without a guest whose ranger is landed or docked.
+function DockedApart(Human: TPlayer): Boolean;
+begin
+  Result := CoopStandingOrders and (CoopPlaceKey(Human) <> 0);
+end;
+
 procedure HostAck(Peer: TCoopPeer; Payload: TBufEC);
 var
   Sequence, Fingerprint, Ms: Cardinal;
@@ -2563,6 +2622,10 @@ begin
   end;
   // The client has the host's galaxy again: commands of the day its minigame began are over.
   Peer.ResultTurn := -1;
+  // The ids of items that client made are its own no more. Not at the sending: a guest landed or docked
+  // goes on with its old copy for a while (p10-screens).
+  if PeerHuman(Peer) <> nil then
+    ForgetClientItemIds(PeerHuman(Peer));
   for I := 0 to High(Sent) do
     if (Sent[I].Sequence = Sequence) and (Sequence <> 0) then
     begin
@@ -2583,8 +2646,6 @@ begin
     end;
   LogGameMessage(gllInfo, 'net', Format('Peer %d loaded snapshot %d, no longer remembered', [Peer.Id, Sequence]));
 end;
-
-function PeerHuman(Peer: TCoopPeer): TPlayer; forward;
 
 { the clock (checklist p10-clock) }
 
@@ -3079,6 +3140,45 @@ begin
       [DeltaDays, DeltaSumImage div DeltaDays, DeltaSumObjectsZ div DeltaDays, DeltaSumStarOwn div DeltaDays, DeltaSumOutside div DeltaDays]));
 end;
 
+// Host: a human's place in a snapshot (p10-screens), and since when it is there.
+procedure WriteHumanPlace(Payload: TBufEC; Index: Integer);
+var
+  Human: TPlayer;
+  Key: Cardinal;
+  Flags: Byte;
+begin
+  Human := TPlayer(Galaxy.HumanPlayers[Index]);
+  Key := CoopPlaceKey(Human);
+  if (HumanPlaceSince[Index] < 0) or (HumanPlace[Index] <> Key) or (HumanPlaceSince[Index] > Galaxy.CurrentTurn) then
+  begin
+    HumanPlace[Index] := Key;
+    HumanPlaceSince[Index] := Galaxy.CurrentTurn;
+  end;
+  Flags := 0;
+  if PlaceCaptured(Human) then
+    Flags := Flags or PlaceFlagCaptured;
+  if HumanHasScriptRequest(Human) then
+    Flags := Flags or PlaceFlagRequest;
+  if Galaxy.CoopGameOver then
+    Flags := Flags or PlaceFlagGameOver;
+  Payload.AddDWord(Key);
+  Payload.AddByte(Flags);
+end;
+
+// Host (p10-screens): Peer's ranger sees no film of the day just computed (its place is noted already).
+function DayWithoutFilm(Peer: TCoopPeer): Boolean;
+var
+  Human: TPlayer;
+begin
+  Human := PeerHuman(Peer);
+  if (Human = nil) or not CoopStandingOrders then
+    Exit(False);
+  if CoopPlaceKey(Human) <> 0 then
+    Result := HumanPlaceSince[Peer.Slot] < Galaxy.CurrentTurn
+  else
+    Result := not Human.InHyperspace and (HumanPlaceSince[Peer.Slot] = Galaxy.CurrentTurn);
+end;
+
 procedure Publish(NewTurn: Boolean);
 var
   Header, Preview, SecondaryPreview, GameState, Films, Image, Payload: TBufEC;
@@ -3135,6 +3235,9 @@ begin
     Payload.AddDWord(SnapshotSequence);
     Payload.AddInt32(Galaxy.CurrentTurn);
     Payload.AddDWord(Fingerprint);
+    Payload.AddByte(Galaxy.HumanPlayers.Count);
+    for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+      WriteHumanPlace(Payload, I);
     WriteStateTable(Payload, Table);
     Payload.AddBytes(Image.Data, Image.DataSize);
     Count := 0;
@@ -3143,13 +3246,12 @@ begin
       Peer := TCoopPeer(Peers[I]);
       if Peer.Welcomed and (NewTurn or Peer.NeedsSnapshot) then
       begin
-        if NewTurn then
+        // Not of a ranger that stayed landed or docked: its copy shows none (TakeLoadedFilm).
+        // Nor of one that took off this day with standing orders: it stops for its orders at once.
+        if NewTurn and not DayWithoutFilm(Peer) then
           SendDayFilm(Peer);
         Peer.Send(cmSnapshot, Payload);
         Peer.NeedsSnapshot := False;
-        // Ids of items that client made are its own no more once it loads this.
-        if PeerHuman(Peer) <> nil then
-          ForgetClientItemIds(PeerHuman(Peer));
         Peer.SentTurn := Galaxy.CurrentTurn;
         Inc(Count);
       end;
@@ -3455,7 +3557,16 @@ begin
     LogGameMessage(gllInfo, 'net', 'Keller no longer held');
 end;
 
-procedure SendOrdersTaken(Peer: TCoopPeer; Turn: Integer; Taken: Boolean; const Text: UnicodeString);
+// Host (p10-screens): what a guest does on its copy of the day Turn counts today: its ranger has been
+// landed or docked at the same place since then.
+function LateFromPlace(Peer: TCoopPeer; Human: TPlayer; Turn: Integer): Boolean;
+begin
+  Result := (Human <> nil) and DockedApart(Human) and (Peer.Slot >= 0) and (Peer.Slot < MaxHumanPlayers)
+      and (HumanPlace[Peer.Slot] = CoopPlaceKey(Human)) and (HumanPlaceSince[Peer.Slot] >= 0)
+      and (Turn >= HumanPlaceSince[Peer.Slot]) and (Turn < Galaxy.CurrentTurn);
+end;
+
+procedure SendOrdersTaken(Peer: TCoopPeer; Turn: Integer; Taken: Boolean; const Text: UnicodeString; ForTurn: Integer);
 var
   Reply: TBufEC;
 begin
@@ -3464,6 +3575,7 @@ begin
     Reply.AddInt32(Turn);
     Reply.AddByte(Ord(Taken));
     Reply.AddWideStringZ(Text);
+    Reply.AddInt32(ForTurn);
     Peer.Send(cmOrdersTaken, Reply);
   finally
     Reply.Free;
@@ -3473,23 +3585,30 @@ end;
 // The first submission commits the orders for this day. A duplicate only gets its ack.
 procedure HostOrders(Peer: TCoopPeer; Payload: TBufEC);
 var
-  Turn, Size: Integer;
+  Turn, ForTurn, Size: Integer;
   Human: TPlayer;
 begin
   Turn := Payload.GetInt32;
   Human := PeerHuman(Peer);
   if Human = nil then
     Exit;
-  if Turn <> Galaxy.CurrentTurn then
+  // p10-screens: the days do not wait for a landed or docked guest, so its orders come on any later
+  // day, also while a day is being computed: they count for the first day that has not started.
+  ForTurn := Turn;
+  if LateFromPlace(Peer, Human, Turn) then
+    ForTurn := Galaxy.CurrentTurn;
+  if DockedApart(Human) and (ForTurn = Galaxy.CurrentTurn) and (DayStartedTurn = ForTurn) then
+    Inc(ForTurn);
+  if ForTurn < Galaxy.CurrentTurn then
   begin
     LogGameMessage(gllInfo, 'net', WideFormat('Orders of %s for day %d came on day %d; dropped',
         [Human.Name, Turn, Galaxy.CurrentTurn]));
-    SendOrdersTaken(Peer, Turn, False, 'too late');
+    SendOrdersTaken(Peer, Turn, False, 'too late', -1);
     Exit;
   end;
-  if Peer.OrdersTurn = Turn then
+  if (Peer.OrdersTurn = ForTurn) and (Peer.OrdersFrom = Turn) then
   begin
-    SendOrdersTaken(Peer, Turn, True, '');
+    SendOrdersTaken(Peer, Turn, True, '', ForTurn);
     Exit;
   end;
   Size := Payload.DataSize - Payload.Position;
@@ -3499,16 +3618,24 @@ begin
   if Size > 0 then
     Payload.ReadBytes(Peer.Orders.Data, Size);
   Peer.Orders.SetPosition(0);
-  Peer.OrdersTurn := Turn;
-  LogGameMessage(gllInfo, 'net', WideFormat('%s (peer %d) is ready for day %d', [Human.Name, Peer.Id, Turn]));
-  SendOrdersTaken(Peer, Turn, True, '');
+  Peer.OrdersTurn := ForTurn;
+  Peer.OrdersFrom := Turn;
+  LogGameMessage(gllInfo, 'net', WideFormat('%s (peer %d) is ready for day %d', [Human.Name, Peer.Id, ForTurn]));
+  if ForTurn <> Turn then
+  begin
+    Inc(LateOrders);
+    LogGameMessage(gllInfo, 'net', WideFormat('Orders of %s made on its copy of day %d count for day %d',
+        [Human.Name, Turn, ForTurn]));
+  end;
+  SendOrdersTaken(Peer, Turn, True, '', ForTurn);
   StartTurnTimer;
   PublishTurnStatus;
 end;
 
 // The day waits for this client: it has this day's snapshot, it has not sent its orders yet,
 // and its human can act (not in hyperspace, not sitting out quest days, not in a minigame), and
-// the turn timer has not run out for it (CutTurn).
+// the turn timer has not run out for it (CutTurn), and it is out in space (p10-screens: the days go on
+// without a ranger landed or docked).
 function PeerOwesOrders(Peer: TCoopPeer): Boolean;
 var
   Human: TPlayer;
@@ -3516,7 +3643,32 @@ begin
   Human := PeerHuman(Peer);
   Result := (Human <> nil) and not Peer.IsClosed and (Peer.SentTurn = Galaxy.CurrentTurn)
       and (Peer.OrdersTurn <> Galaxy.CurrentTurn) and not Galaxy.IsHumanBusy(Human)
-      and (Peer.Parked = ParkNone) and (CutTurn <> Galaxy.CurrentTurn) and not Galaxy.CoopGameOver;
+      and (Peer.Parked = ParkNone) and (CutTurn <> Galaxy.CurrentTurn) and not Galaxy.CoopGameOver
+      and not DockedApart(Human);
+end;
+
+// Server (p10-screens): nobody moves the time on, every guest is landed, docked or in a minigame and has not
+// ended its turn. The galaxy waits until one takes off or ends its turn there.
+function ServerNobodyMoves: Boolean;
+var
+  I: Integer;
+  Peer: TCoopPeer;
+  Human: TPlayer;
+begin
+  Result := False;
+  if not CoopServerMode or not CoopStandingOrders or (CoopRole <> crHost) or (Galaxy = nil) or (Peers = nil)
+      or Galaxy.CoopGameOver then
+    Exit;
+  for I := 0 to Peers.Count - 1 do
+  begin
+    Peer := TCoopPeer(Peers[I]);
+    Human := PeerHuman(Peer);
+    if (Human = nil) or Peer.IsClosed or Human.CoopEnded or (Peer.Parked <> ParkNone) then
+      Continue;
+    if (Peer.OrdersTurn = Galaxy.CurrentTurn) or Galaxy.IsHumanBusy(Human) or (CoopPlaceKey(Human) = 0) then
+      Exit;
+  end;
+  Result := True;
 end;
 
 // Host: the slots in a minigame, the host's own (slot 0) too.
@@ -3645,7 +3797,7 @@ end;
 // the day starts and while the time is not up.
 procedure HostWithdraw(Peer: TCoopPeer; Payload: TBufEC);
 var
-  Turn: Integer;
+  Turn, ForTurn: Integer;
   Human: TPlayer;
   Taken: Boolean;
   Why: UnicodeString;
@@ -3656,16 +3808,20 @@ begin
   if Human = nil then
     Exit;
   Taken := False;
-  if Turn <> Galaxy.CurrentTurn then
+  // Orders of a copy of an older day count for a later one (HostOrders).
+  ForTurn := Turn;
+  if (Peer.OrdersTurn >= 0) and (Peer.OrdersFrom = Turn) then
+    ForTurn := Peer.OrdersTurn;
+  if ForTurn < Galaxy.CurrentTurn then
     Why := WideFormat('the host is on day %d', [Galaxy.CurrentTurn])
-  else if DayStartedTurn = Turn then
+  else if DayStartedTurn = ForTurn then
     Why := 'the day has started'
   else if TurnTimeUp then
     Why := 'the turn time is up'
   else
   begin
     Taken := True;
-    if Peer.OrdersTurn = Turn then
+    if Peer.OrdersTurn = ForTurn then
     begin
       Peer.OrdersTurn := -1;
       FreeAndNil(Peer.Orders);
@@ -4616,9 +4772,12 @@ var
 begin
   if HostLost then Exit(LocalizedText('Coop.HostLost'));
   Result := '';
-  if (Galaxy = nil) or (StatusTurn <> Galaxy.CurrentTurn) then Exit;
+  // A guest that holds its days (p10-screens) knows the state of the host's later day.
+  if (Galaxy = nil) or (StatusTurn < Galaxy.CurrentTurn)
+      or ((StatusTurn > Galaxy.CurrentTurn) and not ((CoopRole = crClient) and DockedApart(GetPlayer))) then Exit;
   Mask := MissingMask;
-  if (CoopRole = crClient) and (SubmittedTurn = StatusTurn) and (Slot >= 0) then
+  if (CoopRole = crClient) and (Slot >= 0)
+      and ((SubmittedTurn = StatusTurn) or (OrdersForTurn = StatusTurn)) then
     Mask := Mask and not (1 shl Slot);
   if Mask = 0 then
     Result := LocalizedText('Coop.Calculating')
@@ -4657,13 +4816,20 @@ begin
   end;
 end;
 
+// Client: the day it waits for after its turn is here. A snapshot that came before the host answered the
+// orders, or is of a day they came too late for, is not it (p10-screens).
+function NextDayHere: Boolean;
+begin
+  Result := (Pending <> nil) and not (CoopStandingOrders and OrdersUnanswered);
+end;
+
 function OrderWaitCaption(WithTimer: Boolean = False): UnicodeString;
 var
   Chat, Timer: UnicodeString;
 begin
   if CoopRole = crHost then
   begin
-    if ServerWithoutGuests then Exit(LocalizedText('Coop.WaitPlayers'));
+    if ServerWithoutGuests or ServerNobodyMoves then Exit(LocalizedText('Coop.WaitPlayers'));
     if (MissingMask = 0) and not ClockPaused then Exit('');
   end
   // A minigame's result waits for the host even with no connection: it goes again once the host
@@ -4672,7 +4838,7 @@ begin
   else if ResultWait and (ResultKind = rkArcade) then Exit(LocalizedText('Coop.ArcadeResultSent') + #13#10 + TurnStatusText)
   else if ResultWait then Exit(LocalizedText('Coop.QuestResultSent') + #13#10 + TurnStatusText)
   else if HostLost or (Server = nil) then Exit('')
-  else if (Pending <> nil) or Withdrawn then Exit('')
+  else if NextDayHere or Withdrawn then Exit('')
   else if WithdrawTurn >= 0 then Exit(LocalizedText('Coop.Withdrawing'));
   Result := LocalizedText('Coop.OrdersSent');
   if ClockPaused then
@@ -4878,7 +5044,8 @@ var
   Command: TBufEC;
   Turn: Integer;
   Sequence: Cardinal;
-  Done, Later, IsDialogue, IsResult, Repeated: Boolean;
+  Done, Later, IsDialogue, IsResult, Repeated, Late: Boolean;
+  Today: Integer;
   Text: UnicodeString;
 begin
   if (Peers = nil) or not CommandsCanApply then
@@ -4901,6 +5068,7 @@ begin
         IsDialogue := (Command.Position < Command.DataSize) and (Command.GetByteAt(Command.Position) = ckDialog);
         IsResult := (Command.Position < Command.DataSize) and (Command.GetByteAt(Command.Position) = ckMinigameResult);
         Human := PeerHuman(Peer);
+        Late := False;
         Repeated := IsResult and (Peer.Slot >= 0) and (Peer.Slot < MaxHumanPlayers) and (Sequence <> 0)
             and (SlotResultSequence[Peer.Slot] = Sequence);
         if Human = nil then
@@ -4919,6 +5087,24 @@ begin
         // (the government's end of a prison term, its dialogue after a planetary battle).
         else if (Turn <> Galaxy.CurrentTurn) and not (IsResult and (Turn <= Galaxy.CurrentTurn))
             and not ((Peer.ResultTurn >= 0) and (Turn = Peer.ResultTurn)) then
+        // p10-screens: the ranger is still where it was on that day. The command is repeated as made on
+        // that day, so terms and offers counted from the date are the ones the client saw.
+        if LateFromPlace(Peer, Human, Turn) then
+        begin
+          Late := True;
+          Today := Galaxy.CurrentTurn;
+          Galaxy.CurrentTurn := Turn;
+          CoopFromOlderDay := True;
+          try
+            Done := ApplyHumanCommand(Human, Command, Text, Later);
+          finally
+            CoopFromOlderDay := False;
+            Galaxy.CurrentTurn := Today;
+          end;
+          if Done then
+            Text := Text + WideFormat(' (made on its copy of day %d)', [Turn]);
+        end
+        else
         begin
           Done := False;
           Text := WideFormat('made on day %d, the host is on day %d', [Turn, Galaxy.CurrentTurn]);
@@ -4952,6 +5138,8 @@ begin
           end;
         end;
         // p8-tests: a stand-in's commands (its start dialogue's steps) are not the clients'.
+        if Done and Late then
+          Inc(LateCommands);
         if Done and not (CoopTestStandIn and (Peer.Slot = 0)) then
         begin
           Inc(CommandsApplied);
@@ -5034,6 +5222,27 @@ begin
   CoopMinigameHumanIds := Ids;
 end;
 
+// Host, a day starts (p10-screens): the market and the equipment shop stand still where a guest is that did
+// not end its turn: it trades there on its copy of an older day.
+procedure HoldGuestPlaces;
+var
+  I: Integer;
+  Peer: TCoopPeer;
+  Human: TPlayer;
+  Places: array of Cardinal;
+begin
+  Places := nil;
+  for I := 0 to Peers.Count - 1 do
+  begin
+    Peer := TCoopPeer(Peers[I]);
+    Human := PeerHuman(Peer);
+    if (Human <> nil) and not Peer.IsClosed and DockedApart(Human) and (Human.TimeDebt = 0)
+        and (Peer.Parked = ParkNone) and (Peer.OrdersTurn <> Galaxy.CurrentTurn) then
+      Insert(CoopPlaceKey(Human), Places, Length(Places));
+  end;
+  CoopHeldPlaces := Places;
+end;
+
 function AnyClientWelcomed: Boolean;
 var
   I: Integer;
@@ -5066,7 +5275,7 @@ begin
     HostReadyTurn := Galaxy.CurrentTurn;
     StartTurnTimer;
     PublishTurnStatus;
-    if (StatusTurn = HostReadyTurn) and ((MissingMask <> 0) or ServerWithoutGuests or (ClockPaused and (Peers.Count > 0))) then
+    if (StatusTurn = HostReadyTurn) and ((MissingMask <> 0) or ServerWithoutGuests or ServerNobodyMoves or (ClockPaused and (Peers.Count > 0))) then
     begin
       StartedAt := GetTickCount64;
       LogGameMessage(gllInfo, 'net', TurnStatusText);
@@ -5094,6 +5303,7 @@ begin
     // After the commands: a minigame's result (a command) comes before the client's way back
     // (cmPark, taken at once), and it gives back held days of the quest's own.
     HoldParkedDeadlines;
+    HoldGuestPlaces;
     RememberDayViews;
   finally
     AwaitingOrders := False;
@@ -5207,9 +5417,50 @@ begin
       [PendingFilmTurn, PendingFilmSequence, Size]));
 end;
 
+// Client (p10-screens): the ranger is landed or docked and its copy keeps the new days, only the newest of
+// them, until one screen gives way to another, or it leaves. Not when that day has to be seen now: the
+// ranger is elsewhere in it, its planet is captured, a script asks for it, the game is over.
+function ClientHoldsDays: Boolean;
+begin
+  Result := (CoopRole = crClient) and (Galaxy <> nil) and (GetPlayer <> nil) and DockedApart(GetPlayer)
+      and (GetPlayer.TimeDebt = 0) and not HostLost and not CatchUpNow and not Galaxy.CoopGameOver
+      and (CurrentScreenId <> screenMainMenu);
+  if not Result or (Pending = nil) then
+    Exit;
+  Result := (PendingPlace = CoopPlaceKey(GetPlayer)) and (PendingPlaceFlags and PlaceFlagGameOver = 0)
+      and ((PendingPlaceFlags and PlaceFlagCaptured = 0) or PlaceCaptured(GetPlayer))
+      and ((PendingPlaceFlags and PlaceFlagRequest = 0) or HasPendingScriptRequests);
+end;
+
+// Client: a snapshot made before the host did what this copy did at its planet or station. Another
+// one is asked for (DayRequestTick), unless a newer comes by itself.
+procedure DropOldPending(const Why: string);
+begin
+  if Pending = nil then
+    Exit;
+  LogGameMessage(gllInfo, 'net', Format('Snapshot %d of day %d dropped: %s', [PendingSequence, PendingTurn, Why]));
+  FreeAndNil(Pending);
+  DayWanted := True;
+end;
+
+procedure DayRequestTick;
+begin
+  if not DayWanted or (Server = nil) or (Slot < 0) or (Pending <> nil) or (Loading <> nil) or (CommandsOut > 0)
+      or OrdersUnanswered or (GetTickCount64 < LastAnswerAt + DayRequestMs) then
+    Exit;
+  DayWanted := False;
+  // The day after the ranger's own orders comes by itself.
+  if (Galaxy = nil) or (GetPlayer = nil) or (SubmittedTurn = Galaxy.CurrentTurn) or not DockedApart(GetPlayer) then
+    Exit;
+  Inc(DayRequests);
+  Server.Send(cmDayRequest, nil);
+end;
+
 procedure ClientSnapshot(Payload: TBufEC);
 var
-  Size: Integer;
+  I, Size: Integer;
+  Key: Cardinal;
+  Flags: Byte;
 begin
   if Pending <> nil then
     LogGameMessage(gllInfo, 'net', Format('Snapshot %d replaced by a newer one before it was applied', [PendingSequence]));
@@ -5217,6 +5468,18 @@ begin
   PendingSequence := Payload.GetUInt32;
   PendingTurn := Payload.GetInt32;
   PendingFingerprint := Payload.GetUInt32;
+  PendingPlace := 0;
+  PendingPlaceFlags := 0;
+  for I := 0 to Integer(Payload.GetByte) - 1 do
+  begin
+    Key := Payload.GetUInt32;
+    Flags := Payload.GetByte;
+    if I = Slot then
+    begin
+      PendingPlace := Key;
+      PendingPlaceFlags := Flags;
+    end;
+  end;
   ReadStateTable(Payload, PendingTable);
   Size := Payload.DataSize - Payload.Position;
   Pending := TBufEC.Create;
@@ -5229,8 +5492,22 @@ begin
   if InBattleIdle then
     Inc(BattleSnapshots);
   if ResultWait and ResultAnswered then
+  begin
     ResultWait := False;
+    // The minigame's result is in it: seen at once, docked or not.
+    CatchUpNow := True;
+  end;
   LogGameMessage(gllInfo, 'net', Format('Snapshot %d of day %d received: %d bytes', [PendingSequence, PendingTurn, Size]));
+  DayWanted := False;
+  NewestDay := PendingTurn;
+  if CoopStandingOrders and (Galaxy <> nil) and (SubmittedTurn = Galaxy.CurrentTurn) and (OrdersForTurn >= PendingTurn)
+      and (PendingTurn > Galaxy.CurrentTurn) and (PendingPlaceFlags and PlaceFlagGameOver = 0) then
+  begin
+    DropOldPending(Format('the ranger''s orders count for day %d', [OrdersForTurn]));
+    DayWanted := False;
+  end
+  else if ClientHoldsDays then
+    Inc(DaysHeldDocked);
 end;
 
 // The client can leave the screen it is on for the load screen: the main menu, or a screen
@@ -5241,11 +5518,29 @@ begin
     Exit(False);
   if CurrentScreenId = screenMainMenu then
     Exit(ScreenAtRest);
+  if ClientHoldsDays then
+    Exit(False);
   Result := OrdersAtRest;
+  if (Galaxy = nil) or (GetPlayer = nil) or not DockedApart(GetPlayer) then
+    Exit;
+  // This copy's last trades are not in the snapshot yet (ClientCommandResult drops it).
+  if (CommandsOut > 0) or DialogTracePending then
+    Exit(False);
+  // p10-screens: the ranger may stand in a shop when the day has to be seen.
+  if not Result then
+    Result := (CurrentScreenId in [screenHangar, screenGoodsShop, screenEquipmentShop, screenInfo]) and ScreenAtRest
+        and NavigationFree and not IsTurnCalculationRunning and not MemorySnapshotActive and not HasPendingScriptRequests
+        and not TalkSessionOpen and (LocalParked = ParkNone);
 end;
 
 procedure ApplyPending;
 begin
+  LoadingFromPlace := 0;
+  if (Galaxy <> nil) and (GetPlayer <> nil) and DockedApart(GetPlayer) then
+    LoadingFromPlace := CoopPlaceKey(GetPlayer);
+  ReturnScreenId := screenNone;
+  CatchUpNow := False;
+  OrdersForTurn := -1;
   Loading := Pending;
   LoadingSlot := Slot;
   LoadingSequence := PendingSequence;
@@ -5304,10 +5599,17 @@ const
   // How long the film's last frame waits for the next day before the dialog says whom it waits for.
   NextDayGraceMs = 700;
 
+procedure TakeAck; forward;
+
 procedure SubmitOrders;
 var
   Payload: TBufEC;
 begin
+  TakeAck;
+  // What came while the ranger stood here is from before these orders.
+  if DockedApart(GetPlayer) then
+    DropOldPending('the ranger gives its orders');
+  DayWanted := False;
   FlushDialogTrace;
   CoopSendShipLayout;
   Payload := TBufEC.Create;
@@ -5320,6 +5622,8 @@ begin
     Payload.Free;
   end;
   SubmittedTurn := Galaxy.CurrentTurn;
+  OrdersUnanswered := True;
+  OrdersForTurn := -1;
   Inc(OrdersSent);
   LogGameMessage(gllInfo, 'net', WideFormat('Orders of %s for day %d sent', [GetPlayer.Name, Galaxy.CurrentTurn]));
   DialogTraceEnabled := False;
@@ -5350,7 +5654,7 @@ end;
 
 function CoopNextDayHeld: Boolean;
 begin
-  Result := (Pending <> nil) and (Loading = nil) and not ResultWait and not CoopTestHoldSnapshots;
+  Result := NextDayHere and (Loading = nil) and not ResultWait and not CoopTestHoldSnapshots;
 end;
 
 function CoopNextDayComing: Boolean;
@@ -5402,7 +5706,7 @@ begin
     LogGameMessage(gllInfo, 'net', WideFormat('%s is back at the orders for day %d', [GetPlayer.Name, Galaxy.CurrentTurn]));
     Exit(False);
   end;
-  Result := (Pending <> nil) and not ExitScreenLoop;
+  Result := NextDayHere and not ExitScreenLoop;
   if Result then ApplyPending;
 end;
 
@@ -5411,6 +5715,7 @@ var
   Payload: TBufEC;
   IsResult, Online: Boolean;
 begin
+  TakeAck;
   IsResult := (Command.DataSize > 0) and (PByte(Command.Data)^ = ckMinigameResult);
   Online := (Server <> nil) and (Slot >= 0);
   // A minigame's result is kept even with no connection: it goes once the host is back
@@ -5428,7 +5733,10 @@ begin
     Payload.AddDWord(CommandSequence);
     Payload.AddBytes(Command.Data, Command.DataSize);
     if Online then
+    begin
       Server.Send(cmCommand, Payload);
+      Inc(CommandsOut);
+    end;
     if IsResult then
     begin
       FreeAndNil(ResultPayload);
@@ -6108,7 +6416,20 @@ begin
       LogGameMessage(gllInfo, 'net', Format('Snapshot %d dropped: made before the host took the minigame''s result', [PendingSequence]));
       FreeAndNil(Pending);
     end;
+  end
+  // p10-screens: the day held here does not have this command's effect yet, the next one does.
+  else if CoopStandingOrders and (Galaxy <> nil) and (GetPlayer <> nil) and DockedApart(GetPlayer) then
+  begin
+    DropOldPending(Format('made before the host answered command %d', [Sequence]));
+    if not Done then
+    begin
+      // This copy is ahead of the host's galaxy: it takes the host's as soon as it can.
+      CatchUpNow := True;
+      DayWanted := True;
+    end;
   end;
+  CommandsOut := Max(0, CommandsOut - 1);
+  LastAnswerAt := GetTickCount64;
   if Done then
   begin
     Inc(CommandsDone);
@@ -6134,6 +6455,24 @@ begin
   Turn := Payload.GetInt32;
   Taken := Payload.GetByte <> 0;
   Text := Payload.ReadWideString;
+  OrdersUnanswered := False;
+  OrdersForTurn := -1;
+  if Taken then
+    OrdersForTurn := Payload.GetInt32;
+  if CoopStandingOrders and Taken and (Pending <> nil) and (PendingTurn <= OrdersForTurn)
+      and (PendingPlaceFlags and PlaceFlagGameOver = 0) and (OrdersForTurn > Turn) then
+  begin
+    DropOldPending(Format('the ranger''s orders count for day %d', [OrdersForTurn]));
+    DayWanted := False;
+  end;
+  // Too late from a planet or station (the ranger is not there any more): the day as it is now.
+  if not Taken and (Pending = nil) and (Galaxy <> nil) and (GetPlayer <> nil) and DockedApart(GetPlayer) then
+  begin
+    SubmittedTurn := -1;
+    Withdrawn := True;
+    CatchUpNow := True;
+    DayWanted := True;
+  end;
   if Taken then
   begin
     Inc(OrdersTaken);
@@ -6157,6 +6496,10 @@ begin
   begin
     Withdrawn := True;
     SubmittedTurn := -1;
+    OrdersForTurn := -1;
+    // A guest that held its days (p10-screens) has none of them now.
+    if NewestDay > Galaxy.CurrentTurn then
+      DayWanted := True;
     Inc(Withdrawals);
     LogGameMessage(gllInfo, 'net', Format('The host gave back the orders for day %d', [Turn]));
   end
@@ -6166,10 +6509,10 @@ end;
 
 procedure NoteDayShown; forward;
 
-procedure ClientTick;
+// The loaded snapshot's ack goes before anything made on the new copy: the host then forgets the ids of
+// items the old copy made.
+procedure TakeAck;
 begin
-  if (Server = nil) and not Rejected and not CoopConnecting and (GetTickCount64 >= ReconnectAt) then
-    CoopStartConnecting(JoinHost, Port, 1000);
   if InterLockedExchange(AckReady, 0) <> 0 then
     if Server <> nil then
     begin
@@ -6189,12 +6532,25 @@ begin
       NotifyHostLost := False;
       SendAck;
     end;
+end;
+
+procedure ClientTick;
+var
+  Shop: TGameScreenId;
+begin
+  if (Server = nil) and not Rejected and not CoopConnecting and (GetTickCount64 >= ReconnectAt) then
+    CoopStartConnecting(JoinHost, Port, 1000);
+  TakeAck;
   if DialogTracePending then
     FlushDialogTrace;
   NoteDayShown;
+  DayRequestTick;
   if (Pending <> nil) and ClientCanApply then
   begin
+    Shop := CurrentScreenId;
     ApplyPending;
+    if (LoadingFromPlace <> 0) and (Shop in DockedScreens) then
+      ReturnScreenId := Shop;
     TMessageLoopGI(RegisteredScreens[CurrentScreenId]).RequestClose(1);
   end;
 end;
@@ -6216,6 +6572,9 @@ begin
   else
     FilmStar := GetPlayer.CurrentStar;
   if FilmStar = nil then
+    Exit;
+  // p10-screens: a ranger that stays landed or docked goes on where it is, with no film of the star.
+  if (LoadingFromPlace <> 0) and (LoadingFromPlace = CoopPlaceKey(GetPlayer)) then
     Exit;
   LoadingFilm.SetPosition(0);
   PrimaryFilm.LoadFromBuffer(LoadingFilm);
@@ -6429,6 +6788,12 @@ begin
   end;
   StarMapScreen.ResumeMode := smrOrders;
   CoopStartLoadedFilm;
+  // p10-screens: still at the same place, the shop or hangar opens again.
+  if (ReturnScreenId <> screenNone) and (LoadingFromPlace <> 0) and (GetPlayer <> nil)
+      and (LoadingFromPlace = CoopPlaceKey(GetPlayer)) and not PlaceCaptured(GetPlayer) and not HasPendingScriptRequests
+      and not Galaxy.CoopGameOver then
+    RequestedScreenId := ReturnScreenId;
+  ReturnScreenId := screenNone;
   Galaxy.CheckIntegrityChecksumAndSetStatus(555);
   Target := RequestedScreenId;
   AssetsAt := GetTickCount64;
@@ -6463,6 +6828,40 @@ begin
   Inc(InPlaceApplied);
   LogGameMessage(gllInfo, 'net', Format('Day %d applied %s in %d ms (%d images not cached, %d ms of it); next screen %d',
       [Galaxy.CurrentTurn, Way, GetTickCount64 - StartedAt, Missing, GetTickCount64 - AssetsAt, Ord(Target)]));
+end;
+
+// Globals.CoopScreenChangeHook (p10-screens): the ranger goes from one screen of its planet or station to
+// another; the newest day held loads in between and the screen asked for opens on it.
+procedure CatchUpBetweenScreens;
+var
+  Target: TGameScreenId;
+  Day: Integer;
+begin
+  if (CoopRole <> crClient) or not InPlaceDays or (Pending = nil) or (Loading <> nil) or CoopTestHoldSnapshots
+      or ResultWait or (LocalParked <> ParkNone) or (WaitParent <> nil) or (AckReady <> 0) then
+    Exit;
+  if not (RequestedScreenId in DockedScreens) or not (PreviousScreenId in DockedScreens) or ExitScreenLoop then
+    Exit;
+  if (Galaxy = nil) or (GetPlayer = nil) or not DockedApart(GetPlayer) or (SubmittedTurn = Galaxy.CurrentTurn)
+      or (CommandsOut > 0) or OrdersUnanswered or TalkSessionOpen or MemorySnapshotActive or IsTurnCalculationRunning
+      or HasPendingScriptRequests then
+    Exit;
+  // What the closed screen did is not with the host yet; this day goes to waste, the next has it.
+  if DialogTracePending then
+  begin
+    FlushDialogTrace;
+    Exit;
+  end;
+  Target := RequestedScreenId;
+  Day := Galaxy.CurrentTurn;
+  ApplyPending;
+  ReturnScreenId := Target;
+  if not ApplyDayInPlace then
+    Exit;
+  Inc(DaysCaughtUp);
+  if (Galaxy <> nil) and (GetPlayer <> nil) then
+    LogGameMessage(gllInfo, 'net', WideFormat('%s caught up from day %d to day %d between two screens',
+        [GetPlayer.Name, Day, Galaxy.CurrentTurn]));
 end;
 
 // The first screen that shows a new day after it began to apply (both ways of applying).
@@ -6565,7 +6964,8 @@ end;
 function CoopLeaveCapturedPlanet(Screen: TObject): Boolean;
 begin
   Result := CoopCapsulesEnabled and OnCapturedPlanet and (Screen is TMessageLoopGI);
-  if not Result then
+  // A server's screen only follows its guest, who takes off on its own copy (p10-screens).
+  if not Result or CoopUnattended then
     Exit;
   if CapturedPlanetExit = nil then
     CapturedPlanetExit := TCapturedPlanetExit.Create;
@@ -6784,6 +7184,11 @@ begin
               end;
               Server := nil;
               Slot := -1;
+              CommandsOut := 0;
+              OrdersUnanswered := False;
+              OrdersForTurn := -1;
+              DayWanted := False;
+              NewestDay := -1;
               // The pause was the host's: the film goes on to its end (p10-clock).
               ApplyClock(ClockSpeed, False, -1);
               ReconnectAt := GetTickCount64 + ReconnectDelayMs;
@@ -6924,6 +7329,9 @@ begin
               end;
             OfflineMask := Message.Payload.GetByte;
           end;
+        cmDayRequest:
+          if (CoopRole = crHost) and Peer.Welcomed then
+            Peer.NeedsSnapshot := True;
         cmPark:
           if CoopRole = crHost then
             HostPark(Peer, Message.Payload);
@@ -7139,8 +7547,11 @@ begin
   if CoopServerMode and (CoopRole = crHost) then
     PublishTurnStatus;
   ServerReady := CoopServerMode and (CoopRole = crHost) and (StatusTurn = Galaxy.CurrentTurn)
-      and (MissingMask = 0) and AnyClientWelcomed and not GuestWait and not CoopServerHeld;
+      and (MissingMask = 0) and AnyClientWelcomed and not GuestWait and not CoopServerHeld and not ServerNobodyMoves;
   if not InDebt and not ServerReady and not TurnTimeUp then
+    Exit;
+  // p10-screens: nobody waits for a guest landed or docked.
+  if not InDebt and (CoopRole = crClient) and DockedApart(GetPlayer) then
     Exit;
   if CoopRole = crHost then
   begin
@@ -7499,6 +7910,13 @@ begin
     if HostLost or (Timer <> '') or ((MissingMask <> 0) and (MissingMask <> (1 shl Galaxy.HumanPlayers.Count) - 1))
         or (OthersParked <> 0) or (OthersOffline <> 0) then
       Text := TurnStatusText;
+    // p10-screens: how far the world has gone while the ranger is here.
+    if (CoopRole = crClient) and not HostLost and DockedApart(GetPlayer) and (NewestDay > Galaxy.CurrentTurn) then
+    begin
+      if Text <> '' then
+        Text := Text + #13#10;
+      Text := Text + LocalizedText('Coop.DaysBehind') + ': ' + IntToStr(NewestDay - Galaxy.CurrentTurn);
+    end;
     if Timer <> '' then
       if Text = '' then
         Text := Timer
@@ -7611,6 +8029,7 @@ begin
     if InPlaceDays then
     begin
       CoopApplyDayHook := ApplyDayInPlace;
+      CoopScreenChangeHook := CatchUpBetweenScreens;
       LogGameMessage(gllInfo, 'net', 'The host''s days load in place, with no load screen');
     end
     else
@@ -7633,6 +8052,7 @@ begin
   GameMousePreview := nil;
   GameClosingInput := nil;
   CoopApplyDayHook := nil;
+  CoopScreenChangeHook := nil;
   CoopChatPanelRemoveAll;
   CoopClockRemoveAll;
   ClockSpeed := CoopClockDefaultSpeed;
@@ -7693,6 +8113,16 @@ begin
   BattleOffersHeld := 0;
   BattlesRefused := 0;
   CoopMinigameHumanIds := nil;
+  CoopHeldPlaces := nil;
+  FillChar(HumanPlaceSince, SizeOf(HumanPlaceSince), $FF);
+  NewestDay := -1;
+  CatchUpNow := False;
+  DayWanted := False;
+  CommandsOut := 0;
+  OrdersUnanswered := False;
+  OrdersForTurn := -1;
+  LoadingFromPlace := 0;
+  ReturnScreenId := screenNone;
   ForgetHeldDeadlines;
   HeldDaysMax := 0;
   ResultWait := False;
@@ -8024,6 +8454,24 @@ begin
     else
       Value := FilmsStarted;
   end
+  // p10-screens. Client: days that came while the ranger was landed or docked and were kept, times it
+  // caught up between two screens, days it is behind the host, days asked for again. Host: commands and orders
+  // taken from a copy of an older day.
+  else if Name = 'helddocked' then
+    Value := DaysHeldDocked
+  else if Name = 'caughtup' then
+    Value := DaysCaughtUp
+  else if Name = 'behind' then
+  begin
+    if (Galaxy <> nil) and (NewestDay > Galaxy.CurrentTurn) then
+      Value := NewestDay - Galaxy.CurrentTurn;
+  end
+  else if Name = 'dayrequests' then
+    Value := DayRequests
+  else if Name = 'latecommands' then
+    Value := LateCommands
+  else if Name = 'lateorders' then
+    Value := LateOrders
   else if Name = 'speed' then
     Value := ClockSpeed
   else if Name = 'paused' then

@@ -1,0 +1,69 @@
+# p10-screens, guest A (human 1): lands on a planet and stays in its government on an old day; the bribe
+# and the map it buys there count on the host's later days. Then the Klissans take the planet: A is not
+# moved out of the government; as it leaves the screen it learns so and goes up to orbit.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 1
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+click CoopSpeed5
+waitfor net:speed == 5 timeout=10
+planets
+land gov
+click PM_EndTurn
+waitfor screen=planet timeout=400
+waitfor idle
+waitfor net:behind >= 2 timeout=120
+click PP_Gov                                # catches up: the server's money is here
+waitfor screen=government timeout=60
+waitfor idle
+assert net:caughtup >= 1
+assert money 1 == 200000
+set d day
+set g0 maps
+set r0 relation 1
+waitfor net:behind >= 3 timeout=120
+assert screen=government
+answers
+govanswer bribe
+wait 1000
+govanswer paybribe
+wait 1000
+waitfor idle
+assert relation 1 > $r0
+waitfor net:actions >= 1 timeout=60
+govanswer map
+wait 1000
+govanswer buymap
+wait 1000
+waitfor idle
+assert maps > $g0
+set m money 1
+waitfor net:actions >= 2 timeout=60
+assert net:refused == 0
+assert day == $d
+wait 6000                                   # days of the captured planet come
+assert screen=government
+assert day == $d
+shot client-gov-behind
+govanswer exit
+waitfor dialog timeout=60                   # the Dominators hold the planet
+assert dominated 1 == 1
+assert money 1 >= $m - 1000                 # the host's prices of the later days
+assert money 1 <= $m + 1000
+shot client-captured
+key ENTER
+waitfor net:capturedexits == 1 timeout=30
+waitfor screen=starmap timeout=300
+waitfor idle
+assert docked 1 == 0
+assert maps > $g0
+assert net:behind == 0
+assert net:mismatched == 0
+assert net:refused == 0
+end

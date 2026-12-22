@@ -1,0 +1,17 @@
+# p10-screens, guest B (human 2): takes off and stands in space, its turns ending by themselves, so the
+# days go by for A; a break of its orders (a fight near by) is lifted with End Turn.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+click PM_EndTurn
+endturns net:capturedexits >= 1 || dominated 1 == 1 timeout=600
+endturns docked 1 == 0 && planet 1 == 0 timeout=300
+assert net:mismatched == 0
+end

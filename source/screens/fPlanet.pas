@@ -155,13 +155,14 @@ begin
     RequestClose(1);
     Exit;
   end;
-  if GetPlayer.PendingLiberationCeremonyPlanet = GetPlayer.CurrentPlanet then
+  // A co-op server's screen stays here: its guest's talks are on the guest's copy (CoopUnattended).
+  if not CoopUnattended and (GetPlayer.PendingLiberationCeremonyPlanet = GetPlayer.CurrentPlanet) then
   begin
     RequestedScreenId := screenGovernment;
     RequestClose(1);
     Exit;
   end;
-  if GetPlayer.CurrentPlanet.GetRelationLevelToShip(GetPlayer) = rlHostile then
+  if not CoopUnattended and (GetPlayer.CurrentPlanet.GetRelationLevelToShip(GetPlayer) = rlHostile) then
   begin
     RequestedScreenId := screenGovernment;
     RequestClose(1);
@@ -172,7 +173,7 @@ begin
     Galaxy.PrimeIntegrityChecksum(94);
     Exit;
   end;
-  if (GetPlayer.CurrentPlanet <> nil) and ((GetPlayer.PendingDockDialogue > 0) or GetPlayer.CurrentPlanet.IsMainPiratePlanet) then
+  if not CoopUnattended and (GetPlayer.CurrentPlanet <> nil) and ((GetPlayer.PendingDockDialogue > 0) or GetPlayer.CurrentPlanet.IsMainPiratePlanet) then
   begin
     RequestedScreenId := screenGovernment;
     RequestClose(1);

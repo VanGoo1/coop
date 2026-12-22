@@ -1,0 +1,21 @@
+# p10-screens, server side: two guests with standing orders; guest A trades on its station while
+# guest B flies and the days go by (net-screens-client.txt, net-screens-client2.txt). A's trades and
+# its take-off are made on copies of older days.
+# run-net.ps1 -StandingOrders -Clients 2 -HostArgs '--coop-server','--coop-players=2' -HostScript tools/coop/autotest/net-screens-host.txt -ClientScript tools/coop/autotest/net-screens-client.txt -Client2Script tools/coop/autotest/net-screens-client2.txt
+waitfor screen=mainmenu timeout=120
+waitfor net:clients == 2 timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300
+click Ok
+waitfor net:clients == 0 timeout=900
+assert net:latecommands >= 3
+assert net:lateorders >= 1
+assert net:mismatched == 0
+assert net:rejected == 0
+assert net:refused == 0
+end

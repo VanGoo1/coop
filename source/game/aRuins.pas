@@ -863,7 +863,8 @@ begin
         if CoopTestDominion and (GetHull <> nil) then
           GetHull.HullPoints := GetHull.Weight;
         AutoApplyMicroModules;
-        ApplyInventoryMicroModulesToShopItems;
+        if not CoopPlaceHeld(Self) then
+          ApplyInventoryMicroModulesToShopItems;
         Inc(RelocationAge);
         if CurrentStar.Dominion = Self then
         begin
@@ -1072,6 +1073,9 @@ var
   Planet: TPlanet;
 begin
   if ShopUpdateMode in [sumDisabled, sumGoodsOnly] then
+    Exit;
+  // Co-op (p10-screens): a guest trades here on its copy of an older day.
+  if CoopPlaceHeld(Self) then
     Exit;
   if (Galaxy.CurrentTurn > CreationTurn + 1) and (Integer(Seed + Cardinal(Galaxy.CurrentTurn)) mod 7 <> 0) then
     Exit;
@@ -2608,6 +2612,8 @@ var
   Race: TOwnerId;
 begin
   if ShopUpdateMode in [sumDisabled, sumEquipmentOnly] then
+    Exit;
+  if CoopPlaceHeld(Self) then
     Exit;
   Race := PilotRace;
   for Good := Low(TGoodsIndex) to High(TGoodsIndex) do
