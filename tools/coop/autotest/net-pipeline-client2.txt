@@ -1,0 +1,17 @@
+# p10-pipeline, guest B (human 2): in space too; it only flies.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+click PM_EndTurn
+waitfor net:helddays >= 18 timeout=600
+assert net:standingstops == 0
+assert net:filmgapmax <= 500
+assert net:mismatched == 0
+end

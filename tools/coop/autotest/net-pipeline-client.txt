@@ -1,0 +1,51 @@
+# p10-pipeline, guest A (human 1): in space its turns end half a second before the film's end, the
+# next day comes during the film and is held, and its film follows at once. A pause with the next day
+# already here holds it; a break after the orders went stops the ship a film later; at speed 5 the
+# films still follow each other.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 1
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+click PM_EndTurn
+waitfor net:helddays >= 5 timeout=300
+assert net:standingstops == 0
+assert net:filmgapmax <= 500
+set h net:helddays
+set o net:filmorders
+waitfor net:filmorders > $o timeout=60     # the orders have just gone: a pause
+key SPACE
+waitfor net:paused == 1 timeout=5
+set d day
+set s net:filmstep
+wait 1500
+assert net:filmstep == $s
+assert day == $d
+shot client-paused-late
+key SPACE
+waitfor net:paused == 0 timeout=5
+waitfor day > $d timeout=20
+set o net:filmorders
+waitfor net:filmorders > $o timeout=60     # the orders have just gone: a break
+rclick PM_Break
+waitfor net:standingstops == 1 timeout=60
+waitfor idle
+set d day
+wait 3000
+assert day == $d
+click PM_EndTurn
+click CoopSpeed5
+waitfor net:speed == 5 timeout=10
+set h net:helddays + 10
+waitfor net:helddays >= $h timeout=120
+assert net:filmgapmax <= 500
+assert net:standingstops == 1
+assert docked 1 == 0
+assert net:mismatched == 0
+assert net:refused == 0
+end

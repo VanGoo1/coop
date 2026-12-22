@@ -1,0 +1,52 @@
+# p10-pipeline, guest A (human 1), in space. Day 305: guest B, docked, holds the day, so a break after
+# A's orders went takes them back, and the ship stops on the same day. Then A's network is unplugged
+# just after its orders went: the connection is lost, A comes back by itself on its ranger, and its
+# films follow each other again.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 1
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+click PM_EndTurn
+waitfor day >= 305 timeout=300
+assert net:filmorders >= 1                  # B, docked, watches each film too, then ends its turn
+set o net:filmorders
+waitfor net:filmorders > $o timeout=60
+rclick PM_Break
+waitfor net:withdrawn == 1 timeout=30
+waitfor idle
+assert day == 305
+assert net:standingstops == 1
+wait 2000
+assert day == 305
+click PM_EndTurn
+wait 1000
+click 964 706                              # key 5, under the dialog that waits for B: B's signal
+waitfor net:speed == 5 timeout=10
+waitfor day >= 307 timeout=60
+set o net:filmorders
+waitfor net:filmorders > $o timeout=60
+netcut on
+waitfor net:connected == 0 timeout=60
+waitfor dialog timeout=60
+key ENTER
+waitfor nodialog timeout=30
+set n net:applied
+set c net:reconnects
+netcut off
+waitfor net:connected == 1 timeout=60
+waitfor net:applied > $n timeout=300
+waitfor idle
+assert net:reconnects > $c
+assert docked 1 == 0
+set h net:helddays + 3
+click PM_EndTurn
+waitfor net:helddays >= $h timeout=120
+assert net:mismatched == 0
+assert net:refused == 0
+end

@@ -69,6 +69,9 @@ type
     // star of a human who has just got the turn (CoopHotSeat.HotSeatPassTurn); it must not
     // start or continue any day. Cleared when the film stops.
     CoopReplayingFilm: Boolean;
+    // Co-op network client (p10-pipeline): the day whose film SendOrdersInFilm has looked at, and the
+    // day whose film was broken off after its orders were sent; -1 none.
+    FilmCheckedTurn, BreakSentTurn: Integer;
     PendingTalkShip: TShip;
     // Checklist p2-jump: the film replayed is the departure of a human who went into
     // hyperspace while not active. PlayerStar is the film's star while it plays and becomes
@@ -208,6 +211,8 @@ type
     procedure DeferredEndTurn(Timer: PCallbackTimerGI; UserData: PtrInt);
     function NetworkTurnStop: string;
     procedure StandingTurnEnd;
+    procedure SendOrdersInFilm;
+    procedure FinishPipelinedFilm;
     procedure CapsuleBeacon(Timer: PCallbackTimerGI; UserData: PtrInt);
     procedure EndTurnClicked(Sender: TObjectGI);
     procedure MapKeyDown(Sender: TObjectGI; Key: Cardinal);
@@ -470,6 +475,8 @@ begin
   ShipToInspect := nil;
   PendingHoleRefresh := nil;
   PendingSceneObjects := TList.Create;
+  FilmCheckedTurn := -1;
+  BreakSentTurn := -1;
 end;
 
 destructor TfStarMap.Destroy;
@@ -840,7 +847,9 @@ begin
   else
     Galaxy.ClearIntegrityStatus;
   LoadPanel.OnOpen;
-  BreakOnNextFilm := False;
+  // A break of the last film that came after its orders were sent (FinishPipelinedFilm).
+  BreakOnNextFilm := (BreakSentTurn >= 0) and (Galaxy.CurrentTurn > BreakSentTurn);
+  BreakSentTurn := -1;
   AnimateSpacePanelOnResume := False;
   // Co-op network client (checklist p5-robots): the host's day has docked its ranger with the
   // Terron. Its battle is played here, parked, as at the end of the docking film in single play.
@@ -1552,8 +1561,8 @@ end;
 procedure TfStarMap.DeferredEndTurn(Timer: PCallbackTimerGI; UserData: PtrInt);
 begin
   // p10-clock: a turn that ends by itself waits for the pause to be lifted; its player may give
-  // orders meanwhile.
-  if CoopClockPaused then
+  // orders meanwhile. The screen may be closing for a day that has just come.
+  if CoopClockPaused or (ExitCode <> 0) then
     Exit;
   if DeferredEndTurnTimer <> nil then
   begin
@@ -1597,6 +1606,60 @@ begin
   if PlayerStar.InterruptLongTravel then
     Exit('an event');
   Result := '';
+end;
+
+// Co-op network client, during the day's film (p10-pipeline): the turn that would end by itself after
+// the film ends CoopOrdersLeadMs before the film does, so the host computes the next day meanwhile.
+// Everything NetworkTurnStop looks at but the break is known since the film began.
+procedure TfStarMap.SendOrdersInFilm;
+var
+  StopReason: string;
+begin
+  if not CoopReplayingFilm or CoopDepartureReplay or (Mode <> smmTurnFilm) or not CoopClockRuns
+      or not CoopIsNetworkClient or (GetPlayer = nil) or (FilmCheckedTurn = Galaxy.CurrentTurn)
+      or ((200 - FilmStepIndex) * CoopClockFrameMs > CoopOrdersLeadMs) then
+    Exit;
+  FilmCheckedTurn := Galaxy.CurrentTurn;
+  // Another screen follows the film, or a tip that stops the flight is due: the film's end sees to it.
+  if (PlayerScreen(GetPlayer) <> screenStarMap) or CoopArcadeDue or CoopTerronBattleDue or CoopTerronTakeoffDue
+      or ((GetPlayer.Order = soJumpHole) and not HasShownPlayerTip(18)) or not CoopCanSendOrdersInFilm then
+    Exit;
+  StopReason := NetworkTurnStop;
+  if StopReason <> '' then
+    Exit;
+  LogGameMessage(gllInfo, 'net', WideFormat('%s keeps its orders: the turn of day %d ends at step %d of the film',
+      [GetPlayer.Name, Galaxy.CurrentTurn, FilmStepIndex]));
+  // As EndTurnClicked does before the orders go.
+  Galaxy.ClearIntegrityStatus;
+  if GetPlayer.CalculateSpeed = 0 then
+    GetPlayer.OrderNone(False);
+  if GetPlayer.FollowTarget <> nil then
+    GetPlayer.ProcessPendingPlayerFollowTargeting;
+  GetPlayer.AutomaticControl := False;
+  GetPlayer.NextDay;
+  CoopSendOrdersInFilm;
+end;
+
+// The film is over and its turn's orders are sent (SendOrdersInFilm): the next day, if it has come,
+// is applied at once and its film follows; else the wait for the others' orders. A break asked for
+// after the orders went takes them back while the host still can, or stops the ship a day later.
+procedure TfStarMap.FinishPipelinedFilm;
+begin
+  if BreakRequested then
+    BreakSentTurn := Galaxy.CurrentTurn;
+  if CoopNextDayHeld then
+  begin
+    Galaxy.ClearIntegrityStatus;
+    CoopApplyHeldDay;
+    RequestClose(1);
+    Exit;
+  end;
+  if BreakRequested and CoopTakeOrdersBack then
+    CoopNoteStandingStop;
+  AnimateSpacePanelOnResume := True;
+  StartOrderMode;
+  if DeferredEndTurnTimer = nil then
+    DeferredEndTurnTimer := ScheduleCallbackTimer(10, 10, DeferredEndTurn);
 end;
 
 // Co-op network client in order mode on its star map after the film of a new day: its turn ends
@@ -7127,6 +7190,7 @@ begin
   FilmStepIndex := -1;
   TrailingEffectSteps := 0;
   BreakRequested := BreakOnNextFilm;
+  FilmCheckedTurn := -1;
   Flag19F := True;
   MainPanel.Show;
   MainPanel.DisableNavigationButtons;
@@ -7386,6 +7450,8 @@ begin
       if Replaying and CoopIsNetworkClient and (GetPlayer <> nil) then
       begin
         Stage := 31;
+        if CoopNextDayComing then
+          Exit;
         NetworkDeparture := CoopDepartureReplay;
         StopTurnFilm(True);
         CoopNetworkFilmFinished;
@@ -7415,6 +7481,8 @@ begin
           LoadPanel.RefreshBackgroundImages;
           LoadPanel.StartClosingShutters;
         end
+        else if (NetworkTarget = screenStarMap) and not NetworkDeparture and CoopOrdersSentInFilm then
+          FinishPipelinedFilm
         else if (NetworkTarget = screenStarMap) and not NetworkDeparture then
         begin
           AnimateSpacePanelOnResume := True;
@@ -7616,6 +7684,7 @@ begin
   // place). A server's own film, which nobody sees, runs on.
   if (Timer <> nil) and CoopClockPaused and not CoopServerMode then
     Exit;
+  SendOrdersInFilm;
   ProcessTurnFilm;
   // Another speed was chosen during the film.
   if CoopClockRuns and (FilmFrameTimer <> nil) and (Mode = smmTurnFilm) and (SecondaryFilm <> nil) then

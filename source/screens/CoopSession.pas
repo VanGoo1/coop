@@ -402,6 +402,22 @@ function CoopLoadPendingSnapshot: Boolean;
 procedure CoopStartLoadedFilm;
 // Client: the star map has played that film to its end.
 procedure CoopNetworkFilmFinished;
+// Client (p10-pipeline): the turn that ends by itself after a film is sent CoopOrdersLeadMs before the
+// film's end, so the host's next day comes during the film and is held until it is over.
+const
+  CoopOrdersLeadMs = 500;
+function CoopCanSendOrdersInFilm: Boolean;
+procedure CoopSendOrdersInFilm;
+// The orders for this copy's day went during its film (and were not taken back).
+function CoopOrdersSentInFilm: Boolean;
+// The next day has come; CoopApplyHeldDay applies it (the caller closes the screen).
+function CoopNextDayHeld: Boolean;
+procedure CoopApplyHeldDay;
+// At the film's end: the next day has not come yet but may any moment; the last frame stays.
+function CoopNextDayComing: Boolean;
+procedure CoopNoteFilmEnd;
+// Asks the host to give back the orders sent, if that is still possible.
+function CoopTakeOrdersBack: Boolean;
 // Client: its flight goes on, and the star map ends the turn by itself (checklist p4-autotravel).
 procedure CoopNoteAutoTravel;
 // Client (p10-standing): its turn did not end by itself after a film in space (a break, a hail,
@@ -495,7 +511,9 @@ function CoopPlayerRows: TCoopPlayerRows;
 // planet the Klissans hold); diffs (objects that differed from the host's state table: found,
 // client; reported by clients, host; p7-hash); speed, paused, clockby (the slot + 1 that changed the
 // clock last, 0 nobody), clockchanges (changes the host made or told), filmstep (the step of the film
-// on the star map), filmms (how long the last film took, client) (p10-clock).
+// on the star map), filmms (how long the last film took, client) (p10-clock);
+// filmorders (orders sent during a film), helddays (days held until the film was over), filmgap and
+// filmgapmax (ms from a film's end to the next film, the last and the longest; client) (p10-pipeline).
 // False for an unknown name.
 function CoopSessionValue(const Name: string; out Value: Int64): Boolean;
 
@@ -640,6 +658,15 @@ var
   ClockChanges: Integer = 0;
   FilmStartedAt: QWord = 0;
   LastFilmMs: Integer = 0;
+  // Client (p10-pipeline): orders sent during a film, days held until the film was over; the time
+  // from a film's end to the next film's first frame.
+  FilmOrders: Integer = 0;
+  FilmOrdersTurn: Integer = -1;
+  HeldDays: Integer = 0;
+  FilmEndedAt: QWord = 0;
+  FilmFollows: Boolean = False;
+  FilmGapMs: Integer = -1;
+  FilmGapMax: Integer = 0;
   InTick: Boolean = False;
   Port: Word = CoopDefaultPort;
   JoinHost: string = '';
@@ -5273,9 +5300,87 @@ end;
 
 procedure FlushDialogTrace; forward;
 
-function CoopWaitForNextSnapshot: Boolean;
+const
+  // How long the film's last frame waits for the next day before the dialog says whom it waits for.
+  NextDayGraceMs = 700;
+
+procedure SubmitOrders;
 var
   Payload: TBufEC;
+begin
+  FlushDialogTrace;
+  CoopSendShipLayout;
+  Payload := TBufEC.Create;
+  try
+    Payload.AddInt32(Galaxy.CurrentTurn);
+    WriteHumanOrders(GetPlayer, Payload);
+    Server.Send(cmOrders, Payload);
+    LastOrdersDocked := (GetPlayer.CurrentPlanet <> nil) or (GetPlayer.DockedTo <> nil);
+  finally
+    Payload.Free;
+  end;
+  SubmittedTurn := Galaxy.CurrentTurn;
+  Inc(OrdersSent);
+  LogGameMessage(gllInfo, 'net', WideFormat('Orders of %s for day %d sent', [GetPlayer.Name, Galaxy.CurrentTurn]));
+  DialogTraceEnabled := False;
+end;
+
+function CoopCanSendOrdersInFilm: Boolean;
+begin
+  Result := (CoopRole = crClient) and (Server <> nil) and not Server.IsClosed and (Slot >= 0) and not HostLost
+      and (Galaxy <> nil) and (GetPlayer <> nil) and (SubmittedTurn <> Galaxy.CurrentTurn) and (GetPlayer.TimeDebt = 0)
+      and (Pending = nil) and (Loading = nil) and not ResultWait and (AckReady = 0);
+end;
+
+procedure CoopSendOrdersInFilm;
+begin
+  if not CoopCanSendOrdersInFilm then
+    Exit;
+  Withdrawn := False;
+  SubmitOrders;
+  Inc(FilmOrders);
+  Inc(AutoTravelDays);
+  FilmOrdersTurn := Galaxy.CurrentTurn;
+end;
+
+function CoopOrdersSentInFilm: Boolean;
+begin
+  Result := (Galaxy <> nil) and (FilmOrdersTurn = Galaxy.CurrentTurn) and (SubmittedTurn = FilmOrdersTurn);
+end;
+
+function CoopNextDayHeld: Boolean;
+begin
+  Result := (Pending <> nil) and (Loading = nil) and not ResultWait and not CoopTestHoldSnapshots;
+end;
+
+function CoopNextDayComing: Boolean;
+begin
+  CoopNoteFilmEnd;
+  Result := CoopOrdersSentInFilm and (Pending = nil) and (Server <> nil) and not HostLost
+      and (GetTickCount64 - FilmEndedAt < NextDayGraceMs);
+end;
+
+procedure CoopNoteFilmEnd;
+begin
+  if FilmEndedAt = 0 then
+    FilmEndedAt := GetTickCount64;
+end;
+
+procedure CoopApplyHeldDay;
+begin
+  Inc(HeldDays);
+  FilmFollows := True;
+  ApplyPending;
+end;
+
+function CoopTakeOrdersBack: Boolean;
+begin
+  Result := CanWithdraw;
+  if Result then
+    RequestWithdraw;
+end;
+
+function CoopWaitForNextSnapshot: Boolean;
 begin
   Result := False;
   if CoopRole <> crClient then
@@ -5287,23 +5392,7 @@ begin
   end;
   Withdrawn := False;
   if SubmittedTurn <> Galaxy.CurrentTurn then
-  begin
-    FlushDialogTrace;
-    CoopSendShipLayout;
-    Payload := TBufEC.Create;
-    try
-      Payload.AddInt32(Galaxy.CurrentTurn);
-      WriteHumanOrders(GetPlayer, Payload);
-      Server.Send(cmOrders, Payload);
-      LastOrdersDocked := (GetPlayer.CurrentPlanet <> nil) or (GetPlayer.DockedTo <> nil);
-    finally
-      Payload.Free;
-    end;
-    SubmittedTurn := Galaxy.CurrentTurn;
-    Inc(OrdersSent);
-    LogGameMessage(gllInfo, 'net', WideFormat('Orders of %s for day %d sent', [GetPlayer.Name, Galaxy.CurrentTurn]));
-    DialogTraceEnabled := False;
-  end;
+    SubmitOrders;
   WaitForOrders;
   if Withdrawn and not ExitScreenLoop then
   begin
@@ -6386,6 +6475,15 @@ begin
     Exit;
   Ms := GetTickCount64 - ApplyStartedAt;
   ApplyStartedAt := 0;
+  // The gap between two films (p10-pipeline); a day with no film before or after it has none.
+  if FilmFollows and (FilmEndedAt <> 0) and (CurrentScreenId = screenStarMap) and StarMapScreen.CoopReplayingFilm then
+  begin
+    FilmGapMs := GetTickCount64 - FilmEndedAt;
+    FilmGapMax := Max(FilmGapMax, FilmGapMs);
+    LogGameMessage(gllInfo, 'net', Format('Gap before the film of day %d: %d ms', [Galaxy.CurrentTurn - 1, FilmGapMs]));
+  end;
+  FilmEndedAt := 0;
+  FilmFollows := False;
   Inc(DaysShown);
   Inc(ShowMsSum, Ms);
   if Ms > ShowMsMax then
@@ -6413,8 +6511,9 @@ end;
 
 procedure CoopNetworkFilmFinished;
 begin
+  CoopNoteFilmEnd;
   Inc(FilmsFinished);
-  LastFilmMs := GetTickCount64 - FilmStartedAt;
+  LastFilmMs := FilmEndedAt - FilmStartedAt;
   LogGameMessage(gllInfo, 'net', Format('Film of day %d played to its end in %d ms (speed %d)',
       [SecondaryFilm.Turn, LastFilmMs, ClockSpeed]));
 end;
@@ -7572,6 +7671,9 @@ begin
   HostReadyTurn := -1;
   StatusTurn := -1;
   SubmittedTurn := -1;
+  FilmOrdersTurn := -1;
+  FilmEndedAt := 0;
+  FilmFollows := False;
   TimerTurn := -1;
   StatusTimerTurn := -1;
   CutTurn := -1;
@@ -7934,6 +8036,15 @@ begin
     Value := StarMapScreen.FilmStepIndex
   else if Name = 'filmms' then
     Value := LastFilmMs
+  // p10-pipeline
+  else if Name = 'filmorders' then
+    Value := FilmOrders
+  else if Name = 'helddays' then
+    Value := HeldDays
+  else if Name = 'filmgap' then
+    Value := FilmGapMs
+  else if Name = 'filmgapmax' then
+    Value := FilmGapMax
   else if Name = 'filmsdone' then
     Value := FilmsFinished
   // p7-reconnect: connections back after a loss, links closed by the link check, guests out of

@@ -1,0 +1,15 @@
+# p10-pipeline, a guest of net-serversoak-host.txt with standing orders: the roam bot plays its
+# ranger at speed 5 to day 405, its turns in space ending during the films; no snapshot may differ.
+waitfor net:connected == 1 timeout=300
+waitfor net:applied >= 1 timeout=600
+waitfor idle timeout=300
+set h human
+assert $h >= 1
+click CoopSpeed5
+waitfor net:speed == 5 timeout=30
+roam day >= 405 timeout=6600
+waitfor idle timeout=300
+assert human == $h
+assert net:mismatched == 0
+assert net:helddays >= 1
+end

@@ -1407,3 +1407,17 @@ The player's answers to stage 10's open questions, and the approach chosen with 
   and five raised rounded keys on it with no marks. The chosen key is sunk and lit, dim in a pause.
 - A pause shows its author at the top of the screen; a change of speed only moves the switch.
 - The turn timer stands still in a pause. The speed is not saved: a new session starts at 3.
+
+## 2026-12-22: Films with no stop between them (p10-pipeline, step 10.4)
+
+- The guest sends its orders early; the server does not start a day by a clock of its own. The
+  server already starts a day when the last orders come, so pauses, breaks, the turn timer and
+  guests who hold the day work as before.
+- The lead is 0.5 s of real time at every speed, as decided on 2026-12-20: orders given later count
+  for the day after.
+- A break made after the orders went takes them back if the day has not begun; otherwise the ship
+  stops one day later. The next day is never thrown away once computed.
+- The ~0.15 s while a day loads stays as a still frame between films. Hiding it would need a second
+  galaxy in memory or a load off the main thread; the game keeps one galaxy in globals.
+- Only guests with standing orders do this. A host with a ranger of its own computes the day at its
+  film's end as before: the lobby always starts a server.
