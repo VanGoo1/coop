@@ -1390,3 +1390,20 @@ The player's answers to stage 10's open questions, and the approach chosen with 
 - The scripted network tests keep the old way (`--coop-hold-orders`, passed by `run-net.ps1`
   unless `-StandingOrders`): they give orders on the star map between films and test features,
   not the clock. New tests of continuous time use `-StandingOrders`.
+
+## 2026-12-22: The clock (p10-clock, step 10.3)
+
+- Speeds, seconds a day: 8, 6, 4.4 (the default), 3, 1.6. First values, to be tuned in playtests.
+- The film's button and Space pause and go on. At a ranger's orders the same button and Space end the
+  turn, as before, and lift the pause if there is one. The Pause key pauses on any screen.
+- Until orders can be given at any time (10.7), a player still needs a way to stop its ranger for
+  orders: the button's right button or Shift+Space during the film (the original's break). It goes
+  with 10.7.
+- `+` and `-` of the main row step the speed everywhere. The numeric keypad's do too, except at the
+  star map's orders, where they choose and clear weapons in the original; there only the main row's
+  `+` lost that meaning.
+- The switch looks like a part of the main panel (the user's choice over flat segments): a plate that
+  carries the panel's left part on at its height over the ribbed strip and falls to the next block,
+  and five raised rounded keys on it with no marks. The chosen key is sunk and lit, dim in a pause.
+- A pause shows its author at the top of the screen; a change of speed only moves the switch.
+- The turn timer stands still in a pause. The speed is not saved: a new session starts at 3.

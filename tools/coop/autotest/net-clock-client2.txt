@@ -1,0 +1,39 @@
+# p10-clock, guest B (human 2): in space too. Guest A's pause stops its film as well; it lifts it. It
+# sees A's speeds; then it stays until A has left, its days going on.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+click PM_EndTurn
+waitfor net:paused == 1 timeout=300
+assert net:clockby == 1
+wait 200
+set s net:filmstep
+set d day
+wait 3000
+assert net:filmstep == $s
+assert day == $d
+shot client2-paused
+key SPACE
+waitfor net:paused == 0 timeout=5
+waitfor net:speed == 5 timeout=60
+waitfor net:speed == 1 timeout=60
+waitfor net:speed == 2 timeout=120
+waitfor net:paused == 1 timeout=60
+waitfor net:paused == 0 timeout=60
+assert net:standingstops == 0
+waitfor net:paused == 1 timeout=60
+wait 300
+click 964 706                              # key 5, under the dialog that waits for A's orders
+waitfor net:speed == 5 timeout=5
+waitfor net:paused == 0 timeout=60
+set f day + 3
+waitfor day >= $f timeout=120
+assert net:mismatched == 0
+end

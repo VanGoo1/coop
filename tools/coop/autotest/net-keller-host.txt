@@ -30,6 +30,7 @@ assert bosskills 2 == 1
 endturns hull 2 <= 40 timeout=900          # the arcade's result: hull, Keller's reward and more
 set i1 items 2 + artefacts 2
 assert $i1 >= $i0
+cheat hull 2 1000                          # a ranger with 40 of hull may be shot down the same day
 endturns net:clients == 0 timeout=900
 assert keller == 0
 assert bosskills 2 == 1

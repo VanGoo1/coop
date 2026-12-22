@@ -42,6 +42,7 @@ const
   VK_NUMPAD0 = 96;
   VK_OEM_3 = 192;
   VK_OEM_PLUS = 187;
+  VK_OEM_MINUS = 189;
   VK_PAUSE = 19;
   VK_PRIOR = 33;
   VK_RETURN = 13;

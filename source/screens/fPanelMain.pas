@@ -585,6 +585,9 @@ begin
   end;
   if not IsTurnCalculationRunningUI then
   begin
+    // p10-clock: ending the turn lifts the pause.
+    if CoopClockPaused then
+      CoopSetPaused(False);
     if HotSeatTurnPasses then
     begin
       SoundManager.PlaySound('Sound.Turn');

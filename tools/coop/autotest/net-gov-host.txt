@@ -26,7 +26,7 @@ set g0 maps
 set c0 closed 2
 assert battles 2 == 0
 assert quests 2 == 0
-endturns net:actions >= 6 timeout=900      # bribe, map, battle, all battles, closed, taken
+endturns quests 2 >= 1 timeout=900          # bribe, map, battle, all battles, closed, taken (a hail answered on the way is an action too)
 assert net:refused == 0
 assert money 2 < 200000
 assert relation 2 > 40

@@ -78,6 +78,10 @@ unit CoopSession;
 //                             only the administrator's, a full new campaign's room. The room's own
 //                             settings (difficulty, advanced adjustment, capsule) override the file's
 //                             (p9-settings)
+//   Clock     client -> host  u8 what (1 pause, 2 speed), u8 value (pause: 1 on / 0 off; speed: 1..5):
+//                             any guest may (checklist p10-clock)
+//             host -> client  u8 speed, u8 1 paused, u8 the slot that changed it last ($FF nobody);
+//                             after every change and after Welcome
 //   Chat      client -> host  str text (checklist p4-chat)
 //             host -> client  u8 slot, str name, str text; every line of anyone, the sender's too,
 //                             so every copy shows the chat in the host's order
@@ -407,6 +411,28 @@ procedure CoopNoteStandingStop;
 // in space stops for orders.
 function CoopLastOrdersDocked: Boolean;
 
+// The clock (checklist p10-clock, DECISIONS.md 2026-12-20): one speed and one pause for the whole
+// session, kept by the host; anyone changes them. A pause stops every film where it is, and no day
+// starts and no turn ends by itself until anyone lifts it. The turn timer stands still too; a
+// minigame goes on.
+const
+  CoopClockSpeeds = 5;
+  CoopClockDefaultSpeed = 3;
+// This copy plays by the clock: its star map's films go at the session's speed and its End Turn
+// button is play/pause (not a server, not with --coop-hold-orders).
+function CoopClockRuns: Boolean;
+function CoopClockSpeed: Integer;
+function CoopClockPaused: Boolean;
+// ms between two of the 200 steps of a day's film at the session's speed.
+function CoopClockFrameMs: Integer;
+// "Paused: <ranger>" while paused, else ''.
+function CoopPauseText: UnicodeString;
+// Asks the host (or, on the host, does it); it takes effect when the host's answer comes.
+procedure CoopSetPaused(Value: Boolean);
+procedure CoopSetSpeed(Value: Integer);
+// Loop is the dialog that waits for the others' orders.
+function CoopIsOrderWait(Loop: TObject): Boolean;
+
 // Co-op (any role, hot-seat too; DECISIONS.md 2026-12-07), the planet or government screen opens,
 // or a day ends on it, while the Klissans hold the star of the planet where the active ranger is
 // landed (p5-conflicts: a minigame's result applies on a captured planet; the original kills the
@@ -467,7 +493,9 @@ function CoopPlayerRows: TCoopPlayerRows;
 // quest's result that found no such quest of the ranger), heldmax (host: the most days a
 // ranger's deadlines were held for one minigame), capturedexits (client: take-offs from a
 // planet the Klissans hold); diffs (objects that differed from the host's state table: found,
-// client; reported by clients, host; p7-hash).
+// client; reported by clients, host; p7-hash); speed, paused, clockby (the slot + 1 that changed the
+// clock last, 0 nobody), clockchanges (changes the host made or told), filmstep (the step of the film
+// on the star map), filmms (how long the last film took, client) (p10-clock).
 // False for an unknown name.
 function CoopSessionValue(const Name: string; out Value: Int64): Boolean;
 
@@ -486,6 +514,7 @@ uses
   GI_MessageBox,
   GI_MessageLoop,
   CoopChatPanel,
+  CoopClockPanel,
   GI_Edit,
   GI_Label,
   GameInput,
@@ -603,6 +632,14 @@ type
 
 var
   Started: Boolean = False;
+  // The clock (p10-clock): the host's, or what the host told last. PausedAt: when this copy paused.
+  ClockSpeed: Integer = CoopClockDefaultSpeed;
+  ClockPaused: Boolean = False;
+  ClockPausedAt: QWord = 0;
+  ClockBy: Integer = -1;
+  ClockChanges: Integer = 0;
+  FilmStartedAt: QWord = 0;
+  LastFilmMs: Integer = 0;
   InTick: Boolean = False;
   Port: Word = CoopDefaultPort;
   JoinHost: string = '';
@@ -2305,6 +2342,8 @@ begin
   end;
 end;
 
+procedure SendClock(Peer: TCoopPeer); forward;
+
 procedure HostHello(Peer: TCoopPeer; Payload: TBufEC);
 var
   Protocol: Word;
@@ -2463,6 +2502,7 @@ begin
     Reply.AddByte(Peer.Slot);
     Reply.AddByte(SizeOf(Pointer));
     Peer.Send(cmWelcome, Reply);
+    SendClock(Peer);
     if MenuRoom then PublishRoster;
   finally
     Reply.Free;
@@ -2519,6 +2559,163 @@ end;
 
 function PeerHuman(Peer: TCoopPeer): TPlayer; forward;
 
+{ the clock (checklist p10-clock) }
+
+const
+  ClockPause = 1;
+  ClockSetSpeed = 2;
+  // Seconds a day's film takes at each speed: 8, 6, 4.4, 3, 1.6 (the original: 2 to 3.6, faster in
+  // a battle).
+  ClockFrameMs: array[1..CoopClockSpeeds] of Integer = (40, 30, 22, 15, 8);
+
+// The turn timer's time: it stands still while the clock is paused.
+function ClockNow: QWord;
+begin
+  if ClockPaused then
+    Result := ClockPausedAt
+  else
+    Result := GetTickCount64;
+end;
+
+// Both: the clock's new state.
+procedure ApplyClock(Speed: Integer; Paused: Boolean; By: Integer);
+var
+  Held: QWord;
+begin
+  ClockSpeed := EnsureRange(Speed, 1, CoopClockSpeeds);
+  ClockBy := By;
+  if Paused = ClockPaused then
+    Exit;
+  if Paused then
+    ClockPausedAt := GetTickCount64
+  else
+  begin
+    Held := GetTickCount64 - ClockPausedAt;
+    TimerDeadline := TimerDeadline + Held;
+    ClientDeadline := ClientDeadline + Held;
+  end;
+  ClockPaused := Paused;
+end;
+
+// Host: to one guest (just welcomed), or to all (nil).
+procedure SendClock(Peer: TCoopPeer);
+var
+  I: Integer;
+  Payload: TBufEC;
+begin
+  Payload := TBufEC.Create;
+  try
+    Payload.AddByte(ClockSpeed);
+    Payload.AddByte(Ord(ClockPaused));
+    Payload.AddByte(Byte(ClockBy));
+    if Peer <> nil then
+      Peer.Send(cmClock, Payload)
+    else
+      for I := 0 to Peers.Count - 1 do
+        if TCoopPeer(Peers[I]).Welcomed then
+          TCoopPeer(Peers[I]).Send(cmClock, Payload);
+  finally
+    Payload.Free;
+  end;
+end;
+
+// Host: the ranger of slot By sets the pause or the speed.
+procedure HostSetClock(By: Integer; What, Value: Byte);
+var
+  Speed: Integer;
+  Paused: Boolean;
+begin
+  Speed := ClockSpeed;
+  Paused := ClockPaused;
+  case What of
+    ClockPause: Paused := Value <> 0;
+    ClockSetSpeed:
+      begin
+        if (Value < 1) or (Value > CoopClockSpeeds) then
+          raise Exception.CreateFmt('speed %d', [Value]);
+        Speed := Value;
+      end;
+  else
+    raise Exception.CreateFmt('clock change %d', [What]);
+  end;
+  if (Speed = ClockSpeed) and (Paused = ClockPaused) then
+    Exit;
+  ApplyClock(Speed, Paused, By);
+  Inc(ClockChanges);
+  LogGameMessage(gllInfo, 'net', Format('Clock: slot %d sets speed %d, paused %d', [By, ClockSpeed, Ord(ClockPaused)]));
+  SendClock(nil);
+end;
+
+procedure RequestClock(What, Value: Byte);
+var
+  Payload: TBufEC;
+begin
+  if not Started then
+    Exit;
+  if CoopRole = crHost then
+    HostSetClock(0, What, Value)
+  else if (Server <> nil) and not Server.IsClosed and (Slot >= 0) then
+  begin
+    Payload := TBufEC.Create;
+    try
+      Payload.AddByte(What);
+      Payload.AddByte(Value);
+      Server.Send(cmClock, Payload);
+    finally
+      Payload.Free;
+    end;
+  end;
+end;
+
+procedure CoopSetPaused(Value: Boolean);
+begin
+  if Value <> ClockPaused then
+    RequestClock(ClockPause, Ord(Value));
+end;
+
+procedure CoopSetSpeed(Value: Integer);
+begin
+  if (Value >= 1) and (Value <= CoopClockSpeeds) and (Value <> ClockSpeed) then
+    RequestClock(ClockSetSpeed, Value);
+end;
+
+function CoopClockRuns: Boolean;
+begin
+  Result := Started and (Galaxy <> nil) and CoopStandingOrders and not CoopServerMode;
+end;
+
+function CoopClockSpeed: Integer;
+begin
+  Result := ClockSpeed;
+end;
+
+function CoopClockPaused: Boolean;
+begin
+  Result := Started and ClockPaused;
+end;
+
+function CoopClockFrameMs: Integer;
+begin
+  Result := ClockFrameMs[ClockSpeed];
+end;
+
+function SlotRangerName(Index: Integer): UnicodeString; forward;
+
+function CoopPauseText: UnicodeString;
+begin
+  Result := '';
+  if not CoopClockPaused then
+    Exit;
+  Result := LocalizedText('Coop.ClockPaused');
+  if ClockBy >= 0 then
+    Result := Result + ': ' + SlotRangerName(ClockBy);
+end;
+
+function CoopIsOrderWait(Loop: TObject): Boolean;
+begin
+  Result := (Loop <> nil) and (WaitParent <> nil) and not GuestWait and (WaitParent.ChildLoop = Loop);
+end;
+
 { turn timer (checklist p4-timer) }
 
 // True when the turn timer runs for this day; Ms is what is left of it (0: the time is up).
@@ -2539,7 +2736,7 @@ begin
     Deadline := ClientDeadline;
   end;
   Result := (Galaxy <> nil) and (Turn >= 0) and (Turn = Galaxy.CurrentTurn);
-  Now := GetTickCount64;
+  Now := ClockNow;
   if Result and (Now < Deadline) then
     Ms := Deadline - Now;
 end;
@@ -2573,7 +2770,7 @@ begin
   if (CoopTurnTimerSeconds <= 0) or (Galaxy = nil) or (PublishedTurn < 0) or (TimerTurn = Galaxy.CurrentTurn) then
     Exit;
   TimerTurn := Galaxy.CurrentTurn;
-  TimerDeadline := GetTickCount64 + QWord(CoopTurnTimerSeconds) * 1000;
+  TimerDeadline := ClockNow + QWord(CoopTurnTimerSeconds) * 1000;
   LogGameMessage(gllInfo, 'net', Format('Turn timer of day %d: %d s', [TimerTurn, CoopTurnTimerSeconds]));
 end;
 
@@ -2866,6 +3063,10 @@ var
   Peer: TCoopPeer;
 begin
   StartedAt := GetTickCount64;
+  // A loaded galaxy has its storages sorted (BuildStorageBubbles), and the day may add items to the end
+  // (a station's gift of micromodules a year after the start).
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+    TPlayer(Galaxy.HumanPlayers[I]).SortStorageEntries;
   // p9-continue: each human remembers whose it is now (a save made later seats that player on it).
   for I := 0 to Peers.Count - 1 do
   begin
@@ -3391,7 +3592,7 @@ var
   Peer: TCoopPeer;
 begin
   if (Galaxy = nil) or (CutTurn = Galaxy.CurrentTurn) or (DayStartedTurn = Galaxy.CurrentTurn)
-      or not TurnTimeUp or (GetTickCount64 < TimerDeadline + CoopTurnTimerGraceMs) then
+      or not TurnTimeUp or (ClockNow < TimerDeadline + CoopTurnTimerGraceMs) then
     Exit;
   Names := '';
   for I := 0 to Peers.Count - 1 do
@@ -4009,7 +4210,7 @@ begin
       if Seconds = 0 then
         TimerTurn := -1
       else if (Galaxy <> nil) and (TimerTurn = Galaxy.CurrentTurn) then
-        TimerDeadline := GetTickCount64 + QWord(Seconds) * 1000;
+        TimerDeadline := ClockNow + QWord(Seconds) * 1000;
       LogGameMessage(gllInfo, 'net', Format('Server: turn timer set to %d s', [Seconds]));
       if not IsTurnCalculationRunning then
         PublishTurnStatus(True);
@@ -4436,7 +4637,7 @@ begin
   if CoopRole = crHost then
   begin
     if ServerWithoutGuests then Exit(LocalizedText('Coop.WaitPlayers'));
-    if MissingMask = 0 then Exit('');
+    if (MissingMask = 0) and not ClockPaused then Exit('');
   end
   // A minigame's result waits for the host even with no connection: it goes again once the host
   // is back (p7-reconnect), and the ranger does nothing on the old galaxy meanwhile.
@@ -4446,7 +4647,11 @@ begin
   else if HostLost or (Server = nil) then Exit('')
   else if (Pending <> nil) or Withdrawn then Exit('')
   else if WithdrawTurn >= 0 then Exit(LocalizedText('Coop.Withdrawing'));
-  Result := LocalizedText('Coop.OrdersSent') + #13#10 + TurnStatusText;
+  Result := LocalizedText('Coop.OrdersSent');
+  if ClockPaused then
+    Result := Result + #13#10 + CoopPauseText
+  else
+    Result := Result + #13#10 + TurnStatusText;
   if (GetPlayer <> nil) and (GetPlayer.TimeDebt > 0) then
     Result := Result + #13#10 + LocalizedText('Coop.TimeDebt') + ': ' + IntToStr(GetPlayer.TimeDebt);
   Timer := TurnTimerText;
@@ -4834,7 +5039,7 @@ begin
     HostReadyTurn := Galaxy.CurrentTurn;
     StartTurnTimer;
     PublishTurnStatus;
-    if (StatusTurn = HostReadyTurn) and ((MissingMask <> 0) or ServerWithoutGuests) then
+    if (StatusTurn = HostReadyTurn) and ((MissingMask <> 0) or ServerWithoutGuests or (ClockPaused and (Peers.Count > 0))) then
     begin
       StartedAt := GetTickCount64;
       LogGameMessage(gllInfo, 'net', TurnStatusText);
@@ -6077,6 +6282,7 @@ begin
   StarMapScreen.CoopReplayingFilm := True;
   StarMapScreen.CoopDepartureReplay := LoadingFilmDeparture;
   Inc(FilmsStarted);
+  FilmStartedAt := GetTickCount64;
   LogGameMessage(gllInfo, 'net', WideFormat('%s watches the film of day %d in %s: %d commands, %d of %d objects in the star; made for the film: %s',
       [GetPlayer.Name, PrimaryFilm.Turn, PlayerStar.Name, PrimaryFilm.CommandCount, Bound, PrimaryFilm.ObjectCount, Unmatched]));
 end;
@@ -6208,7 +6414,9 @@ end;
 procedure CoopNetworkFilmFinished;
 begin
   Inc(FilmsFinished);
-  LogGameMessage(gllInfo, 'net', Format('Film of day %d played to its end', [SecondaryFilm.Turn]));
+  LastFilmMs := GetTickCount64 - FilmStartedAt;
+  LogGameMessage(gllInfo, 'net', Format('Film of day %d played to its end in %d ms (speed %d)',
+      [SecondaryFilm.Turn, LastFilmMs, ClockSpeed]));
 end;
 
 { both }
@@ -6477,6 +6685,8 @@ begin
               end;
               Server := nil;
               Slot := -1;
+              // The pause was the host's: the film goes on to its end (p10-clock).
+              ApplyClock(ClockSpeed, False, -1);
               ReconnectAt := GetTickCount64 + ReconnectDelayMs;
             end;
             Peer.Free;
@@ -6567,6 +6777,24 @@ begin
         cmOrdersTaken:
           if CoopRole = crClient then
             ClientOrdersTaken(Message.Payload);
+        cmClock:
+          if CoopRole = crHost then
+          begin
+            if Peer.Welcomed and (Peer.Slot >= 0) then
+            begin
+              I := Message.Payload.GetByte;
+              HostSetClock(Peer.Slot, I, Message.Payload.GetByte);
+            end;
+          end
+          else
+          begin
+            I := Message.Payload.GetByte;
+            Reason := Message.Payload.GetByte;
+            Unanswered := ShortInt(Message.Payload.GetByte);
+            ApplyClock(I, Reason <> 0, Unanswered);
+            Inc(ClockChanges);
+            LogGameMessage(gllInfo, 'net', Format('Clock: speed %d, paused %d (slot %d)', [ClockSpeed, Ord(ClockPaused), ClockBy]));
+          end;
         cmPings:
           if CoopRole = crClient then
             ClientPings(Message.Payload);
@@ -6581,11 +6809,11 @@ begin
             else if ClientTimerTurn <> StatusTurn then
             begin
               ClientTimerTurn := StatusTurn;
-              ClientDeadline := GetTickCount64 + TimerLeft;
+              ClientDeadline := ClockNow + TimerLeft;
               LogGameMessage(gllInfo, 'net', Format('Turn timer of day %d: %d ms left', [StatusTurn, TimerLeft]));
             end
-            else if GetTickCount64 + TimerLeft < ClientDeadline then
-              ClientDeadline := GetTickCount64 + TimerLeft;
+            else if ClockNow + TimerLeft < ClientDeadline then
+              ClientDeadline := ClockNow + TimerLeft;
             ParkedMask := Message.Payload.GetByte;
             FillChar(SlotParkKind, SizeOf(SlotParkKind), 0);
             FillChar(SlotParkPlanet, SizeOf(SlotParkPlanet), 0);
@@ -6736,14 +6964,25 @@ begin
   if CoopChatOpen or not CoopChatAvailable or (Loading <> nil) then Exit;
   if (Loop.ExitCode <> 0) or (Loop.ChildLoop <> nil) or (Loop.RootUiObject = nil) then Exit;
   if not CoopChatPanelAllowed then Exit;
-  Result := CoopChatPanelKey(Loop, Key);
+  Result := CoopChatPanelKey(Loop, Key) or CoopClockKey(Loop, Key);
 end;
 
 function ChatMouse(Loop: TMessageLoopGI; Message: Cardinal; Point: TPoint; Delta: Integer): Boolean;
 begin
   Result := False;
   if CoopChatOpen or (Loop.ChildLoop <> nil) or (Loop.RootUiObject = nil) then Exit;
-  Result := CoopChatPanelMouse(Loop, Message, Point, Delta);
+  Result := CoopChatPanelMouse(Loop, Message, Point, Delta) or CoopClockMouse(Loop, Message, Point);
+end;
+
+// A screen or the wait for orders closes as a day begins: a press for the clock still counts.
+procedure ClosingInput(Loop: TMessageLoopGI; Message, Key: Cardinal; Point: TPoint);
+begin
+  if CoopChatOpen or (Loop.ChildLoop <> nil) or (Loop.RootUiObject = nil) or not CoopChatPanelAllowed then
+    Exit;
+  if Key <> 0 then
+    CoopClockKey(Loop, Key)
+  else
+    CoopClockMouse(Loop, Message, Point);
 end;
 
 // When the turn time is up and this copy's human has not ended the turn, End Turn is pressed
@@ -6784,6 +7023,10 @@ var
 begin
   Result := False;
   if (Galaxy = nil) or (GetPlayer = nil) or (AutoEndedTurn = Galaxy.CurrentTurn) then
+    Exit;
+  // p10-clock: no turn ends by itself in a pause, and a server starts no day. A turn the star map is
+  // about to end by itself needs no End Turn (its button would pause then).
+  if ClockPaused or ((CurrentScreenId = screenStarMap) and (StarMapScreen.DeferredEndTurnTimer <> nil)) then
     Exit;
   // A client's ranger sitting out a quest's days (p5-debt) ends its turns by itself, as a busy
   // hot-seat human does; on the star map StartOrderMode does it.
@@ -7171,6 +7414,7 @@ begin
   TickSession;
   try
     CoopChatPanelTick;
+    CoopClockTick;
   except
     on E: Exception do
       LogCurrentGameException('net', 'Co-op chat panel');
@@ -7258,6 +7502,7 @@ begin
   GameNetworkTick := Tick;
   GameKeyPreview := ChatKey;
   GameMousePreview := ChatMouse;
+  GameClosingInput := ClosingInput;
   RobotBattleIdleHook := BattleIdle;
   CoopSendGameEndHook := SendGameEnd;
   CoopPublishNowHook := PublishNow;
@@ -7287,8 +7532,13 @@ begin
   GameNetworkTick := nil;
   GameKeyPreview := nil;
   GameMousePreview := nil;
+  GameClosingInput := nil;
   CoopApplyDayHook := nil;
   CoopChatPanelRemoveAll;
+  CoopClockRemoveAll;
+  ClockSpeed := CoopClockDefaultSpeed;
+  ClockPaused := False;
+  ClockBy := -1;
   RobotBattleIdleHook := nil;
   CoopSendGameEndHook := nil;
   CoopPublishNowHook := nil;
@@ -7672,6 +7922,18 @@ begin
     else
       Value := FilmsStarted;
   end
+  else if Name = 'speed' then
+    Value := ClockSpeed
+  else if Name = 'paused' then
+    Value := Ord(ClockPaused)
+  else if Name = 'clockby' then
+    Value := ClockBy + 1
+  else if Name = 'clockchanges' then
+    Value := ClockChanges
+  else if Name = 'filmstep' then
+    Value := StarMapScreen.FilmStepIndex
+  else if Name = 'filmms' then
+    Value := LastFilmMs
   else if Name = 'filmsdone' then
     Value := FilmsFinished
   // p7-reconnect: connections back after a loss, links closed by the link check, guests out of

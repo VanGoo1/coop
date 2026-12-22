@@ -496,6 +496,36 @@ the pace of the films.
   as before (runs from `20261220-144937-net` and `20261220-172139-net`).
 - Autotest values: `net:autotravel` (turns that ended by themselves), `net:standingstops`.
 
+### The clock: speed and pause (2026-12-22, checklist `p10-clock`)
+
+DECISIONS.md, 2026-12-22 "The clock". The host keeps one speed (1-5) and one pause for the session
+(`CoopSession`, `cmClock`, protocol 44): a guest sends the value it wants, not a toggle, so two
+guests pressing at once agree; the host answers everybody with the new state and who made it, and
+sends the state after every Welcome.
+
+- Speed: a film is 200 steps, one per `FilmFrameTimer` tick. `GetTurnFilmFrameInterval` gives 40, 30,
+  22, 15, 8 ms (speeds 1-5) whatever the battle activity. Measured (run `20261222-120912-net`):
+  8.2, 6.1, 4.5-4.7, (4 not measured), 1.6 s a film. `AdvanceFilmFrame` changes the interval during a film.
+  `--coop-test-fast` and a server's own film keep 1 ms.
+- Pause: `AdvanceFilmFrame` does no step (the first frame of a film still runs and puts the ships in
+  place), so scrolling and the space around go on. `DeferredEndTurn` holds, so a turn about to end
+  by itself waits and its player can give orders. `AutoEndTurn` does nothing, and `AwaitRemoteOrders`
+  holds a day of a long flight. The turn timer runs on `ClockNow`, which stands still in a pause.
+- A guest that loses the host lifts the pause on its own copy; Welcome brings the host's state back.
+- The controls are `CoopClockPanel.pas`: children of the main panel's bar, so every screen with the
+  bar has them. Between two films the wait for orders is a dialog for a moment each day and
+  swallowed clicks and keys (run `20261222-120516-net`: a click on the switch lost); the key and mouse
+  previews now pass them on (`CoopClockKey`, `CoopClockMouse`). A press made while the main thread was
+  busy came out of the queue in the same frame as the dialog's close, and a closing loop drops all input
+  (runs `20261222-125927-net`, `20261222-130434-net`: the press reached no loop's preview);
+  `GameClosingInput` hands such presses to the clock.
+- The switch's pictures are made by `tools/coop/speed_switch.py` into `CoopClockPictures.inc` (a plate and
+  one key in four states, ARGB) and drawn with `DrawTexture` (`CreateTextureFromPixels`, A8R8G8B8). The
+  plate takes no mouse: it lies over the galaxy button's slanted edge; the keys' area does.
+- With `--coop-hold-orders` a copy keeps the original speed and `PM_Break`, but still obeys a pause.
+- Autotest: `net:speed`, `net:paused`, `net:clockby`, `net:clockchanges`, `net:filmstep`, `net:filmms`;
+  keys PLUS, MINUS, PAUSE; controls `CoopSpeed1`-`CoopSpeed5`. Test: `net-clock`.
+
 ### A lost connection and the way back (2026-12-09, checklist `p7-reconnect`)
 
 DECISIONS.md, 2026-12-09 "A lost connection and the way back". Protocol 35.
@@ -1637,6 +1667,11 @@ PC with their own profiles, both driven by autotest scripts (`net-host.txt`,
 - A loaded save does not serialize byte for byte like its source, although nothing in play
   differs. Found by dumping both galaxies (`SR_COOP_NET_DUMP=1` writes
   `net-<crc>.bin` and a per-star/planet/ship CRC list into the profile):
+  - a storage list: loading sorts it (`BuildStorageBubbles`: by place, kind, a micromodule's price), items
+    added in a day stay at its end. Seen as a desync on day 666: a ranger docked at a station got
+    two micromodules in its storage a year after the start (runs `20261222-121356-net`,
+    `20261222-125849-net`). `Publish` now sorts every human's storage first. Test: `net-year` (the day
+    set by `cheat today`; the order of the two differs from game to game);
   - the galaxy header: `LoadCount` (offset 40) goes up on every load, `SaveCount` on every
     serialization, and the bytes 6-35 (averages and the random state) differ;
   - a loaded constellation writes `HiddenOutlinePolygonsBackup` with one empty polygon

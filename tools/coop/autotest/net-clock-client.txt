@@ -1,0 +1,94 @@
+# p10-clock, guest A (human 1): in space its days go by themselves at speed 3. It pauses in the
+# middle of a film with Space: the film stands, the day too, for guest B as well (it checks that);
+# guest B lifts the pause. Then the speeds: a click on segment 5, "-" down to 1, a click on 5; the
+# films take less and more time. Its End Turn button pauses during a film; its right button stops it
+# for orders at the film's end. Last, a pause at its orders: End Turn lifts it.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 1
+assert net:speed == 3
+assert net:paused == 0
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+shot client-hangar-switch
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+click PM_EndTurn
+waitfor net:filmsdone >= 2 timeout=300
+assert net:filmms >= 4000
+assert net:filmms <= 6500
+waitfor net:filmstep >= 60 timeout=60
+waitfor net:filmstep <= 120 timeout=60
+key SPACE
+waitfor net:paused == 1 timeout=5
+assert net:clockby == 1
+wait 200
+set s net:filmstep
+set d day
+shot client-paused
+wait 2000
+assert net:filmstep == $s                  # the film stands where it was
+assert day == $d
+waitfor net:paused == 0 timeout=60         # guest B lifts it
+assert net:clockby == 2
+set f net:filmsdone + 1
+waitfor net:filmsdone >= $f timeout=60     # and it plays on
+waitfor net:filmstep >= 20 timeout=60
+waitfor net:filmstep <= 100 timeout=60
+click CoopSpeed5
+waitfor net:speed == 5 timeout=5
+set f net:filmsdone + 2
+waitfor net:filmsdone >= $f timeout=60
+assert net:filmms <= 3000
+shot client-speed5
+key MINUS
+waitfor net:speed == 4 timeout=5
+key MINUS
+waitfor net:speed == 3 timeout=5
+key MINUS
+waitfor net:speed == 2 timeout=5
+key MINUS
+waitfor net:speed == 1 timeout=5
+key MINUS
+wait 500
+assert net:speed == 1
+set f net:filmsdone + 2
+waitfor net:filmsdone >= $f timeout=60
+assert net:filmms >= 7500
+click CoopSpeed4
+waitfor net:speed == 4 timeout=5
+key PLUS
+waitfor net:speed == 5 timeout=5
+click CoopSpeed2
+waitfor net:speed == 2 timeout=5
+waitfor net:filmstep <= 60 timeout=60
+click PM_Break                             # the button is the pause during a film
+waitfor net:paused == 1 timeout=5
+click PM_Break                             # and play
+waitfor net:paused == 0 timeout=5
+assert net:standingstops == 0
+waitfor net:filmstep <= 60 timeout=60
+rclick PM_Break                            # stop for orders at the film's end
+waitfor net:standingstops == 1 timeout=60
+waitfor idle
+set d day
+key PAUSE                                  # a pause at the orders
+waitfor net:paused == 1 timeout=5
+set t net:timer
+assert net:timer >= 1                      # it runs: guest B is ready
+wait 1500
+assert net:timer == $t                     # and stands still in the pause
+assert day == $d
+shot client-orders-paused
+assert net:speed == 5                      # guest B chose it over its wait for the orders
+key SPACE                                  # End Turn, and the pause is lifted
+waitfor net:paused == 0 timeout=5
+set e day + 2
+waitfor day >= $e timeout=60
+assert docked 1 == 0
+assert net:mismatched == 0
+assert net:refused == 0
+end

@@ -400,6 +400,10 @@ var
   // WM_ code, Point: in the loop's view) before the loop's controls; True keeps it from them.
   GameMousePreview: function(Loop: TMessageLoopGI; Message: Cardinal; Point: TPoint; Delta: Integer): Boolean = nil;
 
+  // Co-op clock (p10-clock): sees the keys and left button presses that a loop drops because it is
+  // closing (between two days the queue's input arrives with the close). Key: 0 for the button.
+  GameClosingInput: procedure(Loop: TMessageLoopGI; Message, Key: Cardinal; Point: TPoint) = nil;
+
 procedure PushMessageLoop(Loop: TMessageLoopGI);
 
 procedure PopMessageLoop(Loop: TMessageLoopGI);
@@ -2442,7 +2446,18 @@ begin
   if MemorySnapshotActive then
     Exit;
   if ExitCode <> 0 then
+  begin
+    if Assigned(GameClosingInput) then
+      if Message = WM_KEYDOWN then
+        GameClosingInput(Self, Message, WParam, Classes.Point(0, 0))
+      else if Message = WM_LBUTTONDOWN then
+      begin
+        Point := Classes.Point(Word(LParam), Word(LParam shr 16));
+        ConvertMousePointToViewport;
+        GameClosingInput(Self, Message, 0, Point);
+      end;
     Exit;
+  end;
   Stage := 0;
   try
     // WM_GAME_CANCEL_INPUT is broadcast to every loop by MainWindowProc.

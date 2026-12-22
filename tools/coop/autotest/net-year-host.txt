@@ -1,0 +1,25 @@
+# A year after the campaign's start (day 666) a landed ranger's snapshot must still load the same on
+# the clients. Days 303-662 are skipped by a cheat.
+# ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-year-host.txt -ClientScript tools/coop/autotest/net-year-client.txt -HostArgs '--coop-players=2'
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300             # the galaxy is being made
+click Ok                                   # the intro's arrow
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+assert humans == 2
+waitfor net:clients >= 1 timeout=120
+waitfor net:acked >= 1 timeout=120
+endturns day >= 302 timeout=300
+waitfor idle
+cheat today 662
+endturns net:clients == 0 timeout=600      # until the client has seen day 669
+assert day >= 669
+assert net:mismatched == 0
+assert net:refused == 0
+end

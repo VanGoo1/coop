@@ -11,7 +11,7 @@ unit CoopAutotest;
 //   wait <ms>
 //   waitfor <condition> [timeout=<s>]   default timeout 60 s
 //   key <name>                     SPACE ENTER ESC TAB BACK LEFT RIGHT UP DOWN HOME END
-//                                  PGUP PGDN DEL INS F1..F12 A..Z 0..9 SLASH
+//                                  PGUP PGDN DEL INS F1..F12 A..Z 0..9 SLASH PLUS MINUS PAUSE
 //   keydown <name> | keyup <name>  the key held down until its keyup (TAB: the players' table)
 //   type <text>                    characters, for edit boxes
 //   click <x> <y> | click <control>   left click; rclick the same with the right button
@@ -93,6 +93,7 @@ unit CoopAutotest;
 //   cheat relation <human> <value>   set the relation of the planet where the human is landed
 //                                  to it (0..100)
 //   cheat deadline <human> <days>  its quests that fail on their day end that many days from now
+//   cheat today <day>              the galaxy's day becomes this one, nothing in between happens
 //   cheat dominate <human>         the Klissans take its star's inhabited planets (no ships; the
 //                                  star's next day gives them back)
 //   cheat hail <human> <money|goods|truce|attack>   in the next day the nearest ship of its star
@@ -2671,6 +2672,9 @@ begin
   if (Upper = 'ESC') or (Upper = 'ESCAPE') then Exit(VK_ESCAPE);
   if Upper = 'TAB' then Exit(VK_TAB);
   if Upper = 'SLASH' then Exit($BF);   // the "/ ?" key (the chat panel, p9-chat)
+  if Upper = 'PLUS' then Exit(VK_OEM_PLUS);     // the main row's "=+" and "-_" (p10-clock)
+  if Upper = 'MINUS' then Exit(VK_OEM_MINUS);
+  if Upper = 'PAUSE' then Exit(VK_PAUSE);
   if Upper = 'BACK' then Exit(VK_BACK);
   if Upper = 'LEFT' then Exit(VK_LEFT);
   if Upper = 'RIGHT' then Exit(VK_RIGHT);
@@ -3618,6 +3622,8 @@ begin
       end
       else if LowerCase(Words[1]) = 'deadline' then
         SetQuestDeadlines(HumanAt(Words[2]), StrToInt(Words[3]))
+      else if LowerCase(Words[1]) = 'today' then
+        Galaxy.CurrentTurn := StrToInt(Words[2])
       else if LowerCase(Words[1]) = 'dominate' then
         DominateHumanStar(HumanAt(Words[2]))
       else if LowerCase(Words[1]) = 'hail' then

@@ -8,6 +8,7 @@
 lobby	[host] -Lobby -HostScript tools/coop/autotest/net-lobby-host.txt -ClientScript tools/coop/autotest/net-lobby-client.txt -TimeoutSeconds 900
 continue	[host] -Lobby -HostScript tools/coop/autotest/net-continue-host.txt -ClientScript tools/coop/autotest/net-continue-client.txt -TimeoutSeconds 1200
 hash	-HostScript tools/coop/autotest/net-hash-host.txt -ClientScript tools/coop/autotest/net-hash-client.txt -HostArgs '--coop-players=2' -ClientArgs '--coop-test-desync=302'
+year	-HostScript tools/coop/autotest/net-year-host.txt -ClientScript tools/coop/autotest/net-year-client.txt -HostArgs '--coop-players=2'
 reconnect	-HostScript tools/coop/autotest/net-reconnect-host.txt -ClientScript tools/coop/autotest/net-reconnect-client.txt -HostArgs '--coop-players=2'
 reconnectquest	-HostScript tools/coop/autotest/net-reconnectquest-host.txt -ClientScript tools/coop/autotest/net-reconnectquestin-client.txt -HostArgs '--coop-players=2','--coop-test-battles','--coop-test-quests' -ClientArgs '--coop-test-battles','--coop-test-quests'
 server	[server] -Clients 2 -HostScript tools/coop/autotest/net-server-host.txt -ClientScript tools/coop/autotest/net-server-client.txt -HostArgs '--coop-server','--coop-players=2'
@@ -42,7 +43,8 @@ dominion	-HostScript tools/coop/autotest/net-dominion-host.txt -ClientScript too
 talk	-HostScript tools/coop/autotest/net-talk-host.txt -ClientScript tools/coop/autotest/net-talk-client.txt -HostArgs '--coop-players=2','--coop-test-pirates'
 shiptrade	-HostScript tools/coop/autotest/net-shiptrade-host.txt -ClientScript tools/coop/autotest/net-shiptrade-client.txt -HostArgs '--coop-players=2'
 chat	-HostScript tools/coop/autotest/net-chat-host.txt -ClientScript tools/coop/autotest/net-chat-client.txt -HostArgs '--coop-players=2'
-standing	[server] -StandingOrders -Clients 2 -HostArgs '--coop-server','--coop-players=2' -HostScript tools/coop/autotest/net-standing-host.txt -ClientScript tools/coop/autotest/net-standing-client.txt -Client2Script tools/coop/autotest/net-standing-client2.txt
+standing	[server] [film] -StandingOrders -Clients 2 -HostArgs '--coop-server','--coop-players=2' -HostScript tools/coop/autotest/net-standing-host.txt -ClientScript tools/coop/autotest/net-standing-client.txt -Client2Script tools/coop/autotest/net-standing-client2.txt
+clock	[server] [film] -StandingOrders -Clients 2 -HostArgs '--coop-server','--coop-players=2','--coop-turn-timer=30' -HostScript tools/coop/autotest/net-clock-host.txt -ClientScript tools/coop/autotest/net-clock-client.txt -Client2Script tools/coop/autotest/net-clock-client2.txt
 travel	[film] -HostScript tools/coop/autotest/net-travel-host.txt -ClientScript tools/coop/autotest/net-travel-client.txt -HostArgs '--coop-players=2'
 timer	-HostScript tools/coop/autotest/net-timer-host.txt -ClientScript tools/coop/autotest/net-timer-client.txt -HostArgs '--coop-players=2','--coop-turn-timer=20'
 park	-HostScript tools/coop/autotest/net-park-host.txt -ClientScript tools/coop/autotest/net-park-client.txt -HostArgs '--coop-players=2','--coop-test-battles','--coop-test-quests' -ClientArgs '--coop-test-battles','--coop-test-quests'

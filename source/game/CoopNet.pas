@@ -33,7 +33,7 @@ uses
   CoopSocket;
 
 const
-  CoopProtocolVersion = 43;
+  CoopProtocolVersion = 44;
   CoopDefaultPort = 47100;
   PingIntervalMs = 2000;
   CoopFrameMagic = $50435253;   // "SRCP"
@@ -66,6 +66,8 @@ const
   cmAdminReply = 42;    // server -> client: what a server command did (p8-admin)
   cmServerStart = 43;   // client -> server: its administrator makes the full room's campaign (p8-launch)
   cmPings = 44;         // host -> clients: each slot's link and round trip, every few seconds (p9-chat)
+
+  cmClock = 45;         // both ways: the game's speed and pause (p10-clock)
 
   // Inbox events, never sent.
   cmConnected = $FF00;

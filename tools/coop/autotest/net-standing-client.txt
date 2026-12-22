@@ -20,7 +20,7 @@ waitfor net:autotravel >= 3 timeout=300    # standing still, the turns end by th
 assert net:standingstops == 0
 set f net:films
 waitfor net:films > $f timeout=120         # a new film: break it off
-click PM_Break
+rclick PM_Break                             # p10-clock: the left button pauses
 set g net:films
 waitfor net:filmsdone >= $g timeout=120
 wait 2000

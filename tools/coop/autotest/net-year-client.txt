@@ -1,0 +1,10 @@
+# A year after the campaign's start, client side (net-year-host.txt).
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+endturns day >= 669 timeout=600
+waitfor idle
+assert net:mismatched == 0
+shot client-last
+end

@@ -1551,6 +1551,10 @@ end;
 
 procedure TfStarMap.DeferredEndTurn(Timer: PCallbackTimerGI; UserData: PtrInt);
 begin
+  // p10-clock: a turn that ends by itself waits for the pause to be lifted; its player may give
+  // orders meanwhile.
+  if CoopClockPaused then
+    Exit;
   if DeferredEndTurnTimer <> nil then
   begin
     CancelCallbackTimer(DeferredEndTurnTimer);
@@ -1629,6 +1633,15 @@ var
 begin
   if not MainPanel.NavigationLocked and not ShipScreen.ReopenRequested then
   begin
+    // p10-clock: the button is play/pause. Between two films, where the turn is about to end by
+    // itself, it pauses; at the orders it ends the turn and lifts the pause.
+    if CoopClockRuns and (Sender <> nil) and (DeferredEndTurnTimer <> nil) and not CoopClockPaused then
+    begin
+      CoopSetPaused(True);
+      Exit;
+    end;
+    if CoopClockPaused then
+      CoopSetPaused(False);
     if TrailingFilmEffects <> nil then
       TrailingFilmEffects.RemoveLinkedWeaponEffects;
     Galaxy.CheckIntegrityChecksum(3);
@@ -7097,7 +7110,10 @@ begin
   // A co-op server (p8-autopilot) only records the day's films for its guests: nobody watches
   // its own, so it runs through it as fast as frames come.
   if CoopServerMode or CoopTestFast then
-    Result := 1;
+    Result := 1
+  // A network game's films go at the session's speed (p10-clock), the same in a battle.
+  else if CoopClockRuns then
+    Result := CoopClockFrameMs;
 end;
 
 procedure TfStarMap.StartTurnFilm;
@@ -7594,9 +7610,24 @@ end;
 
 procedure TfStarMap.AdvanceFilmFrame(Timer: PCallbackTimerGI; UserData: PtrInt);
 var
-  Step: Integer;
+  Step, Interval: Integer;
 begin
+  // p10-clock: a pause stops the film where it is (the first frame, Timer = nil, puts the ships in
+  // place). A server's own film, which nobody sees, runs on.
+  if (Timer <> nil) and CoopClockPaused and not CoopServerMode then
+    Exit;
   ProcessTurnFilm;
+  // Another speed was chosen during the film.
+  if CoopClockRuns and (FilmFrameTimer <> nil) and (Mode = smmTurnFilm) and (SecondaryFilm <> nil) then
+  begin
+    Interval := GetTurnFilmFrameInterval(SecondaryFilm.InitialActivity);
+    if Interval <> Round(FilmFrameIntervalMs) then
+    begin
+      FilmFrameIntervalMs := Interval;
+      FilmFrameIntervalDelta := 0.0;
+      UpdateCallbackTimer(FilmFrameTimer, Interval, Interval);
+    end;
+  end;
   // Tests (CoopTestFast): more of the film's steps in this frame, while it is in its middle; its
   // end (no command left, trailing effects) is the next frame's, as always.
   if CoopTestFast then
@@ -7663,6 +7694,20 @@ end;
 
 procedure TfStarMap.BreakTurnClicked(Sender: TObjectGI);
 begin
+  // p10-clock: the button pauses the film and lets it go on; its right button or Shift+Space
+  // (CoopClockPanel, Sender = nil) stops the ranger for orders at the film's end, until orders can
+  // be given at any time (p10-orders).
+  if CoopClockRuns then
+  begin
+    if Sender <> nil then
+      CoopSetPaused(not CoopClockPaused)
+    else if not BreakRequested then
+    begin
+      BreakRequested := True;
+      ShowLargeHelp(LookupLocalizedTextByKey('Help.MoveBreak'));
+    end;
+    Exit;
+  end;
   ShowLargeHelp(LookupLocalizedTextByKey('Help.MoveBreak'));
   BreakRequested := True;
   (GetByName('PM_Break') as TGraphButtonGI).SetDisabled(True);

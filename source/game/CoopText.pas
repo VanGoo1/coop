@@ -107,6 +107,10 @@ const
     '    TableReady=готов' + #13#10 +
     '    TableOrders=отдаёт приказы' + #13#10 +
     '    TableMinigame=занят квестом или боем' + #13#10 +
+    '    ClockPaused=Пауза' + #13#10 +
+    '    ClockPauseHelp=Пауза (Space). Приказы в конце дня: Shift+Space' + #13#10 +
+    '    ClockResumeHelp=Продолжить (Space)' + #13#10 +
+    '    ClockSpeedHelp=Скорость игры' + #13#10 +
     '    TableOffline=нет связи' + #13#10 +
     '    TableFree=свободен' + #13#10 +
     '    TableHost=хозяин игры' + #13#10 +
@@ -273,6 +277,10 @@ const
     '    TableReady=ready' + #13#10 +
     '    TableOrders=giving orders' + #13#10 +
     '    TableMinigame=busy in a quest or battle' + #13#10 +
+    '    ClockPaused=Paused' + #13#10 +
+    '    ClockPauseHelp=Pause (Space). Orders at the day''s end: Shift+Space' + #13#10 +
+    '    ClockResumeHelp=Resume (Space)' + #13#10 +
+    '    ClockSpeedHelp=Game speed' + #13#10 +
     '    TableOffline=no link' + #13#10 +
     '    TableFree=free' + #13#10 +
     '    TableHost=game host' + #13#10 +
