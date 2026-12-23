@@ -57,7 +57,8 @@ function Show-Result($r) { "{0,-18} {1,-7} {2,5}s  {3}" -f $r.Test, $r.Result, $
 function Complete-Test($job) {
     $out = @(Get-Content $job.Out -Encoding UTF8 -ErrorAction SilentlyContinue) + @(Get-Content $job.Err -Encoding UTF8 -ErrorAction SilentlyContinue)
     $passed = ($out | Select-String -SimpleMatch 'result: PASSED' -Quiet)
-    $run = (($out | Select-String '^run folder: (.*)$' | Select-Object -Last 1).Matches.Groups[1].Value)
+    $line = $out | Select-String '^run folder: (.*)$' | Select-Object -Last 1
+    $run = if ($line) { $line.Matches.Groups[1].Value } else { '' }
     if ($run) { $out | Set-Content (Join-Path $run 'run-net.txt') -Encoding UTF8 }
     Remove-Item $job.Out, $job.Err -ErrorAction SilentlyContinue
     $r = [pscustomobject]@{ Test = $job.Test.Name; Result = $(if ($passed) { 'PASSED' } else { 'FAILED' })

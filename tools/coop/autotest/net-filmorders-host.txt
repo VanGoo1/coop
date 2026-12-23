@@ -1,0 +1,24 @@
+# p10-orders, server side: orders given during the film and in a pause (net-filmorders-client.txt,
+# net-filmorders-client2.txt). Orders changed after the turn's reach it before the day begins.
+# run-net.ps1 -StandingOrders -Clients 2 -HostArgs '--coop-server','--coop-no-auto-pause','--coop-players=2' -HostScript tools/coop/autotest/net-filmorders-host.txt -ClientScript tools/coop/autotest/net-filmorders-client.txt -Client2Script tools/coop/autotest/net-filmorders-client2.txt
+waitfor screen=mainmenu timeout=120
+waitfor net:clients == 2 timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click RacePeople
+click Char3
+cheat seed 1720360093
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300
+click Ok
+waitfor net:acked >= 2 timeout=120
+cheat micromodule 1 hull
+waitfor net:resent >= 1 timeout=600
+waitfor net:clients == 0 timeout=900
+assert net:mismatched == 0
+assert net:rejected == 0
+assert net:refused == 0
+end

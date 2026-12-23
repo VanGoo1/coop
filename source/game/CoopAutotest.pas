@@ -182,6 +182,10 @@ unit CoopAutotest;
 //                                  on the planet in the star map does); script: a planet whose
 //                                  government a script has a dialogue at; far: the landable
 //                                  planet farthest from it; quest: the planet of its text quest
+//   starclick planet <n|...>|item [double]|ship|space <dx> <dy>   click on it on the star map where it is drawn
+//                                  now (also during a film, p10-orders), the map moved to it: a planet
+//                                  as for land, the nearest floating item, the nearest ship in the range
+//                                  of a weapon, a point this far from the active human's ship
 //   questplay <condition> [timeout=<s>]   play the open text quest with random choices (seeded
 //                                  by the human's number) until the condition holds (default
 //                                  600 s; checklist p5-parked); message boxes get ENTER, the
@@ -226,7 +230,9 @@ unit CoopAutotest;
 // where it is, 0 if none), trancgoods (goods units in that one's hold), trancskills (its skills),
 // or label:<control>, the number a label on the screen shows, or net:<name>, a value of the
 // network session (CoopSessionValue: clients, sent, acked, connected, applied, day, ...).
-// More human fields: ended (the ending it left the game with, CoopEndings; 0 plays on); global:
+// More human fields: order (of its ship, TShipOrder), dist (from its ship to that order's target or
+// point), aimed (weapons with a target), pickups (items it is to pick up), hook (its cargo
+// hook's range, 0 without a working one); ended (the ending it left the game with, CoopEndings; 0 plays on); global:
 // gameover (the ending of the game for every human, 0 none), videos (a script's videos queued or
 // playing), galaxy:<setting> (the campaign's settings: level0..7, rules, akrin, capsuledays,
 // capsulefee, capsulecall).
@@ -709,6 +715,20 @@ begin
   for I := 0 to Human.CurrentStar.Ships.Count - 1 do
     if WouldTrade(Human, Human.CurrentStar.Ships[I]) then
       Inc(Result);
+end;
+
+function AimedWeapons(Human: TPlayer): Integer;
+var
+  Slot: Integer;
+  Weapon: TWeapon;
+begin
+  Result := 0;
+  for Slot := 0 to 4 do
+  begin
+    Weapon := Human.FindEquippedItemInSlot(WeaponCategoryItemType, Slot) as TWeapon;
+    if (Weapon <> nil) and (Weapon.Target <> nil) then
+      Inc(Result);
+  end;
 end;
 
 function ShipsInWeaponRange(Human: TPlayer): Integer;
@@ -1577,6 +1597,31 @@ begin
     Result := Human.CountActiveStimulants
   else if Field = 'diseases' then
     Result := CountDiseases(Human)
+  else if Field = 'hook' then
+  begin
+    Result := 0;
+    if Human.IsEquipmentUsable(Human.GetCargoHook) then
+      Result := Human.GetCargoHookRange;
+  end
+  else if Field = 'order' then
+    Result := Ord(Human.Order)
+  else if Field = 'dist' then
+  begin
+    if Human.OrderTarget is TPlanet then
+      Result := Round(PointDistance(Human.Position, TPlanet(Human.OrderTarget).GetPosition))
+    else if Human.OrderTarget is TShip then
+      Result := Round(PointDistance(Human.Position, TShip(Human.OrderTarget).Position))
+    else
+      Result := Round(PointDistance(Human.Position, Human.OrderDestination));
+  end
+  else if Field = 'aimed' then
+    Result := AimedWeapons(Human)
+  else if Field = 'pickups' then
+  begin
+    Result := 0;
+    if Human.PickupTargets <> nil then
+      Result := Human.PickupTargets.Count;
+  end
   else if Field = 'target' then
   begin
     Result := 0;
@@ -1593,7 +1638,7 @@ end;
 
 function IsHumanField(const Field: string): Boolean;
 begin
-  Result := (Field = 'money') or (Field = 'race') or (Field = 'career') or (Field = 'pirateclan') or (Field = 'piraterank') or (Field = 'ended') or (Field = 'cargo') or (Field = 'items') or (Field = 'exp') or (Field = 'rank')
+  Result := (Field = 'order') or (Field = 'hook') or (Field = 'dist') or (Field = 'aimed') or (Field = 'pickups') or (Field = 'money') or (Field = 'race') or (Field = 'career') or (Field = 'pirateclan') or (Field = 'piraterank') or (Field = 'ended') or (Field = 'cargo') or (Field = 'items') or (Field = 'exp') or (Field = 'rank')
       or (Field = 'place') or (Field = 'messages') or (Field = 'events') or (Field = 'quests') or (Field = 'questsdone') or (Field = 'questnews') or (Field = 'ownnews') or (Field = 'othernews') or (Field = 'questplanet')
       or (Field = 'journal') or (Field = 'news') or (Field = 'star') or (Field = 'docked') or (Field = 'debt') or (Field = 'capsule')
       or (Field = 'capsuledue') or (Field = 'carrier') or (Field = 'hails')
@@ -2675,6 +2720,7 @@ begin
   if Upper = 'PLUS' then Exit(VK_OEM_PLUS);     // the main row's "=+" and "-_" (p10-clock)
   if Upper = 'MINUS' then Exit(VK_OEM_MINUS);
   if Upper = 'PAUSE' then Exit(VK_PAUSE);
+  if Upper = 'NUM0' then Exit(VK_NUMPAD0);      // pick up what is in reach (p10-orders)
   if Upper = 'BACK' then Exit(VK_BACK);
   if Upper = 'LEFT' then Exit(VK_LEFT);
   if Upper = 'RIGHT' then Exit(VK_RIGHT);
@@ -2703,6 +2749,54 @@ begin
   AddMicro(mkMove, X, Y, 0, False, 120);
   AddMicro(mkButton, X, Y, DownMessage, True, 90);
   AddMicro(mkButton, X, Y, DownMessage + 1, False, StepPause);
+end;
+
+// starclick: where the thing is drawn on the star map now.
+function StarMapPoint(Words: TStringList): TPointF;
+var
+  I: Integer;
+  Item, Best: TItem;
+  Ship: TShip;
+  Planet: TPlanet;
+begin
+  if (CurrentScreenId <> screenStarMap) or DialogOpen then
+    raise Exception.Create('starclick: the star map is not open');
+  if LowerCase(Words[1]) = 'planet' then
+  begin
+    Planet := StarPlanet(Words[2]);
+    if Planet = nil then
+      raise Exception.CreateFmt('no planet %s', [Words[2]]);
+    TestLogW('  click on ' + Planet.Name);
+    Exit(Planet.Graphic.Position);
+  end;
+  if LowerCase(Words[1]) = 'space' then
+  begin
+    Result := GetPlayer.Graphic.Position;
+    Result.X := Result.X + StrToInt(Words[2]);
+    Result.Y := Result.Y + StrToInt(Words[3]);
+    Exit;
+  end;
+  if LowerCase(Words[1]) = 'item' then
+  begin
+    Best := nil;
+    for I := 0 to GetPlayer.CurrentStar.Items.Count - 1 do
+    begin
+      Item := TItem(GetPlayer.CurrentStar.Items[I]);
+      if (Best = nil) or (PointDistance(Item.Position, GetPlayer.Position) < PointDistance(Best.Position, GetPlayer.Position)) then
+        Best := Item;
+    end;
+    if (Best = nil) or (Best.GetGraphObject = nil) then
+      raise Exception.Create('no item floats in the star');
+    Exit(Best.GetGraphObject.Position);
+  end;
+  Ship := nil;
+  for I := 0 to 4 do
+    if Ship = nil then
+      Ship := NearestShipInRange(GetPlayer, GetPlayer.FindEquippedItemInSlot(WeaponCategoryItemType, I) as TWeapon);
+  if Ship = nil then
+    raise Exception.Create('no ship in the range of a weapon');
+  TestLogW('  click on ' + Ship.Name);
+  Result := Ship.Graphic.Position;
 end;
 
 // --- dialogue answers -------------------------------------------------------------------
@@ -3289,6 +3383,7 @@ var
   Control, Row: TObjectGI;
   Center: TPoint;
   Index, I, Aimed: Integer;
+  MapPoint: TPointF;
   Value: Int64;
   Timeout: Integer;
   Weapon: TWeapon;
@@ -3399,6 +3494,20 @@ begin
       Waiting := True;
       ClickAfterWait := Copy(WaitCondition, 9, MaxInt);
       ClickAfterWaitRight := True;
+    end
+    else if Command = 'starclick' then
+    begin
+      MapPoint := StarMapPoint(Words);
+      Center := Types.Point(Round(MapPoint.X), Round(MapPoint.Y));
+      StarMapScreen.SetMapCenterManually(Center);
+      Center := StarMapScreen.MapControls.ToAbsolutePoint(Center);
+      TestLog(Format('  map at %d,%d', [Center.X, Center.Y]));
+      QueueClick(Center.X, Center.Y, False);
+      if LowerCase(Words[Words.Count - 1]) = 'double' then
+      begin
+        AddMicro(mkButton, Center.X, Center.Y, $0203, True, 90);   // WM_LBUTTONDBLCLK
+        AddMicro(mkButton, Center.X, Center.Y, WM_LBUTTONDOWN + 1, False, StepPause);
+      end;
     end
     else if Command = 'mapclick' then
     begin
@@ -3912,6 +4021,7 @@ begin
         raise Exception.CreateFmt('no planet %s', [Text]);
       end;
       GetPlayer.OrderLanding(StarPlanet(Text), False);
+      StarMapScreen.FilmOrdersGiven;
       TestLogW('  landing on ' + StarPlanet(Text).Name);
     end
     else if Command = 'hole' then
@@ -3930,6 +4040,7 @@ begin
       GetPlayer.FollowTarget := nil;
       GetPlayer.OrderJumpHole(Hole, False);
       GetPlayer.BuildOrderMovementPath(FullPathNodeLimit);
+      StarMapScreen.FilmOrdersGiven;
       TestLogW(WideFormat('  into the hole %d to %s', [Hole.Id, Hole.Star2.Name]));
     end
     else if Command = 'capsulepick' then
@@ -3966,6 +4077,7 @@ begin
       if StarStation(Text) = nil then
         raise Exception.CreateFmt('no station %s in the star', [Text]);
       GetPlayer.OrderLanding(StarStation(Text), False);
+      StarMapScreen.FilmOrdersGiven;
       TestLogW(WideFormat('  docking at %d %s', [StarStation(Text).Id, StarStation(Text).Name]));
     end
     else if Command = 'aim' then
@@ -3982,6 +4094,7 @@ begin
           TestLogW(WideFormat('  weapon %d at %s', [Index + 1, Target.Name]));
         end;
       end;
+      StarMapScreen.FilmOrdersGiven;
       if Aimed = 0 then
         raise Exception.Create('no ship in the range of a weapon');
     end

@@ -89,6 +89,9 @@ type
     procedure PulseUnreadMessages(Timer: PCallbackTimerGI; UserData: PtrInt);
     procedure RefreshEndTurnButton;
     procedure DisableNavigationButtons;
+    // Co-op (p10-orders): during a day's film that takes orders these buttons work too; what they
+    // open waits for the film's end (TfStarMap.AfterFilm).
+    procedure AllowNavigationInFilm;
     procedure EnableNavigationButtons;
     procedure RebuildMessageButtons(SkipLock: Boolean);
     procedure ClearMessageButtons;
@@ -721,6 +724,8 @@ end;
 
 procedure TfPanelMain.QuestClicked(Sender: TObjectGI);
 begin
+  if (Screen = StarMapScreen) and StarMapScreen.AfterFilm(sfaRating, nil) then
+    Exit;
   if (ActiveLoadPanel <> nil) and ActiveLoadPanel.IsAnimatingShutters then
     Exit;
   if NavigationLocked then
@@ -772,6 +777,8 @@ end;
 
 procedure TfPanelMain.JournalClicked(Sender: TObjectGI);
 begin
+  if (Screen = StarMapScreen) and StarMapScreen.AfterFilm(sfaJournal, nil) then
+    Exit;
   if (ActiveLoadPanel <> nil) and ActiveLoadPanel.IsAnimatingShutters then
     Exit;
   if NavigationLocked then
@@ -797,6 +804,8 @@ end;
 
 procedure TfPanelMain.MenuClicked(Sender: TObjectGI);
 begin
+  if (Screen = StarMapScreen) and StarMapScreen.AfterFilm(sfaMenu, nil) then
+    Exit;
   if (ActiveLoadPanel <> nil) and ActiveLoadPanel.IsAnimatingShutters then
     Exit;
   if NavigationLocked then
@@ -1038,6 +1047,14 @@ begin
   Control.HelpCallback := ShowControlHelp;
   Control.SetActive(True);
   MenuButton.SetDisabled(True);
+end;
+
+procedure TfPanelMain.AllowNavigationInFilm;
+begin
+  (Screen.GetByName('PM_Ship') as TGraphButtonGI).SetDisabled(False);
+  (Screen.GetByName('PM_Gal') as TGraphButtonGI).SetDisabled(False);
+  (Screen.GetByName('PM_Quest') as TGraphButtonGI).SetDisabled(False);
+  MenuButton.SetDisabled(False);
 end;
 
 procedure TfPanelMain.EnableNavigationButtons;

@@ -14,10 +14,15 @@ $UserDir = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'SpaceRangers
 function New-RunDirectory([string]$Name) {
     # Unique even for tests started in the same second (run-net-suite.ps1 -Parallel).
     $base = Join-Path $Runs ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + $Name)
-    for ($i = 1; ; $i++) {
-        $dir = if ($i -eq 1) { $base } else { "$base$i" }
-        try { New-Item -ItemType Directory $dir -ErrorAction Stop | Out-Null; return $dir } catch { if ($i -gt 50) { throw } }
-    }
+    # New-Item looks first and makes the folder after: two scripts in the same moment both got it.
+    $mutex = New-Object System.Threading.Mutex($false, 'Local\SrhdCoopRunDirectory')
+    try { [void]$mutex.WaitOne() } catch [System.Threading.AbandonedMutexException] { }
+    try {
+        for ($i = 1; ; $i++) {
+            $dir = if ($i -eq 1) { $base } else { "$base$i" }
+            try { New-Item -ItemType Directory $dir -ErrorAction Stop | Out-Null; return $dir } catch { if ($i -gt 50) { throw } }
+        }
+    } finally { $mutex.ReleaseMutex(); $mutex.Dispose() }
 }
 
 Add-Type -AssemblyName System.Drawing

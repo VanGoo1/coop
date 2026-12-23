@@ -1,0 +1,8 @@
+# p10-orders, guest B (human 2): stays on its planet until guest A is out of the hole.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+waitfor net:speed == 5 timeout=600
+waitfor net:speed == 3 timeout=600
+end

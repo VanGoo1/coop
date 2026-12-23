@@ -1,0 +1,56 @@
+# p10-orders, guest A (human 1): among pirates, it chooses a weapon and clicks on a ship during the film; the
+# mark on the target goes with it; the weapon stays aimed on the host's day. Then a talk asked for in the
+# film opens at its end, and the turn goes on by itself after it.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 1
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+click PM_EndTurn
+click CoopSpeed2
+waitfor net:helddays >= 1 timeout=60
+waitfor inrange 1 > 0 timeout=300
+waitfor net:filmopen == 1 timeout=20
+key SPACE
+waitfor net:paused == 1 timeout=5
+assert aimed 1 == 0
+key 1
+wait 300
+shot client-weapon
+starclick ship
+wait 300
+assert aimed 1 >= 1
+shot client-aimed
+set d day
+set f hull 1
+key SPACE
+waitfor net:paused == 0 timeout=5
+waitfor day > $d timeout=60
+assert net:standingstops == 0
+waitfor net:filmopen == 1 timeout=20
+waitfor inrange 1 > 0 timeout=300
+waitfor net:filmopen == 1 timeout=20
+key SPACE
+waitfor net:paused == 1 timeout=5
+click PS_Talk
+wait 300
+starclick ship
+wait 100
+assert net:afterfilm == 8
+waitfor dialog timeout=30
+waitfor idle
+shot client-talk
+assert net:standingstops == 1
+talkanswer FastExit
+waitfor nodialog timeout=60
+key SPACE
+set e day + 2
+waitfor day >= $e timeout=60
+assert net:mismatched == 0
+assert net:refused == 0
+end

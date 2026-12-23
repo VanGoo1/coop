@@ -33,7 +33,7 @@ uses
   CoopSocket;
 
 const
-  CoopProtocolVersion = 46;
+  CoopProtocolVersion = 47;
   CoopDefaultPort = 47100;
   PingIntervalMs = 2000;
   CoopFrameMagic = $50435253;   // "SRCP"
@@ -116,6 +116,7 @@ type
     SentTurn: Integer;    // the day of the last snapshot sent, -1 none
     OrdersTurn: Integer;  // the day of Orders, -1 none
     OrdersFrom: Integer;  // the day of the client's copy they were given on (p10-screens)
+    OrdersCrc: Cardinal;  // of those orders' bytes: the same sent again, or changed ones (p10-orders)
     Orders: TBufEC;       // the client's last orders (CoopOrders), owned
     Commands: TList;      // the client's commands not applied yet (CoopSession), TBufEC, owned
     Parked: Byte;         // the client's ranger is in a minigame (CoopSession, cmPark), 0 none

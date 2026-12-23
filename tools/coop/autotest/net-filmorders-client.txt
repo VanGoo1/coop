@@ -1,0 +1,131 @@
+# p10-orders, guest A (human 1), in space: it gives orders by clicks on the star map during a day's film
+# and in a pause; the route shows at once and the ship follows it from the next day, with no stop.
+# Orders given after the turn's went: they take their place while guest B holds the day, else they go
+# over to the next day. Its ship's screen, asked for during a film, opens at the film's end and holds
+# the day, in a pause too; what it threw out there is picked up again by an order in the film.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 1
+assert hook 1 > 0                          # a ranger with a cargo hook (the host's seed)
+cheat micromodule 1 hull
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+assert net:filmopen == 0
+key PAUSE                                  # End Turn by Space lifts a pause too
+waitfor net:paused == 1 timeout=5
+key SPACE
+waitfor net:paused == 0 timeout=5
+click CoopSpeed3
+waitfor net:helddays >= 1 timeout=60
+waitfor net:filmopen == 1 timeout=20
+assert net:route == 0
+waitfor net:filmstep >= 10 timeout=20
+waitfor net:filmstep <= 60 timeout=20
+key SPACE                                  # in a pause
+waitfor net:paused == 1 timeout=5
+set d day
+set s net:filmstep
+starclick planet far
+wait 500
+set p target 1
+assert $p != 0
+assert net:route >= 3
+assert net:filmstep == $s
+assert day == $d
+shot client-route-paused
+set x dist 1
+key SPACE
+waitfor net:paused == 0 timeout=5
+set e $d + 2
+waitfor day >= $e timeout=60
+assert target 1 == $p
+assert dist 1 < $x                         # it flies there
+waitfor net:route >= 3 timeout=10
+assert net:standingstops == 0
+waitfor net:filmstep <= 50 timeout=20
+starclick space 250 -200                   # during the film, with no pause
+wait 300
+assert target 1 == 0
+assert net:route >= 1
+shot client-route-film
+# Too late for this day: guest B is on its planet, the server starts the day with these orders at once.
+click CoopSpeed2
+waitfor net:speed == 2 timeout=5
+set o net:filmorders
+waitfor net:filmorders > $o timeout=60     # this turn's orders have just gone
+starclick planet far
+wait 300
+set p target 1
+assert $p != 0
+set d day
+waitfor day > $d timeout=30
+waitfor net:filmopen == 1 timeout=10
+assert net:carried >= 1
+assert target 1 == $p
+assert net:route >= 1
+set e day + 1
+waitfor day >= $e timeout=30
+assert target 1 == $p                      # and they went with that day's
+# Guest B takes off and holds a day in its ship's screen: the changed orders take the first ones' place.
+set c net:carried
+click CoopSpeed1                           # the signal for guest B
+waitfor net:speed == 2 timeout=300         # B's: it is in its ship's screen
+set r net:resent
+set o net:filmorders
+waitfor net:filmorders > $o timeout=60
+set d day
+starclick space -200 250
+waitfor net:resent > $r timeout=5
+waitfor net:orderswait == 0 timeout=10
+assert target 1 == 0
+assert net:carried == $c
+assert day == $d
+click 964 706                              # key 5, under the dialog that waits for B: B's signal
+waitfor net:speed == 5 timeout=20
+waitfor day > $d timeout=60
+assert target 1 == 0                       # the host had them for this day
+assert net:carried == $c
+waitfor net:speed == 2 timeout=30          # B is in space again
+# A screen asked for in a pause: the film runs on to its end, the others' pause stays.
+waitfor net:filmstep <= 50 timeout=30
+key SPACE
+waitfor net:paused == 1 timeout=5
+set d day
+click PM_Ship
+wait 100
+assert net:afterfilm == 1
+waitfor screen=ship timeout=20
+waitfor idle
+assert net:paused == 1
+assert net:standingstops == 1
+assert day == $d
+set i items 1
+wait 1500
+holdclick module
+wait 1000
+click GateZone                             # into space
+wait 1500
+waitfor idle
+assert items 1 < $i
+assert net:refused == 0
+key ESC
+waitfor screen=starmap
+wait 1000
+key SPACE
+waitfor net:paused == 0 timeout=5
+waitfor day > $d timeout=60                # with no End Turn
+waitfor net:filmopen == 1 timeout=20
+starclick item double                      # farther than the hook reaches: to it and take it
+wait 300
+assert pickups 1 == 1
+assert net:route >= 1
+shot client-pickup
+waitfor items 1 == $i timeout=60           # the host's ship took it
+assert net:mismatched == 0
+assert net:refused == 0
+end

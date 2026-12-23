@@ -13,6 +13,7 @@ waitfor idle
 click ButTakeOff
 waitfor screen=starmap timeout=300
 waitfor idle
+endturns nodialog timeout=60                 # a pirate's demand may come on the first day: turned down
 click CoopSpeed4
 waitfor net:speed == 4 timeout=10
 wait 1000

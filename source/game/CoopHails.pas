@@ -333,6 +333,9 @@ begin
     Ord(tkTruceOffer):
       begin
         Human.TurnsSinceLastRequest := 7;
+        // A poor ship could not pay what it offers.
+        if Ship.Money < 1000 then
+          Ship.SetMoney(1000);
         Accepted := Human.BuildTrucePaymentResponse(Ship, Response, 100);
       end;
     Ord(tkAttack):

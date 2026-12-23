@@ -1,0 +1,29 @@
+# p10-orders, guest B (human 2): on its planet until guest A chooses speed 1; then it takes off, asks for its
+# ship's screen in its first film, stays there and says so by speed 2, until A chooses speed 5.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+waitfor net:speed == 1 timeout=600
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+click PM_EndTurn
+waitfor net:filmopen == 1 timeout=60
+click PM_Ship
+waitfor screen=ship timeout=60
+key PLUS
+waitfor net:speed == 5 timeout=300
+key ESC
+waitfor screen=starmap
+set d day
+waitfor day > $d timeout=60
+click CoopSpeed2
+waitfor net:speed == 2 timeout=5
+set e day + 5
+waitfor day >= $e timeout=600
+assert net:mismatched == 0
+end

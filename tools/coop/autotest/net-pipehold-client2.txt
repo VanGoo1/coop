@@ -1,4 +1,4 @@
-# p10-pipeline, guest B (human 2), in space too: it breaks off the film that leads to day 305 and stands
+# p10-pipeline, guest B (human 2), in space too: it asks for its ship's screen in the film that leads to day 305 and stays
 # there, holding the day (a docked guest holds nobody, p10-screens), until A chooses speed 5; then its
 # turns end by themselves.
 waitfor net:connected == 1 timeout=180
@@ -13,12 +13,13 @@ waitfor screen=starmap timeout=300
 waitfor idle
 click PM_EndTurn
 waitfor day >= 305 timeout=300
-rclick PM_Break
-waitfor net:standingstops >= 1 timeout=30
+click PM_Ship
+waitfor screen=ship timeout=30
 waitfor idle
+assert net:standingstops == 1
 assert day == 305
 waitfor net:speed == 5 timeout=200
-click PM_EndTurn
+key ESC
 waitfor day >= 320 timeout=600
 assert net:mismatched == 0
 end

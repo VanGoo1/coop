@@ -9,9 +9,8 @@ unit CoopClockPanel;
 //
 // Keys: Space pauses and goes on during a day's film and in the dialog that waits for the others'
 // orders (at a ranger's orders it ends the turn, as always); Pause does it everywhere; + and - of the
-// main row step the speed, the numeric keypad's too except at the star map's orders, where they
-// choose weapons as in the original. Shift+Space or the button's right button during a film: stop for
-// orders at its end (the original's break).
+// main row step the speed, the numeric keypad's too except where the star map takes orders (p10-orders:
+// also during a day's film), where they choose weapons as in the original.
 //
 // The controls are children of the main panel's bar, so they move, scale and go with it.
 // CoopSession calls CoopClockTick every frame, and the key preview after the chat panel's.
@@ -29,6 +28,8 @@ function CoopClockKey(Loop: TMessageLoopGI; Key: Cardinal): Boolean;
 function CoopClockMouse(Loop: TMessageLoopGI; Message: Cardinal; Point: TPoint): Boolean;
 // The switch covers this point of the star map: a click there is no order to fly.
 function CoopClockCovers(Loop: TMessageLoopGI; Point: TPoint): Boolean;
+// The y under the pause's text at the top of the screen; 0 without one.
+function CoopPauseBottom: Integer;
 procedure CoopClockRemoveAll;
 
 implementation
@@ -40,6 +41,7 @@ uses
 const
   SwitchName = 'CoopClock';
   PauseLabelName = 'CoopClockPause';
+  PauseTop = 56;
   PlateName = 'CoopClockPlate';
   // The plate against the End Turn button's corner: it carries the panel's left part on over the
   // ribbed strip and falls to the next block. The keys on it.
@@ -72,15 +74,13 @@ type
     Plate: TCoopClockPlate;
     Panel: TfPanelMain;
     BreakButton: TGraphButtonGI;
-    // The button's own help and right button, given back when the switch goes.
+    // The button's own help, given back when the switch goes.
     BreakHelp: WideString;
-    BreakRight: TObjectMouseEventGI;
     // Its pictures (the pause sign): normal, under the mouse, pressed, pressed under the mouse.
     BreakImages: array[0..3] of WideString;
     ShownSpeed, HoverSpeed: Integer;
     ShownPaused: Boolean;
     procedure ShowPlay(Play: Boolean);
-    procedure BreakPressed(Sender: TObjectGI; KeyState: Cardinal; Point: TPoint);
   end;
 
 var
@@ -155,12 +155,6 @@ begin
 end;
 
 { TCoopClockSwitch }
-
-procedure TCoopClockSwitch.BreakPressed(Sender: TObjectGI; KeyState: Cardinal; Point: TPoint);
-begin
-  if CoopClockRuns and (CurrentScreenId = screenStarMap) and (StarMapScreen.Mode = smmTurnFilm) then
-    StarMapScreen.BreakTurnClicked(nil);
-end;
 
 // Paused, the film's button shows the End Turn button's play sign.
 procedure TCoopClockSwitch.ShowPlay(Play: Boolean);
@@ -266,8 +260,6 @@ begin
     Result.BreakImages[1] := ImagePath(Result.BreakButton.ImageNormalActive);
     Result.BreakImages[2] := ImagePath(Result.BreakButton.ImageDown);
     Result.BreakImages[3] := ImagePath(Result.BreakButton.ImageDownActive);
-    Result.BreakRight := Button.RightButtonDownCallback;
-    Button.RightButtonDownCallback := Result.BreakPressed;
   end;
   Result.ShownSpeed := -1;
   Result.Plate.UpdateAbsolutePosition;
@@ -294,7 +286,7 @@ begin
     PauseLabel.HitTestDisabled := True;
     PauseLabel.SetFontName(NormalBoldFontName);
     PauseLabel.SetTextBorderWidth(1);
-    PauseLabel.SetPosition(Classes.Point(12, 56));
+    PauseLabel.SetPosition(Classes.Point(12, PauseTop));
     PauseLabel.SetSize(Classes.Point(GameScreenWidth - 24, 120));
     PauseLabel.SetTextAlignX(taxCenter);
     PauseLabel.SetTextAlignY(tayTop);
@@ -304,6 +296,17 @@ begin
   PauseLabel.SetText(Text);
   PauseLabel.SetActive(Text <> '');
   Redraw(PauseLabel);
+end;
+
+function CoopPauseBottom: Integer;
+var
+  Text: UnicodeString;
+begin
+  Result := 0;
+  Text := CoopPauseText;
+  if Text <> '' then
+    with MeasureLabelTextBounds(Text, NormalBoldFontName) do
+      Result := PauseTop + Bottom - Top + 8;
 end;
 
 procedure RemoveFrom(Loop: TMessageLoopGI);
@@ -331,7 +334,6 @@ begin
     if Switch.ShownPaused then
       Switch.ShowPlay(False);
     Switch.BreakButton.HelpText := Switch.BreakHelp;
-    Switch.BreakButton.RightButtonDownCallback := Switch.BreakRight;
   end;
   Redraw(Switch.Plate);
   Switch.Parent.FreeOwnedChild(Switch.Plate);
@@ -438,11 +440,7 @@ begin
     if OnMap and (StarMapScreen.Mode = smmTurnFilm) then
     begin
       Result := True;
-      if Repeated then
-        Exit;
-      if IsVirtualKeyDown(VK_SHIFT) then
-        StarMapScreen.BreakTurnClicked(nil)
-      else
+      if not Repeated then
         CoopSetPaused(not CoopClockPaused);
     end
     // Between two films, the turn about to end by itself: the pause, not End Turn.
@@ -454,7 +452,7 @@ begin
     end;
   end
   else if (Key = VK_OEM_PLUS) or (Key = VK_OEM_MINUS) or (((Key = VK_ADD) or (Key = VK_SUBTRACT))
-      and not (OnMap and (StarMapScreen.Mode = smmOrders))) then
+      and not (OnMap and StarMapScreen.TakesOrders)) then
   begin
     Result := True;
     if (Key = VK_OEM_PLUS) or (Key = VK_ADD) then

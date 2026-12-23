@@ -17,6 +17,7 @@ unit CoopOrders;
 //   u8 weapon slots, per slot u8 target kind (0 none, 1 ship, 2 item, 3 asteroid,
 //   4 missile) and u32 id
 //   u8 afterburner
+//   u16 items to pick up, u32 id each (p10-orders)
 
 interface
 
@@ -28,7 +29,9 @@ procedure WriteHumanOrders(Human: TPlayer; Buffer: TBufEC);
 
 // Applies orders written by WriteHumanOrders to Human. False (and nothing changed) when they
 // cannot apply; Text says what was applied or why not, Aimed how many weapons got a target.
-function ApplyHumanOrders(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString; out Aimed: Integer): Boolean;
+// Lenient: given on a copy of the day before (p10-orders), a weapon's target that is gone is left out.
+function ApplyHumanOrders(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString; out Aimed: Integer;
+  Lenient: Boolean = False): Boolean;
 
 implementation
 
@@ -164,9 +167,18 @@ begin
     end;
   end;
   Buffer.AddBoolean(Human.AfterburnerActive);
+  if Human.PickupTargets = nil then
+    Buffer.AddWord(0)
+  else
+  begin
+    Buffer.AddWord(Human.PickupTargets.Count);
+    for I := 0 to Human.PickupTargets.Count - 1 do
+      Buffer.AddDWord(TItem(Human.PickupTargets[I]).Id);
+  end;
 end;
 
-function ApplyHumanOrders(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString; out Aimed: Integer): Boolean;
+function ApplyHumanOrders(Human: TPlayer; Buffer: TBufEC; out Text: UnicodeString; out Aimed: Integer;
+  Lenient: Boolean): Boolean;
 var
   Flags, OrderByte, Slots, Kind: Byte;
   Order: TShipOrder;
@@ -177,6 +189,7 @@ var
   Target: TObject;
   Follow, Interceptor: TShip;
   Weapons: array of TWeaponTarget;
+  Pickups: array of TItem;
   Weapon: TWeapon;
   Docked: Boolean;
   I: Integer;
@@ -218,10 +231,14 @@ begin
       else
         raise Exception.CreateFmt('unknown weapon target kind %d', [Kind]);
       end;
-      if (Kind <> 0) and (Weapons[I].Target = nil) and not Docked then
+      if (Kind <> 0) and (Weapons[I].Target = nil) and not Docked and not Lenient then
         raise Exception.CreateFmt('weapon target %d is gone', [Id]);
     end;
     Afterburner := Buffer.GetBoolean;
+    // Another ship may have taken an item since: it is just not picked up.
+    SetLength(Pickups, Buffer.GetWord);
+    for I := 0 to High(Pickups) do
+      Pickups[I] := TObject(Galaxy.IdToItem(Buffer.GetUInt32, True)) as TItem;
     if (Flags and FlagTakeOff) <> 0 then
       Target := nil
     else
@@ -271,6 +288,15 @@ begin
     end;
   end;
   Human.AfterburnerActive := Afterburner;
+  if not Docked then
+  begin
+    Human.ClearPickupTargets;
+    for I := 0 to High(Pickups) do
+      if (Pickups[I] <> nil) and CanCargoHookHandleItem(Pickups[I], Human) then
+        Human.AddPickupTarget(Pickups[I], False);
+    if Human.PickupTargets <> nil then
+      Text := Text + WideFormat(', %d items to pick up', [Human.PickupTargets.Count]);
+  end;
   if Human.InNormalSpace and (Human.CurrentStar <> nil) then
     Human.BuildOrderMovementPath(Human.CurrentStar.MovementStepCount);
   Result := True;

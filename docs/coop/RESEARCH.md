@@ -456,6 +456,9 @@ started with `--coop-inplace-day` applies days without `fGameLoad`.
 
 ### Standing orders (2026-12-20, checklist `p10-standing`)
 
+The player's break named here and in the next two sections is gone since `p10-orders` ("Orders during the
+film" below): a screen asked for in the film stops the ship in its place, and `BreakSentTurn` with it.
+
 DECISIONS.md, 2026-12-20 "Standing orders". A network client's ranger in space keeps its last
 orders: after each day's film its turn ends by itself, as a long flight's did (`p4-autotravel`), also
 when the ship stands still or has arrived. The server's barrier is unchanged: it still waits for
@@ -631,6 +634,49 @@ Protocol 46. Why: DECISIONS.md "The clock pauses by itself". Code: `NoteAlerts`,
   `alertidle`, `alertcaptured`. Tests: `stops`, `stopsdocked`, `stopsgame`, `stopsoak`
   (4 guests to day 405 with the auto-pause on); the older `-StandingOrders` tests pass
   `--coop-no-auto-pause`.
+
+### Orders during the film (2026-12-23, checklist `p10-orders`)
+
+DECISIONS.md, 2026-12-23 "Orders at any time". Protocol 47.
+
+- While a client plays a day's film its galaxy is already that day's end: the snapshot is loaded first and the
+  film only moves the scene objects (`BindFilmToStar`). So an order made during the film with the
+  ordinary code of the star map (`MapLeftButtonDown` etc.) is an order for the next day; no copy of the
+  galaxy is needed. `Position` fields are the end's, `Graphic.Position` is what is on the screen:
+  `FindObjectAtCursor` tests planets by the picture during the film (ships and items already did).
+- `TfStarMap.FilmOrdersOpen` (`OpenFilmOrders` from `StartTurnFilm`, `CloseFilmOrders` from `StopTurnFilm`):
+  the film mode with the order mode's callbacks, route, marks and panels. `TakesOrders` replaces the
+  `Mode = smmOrders` test in the handlers that only give orders. `FilmCanTakeOrders` says when: a client under
+  the clock, its ranger on this star map after the film, no time debt, no capsule, no arcade or Terron battle.
+- `RebuildTargetMarkers` puts marks at `Position`; `AddFilmMarker`/`MoveFilmMarkers` keep them at the same
+  offset from the moving picture.
+- Late orders (`CoopOrdersGiven`): `SendOwnOrders` keeps the bytes sent; other bytes after that are sent again as
+  `cmOrders` of the same day. The server takes them in place of the first (`HostOrders`, compared by CRC)
+  until `DayStartedTurn` is that day, then refuses; what it has not taken goes to the next day's copy
+  (`CarryOrders` in `ApplyPending`, `TakeCarriedOrders` after `SelectOwnRanger`, after the fingerprint is
+  compared), with weapons' targets that are gone left out. With both guests in space the usual case is the carry:
+  the server starts the day as soon as the last orders come.
+- Screens (`AfterFilm`, `FilmActionTick`): they open in order mode after the film; the day is held because
+  the turn has not ended. Orders already sent are taken back with the old withdrawal; if the day has
+  begun the screen opens after the next film. `StandingTurn` remembers that this day's turn ends by itself.
+- Items to pick up were never in the orders (`CoopOrders`): a client's cargo hook did nothing in space, in every
+  version until now. They are at the end of the orders' record, by item id.
+- `TShip.DropItemIntoStar` puts an item exactly 100 from the ship, farther than a starting hook reaches, and not
+  every new ranger has a hook (hence the fixed seed in `net-filmorders-host.txt`).
+- `CoopArcadeDue` used to note the hole when asked, so it was true once. Under the clock the film asks it
+  half a second before its end too (`SendOrdersInFilm`): the arcade of a black hole never opened there. Asking
+  changes nothing now; `CoopArcadeStarted` notes the hole.
+- A server opened the arcade itself when its active human (slot 0) flew into a hole, and stood still for good
+  (run `20261223-121815-net`; the tests sent slot 1 only). `RequestHyperspaceScreen` flies that ranger through on an
+  unattended server, and `FindHumanDayFilm` gives that guest its departure's film, after which its arcade opens.
+- The day a ranger comes out of a hole has no film, so a guest there stops for orders once and its clock goes
+  on after End Turn.
+- PowerShell's `New-Item -ItemType Directory` is not atomic: two test scripts in the same moment both "made" the
+  same run folder. `New-RunDirectory` takes a mutex.
+- Tests: `net-filmorders-*` (run `20261223-121812-net`), `net-filmattack-*` (run `20261223-114659-net`),
+  `net-filmhole-*` (run `20261223-124854-net`). Not tested: the scanner asked for in a film. Values:
+  `net:resent`, `carried`, `filmopen`, `route`, `afterfilm`, `orderswait`; fields `order`, `dist`, `aimed`,
+  `pickups`, `hook`; command `starclick`. The tests that used the break ask for the ship's screen now.
 
 ### A lost connection and the way back (2026-12-09, checklist `p7-reconnect`)
 

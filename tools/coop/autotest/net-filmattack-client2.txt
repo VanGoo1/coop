@@ -1,0 +1,7 @@
+# p10-orders, guest B (human 2): stays on its planet.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+waitfor net:clockchanges >= 5 timeout=600
+end

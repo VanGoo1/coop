@@ -44,6 +44,17 @@ type
   {$Z4}
   TStarMapPathKind = (smpNone = 0, smpAsteroid = 1, smpShip = 2);
 
+  // p10-orders: what opens at the end of a film that takes orders (TfStarMap.AfterFilm).
+  TStarMapFilmAction = (sfaNone, sfaShip, sfaGalaxy, sfaRating, sfaJournal, sfaMenu, sfaHistory, sfaScan, sfaTalk);
+
+  // A mark on an order's target during the film: its place while the target is at TargetPosition.
+  TStarMapFilmMarker = record
+    Control: TObjectGI;
+    Target: TObject;
+    TargetPosition: TPointF;
+    Position: TPoint;
+  end;
+
   TStarMapReservedEntry = packed record
     Data: array[0..7] of Byte;
   end;
@@ -69,9 +80,19 @@ type
     // star of a human who has just got the turn (CoopHotSeat.HotSeatPassTurn); it must not
     // start or continue any day. Cleared when the film stops.
     CoopReplayingFilm: Boolean;
-    // Co-op network client (p10-pipeline): the day whose film SendOrdersInFilm has looked at, and the
-    // day whose film was broken off after its orders were sent; -1 none.
-    FilmCheckedTurn, BreakSentTurn: Integer;
+    // Co-op network client (p10-pipeline): the day whose film SendOrdersInFilm has looked at; -1 none.
+    FilmCheckedTurn: Integer;
+    // Co-op network client (p10-orders): the day's film takes orders (OpenFilmOrders); the screen or talk
+    // asked for during it, which opens at its end, with its ship (0: the player's own), and the
+    // timer that opens it; the day whose turn ends by itself again once that screen is left; the
+    // weapons and modes chosen stay chosen when the film gives way to the orders and back.
+    FilmOrdersOpen: Boolean;
+    FilmAction: TStarMapFilmAction;
+    FilmActionShipId: Cardinal;
+    FilmActionTimer: PCallbackTimerGI;
+    StandingTurn: Integer;
+    KeepSelection: Boolean;
+    FilmMarkers: array of TStarMapFilmMarker;
     PendingTalkShip: TShip;
     // Checklist p2-jump: the film replayed is the departure of a human who went into
     // hyperspace while not active. PlayerStar is the film's star while it plays and becomes
@@ -85,6 +106,7 @@ type
     GapE4: array[0..3] of Byte;
     TerronFadeImage: TObjectGI;
     LargeHelpBuffer: TGraphBufGI;
+    LargeHelpTop: Integer;
     LargeHelpText: WideString;
     LargeHelpTimer: PCallbackTimerGI;
     LargeHelpProgress: Single;
@@ -213,6 +235,24 @@ type
     procedure StandingTurnEnd;
     procedure SendOrdersInFilm;
     procedure FinishPipelinedFilm;
+    // p10-orders: orders during the film of a day.
+    function TakesOrders: Boolean;
+    function FilmCanTakeOrders: Boolean;
+    procedure OpenFilmOrders;
+    procedure CloseFilmOrders;
+    procedure FilmOrdersGiven;
+    procedure FilmLeftButtonDown(Sender: TObjectGI; KeyState: Cardinal; Point: TPoint);
+    procedure FilmDoubleClick(Sender: TObjectGI; KeyState: Cardinal; Point: TPoint);
+    procedure FilmRightButtonDown(Sender: TObjectGI; KeyState: Cardinal; Point: TPoint);
+    procedure FilmKeyDown(Sender: TObjectGI; Key: Cardinal);
+    procedure AddFilmMarker(Control: TObjectGI; Target: TObject; TargetPosition: TPointF);
+    procedure MoveFilmMarkers;
+    function AfterFilm(Action: TStarMapFilmAction; Ship: TShip): Boolean;
+    procedure FilmActionSoon;
+    procedure FilmActionTick(Timer: PCallbackTimerGI; UserData: PtrInt);
+    procedure OpenScanner(Ship: TShip);
+    // Points of the player's route shown on the map (tests).
+    function RouteLength: Integer;
     procedure CapsuleBeacon(Timer: PCallbackTimerGI; UserData: PtrInt);
     procedure EndTurnClicked(Sender: TObjectGI);
     procedure MapKeyDown(Sender: TObjectGI; Key: Cardinal);
@@ -244,6 +284,7 @@ type
     // a click on it in talk mode starts one.
     procedure TalkWithShipSoon(Ship: TShip);
     procedure StartPendingTalk(Timer: PCallbackTimerGI; UserData: PtrInt);
+    procedure TalkWithPendingShip;
     // Co-op (CoopHails): a hail the network guest's human got during the host's day, shown at its
     // orders as single play shows it in the day's film; the human's answer (1 accepted, else 0).
     function RunHailTalk(Ship: TShip; Kind: TTalkKind; Amount: Integer; const Text: WideString): Byte;
@@ -477,7 +518,7 @@ begin
   PendingHoleRefresh := nil;
   PendingSceneObjects := TList.Create;
   FilmCheckedTurn := -1;
-  BreakSentTurn := -1;
+  StandingTurn := -1;
 end;
 
 destructor TfStarMap.Destroy;
@@ -744,6 +785,7 @@ begin
   WeaponBackgroundImage := GetByName('PS_ImageWeaponBG') as TImageGI;
   SpaceBackgroundImage := GetByName('PS_ImageBG') as TImageGI;
   LargeHelpBuffer := GetByName('LargeHelp') as TGraphBufGI;
+  LargeHelpTop := LargeHelpBuffer.LocalPosition.Y;
   (GetByName('PM_Ship') as TGraphButtonGI).UpCallback := ShipClicked;
   (GetByName('PM_Gal') as TGraphButtonGI).UpCallback := GalaxyClicked;
   (GetByName('PS_Film') as TGraphButtonGI).UpCallback := OpenFilmHistoryClicked;
@@ -848,9 +890,6 @@ begin
   else
     Galaxy.ClearIntegrityStatus;
   LoadPanel.OnOpen;
-  // A break of the last film that came after its orders were sent (FinishPipelinedFilm).
-  BreakOnNextFilm := (BreakSentTurn >= 0) and (Galaxy.CurrentTurn > BreakSentTurn);
-  BreakSentTurn := -1;
   AnimateSpacePanelOnResume := False;
   // Co-op network client (checklist p5-robots): the host's day has docked its ranger with the
   // Terron. Its battle is played here, parked, as at the end of the docking film in single play.
@@ -1106,6 +1145,13 @@ begin
       if not MusicInSpaceEnabled then
         MusicManager.RequestFadeOut;
       StartOrderMode;
+      // p10-orders: back from a screen on a day whose turn ends by itself: it does so now.
+      if not CoopClockRuns or not CoopIsNetworkClient then
+        FilmAction := sfaNone
+      else if FilmAction <> sfaNone then
+        FilmActionSoon
+      else if (StandingTurn = Galaxy.CurrentTurn) and not CoopOrdersOut and not ShipScreen.ReopenRequested then
+        StandingTurnEnd;
     end;
     ResumeMode := smrNormal;
     GetByName('MapPanelA').SetActive((GetPlayer <> nil) and GetPlayer.IsHealthEffectActive(heBlindness));
@@ -1559,6 +1605,316 @@ begin
   end;
 end;
 
+// --- p10-orders: orders during the film ---
+
+// The scene object of a galaxy object, nil if it is not in space now.
+function ShownScene(Obj: TObject): TObjectSE;
+begin
+  Result := nil;
+  if Obj is TShip then
+    Result := TShip(Obj).Graphic
+  else if Obj is TItem then
+    Result := TItem(Obj).GetGraphObject
+  else if Obj is TAsteroid then
+    Result := TAsteroid(Obj).GraphObject
+  else if Obj is TMissile then
+    Result := TMissile(Obj).GetGraphObject;
+  if (Result <> nil) and not Result.IsAttachedToSpace then
+    Result := nil;
+end;
+
+function TfStarMap.TakesOrders: Boolean;
+begin
+  Result := (Mode = smmOrders) or FilmOrdersOpen;
+end;
+
+// Co-op network client: the galaxy it holds is the one at the end of the film's day already, so what the
+// player orders during the film is what the ship does on the next day. Not in a film after which the
+// ranger is not on this star map.
+function TfStarMap.FilmCanTakeOrders: Boolean;
+begin
+  Result := CoopReplayingFilm and not CoopDepartureReplay and CoopIsNetworkClient and CoopClockRuns
+      and (GetPlayer <> nil) and GetPlayer.InNormalSpace and (GetPlayer.CurrentStar = PlayerStar)
+      and (GetPlayer.TimeDebt = 0) and not IsHumanInCapsule(GetPlayer) and (PlayerScreen(GetPlayer) = screenStarMap)
+      and not CoopArcadeDue and not CoopTerronBattleDue and not CoopTerronTakeoffDue;
+end;
+
+procedure TfStarMap.OpenFilmOrders;
+var
+  Index: Integer;
+  Weapon: TWeapon;
+begin
+  FilmOrdersOpen := True;
+  KeepSelection := False;
+  Galaxy.ClearIntegrityStatus;
+  // What was chosen in the last film stays chosen, if it still works.
+  for Index := Low(SelectedWeapons) to High(SelectedWeapons) do
+    if SelectedWeapons[Index] then
+    begin
+      Weapon := GetPlayer.FindEquippedItemInSlot(WeaponCategoryItemType, Index) as TWeapon;
+      SelectedWeapons[Index] := (Weapon <> nil) and GetPlayer.IsEquipmentUsable(Weapon)
+          and not ((Weapon.GetWeaponInfo.ShotType in [wstTorpedo..wstRocket]) and (Weapon.Ammo <= 0));
+    end;
+  CustomSelectionActive := False;
+  InterceptorSelectionActive := InterceptorSelectionActive and GetPlayer.GetHull.InterceptorsEnabled;
+  TalkButton.SetDisabled(not GetPlayer.IsEquipmentUsable(GetPlayer.GetRadar));
+  ScannerButton.SetDisabled(
+      (not GetPlayer.IsEquipmentUsable(GetPlayer.GetRadar) or not GetPlayer.IsEquipmentUsable(GetPlayer.GetScanner))
+          and (Galaxy.UltraScanModEnabled = 0)
+  );
+  TalkSelectionActive := TalkSelectionActive and not TalkButton.Disabled;
+  ScannerSelectionActive := ScannerSelectionActive and not ScannerButton.Disabled;
+  CursorObject := nil;
+  MainPanel.AllowNavigationInFilm;
+  if WeaponPanelTimer <> nil then
+  begin
+    CancelCallbackTimer(WeaponPanelTimer);
+    WeaponPanelTimer := nil;
+  end;
+  WeaponPanelProgress := Ord(StarMapWeaponPanelOpen);
+  UpdateWeaponPanelPosition;
+  if SpacePanelTimer <> nil then
+  begin
+    CancelCallbackTimer(SpacePanelTimer);
+    SpacePanelTimer := nil;
+  end;
+  SpacePanelProgress := 1.0;
+  UpdateSpacePanelPosition;
+  AnimateSpacePanelOnResume := False;
+  MapControls.LeftButtonDownCallback := FilmLeftButtonDown;
+  if ActionDoubleClick then
+    MapControls.LeftButtonDoubleClickCallback := FilmDoubleClick
+  else
+    MapControls.LeftButtonDoubleClickCallback := FilmLeftButtonDown;
+  MapControls.RightButtonDownCallback := FilmRightButtonDown;
+  MapControls.RightButtonDoubleClickCallback := nil;
+  ContentPanel.KeyDownCallback := FilmKeyDown;
+  GetPlayer.BuildOrderMovementPath(FullPathNodeLimit);
+  ClearPathOverlay(True);
+  BuildShipPathOverlay(GetPlayer, False, '');
+  RebuildTargetMarkers;
+  RefreshWeaponButtons;
+  RefreshActionRanges;
+  UpdateActionCursor(False);
+  Galaxy.ClearIntegrityStatus;
+end;
+
+procedure TfStarMap.CloseFilmOrders;
+begin
+  if not FilmOrdersOpen then
+    Exit;
+  FilmOrdersOpen := False;
+  MapControls.LeftButtonDownCallback := nil;
+  MapControls.LeftButtonDoubleClickCallback := nil;
+  MapControls.RightButtonDownCallback := nil;
+  ContentPanel.KeyDownCallback := nil;
+  CursorObject := nil;
+  ClearTargetMarkers;
+  ClearPathOverlay(True);
+  HideActionRanges;
+  Galaxy.ClearIntegrityStatus;
+end;
+
+// After any input that may have changed the orders: the host learns of it if the turn's have gone.
+procedure TfStarMap.FilmOrdersGiven;
+begin
+  if not FilmOrdersOpen or (GetPlayer = nil) then
+    Exit;
+  Galaxy.ClearIntegrityStatus;
+  if CoopOrdersOut then
+  begin
+    // As before the turn's orders go (SendOrdersInFilm).
+    if GetPlayer.CalculateSpeed = 0 then
+      GetPlayer.OrderNone(False);
+    if GetPlayer.FollowTarget <> nil then
+      GetPlayer.ProcessPendingPlayerFollowTargeting;
+  end;
+  CoopOrdersGiven;
+end;
+
+procedure TfStarMap.FilmLeftButtonDown(Sender: TObjectGI; KeyState: Cardinal; Point: TPoint);
+begin
+  MapLeftButtonDown(Sender, KeyState, Point);
+  FilmOrdersGiven;
+end;
+
+procedure TfStarMap.FilmDoubleClick(Sender: TObjectGI; KeyState: Cardinal; Point: TPoint);
+begin
+  MapMiddleButtonDown(Sender, KeyState, Point);
+  FilmOrdersGiven;
+end;
+
+procedure TfStarMap.FilmRightButtonDown(Sender: TObjectGI; KeyState: Cardinal; Point: TPoint);
+begin
+  MapRightButtonDown(Sender, KeyState, Point);
+  FilmOrdersGiven;
+end;
+
+procedure TfStarMap.FilmKeyDown(Sender: TObjectGI; Key: Cardinal);
+begin
+  OrderKeyDown(Sender, Key);
+  FilmOrdersGiven;
+end;
+
+// A mark on a target (weapon, interceptors, cargo hook) stands where the target is at the day's end;
+// during the film it goes with it.
+procedure TfStarMap.AddFilmMarker(Control: TObjectGI; Target: TObject; TargetPosition: TPointF);
+begin
+  if not FilmOrdersOpen then
+    Exit;
+  // ScaleSpaceMarker puts the picture into a marker of its own.
+  if Control.Parent is TSpaceMarkerGI then
+    Control := Control.Parent;
+  SetLength(FilmMarkers, Length(FilmMarkers) + 1);
+  FilmMarkers[High(FilmMarkers)].Control := Control;
+  FilmMarkers[High(FilmMarkers)].Target := Target;
+  FilmMarkers[High(FilmMarkers)].TargetPosition := TargetPosition;
+  FilmMarkers[High(FilmMarkers)].Position := Control.LocalPosition;
+end;
+
+procedure TfStarMap.MoveFilmMarkers;
+var
+  I: Integer;
+  Scene: TObjectSE;
+  Position: TPoint;
+begin
+  for I := 0 to High(FilmMarkers) do
+  begin
+    Scene := ShownScene(FilmMarkers[I].Target);
+    if Scene = nil then
+      Continue;
+    Position.X := FilmMarkers[I].Position.X + Round(Scene.Position.X - FilmMarkers[I].TargetPosition.X);
+    Position.Y := FilmMarkers[I].Position.Y + Round(Scene.Position.Y - FilmMarkers[I].TargetPosition.Y);
+    if (Position.X <> FilmMarkers[I].Control.LocalPosition.X) or (Position.Y <> FilmMarkers[I].Control.LocalPosition.Y) then
+      FilmMarkers[I].Control.SetPosition(Position);
+  end;
+end;
+
+// Asked for during a film that takes orders: a screen or a talk opens at the film's end, where the
+// galaxy it shows is, and the film runs there at the highest speed (in a pause too: only this player's
+// film; the day waits for its orders). True when it is put off so.
+function TfStarMap.AfterFilm(Action: TStarMapFilmAction; Ship: TShip): Boolean;
+begin
+  Result := FilmOrdersOpen;
+  if not Result then
+    Exit;
+  FilmAction := Action;
+  FilmActionShipId := 0;
+  if Ship <> nil then
+    FilmActionShipId := Ship.Id;
+  ShowLargeHelp(LocalizedColorText('Coop.AfterFilm'));
+end;
+
+procedure TfStarMap.FilmActionSoon;
+begin
+  if FilmActionTimer = nil then
+    FilmActionTimer := ScheduleCallbackTimer(1, 20, FilmActionTick);
+end;
+
+procedure TfStarMap.FilmActionTick(Timer: PCallbackTimerGI; UserData: PtrInt);
+var
+  Action: TStarMapFilmAction;
+  Ship: TShip;
+begin
+  if (ExitCode <> 0) or (Mode <> smmOrders) or (GetPlayer = nil) then
+    Exit;
+  if CoopOrdersOut then
+  begin
+    // The turn's orders had gone: the host gives them back (FinishPipelinedFilm asked), or the next day
+    // comes and the screen opens after its film.
+    if CoopNextDayHeld then
+    begin
+      Galaxy.ClearIntegrityStatus;
+      CoopApplyHeldDay;
+      RequestClose(1);
+    end;
+    Exit;
+  end;
+  // A hail's talk comes first (CoopSession.ShowHail).
+  if CoopAlertDue or (Length(GetPlayer.CoopHails) > 0) then
+    Exit;
+  CancelCallbackTimer(FilmActionTimer);
+  FilmActionTimer := nil;
+  if DeferredEndTurnTimer <> nil then
+  begin
+    CancelCallbackTimer(DeferredEndTurnTimer);
+    DeferredEndTurnTimer := nil;
+  end;
+  Action := FilmAction;
+  FilmAction := sfaNone;
+  StandingTurn := Galaxy.CurrentTurn;
+  Ship := nil;
+  if FilmActionShipId <> 0 then
+  begin
+    Ship := Galaxy.IdToShip(FilmActionShipId, True) as TShip;
+    if (Ship = nil) or not Ship.InNormalSpace or (Ship.CurrentStar <> GetPlayer.CurrentStar) then
+    begin
+      ShowLargeHelp(LookupLocalizedTextByKey('Help.TalkImpossible'));
+      Action := sfaNone;
+    end;
+  end;
+  LogGameMessage(gllInfo, 'net', WideFormat('%s after the film of day %d: screen %d opens', [GetPlayer.Name, Galaxy.CurrentTurn - 1, Ord(Action)]));
+  case Action of
+    sfaShip:
+      begin
+        ShipToInspect := Ship;
+        ShipClicked(nil);
+      end;
+    sfaGalaxy: GalaxyClicked(nil);
+    sfaRating: MainPanel.QuestClicked(nil);
+    sfaJournal: MainPanel.JournalClicked(nil);
+    sfaMenu: MainPanel.MenuClicked(nil);
+    sfaHistory: OpenFilmHistoryClicked(nil);
+    sfaScan:
+      if PointDistance(GetPlayer.Position, Ship.Position) > GetPlayer.GetRadarRange then
+        ShowLargeHelp(LookupLocalizedTextByKey('Help.ScanOutRange'))
+      else
+        OpenScanner(Ship);
+    sfaTalk:
+      if PointDistance(GetPlayer.Position, Ship.Position) > GetPlayer.GetRadarRange then
+        ShowLargeHelp(LookupLocalizedTextByKey('Help.TalkOutRange'))
+      else
+      begin
+        PendingTalkShip := Ship;
+        TalkWithPendingShip;
+      end;
+  end;
+  // Another screen: the turn goes on when the star map is back (OnOpen).
+  if (ExitCode = 0) and (Mode = smmOrders) then
+    StandingTurnEnd;
+end;
+
+procedure TfStarMap.OpenScanner(Ship: TShip);
+begin
+  HideLargeHelp;
+  ScannerSelectionActive := False;
+  TalkSelectionActive := False;
+  HideActionRanges;
+  ShowObjectInfo(nil);
+  SoundManager.PlaySound('Sound.Scan');
+  SetCursorActive(False);
+  Present;
+  CaptureScreenBackground(True, 0);
+  SetCursorActive(True);
+  ScannerTarget := Ship;
+  ScannerReturnScreenId := FormToId(Self);
+  RequestedScreenId := screenScanner;
+  RequestClose(1);
+end;
+
+function TfStarMap.RouteLength: Integer;
+var
+  Item: TMultiImageUnitGI;
+begin
+  Result := 0;
+  Item := (GetByName('PlayerPath') as TMultiImageGI).FirstUnit;
+  while Item <> nil do
+  begin
+    Inc(Result);
+    Item := Item.Next;
+  end;
+end;
+
 procedure TfStarMap.DeferredEndTurn(Timer: PCallbackTimerGI; UserData: PtrInt);
 begin
   // p10-clock: a turn that ends by itself waits for the pause to be lifted; its player may give
@@ -1579,12 +1935,14 @@ end;
 // Co-op network client, at the end of a day's film in space: why its turn does not end by itself
 // ('' when it does). A long flight goes on by the original's rules (ShouldContinuePlayerTravel);
 // with standing orders (p10-standing) a ship that stands still or has arrived keeps its orders too,
-// and only its player stops it: a break, the take-off. What stopped a long flight in the original (a
+// and only its player stops it: a screen it asked for, the take-off. What stopped a long flight in the original (a
 // hail, an attack, broken equipment) stops everybody's clock instead (p10-stops: CoopSession.NoteAlerts).
 function TfStarMap.NetworkTurnStop: string;
 var
   TipDue: Boolean;
 begin
+  if FilmAction <> sfaNone then
+    Exit('a screen');
   if BreakRequested then
     Exit('break');
   // ShouldContinuePlayerTravel shows this tip once and stops for it.
@@ -1603,7 +1961,7 @@ end;
 
 // Co-op network client, during the day's film (p10-pipeline): the turn that would end by itself after
 // the film ends CoopOrdersLeadMs before the film does, so the host computes the next day meanwhile.
-// Everything NetworkTurnStop looks at but the break is known since the film began.
+// Orders given after that go again (FilmOrdersGiven, p10-orders).
 procedure TfStarMap.SendOrdersInFilm;
 var
   StopReason: string;
@@ -1623,6 +1981,7 @@ begin
   StopReason := NetworkTurnStop;
   if StopReason <> '' then
     Exit;
+  StandingTurn := -1;
   LogGameMessage(gllInfo, 'net', WideFormat('%s keeps its orders: the turn of day %d ends at step %d of the film',
       [GetPlayer.Name, Galaxy.CurrentTurn, FilmStepIndex]));
   // As EndTurnClicked does before the orders go.
@@ -1637,12 +1996,10 @@ begin
 end;
 
 // The film is over and its turn's orders are sent (SendOrdersInFilm): the next day, if it has come,
-// is applied at once and its film follows; else the wait for the others' orders. A break asked for
-// after the orders went takes them back while the host still can, or stops the ship a day later.
+// is applied at once and its film follows; else the wait for the others' orders. A screen asked for
+// after the orders went takes them back while the host still can, or opens a day later.
 procedure TfStarMap.FinishPipelinedFilm;
 begin
-  if BreakRequested then
-    BreakSentTurn := Galaxy.CurrentTurn;
   if CoopNextDayHeld then
   begin
     Galaxy.ClearIntegrityStatus;
@@ -1650,11 +2007,12 @@ begin
     RequestClose(1);
     Exit;
   end;
-  if BreakRequested and CoopTakeOrdersBack then
+  if (FilmAction <> sfaNone) and CoopTakeOrdersBack then
     CoopNoteStandingStop;
-  AnimateSpacePanelOnResume := True;
   StartOrderMode;
-  if DeferredEndTurnTimer = nil then
+  if FilmAction <> sfaNone then
+    FilmActionSoon
+  else if DeferredEndTurnTimer = nil then
     DeferredEndTurnTimer := ScheduleCallbackTimer(10, 10, DeferredEndTurn);
 end;
 
@@ -1674,6 +2032,7 @@ begin
     LogGameMessage(gllInfo, 'net', WideFormat('%s keeps its orders: the turn of day %d ends by itself',
         [GetPlayer.Name, Galaxy.CurrentTurn]));
     CoopNoteAutoTravel;
+    StandingTurn := Galaxy.CurrentTurn;
     DeferredEndTurnTimer := ScheduleCallbackTimer(200, 200, DeferredEndTurn);
   end
   else if CoopStandingOrders then
@@ -1681,6 +2040,8 @@ begin
     LogGameMessage(gllInfo, 'net', WideFormat('%s stops for orders on day %d: %s',
         [GetPlayer.Name, Galaxy.CurrentTurn, StopReason]));
     CoopNoteStandingStop;
+    if FilmAction <> sfaNone then
+      FilmActionSoon;
   end;
 end;
 
@@ -1718,8 +2079,9 @@ begin
       PruneExpiredPersistentPlayerMessages;
       ClearPathOverlay(True);
       ClearPathOverlay(False);
+      StandingTurn := -1;
       StopOrderMode;
-      BreakOnNextFilm := IsVirtualKeyDown(VK_SHIFT);
+      BreakOnNextFilm := IsVirtualKeyDown(VK_SHIFT) and not CoopClockRuns;
       GetPlayer.AutomaticControl := False;
       FilmCameraFollow := ViewFollowShip;
       // A network client prepares no days: the host computes them.
@@ -1773,7 +2135,18 @@ begin
   end;
   if not IsVirtualKeyDown(VK_CONTROL) and not IsVirtualKeyDown(VK_MENU) then
   begin
-    if (Mode = smmOrders) and not IsTurnCalculationRunningUI then
+    if FilmOrdersOpen then
+    begin
+      if (Key = VK_NUMPAD0) or (Key = VK_DECIMAL) then
+      begin
+        GetPlayer.TogglePickupTargets(Key = VK_DECIMAL);
+        RebuildTargetMarkers;
+        FilmOrdersGiven;
+      end
+      else if Key = VK_F1 then
+        AfterFilm(sfaJournal, nil);
+    end
+    else if (Mode = smmOrders) and not IsTurnCalculationRunningUI then
     begin
       if Key = VK_F2 then
       begin
@@ -1926,6 +2299,8 @@ end;
 
 procedure TfStarMap.OpenFilmHistoryClicked(Sender: TObjectGI);
 begin
+  if (FilmHistory.GetCount > 0) and AfterFilm(sfaHistory, nil) then
+    Exit;
   if (Mode = smmOrders) and not IsTurnCalculationRunningUI and (FilmHistory.GetCount > 0) then
   begin
     RequestedScreenId := screenFilm;
@@ -2582,14 +2957,14 @@ var
   Ship: TShip;
   Obj: TObject;
 begin
-  if Mode = smmOrders then
+  if TakesOrders then
   begin
     Obj := Galaxy.IdToShip(Sender.UserValue, False);
     if Obj <> nil then
     begin
       Ship := Obj as TShip;
       if (GetPlayer.CurrentStar = Ship.CurrentStar) and Ship.InNormalSpace then
-        if PointDistance(GetPlayer.Position, Ship.Position) <= GetPlayer.GetRadarRange then
+        if (PointDistance(GetPlayer.Position, Ship.Position) <= GetPlayer.GetRadarRange) and not AfterFilm(sfaTalk, Ship) then
         begin
           TalkShip := Ship;
           TalkScripted := False;
@@ -2677,7 +3052,7 @@ var
   Hole: THole;
   Missile: TMissile;
 begin
-  if Mode <> smmOrders then
+  if not TakesOrders then
   begin
     Result := nil;
     Exit;
@@ -2775,7 +3150,10 @@ begin
         Exit;
       end;
     end
-    else if Sqr(Point.X - Planet.GetPosition.X) + Sqr(Point.Y - Planet.GetPosition.Y) < Sqr(Planet.GraphicRadius) then
+    // During the film the planet is where it is drawn, not where the day leaves it.
+    else if (FilmOrdersOpen and (PointDistanceSquared(Planet.Graphic.Position, PointToPointF(Point)) < Sqr(Planet.GraphicRadius)))
+        or (not FilmOrdersOpen
+            and (Sqr(Point.X - Planet.GetPosition.X) + Sqr(Point.Y - Planet.GetPosition.Y) < Sqr(Planet.GraphicRadius))) then
     begin
       HitObjectPosition :=
           Classes.Point(Round(Planet.Graphic.Position.X) - GetMapCenter.X, Round(Planet.Graphic.Position.Y) - GetMapCenter.Y);
@@ -2876,7 +3254,8 @@ begin
     begin
       Offset := (GraphBuf.Width shr 1) - ClientSize.X div 2;
       SetSize(Classes.Point(GraphBuf.Width, GraphBuf.Height));
-      SetPosition(Classes.Point(LocalPosition.X - Offset, LocalPosition.Y));
+      // Under the pause's line (p10-orders: orders in a pause show helps).
+      SetPosition(Classes.Point(LocalPosition.X - Offset, Max(LargeHelpTop, CoopPauseBottom)));
       SetImageKindX(ikxCenter);
       SetImageKindY(ikyCenter);
       Invalidate;
@@ -3001,6 +3380,11 @@ end;
 procedure TfStarMap.StartPendingTalk(Timer: PCallbackTimerGI; UserData: PtrInt);
 begin
   CancelCallbackTimer(Timer);
+  TalkWithPendingShip;
+end;
+
+procedure TfStarMap.TalkWithPendingShip;
+begin
   if (PendingTalkShip = nil) or (GetPlayer = nil) then
     Exit;
   // As a click on the ship in talk mode (MainPanelLeftButtonDown).
@@ -3134,6 +3518,8 @@ end;
 
 procedure TfStarMap.GalaxyClicked(Sender: TObjectGI);
 begin
+  if AfterFilm(sfaGalaxy, nil) then
+    Exit;
   if Galaxy.SpecialSimulationMode = 0 then
   begin
     MainPanel.NavigationLocked := True;
@@ -3155,6 +3541,11 @@ end;
 
 procedure TfStarMap.ShipClicked(Sender: TObjectGI);
 begin
+  if AfterFilm(sfaShip, ShipToInspect) then
+  begin
+    ShipToInspect := nil;
+    Exit;
+  end;
   if Galaxy.SpecialSimulationMode = 0 then
   begin
     MainPanel.NavigationLocked := True;
@@ -3191,11 +3582,15 @@ begin
   ScrollUpHeld := False;
   ScrollDownHeld := False;
   MinimapFrameCounter := 0;
-  ScannerSelectionActive := False;
-  TalkSelectionActive := False;
-  for Index := Low(SelectedWeapons) to High(SelectedWeapons) do
-    SelectedWeapons[Index] := False;
-  InterceptorSelectionActive := False;
+  if not KeepSelection then
+  begin
+    ScannerSelectionActive := False;
+    TalkSelectionActive := False;
+    for Index := Low(SelectedWeapons) to High(SelectedWeapons) do
+      SelectedWeapons[Index] := False;
+    InterceptorSelectionActive := False;
+  end;
+  KeepSelection := False;
   CustomSelectionActive := False;
   DisplayedObject := nil;
   CursorObject := nil;
@@ -3360,13 +3755,22 @@ begin
   end;
   AnimateSpacePanel(-1);
   CenterShipButton.DownCallback := nil;
+  if FilmActionTimer <> nil then
+  begin
+    CancelCallbackTimer(FilmActionTimer);
+    FilmActionTimer := nil;
+  end;
   CursorObject := nil;
-  ScannerSelectionActive := False;
-  TalkSelectionActive := False;
-  InterceptorSelectionActive := False;
+  // p10-orders: the next film takes orders too (OpenFilmOrders).
+  if not CoopIsNetworkClient or not CoopClockRuns then
+  begin
+    ScannerSelectionActive := False;
+    TalkSelectionActive := False;
+    InterceptorSelectionActive := False;
+    for Index := Low(SelectedWeapons) to High(SelectedWeapons) do
+      SelectedWeapons[Index] := False;
+  end;
   CustomSelectionActive := False;
-  for Index := Low(SelectedWeapons) to High(SelectedWeapons) do
-    SelectedWeapons[Index] := False;
   RefreshActionRanges;
   HideActionRanges;
   MainPanel.ClearMessageButtons;
@@ -3501,6 +3905,8 @@ begin
   if MainPanel.EndTurnButton.HitTest(Point) then
     Exit;
   if CoopClockCovers(Self, Point) then
+    Exit;
+  if FilmOrdersOpen and (GetByName('PM_Break') as TGraphButtonGI).HitTest(Point) then
     Exit;
   if MainPanel.MenuButton.HitTest(Point) then
     Exit;
@@ -3655,6 +4061,11 @@ begin
       and not InterceptorSelectionActive
       and not (CursorObject is TItem) then
   begin
+    if FilmOrdersOpen then
+    begin
+      ShowLargeHelp(LocalizedColorText('Help.Speed0'));
+      Exit;
+    end;
     SetCursorActive(False);
     DrawFrame;
     SetCursorActive(True);
@@ -3845,21 +4256,9 @@ begin
         end
         else
         begin
-          HideLargeHelp;
-          ScannerSelectionActive := False;
-          TalkSelectionActive := False;
-          HideActionRanges;
-          ShowObjectInfo(nil);
-          SoundManager.PlaySound('Sound.Scan');
-          SetCursorActive(False);
-          Present;
-          CaptureScreenBackground(True, 0);
-          SetCursorActive(True);
           ScanUnresolved := False;
-          ScannerTarget := CursorObject;
-          ScannerReturnScreenId := FormToId(Self);
-          RequestedScreenId := screenScanner;
-          RequestClose(1);
+          if not AfterFilm(sfaScan, Ship) then
+            OpenScanner(Ship);
         end;
       end
       else if GetPlayer = CursorObject then
@@ -3885,6 +4284,9 @@ begin
       if (PointDistance(GetPlayer.Position, (CursorObject as TShip).Position) <= GetPlayer.GetRadarRange)
           and (GetPlayer <> CursorObject)
           and not ((CursorObject is TKling) and (CursorObject as TKling).IsProgramActive(prgDisconnection)) then
+      if AfterFilm(sfaTalk, CursorObject as TShip) then
+        TalkUnresolved := False
+      else
       begin
         HideLargeHelp;
         TalkUnresolved := False;
@@ -4047,7 +4449,10 @@ begin
   begin
     if TalkSelectionActive then
     begin
-      if PointDistance(GetPlayer.Position, TerronShip.Position) <= GetPlayer.GetRadarRange then
+      if (PointDistance(GetPlayer.Position, TerronShip.Position) <= GetPlayer.GetRadarRange)
+          and AfterFilm(sfaTalk, TerronShip) then
+        TalkUnresolved := False
+      else if PointDistance(GetPlayer.Position, TerronShip.Position) <= GetPlayer.GetRadarRange then
       begin
         TalkShip := TerronShip;
         TalkScripted := False;
@@ -4332,6 +4737,12 @@ begin
         DeferredEndTurnTimer := nil;
       end;
       DeferredEndTurnTimer := ScheduleCallbackTimer(200, 200, DeferredEndTurn);
+    end
+    else if FilmOrdersOpen then
+    begin
+      GetPlayer.BuildOrderMovementPath(FullPathNodeLimit);
+      ClearPathOverlay(True);
+      BuildShipPathOverlay(GetPlayer, False, '');
     end;
   end;
 end;
@@ -4377,23 +4788,8 @@ begin
           begin
             if Ship.NoScan or GetPlayer.ScanLocked then
               ShowLargeHelp(LookupLocalizedTextByKey('Help.ScanImpossible'))
-            else
-            begin
-              HideLargeHelp;
-              ScannerSelectionActive := False;
-              TalkSelectionActive := False;
-              HideActionRanges;
-              ShowObjectInfo(nil);
-              SoundManager.PlaySound('Sound.Scan');
-              SetCursorActive(False);
-              Present;
-              CaptureScreenBackground(True, 0);
-              SetCursorActive(True);
-              ScannerTarget := CursorObject;
-              ScannerReturnScreenId := FormToId(Self);
-              RequestedScreenId := screenScanner;
-              RequestClose(1);
-            end;
+            else if not AfterFilm(sfaScan, Ship) then
+              OpenScanner(Ship);
           end
           else if CursorObject = GetPlayer then
           begin
@@ -4420,7 +4816,7 @@ begin
           begin
             if Ship.NoTalk or GetPlayer.TalkLocked then
               ShowLargeHelp(LookupLocalizedTextByKey('Help.TalkImpossible'))
-            else
+            else if not AfterFilm(sfaTalk, Ship) then
             begin
               HideLargeHelp;
               TalkShip := Ship;
@@ -4613,7 +5009,7 @@ begin
     end
     else if Key = Ord('B') then
     begin
-      if (GetPlayer <> nil) and (GetPlayer.GetHull.CapitalShip > 0) then
+      if (Mode = smmOrders) and (GetPlayer <> nil) and (GetPlayer.GetHull.CapitalShip > 0) then
       begin
         Galaxy.CheckIntegrityChecksum(401);
         GetPlayer.EnterRuinsMode(0);
@@ -4673,7 +5069,7 @@ begin
       OpenFilmHistoryClicked(nil)
     else if Key = Ord('W') then
       ToggleWeaponPanelClicked(nil)
-    else if (Key = Ord('F')) and (Mode = smmOrders) then
+    else if (Key = Ord('F')) and TakesOrders then
     begin
       CanAfterburn :=
           (GetPlayer.GetSlotCount(sskAfterburner) > 0) and GetPlayer.IsEquipmentUsable(GetPlayer.GetEngine) and GetPlayer.InNormalSpace;
@@ -6155,7 +6551,7 @@ end;
 
 procedure TfStarMap.AllWeaponsClicked(Sender: TObjectGI);
 begin
-  if Mode = smmOrders then
+  if TakesOrders then
   begin
     TalkSelectionActive := False;
     ScannerSelectionActive := False;
@@ -6166,6 +6562,7 @@ begin
     RefreshActionRanges;
     RefreshWeaponButtons;
     UpdateActionCursor(False);
+    FilmOrdersGiven;
   end;
 end;
 
@@ -6173,7 +6570,7 @@ procedure TfStarMap.ScannerClicked(Sender: TObjectGI);
 var
   Index: Integer;
 begin
-  if Mode = smmOrders then
+  if TakesOrders then
   begin
     TalkSelectionActive := False;
     for Index := Low(SelectedWeapons) to High(SelectedWeapons) do
@@ -6197,7 +6594,7 @@ var
 begin
   if Galaxy.SpecialSimulationMode <> 0 then
     Exit;
-  if Mode = smmOrders then
+  if TakesOrders then
   begin
     ScannerSelectionActive := False;
     for Index := Low(SelectedWeapons) to High(SelectedWeapons) do
@@ -6218,7 +6615,7 @@ procedure TfStarMap.SelectInterceptorTarget;
 var
   Index: Integer;
 begin
-  if (Mode = smmOrders)
+  if TakesOrders
       and (GetPlayer <> nil)
       and GetPlayer.GetHull.InterceptorsEnabled
       and (GetPlayer.GetHull.Energy >= GetPlayer.GetInterceptorEnergyCost) then
@@ -6257,7 +6654,7 @@ end;
 
 procedure TfStarMap.ToggleWeaponPanelClicked(Sender: TObjectGI);
 begin
-  if Mode = smmOrders then
+  if TakesOrders then
   begin
     StarMapWeaponPanelOpen := not StarMapWeaponPanelOpen;
     if StarMapWeaponPanelOpen then
@@ -6282,7 +6679,7 @@ var
   Index: Integer;
   Weapon: TWeapon;
 begin
-  if Mode = smmOrders then
+  if TakesOrders then
   begin
     DisplayedObject := nil;
     Index := ExtractDigitsToIntW(Sender.ControlName);
@@ -6309,6 +6706,7 @@ begin
     RefreshActionRanges;
     RefreshWeaponButtons;
     UpdateActionCursor(False);
+    FilmOrdersGiven;
   end;
 end;
 
@@ -6399,6 +6797,13 @@ begin
       AnyWeapon := True;
       Break;
     end;
+  // During the film only the range of what is being chosen, around the ship at the day's end, where the
+  // orders begin; the radar on the small map stays the film's.
+  if FilmOrdersOpen and not AnyWeapon and not ScannerSelectionActive and not TalkSelectionActive and not InterceptorSelectionActive then
+  begin
+    HideActionRanges;
+    Exit;
+  end;
   RadarCenter := GetPlayer.Position;
   RadarRadius := GetPlayer.GetRadarRange;
   RadarColor := 0;
@@ -6565,6 +6970,8 @@ begin
     if SimpleCircle.Active <> MainVisible then
       SimpleCircle.SetActive(MainVisible);
   end;
+  if FilmOrdersOpen then
+    Exit;
   RadarChanged := False;
   if (SpaceProcess.RadarCenter.X <> RadarCenter.X) or (SpaceProcess.RadarCenter.Y <> RadarCenter.Y) then
   begin
@@ -6648,6 +7055,7 @@ begin
         Image.UserIndex := I;
         Image.MouseBlocking := True;
         ScaleSpaceMarker(Image, Round(Point.X - TargetPoint.X), Round(Point.Y - TargetPoint.Y));
+        AddFilmMarker(Image, Weapon.Target, TargetPoint);
         if Weapon.Target is TShip then
           if GetPlayer.CanResolveObjectWithScanner(Weapon.Target) and ((Weapon.GetDamageFlags * TargetDamageFlags) <> NoDamageFlags) then
           begin
@@ -6664,6 +7072,7 @@ begin
             Image.UserIndex := I;
             Image.MouseBlocking := True;
             ScaleSpaceMarker(Image, Round(BadgePoint.X - TargetPoint.X), Round(BadgePoint.Y - TargetPoint.Y));
+            AddFilmMarker(Image, Weapon.Target, TargetPoint);
           end;
       end;
   end;
@@ -6690,6 +7099,7 @@ begin
       Image.UserIndex := 0;
       Image.MouseBlocking := True;
       ScaleSpaceMarker(Image, Round(Point.X - Target.Position.X), Round(Point.Y - Target.Position.Y));
+      AddFilmMarker(Image, Target, Target.Position);
     end;
   end;
   if GetPlayer.PickupTargets <> nil then
@@ -6707,13 +7117,16 @@ begin
       Image.MouseBlocking := True;
       Image.RestartPlayback;
       ScaleSpaceMarker(Image, Round(-20 * SpaceMarkerScale), Round(20 * SpaceMarkerScale));
+      AddFilmMarker(Image, Item, Item.Position);
     end;
+  MoveFilmMarkers;
 end;
 
 procedure TfStarMap.ClearTargetMarkers;
 var
   NextControl, Control: TObjectGI;
 begin
+  FilmMarkers := nil;
   NextControl := MapControls.FirstChild;
   while NextControl <> nil do
   begin
@@ -7097,7 +7510,7 @@ var
   FollowMode: Integer;
   Ship: TShip;
 begin
-  if (Mode = smmOrders) and ((GetPlayer.Order = soFollowShip) or (GetPlayer.FollowTarget <> nil)) then
+  if TakesOrders and ((GetPlayer.Order = soFollowShip) or (GetPlayer.FollowTarget <> nil)) then
   begin
     ClearPathOverlay(True);
     if GetPlayer.FollowTarget <> nil then
@@ -7151,10 +7564,14 @@ begin
     end;
     Galaxy.PrimeIntegrityChecksum(90);
     BuildShipPathOverlay(GetPlayer, False, '');
+    FilmOrdersGiven;
   end;
 end;
 
 function GetTurnFilmFrameInterval(Activity: Cardinal): Integer;
+const
+  // The clock's highest speed.
+  FastFilmFrameMs = 8;
 begin
   if Activity = 0 then
     Result := 18
@@ -7175,6 +7592,9 @@ begin
   // A network game's films go at the session's speed (p10-clock), the same in a battle.
   else if CoopClockRuns then
     Result := CoopClockFrameMs;
+  // p10-orders: a screen waits for the film's end.
+  if (StarMapScreen <> nil) and (StarMapScreen.FilmAction <> sfaNone) then
+    Result := Min(Result, FastFilmFrameMs);
 end;
 
 procedure TfStarMap.StartTurnFilm;
@@ -7243,10 +7663,19 @@ begin
     SetCursorByName('Main');
   if CenterShipButton.IsHovered then
     CenterFilmShipMouseEnter(nil);
+  StandingTurn := -1;
+  if FilmCanTakeOrders then
+    OpenFilmOrders
+  else
+  begin
+    FilmAction := sfaNone;
+    KeepSelection := False;
+  end;
 end;
 
 procedure TfStarMap.StopTurnFilm(StopTurnProcessing: Boolean);
 begin
+  CloseFilmOrders;
   CoopReplayingFilm := False;
   if CoopDepartureReplay then
   begin
@@ -7284,7 +7713,14 @@ var
   Index: Integer;
   Request: PScriptABRequest;
 begin
-  if GetPlayer.Order = soJumpHole then
+  // A co-op server has nobody to play an arcade: the guest plays it on its copy, and the scripts have seen
+  // its ranger at the hole already (TGalaxy.RunHoleEntryScripts). The server flies it through.
+  if CoopUnattended and (GetPlayer.Order = soJumpHole) then
+  begin
+    ArcadeBattleScreen.SelectedMapName := '';
+    RequestedScreenId := screenJump;
+  end
+  else if GetPlayer.Order = soJumpHole then
   begin
     if GetPlayer.OrderTarget is THole then
       ArcadeBattleScreen.SelectedMapName := (GetPlayer.OrderTarget as THole).ArcadeMapName
@@ -7451,15 +7887,24 @@ begin
         if CoopNextDayComing then
           Exit;
         NetworkDeparture := CoopDepartureReplay;
+        KeepSelection := FilmOrdersOpen;
         StopTurnFilm(True);
         CoopNetworkFilmFinished;
         NetworkTarget := PlayerScreen(GetPlayer);
+        AnimateSpacePanelOnResume := not KeepSelection;
+        if CoopArcadeDue or CoopTerronBattleDue or (NetworkTarget <> screenStarMap) or NetworkDeparture then
+        begin
+          KeepSelection := False;
+          FilmAction := sfaNone;
+        end;
         if CoopArcadeDue then
         begin
           // The ranger went into a black hole during the day (p5-arcade): its arcade is played
           // here, as after the film of a hole in single play; the host flies it through. A script's
           // arcade the host's day asked for at its entry takes its place (TfAB.OnOpen), and returns
           // here.
+          LogGameMessage(gllInfo, 'net', WideFormat('%s is in the black hole %d on day %d: its arcade opens',
+              [GetPlayer.Name, (GetPlayer.OrderTarget as THole).Id, Galaxy.CurrentTurn]));
           ArcadeBattleScreen.SelectedMapName := (GetPlayer.OrderTarget as THole).ArcadeMapName;
           ScriptArcadeReturnScreenId := Ord(screenStarMap);
           RequestedScreenId := screenArcadeBattle;
@@ -7483,7 +7928,6 @@ begin
           FinishPipelinedFilm
         else if (NetworkTarget = screenStarMap) and not NetworkDeparture then
         begin
-          AnimateSpacePanelOnResume := True;
           StartOrderMode;
           // A long flight (checklist p4-autotravel), and with standing orders (p10-standing) any
           // day in space: the turn ends by itself, as the film of the next day would follow in the
@@ -7680,10 +8124,12 @@ var
 begin
   // p10-clock: a pause stops the film where it is (the first frame, Timer = nil, puts the ships in
   // place). A server's own film, which nobody sees, runs on.
-  if (Timer <> nil) and CoopFilmHeld and not CoopServerMode then
+  if (Timer <> nil) and CoopFilmHeld and not CoopServerMode and (FilmAction = sfaNone) then
     Exit;
   SendOrdersInFilm;
   ProcessTurnFilm;
+  if FilmOrdersOpen then
+    MoveFilmMarkers;
   // Another speed was chosen during the film.
   if CoopClockRuns and (FilmFrameTimer <> nil) and (Mode = smmTurnFilm) and (SecondaryFilm <> nil) then
   begin
@@ -7761,18 +8207,10 @@ end;
 
 procedure TfStarMap.BreakTurnClicked(Sender: TObjectGI);
 begin
-  // p10-clock: the button pauses the film and lets it go on; its right button or Shift+Space
-  // (CoopClockPanel, Sender = nil) stops the ranger for orders at the film's end, until orders can
-  // be given at any time (p10-orders).
+  // p10-clock: the button pauses the film and lets it go on; orders are given at any time (p10-orders).
   if CoopClockRuns then
   begin
-    if Sender <> nil then
-      CoopSetPaused(not CoopClockPaused)
-    else if not BreakRequested then
-    begin
-      BreakRequested := True;
-      ShowLargeHelp(LookupLocalizedTextByKey('Help.MoveBreak'));
-    end;
+    CoopSetPaused(not CoopClockPaused);
     Exit;
   end;
   ShowLargeHelp(LookupLocalizedTextByKey('Help.MoveBreak'));
@@ -7954,6 +8392,17 @@ begin
       Obj := FindFilmObjectAtCursor(ObjectId);
       ShowFilmObjectInfo(Obj, ObjectId);
     end;
+  end;
+  if FilmOrdersOpen and not MainPanel.NavigationLocked then
+  begin
+    RefreshActionRanges;
+    if GamePointerAllowsEdgeScroll and not PtInRect(ScrollInteriorRect, Point) then
+    begin
+      if not IsCursorImageSelected('Scroll') then
+        SetCursorByName('Scroll');
+    end
+    else
+      UpdateActionCursor(False);
   end;
 end;
 

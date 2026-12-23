@@ -1462,3 +1462,24 @@ The player's answers to stage 10's open questions, and the approach chosen with 
 - Only a server knows the enemies' targets in every ranger's star before the day. A host with a ranger of its
   own learns of an attack in another star a day later; the lobby always starts a server.
 - `--coop-no-auto-pause` is for tests of the clock itself; chance hails are then declined at once.
+
+## 2026-12-23: Orders at any time (p10-orders, step 10.7)
+
+- During the day's film and in a pause a guest gives orders on the star map as between two films: clicks,
+  the weapon panel, the keys. The route shows at once and the ship follows it from the next day. The guest's
+  galaxy is already the one at the film's end, so the route, ranges and "out of range" are of that moment:
+  the route starts where the ship will be, not where the film shows it now. Marks on targets go with the film.
+- Orders given in the last half second, after the turn's have gone, are sent again. They count for this day
+  while the server has not begun it, else they go over to the next one. Nothing the player clicked is lost.
+- The original's break (the button's right button, Shift+Space) is gone, as planned in 10.3: there is
+  nothing left to stop the ship for.
+- A screen or a talk asked for during a film (ship, galaxy map, rating, journal, menu, film history, scan,
+  talk) opens at the film's end, since it shows and changes the galaxy of that moment. This player's film then
+  runs on at the highest speed, also in a pause; everyone else's film and the pause stay as they are. The day
+  waits until the screen is left, and then the turn ends by itself. The exception to "films cannot be
+  skipped" gains the player nothing: the next day still waits.
+- A chosen weapon or mode stays chosen from day to day, so a target can be aimed at across two films.
+- The first day in space after a take-off still stops for orders: it has no film to give them in.
+- Items to pick up are part of the orders now. Before, a guest's cargo hook never worked in space.
+- Only guests with standing orders. Single play, hot-seat, a host with a ranger of its own and the
+  tests with `--coop-hold-orders` keep films without orders, and the original's break.

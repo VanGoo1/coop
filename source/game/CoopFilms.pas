@@ -89,8 +89,9 @@ begin
     if FilmOfStar(Film, Star) and (not Departure or (Star.CoopTurnFilmViewer = Human)) then
       Exit(Film);
   end;
-  // The host's star: the film the host has just watched.
-  if not Departure and FilmOfStar(SecondaryFilm, Star) then
+  // The host's star: the film the host has just watched. On a server also its active human's departure,
+  // which that film follows (p10-orders: a guest's arcade of a black hole opens after it).
+  if (not Departure or (CoopUnattended and (Human = GetPlayer))) and FilmOfStar(SecondaryFilm, Star) then
     Exit(SecondaryFilm);
   // Not watched: the server's active human took off, its screen is still the planet's or station's and no
   // star map took the film (p10-screens: another guest in space needs it to end its turn).

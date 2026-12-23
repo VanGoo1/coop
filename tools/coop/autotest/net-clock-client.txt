@@ -71,20 +71,25 @@ click PM_Break                             # and play
 waitfor net:paused == 0 timeout=5
 assert net:standingstops == 0
 waitfor net:filmstep <= 60 timeout=60
-rclick PM_Break                            # stop for orders at the film's end
-waitfor net:standingstops == 1 timeout=60
+click PM_Ship                              # a screen at the film's end holds the day
+waitfor screen=ship timeout=60
 waitfor idle
+assert net:standingstops == 1
 set d day
-key PAUSE                                  # a pause at the orders
+waitfor net:timer >= 1 timeout=30          # it runs: guest B's film has ended and it is ready
+key PAUSE                                  # a pause on its screen
 waitfor net:paused == 1 timeout=5
 set t net:timer
-assert net:timer >= 1                      # it runs: guest B is ready
+assert net:timer >= 1
 wait 1500
 assert net:timer == $t                     # and stands still in the pause
 assert day == $d
 shot client-orders-paused
 assert net:speed == 5                      # guest B chose it over its wait for the orders
-key SPACE                                  # End Turn, and the pause is lifted
+key ESC                                    # its turn goes on, the next film stands in the pause
+waitfor screen=starmap
+wait 1500
+key SPACE
 waitfor net:paused == 0 timeout=5
 set e day + 2
 waitfor day >= $e timeout=60

@@ -19,10 +19,11 @@ click PM_EndTurn                           # no order: it stands still, its turn
 waitfor net:autotravel >= 3 timeout=300    # standing still, the turns end by themselves
 assert net:standingstops == 0
 set f net:films
-waitfor net:films > $f timeout=120         # a new film: break it off
-rclick PM_Break                             # p10-clock: the left button pauses
+waitfor net:films > $f timeout=120         # a new film: a screen after it
+click PM_Ship
 set g net:films
 waitfor net:filmsdone >= $g timeout=120
+waitfor screen=ship timeout=30
 wait 2000
 set a net:autotravel
 set d day
@@ -32,7 +33,7 @@ shot client-held
 wait 4000
 assert net:autotravel == $a                # held for the orders
 assert day == $d                           # the day waits for it
-click PM_EndTurn                           # standing orders again
+key ESC                                    # back on the map: standing orders again
 set b $a + 2
 waitfor net:autotravel >= $b timeout=120
 assert docked 1 == 0

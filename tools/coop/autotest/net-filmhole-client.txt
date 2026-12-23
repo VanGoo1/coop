@@ -1,0 +1,34 @@
+# p10-orders, guest A (human 1): ordered into the test black hole during a film; its arcade opens at the end of
+# the film that takes it in, though the film asked for it before its end too (the orders of p10-pipeline).
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 1
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+set s0 star 1
+click PM_EndTurn
+click CoopSpeed5
+waitfor net:filmopen == 1 timeout=60
+hole
+waitfor net:standingstops == 1 timeout=60  # the game's tip on black holes, shown once, stops the flight
+endturns screen=arcade timeout=300
+waitfor idle timeout=300
+assert hyper 1 == 1
+assert net:standingstops == 1
+cheat arcadeexit 40
+waitfor screen=starmap timeout=300
+waitfor hyper 1 == 0 timeout=300
+assert star 1 != $s0
+assert hull 1 <= 40
+waitfor idle                                # the day it came out has no film: it stops for orders
+click PM_EndTurn
+waitfor net:filmopen == 1 timeout=60       # out of the hole orders are taken again
+assert net:mismatched == 0
+assert net:refused == 0
+click CoopSpeed3
+end

@@ -424,6 +424,12 @@ function CoopNextDayComing: Boolean;
 procedure CoopNoteFilmEnd;
 // Asks the host to give back the orders sent, if that is still possible.
 function CoopTakeOrdersBack: Boolean;
+// p10-orders: the player gave its ranger orders during a day's film. If the turn's orders have gone, the
+// host gets the new ones, which count while the day has not begun; if it has, they go over to the next
+// day's copy when it loads.
+procedure CoopOrdersGiven;
+// This day's orders have gone to the host and it has not given them back.
+function CoopOrdersOut: Boolean;
 // Client: its flight goes on, and the star map ends the turn by itself (checklist p4-autotravel).
 procedure CoopNoteAutoTravel;
 // Client (p10-standing): its turn did not end by itself after a film in space (a break,
@@ -923,6 +929,17 @@ var
   StandingStops: Integer;
   // Client (p10-standing): CoopLastOrdersDocked.
   LastOrdersDocked: Boolean = False;
+  // Client (p10-orders): the orders sent last and those the player gave last, until the host has them;
+  // answers awaited; orders on their way to the next day's copy, and their star.
+  SentOrders: TBufEC = nil;
+  GivenOrders: TBufEC = nil;
+  CarriedOrders: TBufEC = nil;
+  CarriedStarId: Cardinal = 0;
+  OrdersAwaited: Integer = 0;
+  LastOrdersTaken: Boolean = False;
+  OrdersResent, OrdersCarried: Integer;
+  // Host: orders a guest changed before the day began.
+  OrdersReplaced: Integer;
   // Client: the sequence numbers of the dialogue traces sent and not answered yet, and the traces
   // the host did.
   DialogueSequences: array of Cardinal;
@@ -3927,11 +3944,13 @@ begin
   end;
 end;
 
-// The first submission commits the orders for this day. A duplicate only gets its ack.
+// The orders for this day. The same ones again only get their ack; changed ones (p10-orders: given
+// during the film, after the turn's orders went) take their place until the day begins.
 procedure HostOrders(Peer: TCoopPeer; Payload: TBufEC);
 var
   Turn, ForTurn, Size: Integer;
   Human: TPlayer;
+  Crc: Cardinal;
 begin
   Turn := Payload.GetInt32;
   Human := PeerHuman(Peer);
@@ -3951,12 +3970,19 @@ begin
     SendOrdersTaken(Peer, Turn, False, 'too late', -1);
     Exit;
   end;
+  Size := Payload.DataSize - Payload.Position;
+  Crc := Payload.ComputeCrc32Range(Payload.Position, Payload.DataSize);
   if (Peer.OrdersTurn = ForTurn) and (Peer.OrdersFrom = Turn) then
   begin
-    SendOrdersTaken(Peer, Turn, True, '', ForTurn);
-    Exit;
+    if (Crc = Peer.OrdersCrc) or (DayStartedTurn = ForTurn) then
+    begin
+      SendOrdersTaken(Peer, Turn, Crc = Peer.OrdersCrc, 'the day has started', ForTurn);
+      Exit;
+    end;
+    Inc(OrdersReplaced);
+    LogGameMessage(gllInfo, 'net', WideFormat('%s changes the orders for day %d', [Human.Name, ForTurn]));
   end;
-  Size := Payload.DataSize - Payload.Position;
+  Peer.OrdersCrc := Crc;
   FreeAndNil(Peer.Orders);
   Peer.Orders := TBufEC.Create;
   Peer.Orders.SetSize(Size);
@@ -5880,8 +5906,54 @@ begin
         and not TalkSessionOpen and (LocalParked = ParkNone);
 end;
 
+// p10-orders: what the player ordered too late for this day goes over to the next day's copy.
+procedure CarryOrders;
+begin
+  FreeAndNil(CarriedOrders);
+  if (GivenOrders <> nil) and CoopStandingOrders and (Galaxy <> nil) and (GetPlayer <> nil)
+      and (PendingTurn = Galaxy.CurrentTurn + 1) and GetPlayer.InNormalSpace and (GetPlayer.CurrentStar <> nil) then
+  begin
+    CarriedOrders := GivenOrders;
+    CarriedStarId := GetPlayer.CurrentStar.Id;
+    GivenOrders := nil;
+  end;
+  FreeAndNil(GivenOrders);
+  FreeAndNil(SentOrders);
+end;
+
+// Loader thread, after SelectOwnRanger.
+procedure TakeCarriedOrders;
+var
+  Text: UnicodeString;
+  Aimed: Integer;
+begin
+  if CarriedOrders = nil then
+    Exit;
+  try
+    if (GetPlayer = nil) or not GetPlayer.InNormalSpace or (GetPlayer.CurrentStar = nil)
+        or (GetPlayer.CurrentStar.Id <> CarriedStarId) or (GetPlayer.TimeDebt > 0) then
+      Exit;
+    CarriedOrders.SetPosition(0);
+    if ApplyHumanOrders(GetPlayer, CarriedOrders, Text, Aimed, True) then
+    begin
+      Inc(OrdersCarried);
+      LogGameMessage(gllInfo, 'net', WideFormat('Orders of %s given too late for day %d go over to day %d: %s',
+          [GetPlayer.Name, Galaxy.CurrentTurn - 1, Galaxy.CurrentTurn, Text]));
+      // Until they go with this day's.
+      GivenOrders := CarriedOrders;
+      CarriedOrders := nil;
+    end
+    else
+      LogGameMessage(gllInfo, 'net', WideFormat('Orders of %s given on day %d cannot go over: %s',
+          [GetPlayer.Name, Galaxy.CurrentTurn - 1, Text]));
+  finally
+    FreeAndNil(CarriedOrders);
+  end;
+end;
+
 procedure ApplyPending;
 begin
+  CarryOrders;
   LoadingFromPlace := 0;
   if (Galaxy <> nil) and (GetPlayer <> nil) and DockedApart(GetPlayer) then
     LoadingFromPlace := CoopPlaceKey(GetPlayer);
@@ -5951,9 +6023,68 @@ const
 
 procedure TakeAck; forward;
 
-procedure SubmitOrders;
+function SameBytes(A, B: TBufEC): Boolean;
+begin
+  Result := (A <> nil) and (B <> nil) and (A.DataSize = B.DataSize)
+      and ((A.DataSize = 0) or CompareMem(A.Data, B.Data, A.DataSize));
+end;
+
+function OwnOrders: TBufEC;
+begin
+  Result := TBufEC.Create;
+  WriteHumanOrders(GetPlayer, Result);
+end;
+
+// The player's orders go to the host; SentOrders and GivenOrders are them until it answers.
+procedure SendOwnOrders;
 var
   Payload: TBufEC;
+begin
+  FreeAndNil(SentOrders);
+  FreeAndNil(GivenOrders);
+  SentOrders := OwnOrders;
+  GivenOrders := OwnOrders;
+  Payload := TBufEC.Create;
+  try
+    Payload.AddInt32(Galaxy.CurrentTurn);
+    Payload.AddBytes(SentOrders.Data, SentOrders.DataSize);
+    Server.Send(cmOrders, Payload);
+  finally
+    Payload.Free;
+  end;
+  Inc(OrdersAwaited);
+  OrdersUnanswered := True;
+end;
+
+function CoopOrdersOut: Boolean;
+begin
+  Result := (Galaxy <> nil) and (SubmittedTurn = Galaxy.CurrentTurn);
+end;
+
+procedure CoopOrdersGiven;
+begin
+  if (CoopRole <> crClient) or not CoopStandingOrders or (Galaxy = nil) or (GetPlayer = nil)
+      or not GetPlayer.InNormalSpace then
+    Exit;
+  FreeAndNil(GivenOrders);
+  GivenOrders := OwnOrders;
+  if not CoopOrdersOut then
+    Exit;
+  if SameBytes(GivenOrders, SentOrders) then
+  begin
+    if (OrdersAwaited = 0) and LastOrdersTaken then
+      FreeAndNil(GivenOrders);
+    Exit;
+  end;
+  // The next day is here, or is asked back: no use to send them.
+  if (Pending <> nil) or (Loading <> nil) or (Server = nil) or Server.IsClosed or HostLost or (WithdrawTurn >= 0) then
+    Exit;
+  Inc(OrdersResent);
+  LogGameMessage(gllInfo, 'net', WideFormat('%s changes the orders for day %d after they went', [GetPlayer.Name, Galaxy.CurrentTurn]));
+  SendOwnOrders;
+end;
+
+procedure SubmitOrders;
 begin
   TakeAck;
   // What came while the ranger stood here is from before these orders.
@@ -5962,17 +6093,9 @@ begin
   DayWanted := False;
   FlushDialogTrace;
   CoopSendShipLayout;
-  Payload := TBufEC.Create;
-  try
-    Payload.AddInt32(Galaxy.CurrentTurn);
-    WriteHumanOrders(GetPlayer, Payload);
-    Server.Send(cmOrders, Payload);
-    LastOrdersDocked := (GetPlayer.CurrentPlanet <> nil) or (GetPlayer.DockedTo <> nil);
-  finally
-    Payload.Free;
-  end;
+  SendOwnOrders;
+  LastOrdersDocked := (GetPlayer.CurrentPlanet <> nil) or (GetPlayer.DockedTo <> nil);
   SubmittedTurn := Galaxy.CurrentTurn;
-  OrdersUnanswered := True;
   OrdersForTurn := -1;
   Inc(OrdersSent);
   LogGameMessage(gllInfo, 'net', WideFormat('Orders of %s for day %d sent', [GetPlayer.Name, Galaxy.CurrentTurn]));
@@ -6630,9 +6753,7 @@ begin
   if (Hole = ArcadeHoleId)
       or ((Pos('SkipAB', THole(GetPlayer.OrderTarget).ArcadeMapName) = 1) and (LocalArcadeRequest = nil)) then
     Exit;
-  ArcadeHoleId := Hole;
-  LogGameMessage(gllInfo, 'net', WideFormat('%s is in the black hole %d on day %d: its arcade opens',
-      [GetPlayer.Name, Hole, Galaxy.CurrentTurn]));
+  // CoopArcadeStarted notes the hole: asking changes nothing (the film asks before its end too).
   Result := True;
 end;
 
@@ -6805,7 +6926,19 @@ begin
   Turn := Payload.GetInt32;
   Taken := Payload.GetByte <> 0;
   Text := Payload.ReadWideString;
-  OrdersUnanswered := False;
+  if OrdersAwaited > 0 then
+    Dec(OrdersAwaited);
+  OrdersUnanswered := OrdersAwaited > 0;
+  LastOrdersTaken := Taken;
+  // Given during the film after the turn's orders went (p10-orders), too late: the first ones count, and
+  // these go over to the next day.
+  if not Taken and (Galaxy <> nil) and (GetPlayer <> nil) and GetPlayer.InNormalSpace and (FilmOrdersTurn = Turn) then
+  begin
+    LogGameMessage(gllInfo, 'net', WideFormat('The changed orders came too late for day %d: %s', [Turn, Text]));
+    Exit;
+  end;
+  if Taken and (OrdersAwaited = 0) and SameBytes(GivenOrders, SentOrders) then
+    FreeAndNil(GivenOrders);
   OrdersForTurn := -1;
   if Taken then
     OrdersForTurn := Payload.GetInt32;
@@ -7064,6 +7197,7 @@ begin
       FindStateDiffs;
     end;
     SelectOwnRanger;
+    TakeCarriedOrders;
     TakeLoadedFilm;
     InterLockedExchange(AckReady, 1);
   finally
@@ -7543,6 +7677,7 @@ begin
               Slot := -1;
               CommandsOut := 0;
               OrdersUnanswered := False;
+              OrdersAwaited := 0;
               OrdersForTurn := -1;
               DayWanted := False;
               NewestDay := -1;
@@ -8491,6 +8626,10 @@ begin
   DayWanted := False;
   CommandsOut := 0;
   OrdersUnanswered := False;
+  OrdersAwaited := 0;
+  FreeAndNil(SentOrders);
+  FreeAndNil(GivenOrders);
+  FreeAndNil(CarriedOrders);
   OrdersForTurn := -1;
   LoadingFromPlace := 0;
   ReturnScreenId := screenNone;
@@ -8873,6 +9012,29 @@ begin
   // p10-pipeline
   else if Name = 'filmorders' then
     Value := FilmOrders
+  // p10-orders: orders given during a film that went again after the turn's (host: those that took their
+  // place), that went over to the next day; the film takes orders; its route is on the map; the
+  // screen asked for during it (0 none).
+  else if Name = 'resent' then
+  begin
+    if CoopRole = crHost then
+      Value := OrdersReplaced
+    else
+      Value := OrdersResent;
+  end
+  // The next day's galaxy is here and waits for the film's end.
+  else if Name = 'nextday' then
+    Value := Ord(CoopNextDayHeld)
+  else if Name = 'orderswait' then
+    Value := OrdersAwaited
+  else if Name = 'carried' then
+    Value := OrdersCarried
+  else if Name = 'filmopen' then
+    Value := Ord(StarMapScreen.FilmOrdersOpen)
+  else if Name = 'route' then
+    Value := StarMapScreen.RouteLength
+  else if Name = 'afterfilm' then
+    Value := Ord(StarMapScreen.FilmAction)
   else if Name = 'helddays' then
     Value := HeldDays
   else if Name = 'filmgap' then

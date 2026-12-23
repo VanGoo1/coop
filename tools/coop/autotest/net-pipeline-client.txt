@@ -1,6 +1,6 @@
 # p10-pipeline, guest A (human 1): in space its turns end half a second before the film's end, the
 # next day comes during the film and is held, and its film follows at once. A pause with the next day
-# already here holds it; a break after the orders went stops the ship a film later; at speed 5 the
+# already here holds it; a screen asked for after the orders went opens a film later; at speed 5 the
 # films still follow each other.
 waitfor net:connected == 1 timeout=180
 waitfor net:applied >= 1 timeout=400
@@ -31,14 +31,16 @@ key SPACE
 waitfor net:paused == 0 timeout=5
 waitfor day > $d timeout=20
 set o net:filmorders
-waitfor net:filmorders > $o timeout=60     # the orders have just gone: a break
-rclick PM_Break
-waitfor net:standingstops == 1 timeout=60
+waitfor net:filmorders > $o timeout=60     # the orders have just gone: a screen
+click PM_Ship
+waitfor screen=ship timeout=60
 waitfor idle
+assert net:standingstops == 1
 set d day
 wait 3000
 assert day == $d
-click PM_EndTurn
+key ESC                                    # and the turn goes on by itself
+waitfor day > $d timeout=60
 click CoopSpeed5
 waitfor net:speed == 5 timeout=10
 set h net:helddays + 10

@@ -115,8 +115,9 @@ const
     '    AlertCaptured=<Ranger>: доминаторы захватили планету <Name>' + #13#10 +
     '    AlertBroken=<Ranger>: сломалось оборудование' + #13#10 +
     '    AlertHull=<Ranger>: корпус ниже 25%' + #13#10 +
-    '    ClockPauseHelp=Пауза (Space). Приказы в конце дня: Shift+Space' + #13#10 +
+    '    ClockPauseHelp=Пауза (Space)' + #13#10 +
     '    ClockResumeHelp=Продолжить (Space)' + #13#10 +
+    '    AfterFilm=Откроется в конце дня.' + #13#10 +
     '    ClockSpeedHelp=Скорость игры' + #13#10 +
     '    TableOffline=нет связи' + #13#10 +
     '    TableFree=свободен' + #13#10 +
@@ -293,8 +294,9 @@ const
     '    AlertCaptured=<Ranger>: the Dominators took planet <Name>' + #13#10 +
     '    AlertBroken=<Ranger>: equipment broke down' + #13#10 +
     '    AlertHull=<Ranger>: hull below 25%' + #13#10 +
-    '    ClockPauseHelp=Pause (Space). Orders at the day''s end: Shift+Space' + #13#10 +
+    '    ClockPauseHelp=Pause (Space)' + #13#10 +
     '    ClockResumeHelp=Resume (Space)' + #13#10 +
+    '    AfterFilm=It will open at the end of the day.' + #13#10 +
     '    ClockSpeedHelp=Game speed' + #13#10 +
     '    TableOffline=no link' + #13#10 +
     '    TableFree=free' + #13#10 +
