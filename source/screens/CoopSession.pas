@@ -671,8 +671,7 @@ const
   // What stops the clock by itself (p10-stops).
   akAttack = 0;
   akHail = 1;
-  akArrival = 2;
-  akIdle = 3;
+  akIdle = 3;       // 2 was an arrival, which stops nothing since 2026-12-23
   akCaptured = 4;
   akBroken = 5;
   akHull = 6;
@@ -2949,7 +2948,7 @@ function SlotRangerName(Index: Integer): UnicodeString; forward;
 
 function AlertText(const Alert: TCoopAlert): UnicodeString;
 const
-  Keys: array[akAttack..akHull] of UnicodeString = ('Attack', 'Hail', 'Arrival', 'Idle', 'Captured', 'Broken', 'Hull');
+  Keys: array[akAttack..akHull] of UnicodeString = ('Attack', 'Hail', '', 'Idle', 'Captured', 'Broken', 'Hull');
 begin
   Result := LocalizedText('Coop.Alert' + Keys[Min(Alert.Kind, akHull)]);
   Result := UnicodeStringReplace(Result, '<Ranger>', SlotRangerName(Alert.Slot), []);
@@ -3494,18 +3493,9 @@ begin
       end;
       if DayStart[I].Turn = Galaxy.CurrentTurn - 1 then
       begin
-        if (DayStart[I].Place = 0) and (CoopPlaceKey(Human) <> 0) then
-        begin
-          if Human.CurrentPlanet <> nil then
-            Add(akArrival, Human.CurrentPlanet.Name)
-          else if Human.DockedTo <> nil then
-            Add(akArrival, Human.DockedTo.GetFullName(' '));
-        end
-        else if (DayStart[I].Place = 0) and Human.InNormalSpace and (Human.CurrentStar <> nil)
-            and (not DayStart[I].Flying or (DayStart[I].Star <> Human.CurrentStar.Id)) then
-          Add(akArrival, Human.CurrentStar.Name)
-        else if DayStart[I].Flying and DayStart[I].Ordered and Human.InNormalSpace
-            and not HasFlightOrder(Human) then
+        // An arrival (landed, docked, another star) is no reason to stop everybody.
+        if DayStart[I].Flying and DayStart[I].Ordered and Human.InNormalSpace and (Human.CurrentStar <> nil)
+            and (DayStart[I].Star = Human.CurrentStar.Id) and not HasFlightOrder(Human) then
           Add(akIdle, '');
         if (DayStart[I].Place <> 0) and PlaceCaptured(Human) and (CapturedPlace[I] <> CoopPlaceKey(Human)) then
           Add(akCaptured, Human.CurrentPlanet.Name);
@@ -9082,8 +9072,6 @@ begin
     Value := AlertsMade[akAttack]
   else if Name = 'alerthail' then
     Value := AlertsMade[akHail]
-  else if Name = 'alertarrival' then
-    Value := AlertsMade[akArrival]
   else if Name = 'alertidle' then
     Value := AlertsMade[akIdle]
   else if Name = 'alertcaptured' then

@@ -19,7 +19,6 @@ wait 2500
 assert day == $d
 assert net:autopaused == 1
 waitfor planet 1 != 0 timeout=900
-waitfor net:alertarrival >= 1 timeout=60
 wait 3000
 cheat dominate 1
 waitfor net:alertcaptured >= 1 timeout=300

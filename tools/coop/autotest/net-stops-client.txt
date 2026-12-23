@@ -1,7 +1,7 @@
 # p10-stops, guest A (human 1): takes off among hostile pirates. When one takes a guest as its target, the
 # day's film plays to its end and the clock stops for everybody, before the first shot. A lifts the
-# pause; the same fight does not stop the days again. Then it lands (an arrival stops the clock,
-# guest B lifts it) and stays; the Klissans take the planet, the clock stops, it goes up to orbit.
+# pause; the same fight does not stop the days again. Then it lands (no pause: net-arrival-*.txt)
+# and stays; the Klissans take the planet, the clock stops, it goes up to orbit.
 waitfor net:connected == 1 timeout=180
 waitfor net:applied >= 1 timeout=400
 waitfor idle

@@ -1,0 +1,20 @@
+# p12-arrival, guest A (human 1): takes off and jumps to the next star (the test Terron's), then stands there.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 1
+set s0 star 1
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+terron
+endturns star 1 != $s0 && hyper 1 == 0 timeout=900
+set d day
+endturns day >= $d + 4 timeout=300
+shot client-other-star
+assert net:alertidle == 0
+assert net:mismatched == 0
+end

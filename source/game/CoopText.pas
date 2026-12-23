@@ -143,7 +143,6 @@ const
     '    ClockPaused=Пауза' + #13#10 +
     '    AlertAttack=<Ranger>: нападает <Name>' + #13#10 +
     '    AlertHail=<Ranger>: на связи <Name>' + #13#10 +
-    '    AlertArrival=<Ranger>: прибытие, <Name>' + #13#10 +
     '    AlertIdle=<Ranger>: приказ выполнен' + #13#10 +
     '    AlertCaptured=<Ranger>: доминаторы захватили планету <Name>' + #13#10 +
     '    AlertBroken=<Ranger>: сломалось оборудование' + #13#10 +
@@ -355,7 +354,6 @@ const
     '    ClockPaused=Paused' + #13#10 +
     '    AlertAttack=<Ranger>: attacked by <Name>' + #13#10 +
     '    AlertHail=<Ranger>: hailed by <Name>' + #13#10 +
-    '    AlertArrival=<Ranger>: arrived, <Name>' + #13#10 +
     '    AlertIdle=<Ranger>: order carried out' + #13#10 +
     '    AlertCaptured=<Ranger>: the Dominators took planet <Name>' + #13#10 +
     '    AlertBroken=<Ranger>: equipment broke down' + #13#10 +

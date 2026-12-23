@@ -1450,7 +1450,7 @@ The player's answers to stage 10's open questions, and the approach chosen with 
   about and what happened. Anyone lifts it (Space, End Turn); the turns then end by themselves.
   For a second after somebody else lifted it the pause button does nothing: two players often press at once.
 - What pauses: an enemy has taken a ranger as its target (before its first shot), a ship hails a ranger,
-  a ranger lands, docks or comes to a new star, has carried out its order, its planet is captured, its
+  a ranger has carried out its order (an arrival paused too until 2026-12-23, see the end), its planet is captured, its
   equipment breaks, its hull falls below 25 %.
 - A fight pauses once, not every day: again only in another star or after more than 3 days with no
   enemy on that ranger. The per-day stops of the original's long flight (a battle, an event, a hail,
@@ -1523,3 +1523,11 @@ Revisit if the live test shows the debug build too slow, or logs too few to expl
   refusal is told in the game's language with what to do about it.
 - The room's panels are not scaled on large screens (the game's art is pixels, and the game itself does
   not scale there): they are spread apart as the screen allows.
+
+## 2026-12-23: An arrival pauses nobody (p12-arrival)
+
+- Landing, docking and coming to a new star no longer stop the clock (the user's wish after the first
+  live game of three). It was the most frequent reason: 42 of the 106 named, with pauses on 85 of 285 days.
+- A ranger docked or landed is safe and the days go by without it (10.5). In a new star its ship
+  stands still until it gets an order, which can be given during the film; an enemy there still pauses.
+- The end of a jump is not reported as "order carried out" either: that would be the same pause renamed.
