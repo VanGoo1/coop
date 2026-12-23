@@ -2,9 +2,9 @@
 <#
 .SYNOPSIS
 Build the co-op package for other PCs (Windows x64): one zip with the game's program, the
-launcher, the log collector and the instructions.
+launcher (which collects the logs too) and the instructions.
 .DESCRIPTION
-Builds the port, robot_host.exe if its source is newer, and the two small C# programs of
+Builds the port, robot_host.exe if its source is newer, and the C# launcher of
 tools/coop/portable, then writes <workspace>\artifacts\SRHD-Coop-Win64-<date>-<revision>.zip.
 Every player needs the same zip: build.txt in it (and the first lines of each log) name the
 revision. The zip has no game data; each PC needs its own installed game, version 2.1.2500.
@@ -70,15 +70,13 @@ Get-ChildItem $portable -Filter '*.txt' | ForEach-Object {
     "Network protocol: $protocol"
     'Game data: 2.1.2500'))
 
-$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$references = 'System.Windows.Forms.dll', 'System.Core.dll', 'System.IO.Compression.dll' | ForEach-Object { "/reference:$_" }
-function Build-Tool([string]$Exe, [string]$Target, [string[]]$Sources) {
-    $files = $Sources | ForEach-Object { Join-Path $portable $_ }
-    & $csc /nologo /codepage:65001 /optimize+ /platform:x64 "/target:$Target" "/out:$(Join-Path $stage $Exe)" $references $files | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw "$Exe did not build ($LASTEXITCODE)" }
-}
-Build-Tool 'PlayCoop.exe' 'winexe' @('PlayCoop.cs')
-Build-Tool 'CollectLogs.exe' 'winexe' @('CollectLogs.cs', 'LogCollector.cs')
+$net = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
+$references = @('System.Core.dll', 'System.IO.Compression.dll', 'System.Xaml.dll', 'WPF\WindowsBase.dll', 'WPF\PresentationCore.dll', 'WPF\PresentationFramework.dll') |
+    ForEach-Object { "/reference:$(Join-Path $net $_)" }
+$sources = 'Launcher.cs', 'Shapes.cs', 'LogCollector.cs' | ForEach-Object { Join-Path $portable $_ }
+& (Join-Path $net 'csc.exe') /nologo /codepage:65001 /optimize+ /platform:x64 /target:winexe "/out:$(Join-Path $stage 'PlayCoop.exe')" `
+    "/resource:$(Join-Path $portable 'Launcher.xaml'),Launcher.xaml" $references $sources | Out-Host
+if ($LASTEXITCODE -ne 0) { throw "The launcher did not build ($LASTEXITCODE)" }
 
 $artifacts = Join-Path $Root 'artifacts'
 New-Item -ItemType Directory -Force $artifacts | Out-Null

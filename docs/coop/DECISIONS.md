@@ -1497,12 +1497,13 @@ The player's answers to stage 10's open questions, and the approach chosen with 
 - A ship its script destroys right after the talk (PC_part2) lives until the talk is over.
 - Following a teammate's dialogue live stays open (2026-12-08: read-only, later).
 
-## 2026-12-23: One zip for every player, logs collected by a program of its own
+## 2026-12-23: One zip for every player, reports made by the launcher
 
 The package is the tested debug build, not an optimized one: its backtraces name lines, and it is the
 build the tests ran. Its name and `build.txt` carry the git revision, and it is made from a committed
 tree only, so logs from a player lead to the exact source.
-Logs are collected by `CollectLogs.exe` on the player's PC and sent by the player; nothing is sent by
-itself. It works while the game hangs, which a button in the game would not. Its code is a class of
-its own, so the launcher (its look is still to be decided with the user) can call it.
+Logs are written all the time; a report (one zip of them) is made by the launcher, by itself after a
+crash and on request while the game hangs, which a button in the game would not do. The player sends
+it; nothing is sent by itself. The launcher is English and simple: the game's shapes and colours drawn
+flat, one Play button, the game's folder in Settings (the user's wish of 2026-12-23).
 Revisit if the live test shows the debug build too slow, or logs too few to explain a problem.

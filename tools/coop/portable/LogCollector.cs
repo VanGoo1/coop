@@ -26,9 +26,9 @@ internal static class LogCollector
     {
         root = Path.GetFullPath(root).TrimEnd('\\');
         string profile = Path.Combine(root, "Profile");
-        string output = Path.Combine(root, "Logs");
+        string output = Path.Combine(root, "Reports");
         Directory.CreateDirectory(output);
-        string name = "SRHD-logs-" + Environment.MachineName + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
+        string name = "SRHD-report-" + Environment.MachineName + "-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
         string target = Path.Combine(output, name + ".zip");
         var summary = new StringBuilder();
         var notes = new StringBuilder();
@@ -138,8 +138,26 @@ internal static class LogCollector
     private static extern bool MiniDumpWriteDump(IntPtr process, uint id, SafeHandle file, uint type,
         IntPtr exception, IntPtr user, IntPtr callback);
 
+    // Whether the log's last session ended as it should; a log that is not there has nothing to tell.
+    public static bool SessionEnded(string log)
+    {
+        if (!File.Exists(log)) return true;
+        string[] lines = ReadShared(log).Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
+        return lines.Length == 0 || lines[lines.Length - 1].Contains("Session ended; exit code=0;");
+    }
+
+    // The server this player started is gone and its log has no end. A log already told of is not new.
+    public static bool ServerCrashed(string profile)
+    {
+        string log = Path.Combine(profile, "CoopServer", "rangers-fpc.log");
+        if (!File.Exists(log) || SessionEnded(log)) return false;
+        if ((DateTime.Now - File.GetLastWriteTime(log)).TotalHours > 12) return false;
+        try { using (Process.GetProcessById(ServerProcess(profile))) return false; }
+        catch (ArgumentException) { return true; } // no such process
+    }
+
     // The first line of server.pid; the second is the key.
-    private static int ServerProcess(string profile)
+    public static int ServerProcess(string profile)
     {
         int id = 0;
         try { Int32.TryParse(ReadShared(Path.Combine(profile, "CoopServer", "server.pid")).Split('\n')[0].Trim(), out id); }

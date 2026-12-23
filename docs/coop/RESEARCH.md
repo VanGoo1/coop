@@ -4632,7 +4632,7 @@ human, and `ScriptUiMuted` leaves out the call of a script that runs for a human
 `tools/coop/package.ps1` builds one zip (`artifacts/SRHD-Coop-Win64-<date>-<revision>.zip`, 15 MB):
 the program of the 64-bit debug build (the one all network tests run; its line numbers are in the
 backtraces), all DLLs, `robot_host.exe` (the zip of 2026-11-26 had none, so its battles ended at
-once), `PlayCoop.exe`, `CollectLogs.exe`, `build.txt`, licences, instructions. It refuses a changed
+once), `PlayCoop.exe`, `build.txt`, licences, instructions. It refuses a changed
 working tree unless told otherwise. `run-net.ps1 -Exe <package>\bin\Rangers.exe` runs a network
 test on an unpacked package. The zips stay in `artifacts`: a memory dump is read with the very
 program that wrote it.
@@ -4645,7 +4645,7 @@ What a player's PC keeps, all under the package's `Profile`:
   again lost its log).
 The administrator's key no longer goes to the server's log.
 
-`CollectLogs.exe` (`LogCollector.cs`, for the launcher to call too) zips them with `CFG.TXT`,
+A report (`LogCollector.cs`; `Reports\SRHD-report-<PC>-<time>.zip`) zips them with `CFG.TXT`,
 `newgame.txt`, the three newest saves of the game and of the server, and:
 - Windows' Application log, events 1000 (crash) and 1002 (hang) of the last 14 days whose fields
   name a program of the package: crashes that leave no exception in the log. No rights needed.
@@ -4654,6 +4654,14 @@ The administrator's key no longer goes to the server's log.
   and lines (checked on the packaged program in its main menu).
 - `summary.txt`: per log the build, mods, how it ended, its warnings and errors.
 Left out: `server.pid` (the key) and `coopid.txt` (the player's id).
+
+The launcher (`PlayCoop.exe`: `Launcher.xaml`, `Launcher.cs`, `Shapes.cs`; WPF of .NET Framework 4,
+which Windows 10 and 11 have, built by the framework's own `csc.exe`) finds the game by the saved
+path, GOG's registry key or Steam's libraries, tells another version than 2.1.2500, shows this PC's
+addresses, starts the game and waits for it. It makes a report by itself when the game's log has no
+"Session ended; exit code=0" after the game is gone, or the server's has none and its process is
+gone; on request from its settings (a hung game). `--report` makes one without a window;
+`--shot=<png> --state=ready|nogame|settings|running|crash` draws the window to a file.
 
 A new profile is taken for a first run, which sets `MultiThread=False`: the game then keeps to
 processor 0, and a player's game and its server would share it. `PlayCoop.exe` writes the first
