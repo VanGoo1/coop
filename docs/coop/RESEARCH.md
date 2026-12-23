@@ -654,8 +654,8 @@ Protocol 46. Why: DECISIONS.md "The clock pauses by itself". Code: `NoteAlerts`,
 - `run-net-suite.ps1 -BasePort N`: a second suite at the same time on its own ports (the lobby tests share
   port 47100, so not both in those).
 - Test values: `net:autopauses`, `autopaused`, `alertattack`, `alerthail`,
-  `alertidle`, `alertcaptured`. An arrival makes no alert since 2026-12-23 (kind 2 is unused; test
-  `arrival`). Tests: `stops`, `stopsdocked`, `stopsgame`, `stopsoak`
+  `alertcaptured`. An arrival and an order carried out make no alert since 2026-12-23 (kinds 2 and 3 are
+  unused; test `arrival`). Tests: `stops`, `stopsdocked`, `stopsgame`, `stopsoak`
   (4 guests to day 405 with the auto-pause on); the older `-StandingOrders` tests pass
   `--coop-no-auto-pause`.
 

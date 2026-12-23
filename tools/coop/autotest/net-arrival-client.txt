@@ -1,4 +1,5 @@
-# p12-arrival, guest A (human 1): takes off and jumps to the next star (the test Terron's), then stands there.
+# p12-arrival, guest A (human 1): takes off, flies to a point of its star, stands there
+# for days with nothing to do, then jumps to the next star (the test Terron's), then stands there.
 waitfor net:connected == 1 timeout=180
 waitfor net:applied >= 1 timeout=400
 waitfor idle
@@ -10,11 +11,15 @@ waitfor idle
 click ButTakeOff
 waitfor screen=starmap timeout=300
 waitfor idle
+set d day
+starclick space 250 -200
+assert order 1 == 1
+endturns order 1 != 1 || dist 1 < 140 timeout=300   # there: its order is carried out
+endturns day >= $d + 4 timeout=300
 terron
 endturns star 1 != $s0 && hyper 1 == 0 timeout=900
 set d day
 endturns day >= $d + 4 timeout=300
 shot client-other-star
-assert net:alertidle == 0
 assert net:mismatched == 0
 end

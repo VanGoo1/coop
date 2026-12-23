@@ -671,8 +671,7 @@ const
   // What stops the clock by itself (p10-stops).
   akAttack = 0;
   akHail = 1;
-  akIdle = 3;       // 2 was an arrival, which stops nothing since 2026-12-23
-  akCaptured = 4;
+  akCaptured = 4;   // 2 and 3 were an arrival and an order carried out, which stop nothing since 2026-12-23
   akBroken = 5;
   akHull = 6;
 
@@ -685,8 +684,8 @@ type
 
   TDayStart = record
     Turn: Integer;
-    Star, Place: Cardinal;
-    Flying, Ordered, HullLow: Boolean;
+    Place: Cardinal;
+    HullLow: Boolean;
   end;
 
 var
@@ -2948,7 +2947,7 @@ function SlotRangerName(Index: Integer): UnicodeString; forward;
 
 function AlertText(const Alert: TCoopAlert): UnicodeString;
 const
-  Keys: array[akAttack..akHull] of UnicodeString = ('Attack', 'Hail', '', 'Idle', 'Captured', 'Broken', 'Hull');
+  Keys: array[akAttack..akHull] of UnicodeString = ('Attack', 'Hail', '', '', 'Captured', 'Broken', 'Hull');
 begin
   Result := LocalizedText('Coop.Alert' + Keys[Min(Alert.Kind, akHull)]);
   Result := UnicodeStringReplace(Result, '<Ranger>', SlotRangerName(Alert.Slot), []);
@@ -3360,13 +3359,6 @@ const
   FightGapDays = 3;
   MaxAlerts = 4;
 
-// A human's order that a day can carry out.
-function HasFlightOrder(Human: TPlayer): Boolean;
-begin
-  Result := (Human.Order in [soLand, soJump, soJumpHole, soFollowShip]) or ((Human.Order = soMove)
-      and (PointDistanceSquared(Human.Position, Human.OrderDestination) > 19600));
-end;
-
 // Host, a day starts and the orders are in: what NoteAlerts compares the day's end with.
 procedure RememberDayStart;
 var
@@ -3377,12 +3369,7 @@ begin
   begin
     Human := TPlayer(Galaxy.HumanPlayers[I]);
     DayStart[I].Turn := Galaxy.CurrentTurn;
-    DayStart[I].Star := 0;
-    if Human.CurrentStar <> nil then
-      DayStart[I].Star := Human.CurrentStar.Id;
     DayStart[I].Place := CoopPlaceKey(Human);
-    DayStart[I].Flying := Human.InNormalSpace;
-    DayStart[I].Ordered := HasFlightOrder(Human);
     DayStart[I].HullLow := Human.GetHullIntegrityPercent < 25;
   end;
 end;
@@ -3493,10 +3480,7 @@ begin
       end;
       if DayStart[I].Turn = Galaxy.CurrentTurn - 1 then
       begin
-        // An arrival (landed, docked, another star) is no reason to stop everybody.
-        if DayStart[I].Flying and DayStart[I].Ordered and Human.InNormalSpace and (Human.CurrentStar <> nil)
-            and (DayStart[I].Star = Human.CurrentStar.Id) and not HasFlightOrder(Human) then
-          Add(akIdle, '');
+        // An arrival or an order carried out is no reason to stop everybody.
         if (DayStart[I].Place <> 0) and PlaceCaptured(Human) and (CapturedPlace[I] <> CoopPlaceKey(Human)) then
           Add(akCaptured, Human.CurrentPlanet.Name);
         if not DayStart[I].HullLow and Human.InNormalSpace and (Human.GetHullIntegrityPercent < 25) then
@@ -9072,8 +9056,6 @@ begin
     Value := AlertsMade[akAttack]
   else if Name = 'alerthail' then
     Value := AlertsMade[akHail]
-  else if Name = 'alertidle' then
-    Value := AlertsMade[akIdle]
   else if Name = 'alertcaptured' then
     Value := AlertsMade[akCaptured]
   else if Name = 'clockchanges' then
