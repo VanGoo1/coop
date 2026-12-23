@@ -15,11 +15,10 @@ click PM_EndTurn
 click CoopSpeed5
 waitfor net:filmopen == 1 timeout=60
 hole
-waitfor net:standingstops == 1 timeout=60  # the game's tip on black holes, shown once, stops the flight
 endturns screen=arcade timeout=300
 waitfor idle timeout=300
 assert hyper 1 == 1
-assert net:standingstops == 1
+assert net:standingstops <= 1             # the game's tip on black holes, if a day had no film to follow
 cheat arcadeexit 40
 waitfor screen=starmap timeout=300
 waitfor hyper 1 == 0 timeout=300

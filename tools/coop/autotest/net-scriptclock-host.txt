@@ -1,6 +1,6 @@
 # p10-scripttalk under the clock (standing orders, as every lobby game): while the days follow each other,
-# a script starts its dialogue for guest A. The clock pauses with the hail's reason, the time stands
-# until A has answered, then goes on.
+# a script starts its dialogue for guest A. No pause is made (p12-pauses), but the day waits for A's
+# answer; then the time goes on by itself.
 # ./tools/coop/run-net.ps1 -StandingOrders -Clients 2 -HostArgs '--coop-server','--coop-players=2' -HostScript tools/coop/autotest/net-scriptclock-host.txt -ClientScript tools/coop/autotest/net-scriptclock-client.txt -Client2Script tools/coop/autotest/net-scriptclock-client2.txt
 waitfor screen=mainmenu timeout=120
 waitfor net:clients == 2 timeout=120
@@ -18,14 +18,13 @@ cheat pirateclan 1
 cheat piraterank 1 5
 cheat script 1 PC_pla18
 cheat scriptowner PC_pla18 1
-set a net:alerthail
 cheat scripttalk 1 PC_pla18 DialogGreeting
 waitfor hails 1 >= 1 timeout=300
-waitfor net:alerthail > $a timeout=60
-waitfor net:autopaused == 1 timeout=60
 set d day
 wait 6000
 assert day == $d                           # the time stands over the open dialogue
+assert net:alerthail == 0
+assert net:autopaused == 0
 waitfor hails 1 == 0 timeout=300
 waitfor day > $d + 2 timeout=300           # and goes on
 waitfor net:clients == 0 timeout=900

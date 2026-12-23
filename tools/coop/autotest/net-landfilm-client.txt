@@ -1,0 +1,43 @@
+# p12-route, p12-landing: guest A in space. The dots before its ship are there during a film too, the way of
+# this film and the days after it, and go as the ship passes them. A planet clicked in the middle of a film,
+# where it is drawn, and clicked again: the ship still goes to that planet, not to a point beside it, and lands.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+click CoopSpeed3
+starclick planet far
+click PM_EndTurn
+waitfor net:helddays >= 1 timeout=60
+waitfor net:filmopen == 1 timeout=20
+waitfor net:filmstep >= 20 timeout=20
+waitfor net:filmstep <= 60 timeout=20
+set n net:filmdots
+assert $n >= 5
+assert net:route >= 3
+shot route-early
+waitfor net:filmstep >= 120 timeout=20
+assert net:filmdots < $n
+assert net:route >= 3
+shot route-late
+waitfor net:filmstep <= 30 timeout=20
+starclick planet gov                       # moving: the click is where it is drawn
+wait 200
+set p target 1
+assert $p != 0
+assert net:landoffset <= 12
+assert net:landoffset >= 0
+starclick planet gov                       # an impatient second one
+wait 200
+assert target 1 == $p
+assert net:landoffset <= 12
+shot route-landing
+waitfor screen=planet timeout=120
+assert net:mismatched == 0
+assert net:refused == 0
+end

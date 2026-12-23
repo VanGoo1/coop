@@ -1152,7 +1152,7 @@ var
 
   AltResolutionSwitch: Boolean = False;
 
-  LastPresentationTick: Cardinal = 0;
+  LastPresentationMs: Double = 0;
 
   PresentationFrameRate: Cardinal = 0;
 
@@ -1929,6 +1929,10 @@ function ApplyPendingDisplayChange: Boolean;
 function MainWindowProc(Window: Cardinal; Message: Cardinal; WParam: Cardinal; LParam: Integer): Integer; stdcall;
 
 function BeginFramePresentation: Boolean;
+
+// p12-motion: how long the screen shows one frame; waits until the next one is due.
+function GameFramePeriodMs: Double;
+procedure WaitForNextFrame;
 
 procedure EndFramePresentation;
 
@@ -5397,9 +5401,39 @@ begin
   Result := True;
 end;
 
+function GameFramePeriodMs: Double;
+var
+  Second: Double;
+begin
+  Second := 1000;
+  Result := Second / Max(PresentationFrameRate, 1);
+end;
+
+var
+  NextFrameMs: Double = 0;
+
+procedure WaitForNextFrame;
+var
+  Now, Period, Left: Double;
+begin
+  Now := GamePreciseMs;
+  Period := GameFramePeriodMs;
+  NextFrameMs := NextFrameMs + Period;
+  // A frame that took longer than its time starts a new row.
+  if (NextFrameMs < Now) or (NextFrameMs > Now + Period) then
+    NextFrameMs := Now;
+  Left := NextFrameMs - Now;
+  if Left >= 2 then
+    SysUtils.Sleep(Trunc(Left) - 1)
+  else if Left <= 0 then
+    SysUtils.Sleep(0);
+  while GamePreciseMs < NextFrameMs do
+    SysUtils.Sleep(0);
+end;
+
 procedure EndFramePresentation;
 var
-  Tick: Cardinal;
+  Now: Double;
 begin
   if PresentationDepth > 0 then
   begin
@@ -5413,10 +5447,12 @@ begin
         PresentScreenBuffer
       else
       begin
-        Tick := GameTickCount;
-        if 1000 div PresentationFrameRate < Tick - LastPresentationTick then
+        // p12-motion: with a precise clock. The whole milliseconds of the original's comparison let a
+        // 60 Hz screen have every second frame at most.
+        Now := GamePreciseMs;
+        if Now - LastPresentationMs >= GameFramePeriodMs - 1 then
         begin
-          LastPresentationTick := Tick;
+          LastPresentationMs := Now;
           PresentScreenBuffer;
         end;
       end;

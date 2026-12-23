@@ -27,7 +27,8 @@ click ButTakeOff
 waitfor screen=starmap timeout=300
 waitfor idle
 waitfor musicplace <= 2 timeout=20
-assert musicplace >= 1
+waitfor musicplace >= 1 timeout=15          # 0 while the planet's track fades out
+assert musicplace <= 2
 click CoopSpeed5
 click PM_EndTurn
 waitfor net:filmsdone >= 2 timeout=120

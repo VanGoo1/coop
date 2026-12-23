@@ -1,5 +1,5 @@
-# p10-scripttalk under the clock, guest B (with net-scriptclock-host.txt): flies on, sees whom the pause
-# is about, plays on.
+# p10-scripttalk under the clock, guest B (with net-scriptclock-host.txt): flies on, sees by A's
+# portrait whom the day waits for, plays on.
 waitfor net:connected == 1 timeout=180
 waitfor net:applied >= 1 timeout=400
 waitfor idle
@@ -9,9 +9,16 @@ waitfor screen=hangar
 waitfor idle
 click ButTakeOff
 waitfor screen=starmap timeout=300
-endturns net:alerthail >= 1 && net:autopaused == 1 timeout=600
-wait 1500
-shot guest2-paused
+waitfor idle
+click PM_EndTurn
+waitfor net:stands == 1 && net:face1 == 20 timeout=600   # amber
+wait 5000
+assert net:stands == 1
+assert nodialog
+move face 1
+wait 300
+assert net:facenote >= 10
+shot guest2-waits
 set d day
 endturns day > $d + 4 timeout=600
 assert net:refused == 0

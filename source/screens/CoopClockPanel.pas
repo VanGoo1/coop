@@ -31,6 +31,10 @@ function CoopClockCovers(Loop: TMessageLoopGI; Point: TPoint): Boolean;
 // The y under the pause's text at the top of the screen; 0 without one.
 function CoopPauseBottom: Integer;
 procedure CoopClockRemoveAll;
+// A loop that takes a picture of this one as its background follows (the wait for orders).
+procedure CoopClockLeave(Loop: TMessageLoopGI);
+// Where the End Turn button was last seen on the screen; False before it was.
+function CoopClockButton(out Rect: TRect): Boolean;
 
 implementation
 
@@ -41,7 +45,11 @@ uses
 const
   SwitchName = 'CoopClock';
   PauseLabelName = 'CoopClockPause';
-  PauseTop = 56;
+  PauseReasonName = 'CoopClockPauseReason';
+  PauseTop = 50;
+  // The pause's title blinks slowly: one beat, and how faint it gets.
+  PauseBeatMs = 1400;
+  PauseFaintest = 170;
   PlateName = 'CoopClockPlate';
   // The plate against the End Turn button's corner: it carries the panel's left part on over the
   // ribbed strip and falls to the next block. The keys on it.
@@ -268,45 +276,70 @@ begin
   Result.UpdateSubtreeHitBounds;
 end;
 
-procedure UpdatePauseLabel(Loop: TMessageLoopGI);
+// A centred line (or lines) of the pause's text over the screen; '' takes it away.
+procedure ShowPauseText(Loop: TMessageLoopGI; const Name: WideString; const Text: UnicodeString; const Font: WideString;
+    Top, Transparency: Integer);
 var
   PauseLabel: TLabelGI;
-  Text: UnicodeString;
 begin
-  if Loop.OverlayPanel = nil then
-    Exit;
-  Text := CoopPauseText;
-  PauseLabel := TLabelGI(Loop.OverlayPanel.FindByNameRecursive(PauseLabelName));
+  PauseLabel := TLabelGI(Loop.OverlayPanel.FindByNameRecursive(Name));
   if PauseLabel = nil then
   begin
     if Text = '' then
       Exit;
     PauseLabel := TLabelGI.Create(Loop.OverlayPanel);
-    PauseLabel.SetName(PauseLabelName);
+    PauseLabel.SetName(Name);
     PauseLabel.HitTestDisabled := True;
-    PauseLabel.SetFontName(NormalBoldFontName);
+    PauseLabel.SetFontName(Font);
     PauseLabel.SetTextBorderWidth(1);
-    PauseLabel.SetPosition(Classes.Point(12, PauseTop));
-    PauseLabel.SetSize(Classes.Point(GameScreenWidth - 24, 120));
+    PauseLabel.SetPosition(Classes.Point(12, Top));
+    PauseLabel.SetSize(Classes.Point(GameScreenWidth - 24, 140));
     PauseLabel.SetTextAlignX(taxCenter);
     PauseLabel.SetTextAlignY(tayTop);
   end
-  else if (PauseLabel.Active = (Text <> '')) and (PauseLabel.GetText = Text) then
+  else if (PauseLabel.Active = (Text <> '')) and (PauseLabel.GetText = Text)
+      and ((Text = '') or (Abs(PauseLabel.Transparency - Transparency) < 6)) then
     Exit;
+  PauseLabel.Transparency := Transparency;
   PauseLabel.SetText(Text);
   PauseLabel.SetActive(Text <> '');
   Redraw(PauseLabel);
 end;
 
-function CoopPauseBottom: Integer;
+function PauseTitleHeight: Integer;
+begin
+  with MeasureLabelTextBounds(CoopPauseTitle, BigFontName) do
+    Result := Bottom - Top + 4;
+end;
+
+procedure UpdatePauseLabel(Loop: TMessageLoopGI);
 var
-  Text: UnicodeString;
+  Beat, Faint: Integer;
+  Reasons: UnicodeString;
+begin
+  if Loop.OverlayPanel = nil then
+    Exit;
+  Beat := GetTickCount64 mod PauseBeatMs;
+  if Beat > PauseBeatMs div 2 then
+    Beat := PauseBeatMs - Beat;
+  Faint := PauseFaintest * Beat div (PauseBeatMs div 2);
+  ShowPauseText(Loop, PauseLabelName, CoopPauseTitle, BigFontName, PauseTop, Faint);
+  Reasons := CoopPauseReasons;
+  if Reasons <> '' then
+    ShowPauseText(Loop, PauseReasonName, Reasons, NormalBoldFontName, PauseTop + PauseTitleHeight, 0)
+  else
+    ShowPauseText(Loop, PauseReasonName, '', NormalBoldFontName, PauseTop, 0);
+end;
+
+function CoopPauseBottom: Integer;
 begin
   Result := 0;
-  Text := CoopPauseText;
-  if Text <> '' then
-    with MeasureLabelTextBounds(Text, NormalBoldFontName) do
-      Result := PauseTop + Bottom - Top + 8;
+  if CoopPauseTitle = '' then
+    Exit;
+  Result := PauseTop + PauseTitleHeight + 8;
+  if CoopPauseReasons <> '' then
+    with MeasureLabelLinesBounds(CoopPauseReasons, NormalBoldFontName) do
+      Inc(Result, Bottom - Top);
 end;
 
 procedure RemoveFrom(Loop: TMessageLoopGI);
@@ -320,6 +353,9 @@ begin
   if Loop.OverlayPanel <> nil then
   begin
     PauseLabel := Loop.OverlayPanel.FindByNameRecursive(PauseLabelName);
+    if PauseLabel <> nil then
+      Loop.OverlayPanel.FreeOwnedChild(PauseLabel);
+    PauseLabel := Loop.OverlayPanel.FindByNameRecursive(PauseReasonName);
     if PauseLabel <> nil then
       Loop.OverlayPanel.FreeOwnedChild(PauseLabel);
   end;
@@ -379,6 +415,8 @@ begin
     LastLoop := nil;
     Exit;
   end;
+  if CoopIsOrderWait(Loop) and (Loop.ExitCode = 0) then
+    UpdatePauseLabel(Loop);
   Panel := MainPanelOf(Loop);
   if Panel = nil then
     Exit;
@@ -437,7 +475,7 @@ begin
   end
   else if Key = VK_SPACE then
   begin
-    if OnMap and (StarMapScreen.Mode = smmTurnFilm) then
+    if OnMap and ((StarMapScreen.Mode = smmTurnFilm) or StarMapScreen.WaitsForDay) then
     begin
       Result := True;
       if not Repeated then
@@ -500,6 +538,20 @@ begin
     Exit;
   Switch := FindSwitch(Panel);
   Result := (Switch <> nil) and PtInRect(Switch.Plate.HitTestBounds, Point);
+end;
+
+procedure CoopClockLeave(Loop: TMessageLoopGI);
+begin
+  if not LoopAlive(Loop) or (Loop.OverlayPanel = nil) then
+    Exit;
+  ShowPauseText(Loop, PauseLabelName, '', BigFontName, PauseTop, 0);
+  ShowPauseText(Loop, PauseReasonName, '', NormalBoldFontName, PauseTop, 0);
+end;
+
+function CoopClockButton(out Rect: TRect): Boolean;
+begin
+  Rect := ButtonRect;
+  Result := Rect.Right > Rect.Left;
 end;
 
 procedure CoopClockRemoveAll;

@@ -256,6 +256,8 @@ type
     ExitCode: Integer;
     CaretBlinkOn: Boolean;
     TimerTick: Cardinal;
+    // p12-motion: the part of a millisecond that is over after TimerTick (RunContinuous).
+    TickFraction: Double;
     FirstTimer: PCallbackTimerGI;
     LastTimer: PCallbackTimerGI;
     NextTimerToProcess: PCallbackTimerGI;
@@ -425,6 +427,7 @@ uses
   GI_Main,
   GI_Panel,
   GI_GraphBuf,
+  aGalaxy,
   GlobalsV,
   Globals,
   GR_Main,
@@ -2119,10 +2122,14 @@ begin
 end;
 
 function TMessageLoopGI.RunContinuous: Integer;
+const
+  // The most one frame's time counts.
+  MaxFrameTicks = 200;
 var
   Point: TPoint;
-  FrameTime, ProcessingTime: Cardinal;
-  CarryTicks: Cardinal;
+  ProcessingTime: Cardinal;
+  FrameTicks: Integer;
+  TickedMs, Elapsed: Double;
   LastFpsTick, FpsTick: Cardinal;
   LastPresentedFrames: QWord;
   Index, Stage: Integer;
@@ -2163,7 +2170,8 @@ begin
         DrawFrame;
       LastFpsTick := GameTickCount;
       LastPresentedFrames := GamePresentedFrames;
-      CarryTicks := 0;
+      TickedMs := GamePreciseMs;
+      TickFraction := 0;
       Stage := 12;
       for Index := 0 to SoundGroupList.Count - 1 do
         TFormSoundGroup(SoundGroupList[Index]).ScheduleNextPlayback;
@@ -2177,7 +2185,6 @@ begin
         if not MemorySnapshotActive then
         begin
           Stage := 14;
-          FrameTime := GameTickCount;
           if PopupController = nil then
           begin
             Stage := 15;
@@ -2194,10 +2201,15 @@ begin
           end;
           Stage := 19;
           if not (VSyncEnabled or GameWindowUsesCanvas) then
-            SysUtils.Sleep(1);
-          FrameTime := GameTickCount - FrameTime;
-          if FrameTime > 200 then
-            FrameTime := 200;
+            if PresentWithoutLimit or CoopServerMode or CoopTestFast then
+              SysUtils.Sleep(1)
+            else
+              WaitForNextFrame;
+          // p12-motion: all the time since the ticks of the last frame, to a fraction of a millisecond.
+          Elapsed := GamePreciseMs - TickedMs;
+          TickedMs := TickedMs + Elapsed;
+          Elapsed := Min(Elapsed, MaxFrameTicks) + TickFraction;
+          FrameTicks := Trunc(Elapsed);
           Stage := 20;
           if RecordingFrames then
           begin
@@ -2217,7 +2229,8 @@ begin
             if ShowFrameRate then
               (GetByName('FPS') as TLabelGI).SetText('FPS: ' + IntToStr(FramesPerSecond));
           end;
-          for Index := 0 to FrameTime + CarryTicks - 1 do
+          TickFraction := 0;
+          for Index := 0 to FrameTicks - 1 do
           begin
             Stage := 23;
             AdvanceTimerTick;
@@ -2234,10 +2247,11 @@ begin
             MusicManager.HasSelectedMusic;
             SelectMusic;
           end;
+          TickFraction := Elapsed - FrameTicks;
+          // A dialog or a long calculation in one of the callbacks is no time of this loop.
           ProcessingTime := GameTickCount - ProcessingTime;
-          CarryTicks := ProcessingTime;
-          if CarryTicks > 200 then
-            CarryTicks := 0;
+          if ProcessingTime > MaxFrameTicks then
+            TickedMs := GamePreciseMs;
           Stage := 26;
         end;
       end;

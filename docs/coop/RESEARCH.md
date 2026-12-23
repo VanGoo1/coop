@@ -4711,6 +4711,26 @@ with error 183, the save is missing from the list and cannot be opened. `ParamSt
 `GameCurrentDirectory` for `GetCurrentDir`; `TFileEC` opens loose files by the full name. The test
 `save-cyrillic.txt` shows it only on such a PC (`[Text.Encoding]::Default` in PowerShell).
 
+### The seam between two days and motion inside one (2026-12-24, p12-motion, p12-seamless)
+
+- `GetTickCount` and `timeGetTime` step by about 16 ms on this Windows, so a 5 ms timer ran in bursts of
+  three: ships and camera jumped by 3 film steps at a time. `GameTickCount` now comes from the
+  high-resolution counter (`GamePreciseMs`), and frames are paced by it (`WaitForNextFrame`).
+- A film has 200 steps; at speed 3 a frame falls between two of them. `TfStarMap.ShowGlide` draws objects
+  and camera between the last step and the next one (`TEFilmObj.Glides`).
+- Loading a day in one piece kept the last frame for 156-172 ms. By parts of 2.5 ms during the film
+  (`PrepareSaveAhead`, `StepSaveAhead`), with script code compiled only when it first runs, the gap between
+  two films is 31-47 ms and the day's own loading 15-32 ms; about 280 frames per film instead of 210
+  (1 guest, speed 3, software renderer, `measure-day-*.txt`, `--coop-measure-load`).
+- A galaxy half loaded holds numbers in place of references, so it cannot be destroyed as usual: one that
+  is dropped in that state stays in memory. The old galaxy is freed by parts too (`StepRetiredGalaxy`).
+- Loading and destroying a galaxy touch globals outside of it (`ResetSharedState`, `ReleaseSharedState`):
+  a second one beside the live one needs these apart.
+- Script parts from a save are compiled at their first run (`TCodeEC.OnPrepare`, `CompilePart`); the turn
+  code's saved variables wait for it in `LateTurnVariables`. `SaveState` compiles what it writes.
+- Script bindings to a ship are cleared for every human's ranger (`ClearShipBindings`); only the active one's
+  were, and the server crashed on the other's.
+
 ## 6. Open questions
 
 - Whether a 32-bit host's snapshot loads in a 64-bit client (the other way works,

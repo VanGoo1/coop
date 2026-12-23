@@ -16,6 +16,7 @@ uses
   GI_Image,
   GI_Label,
   GI_MessageLoop,
+  GI_MultiImage,
   GI_Panel,
   GI_SpaceCircle,
   GI_SpaceImg,
@@ -53,6 +54,14 @@ type
     Target: TObject;
     TargetPosition: TPointF;
     Position: TPoint;
+    // The mark at a route's end, which goes with the route (ClearPathOverlay).
+    PathEnd: Boolean;
+  end;
+
+  // p12-route: a dot of the way the ranger's ship still flies in this film; gone once the ship is there.
+  TStarMapFilmDot = record
+    Image: TMultiImageUnitGI;
+    Step: Integer;
   end;
 
   TStarMapReservedEntry = packed record
@@ -87,12 +96,17 @@ type
     // timer that opens it; the day whose turn ends by itself again once that screen is left; the
     // weapons and modes chosen stay chosen when the film gives way to the orders and back.
     FilmOrdersOpen: Boolean;
+    // p12-no-wait: the turn's orders have gone from order mode and the next day has not come: the map stays
+    // open and movable and takes orders as during a film (FilmOrdersOpen).
+    WaitsForDay: Boolean;
+    DayWaitTimer: PCallbackTimerGI;
     FilmAction: TStarMapFilmAction;
     FilmActionShipId: Cardinal;
     FilmActionTimer: PCallbackTimerGI;
     StandingTurn: Integer;
     KeepSelection: Boolean;
     FilmMarkers: array of TStarMapFilmMarker;
+    FilmDots: array of TStarMapFilmDot;
     PendingTalkShip: TShip;
     // Checklist p2-jump: the film replayed is the departure of a human who went into
     // hyperspace while not active. PlayerStar is the film's star while it plays and becomes
@@ -160,6 +174,17 @@ type
     Flag19F: Boolean;
     ReservedFilmState1A0: Integer;
     FilmFrameIntervalMs: Single;
+    // p12-motion (ShowGlide): the step's TimerTick; the map's centre before it, after it, as shown.
+    GlideTick: Cardinal;
+    GlideShown: Boolean;
+    GlideCenter: Boolean;
+    GlideCenterFrom: TPoint;
+    GlideCenterTo: TPoint;
+    GlideCenterShown: TPoint;
+    // How the film was shown: its frames, the longest time between two of them (the log).
+    FilmFrames: Integer;
+    FilmFrameAt: Double;
+    FilmLongestFrameMs: Double;
     FilmFrameIntervalDelta: Single;
     FilmCameraPosition: TPointF;
     FilmCameraTarget: TPointF;
@@ -241,12 +266,25 @@ type
     procedure OpenFilmOrders;
     procedure CloseFilmOrders;
     procedure FilmOrdersGiven;
+    procedure StartDayWait;
+    procedure EndDayWait;
+    procedure DayWaitTick(Timer: PCallbackTimerGI; UserData: PtrInt);
+    // This player's part of the day is over: the map stands until the next day comes.
+    function StandsForDay: Boolean;
     procedure FilmLeftButtonDown(Sender: TObjectGI; KeyState: Cardinal; Point: TPoint);
     procedure FilmDoubleClick(Sender: TObjectGI; KeyState: Cardinal; Point: TPoint);
     procedure FilmRightButtonDown(Sender: TObjectGI; KeyState: Cardinal; Point: TPoint);
     procedure FilmKeyDown(Sender: TObjectGI; Key: Cardinal);
     procedure AddFilmMarker(Control: TObjectGI; Target: TObject; TargetPosition: TPointF);
     procedure MoveFilmMarkers;
+    procedure AddFilmDots;
+    procedure DropPassedDots(Step: Integer);
+    function ShownPosition(Target: TObject; DayPosition: TPointF): TPointF;
+    function FilmDotCount: Integer;
+    procedure EndGlide;
+    procedure StartGlide(First: Boolean);
+    procedure RememberGlide;
+    procedure ShowGlide;
     function AfterFilm(Action: TStarMapFilmAction; Ship: TShip): Boolean;
     procedure FilmActionSoon;
     procedure FilmActionTick(Timer: PCallbackTimerGI; UserData: PtrInt);
@@ -263,6 +301,7 @@ type
     procedure BuildShipPathOverlay(Ship: TShip; DelayEndImage: Boolean; InitialImagePath: WideString);
     procedure UpdatePathEndImage(Timer: PCallbackTimerGI; UserData: PtrInt);
     procedure ClearPathOverlay(PlayerPath: Boolean);
+    procedure DropFilmMarkers(PathEnd: Boolean);
     procedure ShowAsteroidPath(Asteroid: TAsteroid);
     procedure ClearAsteroidPath;
     procedure ClearPartnerButtons;
@@ -387,6 +426,7 @@ uses
   fCoopCapsule,
   CoopSession,
   CoopClockPanel,
+  CoopPortraits,
   GameDiagnostics,
   GameWindow,
   GameGraphics,
@@ -410,7 +450,6 @@ uses
   fLoad,
   fFilmFile,
   GameInput,
-  GI_MultiImage,
   aScript,
   fShip2,
   SysUtils,
@@ -1628,6 +1667,8 @@ begin
   Result := nil;
   if Obj is TShip then
     Result := TShip(Obj).Graphic
+  else if Obj is TPlanet then
+    Result := TPlanet(Obj).Graphic
   else if Obj is TItem then
     Result := TItem(Obj).GetGraphObject
   else if Obj is TAsteroid then
@@ -1744,6 +1785,8 @@ begin
     if GetPlayer.FollowTarget <> nil then
       GetPlayer.ProcessPendingPlayerFollowTargeting;
   end;
+  // An order with no route of its own (to stop) leaves the way of this film.
+  AddFilmDots;
   CoopOrdersGiven;
 end;
 
@@ -1785,6 +1828,103 @@ begin
   FilmMarkers[High(FilmMarkers)].Target := Target;
   FilmMarkers[High(FilmMarkers)].TargetPosition := TargetPosition;
   FilmMarkers[High(FilmMarkers)].Position := Control.LocalPosition;
+  FilmMarkers[High(FilmMarkers)].PathEnd := Control.Depth = UnitPathEndDepth;
+end;
+
+// Where the player sees it now, DayPosition when it is not in a film. A click on a planet during the film
+// was taken for a click beside the place the planet has at the day's end: the ship flew there, not to it.
+function TfStarMap.ShownPosition(Target: TObject; DayPosition: TPointF): TPointF;
+var
+  Scene: TObjectSE;
+begin
+  Result := DayPosition;
+  if not FilmOrdersOpen or WaitsForDay then
+    Exit;
+  Scene := ShownScene(Target);
+  if Scene <> nil then
+    Result := Scene.Position;
+end;
+
+function TfStarMap.FilmDotCount: Integer;
+begin
+  Result := Length(FilmDots);
+end;
+
+// p12-route: the route starts where the ship is at the day's end; during the film the way to there is what
+// is left of the film. Its dots have the picture of the day flown now, the days after it the next picture,
+// as on the map between two days.
+procedure TfStarMap.AddFilmDots;
+const
+  DotDistance = 15;
+var
+  PathImages: TMultiImageGI;
+  Item: TMultiImageUnitGI;
+  Command: PEFilmCommand;
+  Scene: TObjectSE;
+  Steps: array of TStarMapFilmDot;
+  Positions: array of TPointF;
+  Last: TPointF;
+  Count, I: Integer;
+begin
+  if (Mode <> smmTurnFilm) or not FilmOrdersOpen or WaitsForDay or (FilmDots <> nil) or (GetPlayer = nil) then
+    Exit;
+  Scene := ShownScene(GetPlayer);
+  if Scene = nil then
+    Exit;
+  Count := 0;
+  Command := NextFilmCommand;
+  while Command <> nil do
+  begin
+    if (Command.Kind = efcSetObjectPosition) and (Command.Obj <> nil) and (Command.Obj.SceneObject = Scene) then
+    begin
+      if Count = Length(Positions) then
+      begin
+        SetLength(Positions, Count + 200);
+        SetLength(Steps, Count + 200);
+      end;
+      Positions[Count] := PEFilmVectorCommand(Command).Position;
+      Steps[Count].Step := Command.StepIndex;
+      Inc(Count);
+    end;
+    Command := Command.Next;
+  end;
+  PathImages := GetByName('PlayerPath') as TMultiImageGI;
+  if PathImages.Images.Count < 1 then
+    for I := 1 to 4 do
+      PathImages.AddImage('Bm.PI.Path' + IntToStr(I));
+  Item := PathImages.FirstUnit;
+  while Item <> nil do
+  begin
+    if Item.ImageIndex = 0 then
+      Item.ImageIndex := 1;
+    Item := Item.Next;
+  end;
+  Last := MakePointF(1e10, 1e10);
+  for I := Count - 1 downto 0 do
+    if (PointDistanceSquared(Last, Positions[I]) > Sqr(DotDistance))
+        and (PointDistanceSquared(Scene.Position, Positions[I]) > Sqr(DotDistance)) then
+    begin
+      SetLength(FilmDots, Length(FilmDots) + 1);
+      FilmDots[High(FilmDots)].Step := Steps[I].Step;
+      FilmDots[High(FilmDots)].Image := PathImages.AddUnit;
+      PathImages.SetUnitPosition(FilmDots[High(FilmDots)].Image, TruncatePointF(Positions[I]));
+      FilmDots[High(FilmDots)].Image.ImageIndex := 2 * Ord(Last.X = 1e10);
+      Last := Positions[I];
+    end;
+end;
+
+procedure TfStarMap.DropPassedDots(Step: Integer);
+var
+  PathImages: TMultiImageGI;
+begin
+  if (FilmDots = nil) or (FilmDots[High(FilmDots)].Step > Step) then
+    Exit;
+  PathImages := GetByName('PlayerPath') as TMultiImageGI;
+  while (FilmDots <> nil) and (FilmDots[High(FilmDots)].Step <= Step) do
+  begin
+    PathImages.RemoveUnit(FilmDots[High(FilmDots)].Image);
+    SetLength(FilmDots, High(FilmDots));
+  end;
 end;
 
 procedure TfStarMap.MoveFilmMarkers;
@@ -1817,7 +1957,86 @@ begin
   FilmActionShipId := 0;
   if Ship <> nil then
     FilmActionShipId := Ship.Id;
-  ShowLargeHelp(LocalizedColorText('Coop.AfterFilm'));
+  // The wait for the others: the orders come back first (DayWaitTick), or the next day's film ends.
+  if WaitsForDay and CoopTakeOrdersBack then
+    CoopNoteStandingStop
+  else
+    ShowLargeHelp(LocalizedColorText('Coop.AfterFilm'));
+end;
+
+procedure TfStarMap.StartDayWait;
+begin
+  CoopSendOrdersFromMap;
+  WaitsForDay := True;
+  FilmOrdersOpen := True;
+  MapControls.LeftButtonDownCallback := FilmLeftButtonDown;
+  if ActionDoubleClick then
+    MapControls.LeftButtonDoubleClickCallback := FilmDoubleClick
+  else
+    MapControls.LeftButtonDoubleClickCallback := FilmLeftButtonDown;
+  MapControls.RightButtonDownCallback := FilmRightButtonDown;
+  ContentPanel.KeyDownCallback := FilmKeyDown;
+  // The button is the clock's (pause) as during a film.
+  MainPanel.EndTurnButton.SetActive(False);
+  with GetByName('PM_Break') as TGraphButtonGI do
+  begin
+    HelpCallback := MainPanel.ShowControlHelp;
+    UpCallback := BreakTurnClicked;
+    SetActive(True);
+    SetDisabled(False);
+  end;
+  ClearPathOverlay(True);
+  BuildShipPathOverlay(GetPlayer, False, '');
+  DayWaitTimer := ScheduleCallbackTimer(10, 10, DayWaitTick);
+end;
+
+procedure TfStarMap.EndDayWait;
+begin
+  if not WaitsForDay then
+    Exit;
+  WaitsForDay := False;
+  FilmOrdersOpen := False;
+  if DayWaitTimer <> nil then
+  begin
+    CancelCallbackTimer(DayWaitTimer);
+    DayWaitTimer := nil;
+  end;
+  MapControls.LeftButtonDownCallback := MapLeftButtonDown;
+  ConfigureMiddleButtonAction;
+  MapControls.RightButtonDownCallback := MapRightButtonDown;
+  ContentPanel.KeyDownCallback := OrderKeyDown;
+  with GetByName('PM_Break') as TGraphButtonGI do
+  begin
+    HelpCallback := nil;
+    SetActive(False);
+  end;
+  MainPanel.EndTurnButton.SetActive(True);
+end;
+
+procedure TfStarMap.DayWaitTick(Timer: PCallbackTimerGI; UserData: PtrInt);
+begin
+  if not WaitsForDay or (ExitCode <> 0) or (GetPlayer = nil) then
+    Exit;
+  if CoopNextDayHeld then
+  begin
+    EndDayWait;
+    Galaxy.ClearIntegrityStatus;
+    CoopApplyWaitedDay;
+    RequestClose(1);
+    Exit;
+  end;
+  if not CoopMapWaitOver then
+    Exit;
+  // The orders came back, or the connection is lost: the same day's orders again.
+  EndDayWait;
+  RefreshActionRanges;
+  if FilmAction <> sfaNone then
+    FilmActionSoon;
+end;
+
+function TfStarMap.StandsForDay: Boolean;
+begin
+  Result := WaitsForDay or ((Mode = smmTurnFilm) and CoopReplayingFilm and (NextFilmCommand = nil));
 end;
 
 procedure TfStarMap.FilmActionSoon;
@@ -1921,7 +2140,8 @@ function TfStarMap.RouteLength: Integer;
 var
   Item: TMultiImageUnitGI;
 begin
-  Result := 0;
+  // Without the way of the film itself (AddFilmDots).
+  Result := -Length(FilmDots);
   Item := (GetByName('PlayerPath') as TMultiImageGI).FirstUnit;
   while Item <> nil do
   begin
@@ -2066,6 +2286,8 @@ var
   Events: array[0..1] of TGameEventHandle;
   EventList: Pointer;
 begin
+  if WaitsForDay then
+    Exit;
   if not MainPanel.NavigationLocked and not ShipScreen.ReopenRequested then
   begin
     // p10-clock: the button is play/pause. Between two films, where the turn is about to end by
@@ -2092,9 +2314,22 @@ begin
         MainPanel.TryAutoTurnSave;
       SoundManager.PlaySound('Sound.Turn');
       PruneExpiredPersistentPlayerMessages;
+      StandingTurn := -1;
+      if CoopCanWaitOnMap then
+      begin
+        if DeferredEndTurnTimer <> nil then
+        begin
+          CancelCallbackTimer(DeferredEndTurnTimer);
+          DeferredEndTurnTimer := nil;
+        end;
+        GetPlayer.AutomaticControl := False;
+        FilmCameraFollow := ViewFollowShip;
+        GetPlayer.NextDay;
+        StartDayWait;
+        Exit;
+      end;
       ClearPathOverlay(True);
       ClearPathOverlay(False);
-      StandingTurn := -1;
       StopOrderMode;
       BreakOnNextFilm := IsVirtualKeyDown(VK_SHIFT) and not CoopClockRuns;
       GetPlayer.AutomaticControl := False;
@@ -2409,6 +2644,7 @@ var
   UnitImage: TMultiImageUnitGI;
   Positions: PPointF;
   WritePosition: PSingle;
+  LandingPlace: TPointF;
 begin
   if (Ship = GetPlayer) and (PlayerPathTimer <> nil) then
   begin
@@ -2519,6 +2755,8 @@ begin
       PathImages.AddImage('Bm.PI.Path3');
       PathImages.AddImage('Bm.PI.Path4');
     end;
+    if Ship = GetPlayer then
+      FilmDots := nil;
     PathImages.ClearUnits;
     PathLength := 0;
     Node := Ship.MovementPath.ActiveHead;
@@ -2572,6 +2810,12 @@ begin
     end
     else
       EndPosition := TruncatePointF(Ship.OrderDestination);
+    LandingPlace := MakePointF(0, 0);
+    if Ship.Order = soLand then
+      if Ship.OrderTarget is TShip then
+        LandingPlace := (Ship.OrderTarget as TShip).Position
+      else
+        LandingPlace := (Ship.OrderTarget as TPlanet).GetPosition;
     EndImage := TgaiGI.Create(Owner);
     if not DelayEndImage then
     begin
@@ -2636,6 +2880,8 @@ begin
     EndImage.SetSize(ImageSize);
     EndImage.RestartPlayback;
     ScaleSpaceMarker(EndImage);
+    if (Ship = GetPlayer) and (Ship.Order = soLand) then
+      AddFilmMarker(EndImage, Ship.OrderTarget, LandingPlace);
     LabelGI := TLabelGI.Create(Owner);
     if Ship = GetPlayer then
       LabelGI.SetDepth(UnitPathEndDepth)
@@ -2657,6 +2903,11 @@ begin
     LabelGI.SetPositionModeW(True);
     LabelGI.SetPosition(AddPoints(EndPosition, Classes.Point(Round(20 * SpaceMarkerScale), Round(-32 * SpaceMarkerScale))));
     ScaleSpaceMarker(LabelGI, Round(20 * SpaceMarkerScale), Round(-32 * SpaceMarkerScale));
+    if (Ship = GetPlayer) and (Ship.Order = soLand) then
+    begin
+      AddFilmMarker(LabelGI, Ship.OrderTarget, LandingPlace);
+      MoveFilmMarkers;
+    end;
     if (Ship <> GetPlayer) or (GetPlayer = CursorObject) then
     begin
       Count := Ship.MovementPath.NodeCount;
@@ -2677,6 +2928,8 @@ begin
       MinimapPathKind := smpShip;
     end;
   end;
+  if Ship = GetPlayer then
+    AddFilmDots;
 end;
 
 procedure TfStarMap.UpdatePathEndImage(Timer: PCallbackTimerGI; UserData: PtrInt);
@@ -2698,6 +2951,20 @@ begin
     TgaiGI(UserData).Parent.UpdateAutoGeometry;
   end;
   TgaiGI(UserData).RestartPlayback;
+end;
+
+procedure TfStarMap.DropFilmMarkers(PathEnd: Boolean);
+var
+  I, Count: Integer;
+begin
+  Count := 0;
+  for I := 0 to High(FilmMarkers) do
+    if FilmMarkers[I].PathEnd <> PathEnd then
+    begin
+      FilmMarkers[Count] := FilmMarkers[I];
+      Inc(Count);
+    end;
+  SetLength(FilmMarkers, Count);
 end;
 
 procedure TfStarMap.ClearPathOverlay(PlayerPath: Boolean);
@@ -2722,8 +2989,12 @@ begin
     end;
   end;
   if PlayerPath then
+  begin
+    FilmDots := nil;
+    DropFilmMarkers(True);
     with GetByName('PlayerPath') as TMultiImageGI do
-      ClearUnits
+      ClearUnits;
+  end
   else
     with GetByName('ShipPath') as TMultiImageGI do
       ClearUnits;
@@ -3166,7 +3437,8 @@ begin
       end;
     end
     // During the film the planet is where it is drawn, not where the day leaves it.
-    else if (FilmOrdersOpen and (PointDistanceSquared(Planet.Graphic.Position, PointToPointF(Point)) < Sqr(Planet.GraphicRadius)))
+    // It moves under the mouse: a click just beside it is one on it.
+    else if (FilmOrdersOpen and (PointDistanceSquared(Planet.Graphic.Position, PointToPointF(Point)) < Sqr(Planet.GraphicRadius + 10)))
         or (not FilmOrdersOpen
             and (Sqr(Point.X - Planet.GetPosition.X) + Sqr(Point.Y - Planet.GetPosition.Y) < Sqr(Planet.GraphicRadius))) then
     begin
@@ -3308,6 +3580,7 @@ begin
     end;
     Inc(MinimapFrameCounter);
     Stage := 2;
+    ShowGlide;
     RedrawMap;
     Stage := 3;
     StarField.UpdateBackgroundBounds;
@@ -3750,6 +4023,7 @@ procedure TfStarMap.StopOrderMode;
 var
   Index: Integer;
 begin
+  EndDayWait;
   ClearTouchItem;
   RefreshCapsulePanel(Self, False);
   HidePods;
@@ -3922,7 +4196,7 @@ begin
     Exit;
   if MainPanel.EndTurnButton.HitTest(Point) then
     Exit;
-  if CoopClockCovers(Self, Point) then
+  if CoopClockCovers(Self, Point) or CoopPortraitsCover(Point) then
     Exit;
   if FilmOrdersOpen and (GetByName('PM_Break') as TGraphButtonGI).HitTest(Point) then
     Exit;
@@ -4160,12 +4434,14 @@ begin
     ClearPathOverlay(True);
     Galaxy.CheckIntegrityChecksum(33);
     GetPlayer.FollowTarget := nil;
-    if not (((GetPlayer.Order = soLand) and (GetPlayer.OrderTarget = Location))
+    // p12-landing: in continuous time a second click on the planet the ship flies to is an impatient one,
+    // not "fly to this point instead", which let the planet go away from it.
+    if not (((GetPlayer.Order = soLand) and (GetPlayer.OrderTarget = Location) and not FilmOrdersOpen)
         or ((CursorObject as TPlanet).OwnerId = oiDominator)
         or ((GetPlayer.CurrentStar.Status.CustomFaction <> '') and ((CursorObject as TPlanet).OwnerId <> oiUninhabited))) then
     begin
       GetPlayer.OrderLanding(Location, False);
-      GetPlayer.OrderDestination := SubtractPointsF(Destination, TPlanet(Location).GetPosition);
+      GetPlayer.OrderDestination := SubtractPointsF(Destination, ShownPosition(Location, TPlanet(Location).GetPosition));
       ShowLargeHelp(LookupLocalizedTextByKey('Help.MoveLanding'));
     end
     else
@@ -4242,11 +4518,11 @@ begin
       Galaxy.PrimeIntegrityChecksum(42);
       RebuildTargetMarkers;
     end
-    else if not (((GetPlayer.Order = soLand) and (GetPlayer.OrderTarget = Ship))
+    else if not (((GetPlayer.Order = soLand) and (GetPlayer.OrderTarget = Ship) and not FilmOrdersOpen)
         or ((Byte(Ship.GetRelationLevelToShip(GetPlayer)) <= 0) and ((Ship <> TerronShip) or (Galaxy.TerronLandingLockTurn <= 0)))) then
     begin
       GetPlayer.OrderLanding(Ship, False);
-      GetPlayer.OrderDestination := SubtractPointsF(Destination, Ship.Position);
+      GetPlayer.OrderDestination := SubtractPointsF(Destination, ShownPosition(Ship, Ship.Position));
       ShowLargeHelp(LookupLocalizedTextByKey('Help.MoveLanding'));
     end
     else
@@ -4645,7 +4921,7 @@ begin
       Galaxy.CheckIntegrityChecksum(63);
       GetPlayer.FollowTarget := nil;
       GetPlayer.OrderLanding(Ship, False);
-      GetPlayer.OrderDestination := SubtractPointsF(Destination, Ship.Position);
+      GetPlayer.OrderDestination := SubtractPointsF(Destination, ShownPosition(Ship, Ship.Position));
       Galaxy.PrimeIntegrityChecksum(64);
     end
     else if (CursorObject <> nil) and (CursorObject is TShip) and (GetPlayer <> CursorObject) and (RightClickOnShip <> 2) then
@@ -4715,7 +4991,7 @@ begin
           and ((GetPlayer.CurrentStar.Status.CustomFaction = '') or ((CursorObject as TPlanet).OwnerId = oiUninhabited)) then
       begin
         GetPlayer.OrderLanding(Planet, False);
-        GetPlayer.OrderDestination := SubtractPointsF(Destination, Planet.GetPosition);
+        GetPlayer.OrderDestination := SubtractPointsF(Destination, ShownPosition(Planet, Planet.GetPosition));
       end
       else
       begin
@@ -4743,7 +5019,7 @@ begin
       end;
       Galaxy.PrimeIntegrityChecksum(70);
     end;
-    if Mode = smmOrders then
+    if (Mode = smmOrders) and not FilmOrdersOpen then
     begin
       Galaxy.CheckIntegrityChecksum(71);
       GetPlayer.BuildOrderMovementPath(FullPathNodeLimit);
@@ -7144,7 +7420,7 @@ procedure TfStarMap.ClearTargetMarkers;
 var
   NextControl, Control: TObjectGI;
 begin
-  FilmMarkers := nil;
+  DropFilmMarkers(False);
   NextControl := MapControls.FirstChild;
   while NextControl <> nil do
   begin
@@ -7693,6 +7969,8 @@ end;
 
 procedure TfStarMap.StopTurnFilm(StopTurnProcessing: Boolean);
 begin
+  EndGlide;
+  DropPassedDots(MaxInt);
   CloseFilmOrders;
   RefreshCapsulePanel(Self, False);
   HidePods;
@@ -7907,7 +8185,7 @@ begin
       if Replaying and CoopIsNetworkClient and (GetPlayer <> nil) then
       begin
         Stage := 31;
-        if CoopNextDayComing then
+        if (FilmAction = sfaNone) and CoopNextDayComing then
           Exit;
         NetworkDeparture := CoopDepartureReplay;
         KeepSelection := FilmOrdersOpen;
@@ -8141,6 +8419,121 @@ begin
   end;
 end;
 
+// p12-motion: a film has 200 steps, a frame of the screen comes at any time between two of them. Between
+// the steps the objects and the camera are shown on their way from the last step's place to this one's;
+// everything else goes on seeing them where the step put them.
+procedure TfStarMap.EndGlide;
+var
+  Obj: TEFilmObj;
+begin
+  if not GlideShown then
+    Exit;
+  GlideShown := False;
+  if SecondaryFilm <> nil then
+  begin
+    Obj := SecondaryFilm.FirstObject;
+    while Obj <> nil do
+    begin
+      if Obj.Glides and (Obj.SceneObject <> nil) then
+        Obj.SceneObject.SetPosition(Obj.GlideTo);
+      Obj := Obj.Next;
+    end;
+  end;
+  if GlideCenter and (GetMapCenter.X = GlideCenterShown.X) and (GetMapCenter.Y = GlideCenterShown.Y) then
+    SetMapCenter(GlideCenterTo);
+end;
+
+procedure TfStarMap.StartGlide(First: Boolean);
+const
+  // A step takes nobody so far: it was put somewhere else.
+  LongestStep = 64;
+var
+  Obj: TEFilmObj;
+  Center: TPoint;
+begin
+  if SecondaryFilm = nil then
+    Exit;
+  if First then
+  begin
+    FilmFrames := 0;
+    FilmLongestFrameMs := 0;
+  end;
+  Obj := SecondaryFilm.FirstObject;
+  while Obj <> nil do
+  begin
+    if Obj.SceneObject <> nil then
+    begin
+      Obj.GlideTo := Obj.SceneObject.Position;
+      Obj.Glides := not First and Obj.Glides
+          and ((Obj.GlideFrom.X <> Obj.GlideTo.X) or (Obj.GlideFrom.Y <> Obj.GlideTo.Y))
+          and (PointDistance(Obj.GlideFrom, Obj.GlideTo) < LongestStep);
+    end
+    else
+      Obj.Glides := False;
+    Obj := Obj.Next;
+  end;
+  Center := GetMapCenter;
+  GlideCenter := not First and ((Center.X <> GlideCenterFrom.X) or (Center.Y <> GlideCenterFrom.Y))
+      and (PointDistance(PointToPointF(GlideCenterFrom), PointToPointF(Center)) < 2 * LongestStep);
+  GlideCenterTo := Center;
+  GlideCenterShown := Center;
+  GlideTick := TimerTick;
+end;
+
+procedure TfStarMap.RememberGlide;
+var
+  Obj: TEFilmObj;
+begin
+  if SecondaryFilm = nil then
+    Exit;
+  Obj := SecondaryFilm.FirstObject;
+  while Obj <> nil do
+  begin
+    Obj.Glides := Obj.SceneObject <> nil;
+    if Obj.Glides then
+      Obj.GlideFrom := Obj.SceneObject.Position;
+    Obj := Obj.Next;
+  end;
+  GlideCenterFrom := GetMapCenter;
+end;
+
+procedure TfStarMap.ShowGlide;
+var
+  Obj: TEFilmObj;
+  Part: Single;
+  Now: Double;
+begin
+  if (Mode <> smmTurnFilm) or (SecondaryFilm = nil) or (FilmFrameTimer = nil) or CoopServerMode then
+    Exit;
+  Part := (Integer(TimerTick - GlideTick) + TickFraction) / Max(1, Round(FilmFrameIntervalMs));
+  Part := EnsureRange(Part, 0, 1);
+  GlideShown := True;
+  Now := GamePreciseMs;
+  if FilmFrames > 0 then
+    FilmLongestFrameMs := Max(FilmLongestFrameMs, Now - FilmFrameAt);
+  FilmFrameAt := Now;
+  Inc(FilmFrames);
+  Obj := SecondaryFilm.FirstObject;
+  while Obj <> nil do
+  begin
+    if Obj.Glides and (Obj.SceneObject <> nil) then
+      Obj.SceneObject.SetPosition(MakePointF(Obj.GlideFrom.X + (Obj.GlideTo.X - Obj.GlideFrom.X) * Part,
+          Obj.GlideFrom.Y + (Obj.GlideTo.Y - Obj.GlideFrom.Y) * Part));
+    Obj := Obj.Next;
+  end;
+  // The player scrolled the map meanwhile: it is theirs.
+  if GlideCenter and ((GetMapCenter.X <> GlideCenterShown.X) or (GetMapCenter.Y <> GlideCenterShown.Y)) then
+    GlideCenter := False;
+  if GlideCenter then
+  begin
+    GlideCenterShown := Classes.Point(Round(GlideCenterFrom.X + (GlideCenterTo.X - GlideCenterFrom.X) * Part),
+        Round(GlideCenterFrom.Y + (GlideCenterTo.Y - GlideCenterFrom.Y) * Part));
+    SetMapCenter(GlideCenterShown);
+  end;
+  if FilmOrdersOpen then
+    MoveFilmMarkers;
+end;
+
 procedure TfStarMap.AdvanceFilmFrame(Timer: PCallbackTimerGI; UserData: PtrInt);
 var
   Step, Interval: Integer;
@@ -8149,8 +8542,12 @@ begin
   // place). A server's own film, which nobody sees, runs on.
   if (Timer <> nil) and CoopFilmHeld and not CoopServerMode and (FilmAction = sfaNone) then
     Exit;
+  EndGlide;
   SendOrdersInFilm;
+  RememberGlide;
   ProcessTurnFilm;
+  StartGlide(Timer = nil);
+  DropPassedDots(FilmStepIndex);
   if FilmOrdersOpen then
     MoveFilmMarkers;
   // Another speed was chosen during the film.

@@ -382,6 +382,8 @@ type
     DialogAnswers: TList;
     InitCode: TCodeEC;
     TurnCode: TCodeEC;
+    // The saved variables of a turn code not compiled yet (CompileTurnCode).
+    LateTurnVariables: TVarArrayEC;
     DialogCode: TCodeEC;
     Ether: TEther;
     CurrentShip: TShip;
@@ -423,6 +425,9 @@ type
     function LoadFromBuffer(Buffer: TBufEC; AnchorStar: TStar; FirstPlanet: TPlanet; CreateObjects: Boolean): Boolean;
     function LoadFromFile(FileName: WideString; AnchorStar: TStar; FirstPlanet: TPlanet; CreateObjects: Boolean): Boolean;
     procedure SaveState(Buffer: TBufEC);
+    procedure SetPartSource(Code: TCodeEC; const Source, PartName: WideString; Now: Boolean);
+    procedure CompilePart(Code: TCodeEC);
+    procedure CompileTurnCode(Code: TCodeEC);
     procedure LoadState(Buffer: TBufEC; Galaxy: TGalaxy);
     procedure BindImportedFunctions;
     procedure ResolveLoadedReferences(Galaxy: TGalaxy);
@@ -3022,6 +3027,7 @@ begin
     TurnCode.Free;
     TurnCode := nil;
   end;
+  FreeAndNil(LateTurnVariables);
   if DialogCode <> nil then
   begin
     DialogCode.Free;
@@ -3440,21 +3446,27 @@ end;
 
 procedure TScript.ClearShipBindings;
 var
-  I, Index: Integer;
+  I, J, Index: Integer;
   Binding: TScriptShip;
   Ship: TShip;
+  Human: TPlayer;
 begin
-  if GetPlayer <> nil then
-    for I := GetPlayer.ScriptShipBindings.Count - 1 downto 0 do
+  // Co-op: every human's list, not only the active one's; the script may be another human's, and a
+  // binding freed below would stay in its list.
+  for J := HumanPlayerCount - 1 downto 0 do
+  begin
+    Human := HumanPlayerAt(J);
+    for I := Human.ScriptShipBindings.Count - 1 downto 0 do
     begin
-      Index := Ships.IndexOf(GetPlayer.ScriptShipBindings[I]);
+      Index := Ships.IndexOf(Human.ScriptShipBindings[I]);
       if Index < 0 then
         Continue;
       Binding := Ships[Index];
       Binding.Free;
       Ships.Delete(Index);
-      GetPlayer.ScriptShipBindings.Delete(I);
+      Human.ScriptShipBindings.Delete(I);
     end;
+  end;
   for I := Ships.Count - 1 downto 0 do
   begin
     Binding := Ships[I];
@@ -3797,6 +3809,78 @@ begin
     end;
   end;
   Result := False;
+end;
+
+// p12-seamless: a day over the network loads every script again, and compiling all their states and
+// dialogues took nearly half of that time. From a save a part is compiled when it first runs; a script that
+// starts is compiled whole, as in the original, so a mistake in it shows at once.
+procedure TScript.SetPartSource(Code: TCodeEC; const Source, PartName: WideString; Now: Boolean);
+begin
+  Code.LateSource := Source;
+  Code.LateName := PartName;
+  Code.OnPrepare := CompilePart;
+  if Now then
+    Code.Prepare;
+end;
+
+procedure TScript.CompilePart(Code: TCodeEC);
+var
+  Analyzer: TCodeAnalyzerEC;
+  ErrorText: WideString;
+begin
+  Analyzer := TCodeAnalyzerEC.Create;
+  try
+    Analyzer.Tokenize(Code.LateSource);
+    Analyzer.RemoveComments;
+    Analyzer.RemoveNewlines;
+    Analyzer.RemoveWhitespace;
+    Analyzer.ValidateDelimiters;
+    ErrorText := Code.Compile(Analyzer, nil, nil, nil, nil);
+  finally
+    Analyzer.Free;
+  end;
+  if ErrorText <> '' then
+    RaiseWideMessage(Code.LateName + '. Compiler. Error=' + ErrorText + ' Script=' + ScriptFileName);
+  Code.LinkAll(ScriptFunctionScope, False);
+  Code.LinkAll(SharedScriptVariables, False);
+  Code.LinkAll(InitCode.LocalVar, False);
+  Code.ScriptFunLinked := True;
+  Code.LateSource := '';
+end;
+
+procedure TScript.CompileTurnCode(Code: TCodeEC);
+var
+  I: Integer;
+  Cell, Saved: TVarEC;
+begin
+  CompilePart(Code);
+  if LateTurnVariables = nil then
+    Exit;
+  try
+    for I := 0 to LateTurnVariables.Count - 1 do
+    begin
+      Saved := LateTurnVariables[I];
+      Cell := Code.LocalVar.GetVarNE(Saved.Name);
+      if Cell = nil then
+      begin
+        LogGameMessage(gllWarning, 'script', 'Saved variable not found: ' + Saved.Name + '; script=' + ScriptFileName);
+        Continue;
+      end;
+      case Saved.Kind of
+        vkInt: Cell.AsInteger := Saved.AsInteger;
+        vkDword: Cell.AsDword := Saved.AsDword;
+        vkFloat: Cell.AsFloat := Saved.AsFloat;
+        vkString: Cell.AsString := Saved.AsString;
+        vkArray:
+        begin
+          Cell.AsArray := TVarArrayEC.Create;
+          Cell.AsArray.CopyFrom(Saved.AsArray, True);
+        end;
+      end;
+    end;
+  finally
+    FreeAndNil(LateTurnVariables);
+  end;
 end;
 
 function TScript.LoadFromBuffer(Buffer: TBufEC; AnchorStar: TStar; FirstPlanet: TPlanet; CreateObjects: Boolean): Boolean;
@@ -4298,36 +4382,12 @@ begin
         raise;
       end;
     end;
-  Analyzer := TCodeAnalyzerEC.Create;
-  Analyzer.Tokenize(ReadScriptSource(Buffer, ScriptFileName, 'turn'));
-  Analyzer.RemoveComments;
-  Analyzer.RemoveNewlines;
-  Analyzer.RemoveWhitespace;
-  Analyzer.ValidateDelimiters;
-  ErrorText := TurnCode.Compile(Analyzer, nil, nil, nil, nil);
-  Analyzer.Free;
-  if ErrorText <> '' then
-    RaiseWideMessage('CodeTurn.Compiler. Error=' + ErrorText);
-  TurnCode.LinkAll(ScriptFunctionScope, False);
-  TurnCode.LinkAll(SharedScriptVariables, False);
-  TurnCode.LinkAll(InitCode.LocalVar, False);
-  TurnCode.ScriptFunLinked := True;
+  SetPartSource(TurnCode, ReadScriptSource(Buffer, ScriptFileName, 'turn'), 'CodeTurn', CreateObjects);
+  if not CreateObjects then
+    TurnCode.OnPrepare := CompileTurnCode;
   if Version > 5 then
   begin
-    Analyzer := TCodeAnalyzerEC.Create;
-    Analyzer.Tokenize(ReadScriptSource(Buffer, ScriptFileName, 'dialogue code'));
-    Analyzer.RemoveComments;
-    Analyzer.RemoveNewlines;
-    Analyzer.RemoveWhitespace;
-    Analyzer.ValidateDelimiters;
-    ErrorText := DialogCode.Compile(Analyzer, nil, nil, nil, nil);
-    Analyzer.Free;
-    if ErrorText <> '' then
-      RaiseWideMessage('CodeTurn.Compiler. Error=' + ErrorText);
-    DialogCode.LinkAll(ScriptFunctionScope, False);
-    DialogCode.LinkAll(SharedScriptVariables, False);
-    DialogCode.LinkAll(InitCode.LocalVar, False);
-    DialogCode.ScriptFunLinked := True;
+    SetPartSource(DialogCode, ReadScriptSource(Buffer, ScriptFileName, 'dialogue code'), 'CodeTurn', CreateObjects);
   end;
   Count := Buffer.GetInt32;
   for I := 0 to Count - 1 do
@@ -4354,20 +4414,7 @@ begin
     if (State.DialogTextOrVariable <> '') and (InitCode.LocalVar.GetVarNE(State.DialogTextOrVariable) = nil) then
     begin
       State.DialogCode := TCodeEC.Create;
-      Analyzer := TCodeAnalyzerEC.Create;
-      Analyzer.Tokenize(State.DialogTextOrVariable);
-      Analyzer.RemoveComments;
-      Analyzer.RemoveNewlines;
-      Analyzer.RemoveWhitespace;
-      Analyzer.ValidateDelimiters;
-      ErrorText := State.DialogCode.Compile(Analyzer, nil, nil, nil, nil);
-      Analyzer.Free;
-      if ErrorText <> '' then
-        RaiseWideMessage('StateCodeText.Compiler. Error=' + ErrorText + ' State=' + State.Name);
-      State.DialogCode.LinkAll(ScriptFunctionScope, False);
-      State.DialogCode.LinkAll(SharedScriptVariables, False);
-      State.DialogCode.LinkAll(InitCode.LocalVar, False);
-      State.DialogCode.ScriptFunLinked := True;
+      SetPartSource(State.DialogCode, State.DialogTextOrVariable, 'StateCodeText State=' + State.Name, CreateObjects);
     end;
     State.OnActionText := Buffer.ReadWideString;
     if (State.OnActionText <> '')
@@ -4380,35 +4427,11 @@ begin
     if Text <> '' then
     begin
       State.EntryCode := TCodeEC.Create;
-      Analyzer := TCodeAnalyzerEC.Create;
-      Analyzer.Tokenize(Text);
-      Analyzer.RemoveComments;
-      Analyzer.RemoveNewlines;
-      Analyzer.RemoveWhitespace;
-      Analyzer.ValidateDelimiters;
-      ErrorText := State.EntryCode.Compile(Analyzer, nil, nil, nil, nil);
-      Analyzer.Free;
-      if ErrorText <> '' then
-        RaiseWideMessage('StateCodeEther.Compiler. Error=' + ErrorText + ' State=' + State.Name);
-      State.EntryCode.LinkAll(ScriptFunctionScope, False);
-      State.EntryCode.LinkAll(SharedScriptVariables, False);
-      State.EntryCode.LinkAll(InitCode.LocalVar, False);
-      State.EntryCode.ScriptFunLinked := True;
+      SetPartSource(State.EntryCode, Text, 'StateCodeEther State=' + State.Name, CreateObjects);
     end;
-    Analyzer := TCodeAnalyzerEC.Create;
-    Analyzer.Tokenize(ReadScriptSource(Buffer, ScriptFileName, 'state ' + State.Name));
-    Analyzer.RemoveComments;
-    Analyzer.RemoveNewlines;
-    Analyzer.RemoveWhitespace;
-    Analyzer.ValidateDelimiters;
-    ErrorText := State.StateCode.Compile(Analyzer, nil, nil, nil, nil);
-    Analyzer.Free;
-    if ErrorText <> '' then
-      RaiseWideMessage('StateTurn.Compiler. Error=' + ErrorText + ' State=' + State.Name);
-    State.StateCode.LinkAll(ScriptFunctionScope, False);
-    State.StateCode.LinkAll(SharedScriptVariables, False);
-    State.StateCode.LinkAll(InitCode.LocalVar, False);
-    State.StateCode.ScriptFunLinked := True;
+    SetPartSource(State.StateCode,
+        ReadScriptSource(Buffer, ScriptFileName, 'state ' + State.Name),
+        'StateTurn State=' + State.Name, CreateObjects);
   end;
   Count := Buffer.GetInt32;
   for I := 0 to Count - 1 do
@@ -4416,20 +4439,9 @@ begin
     Dialog := TScriptDialog.Create;
     Dialogs.Add(Dialog);
     Dialog.Name := Buffer.ReadWideString;
-    Analyzer := TCodeAnalyzerEC.Create;
-    Analyzer.Tokenize(ReadScriptSource(Buffer, ScriptFileName, 'dialogue ' + Dialog.Name));
-    Analyzer.RemoveComments;
-    Analyzer.RemoveNewlines;
-    Analyzer.RemoveWhitespace;
-    Analyzer.ValidateDelimiters;
-    ErrorText := Dialog.Code.Compile(Analyzer, nil, nil, nil, nil);
-    Analyzer.Free;
-    if ErrorText <> '' then
-      RaiseWideMessage('Dialog.Code.Compiler. Error=' + ErrorText + ' State=' + Dialog.Name);
-    Dialog.Code.LinkAll(ScriptFunctionScope, False);
-    Dialog.Code.LinkAll(SharedScriptVariables, False);
-    Dialog.Code.LinkAll(InitCode.LocalVar, False);
-    Dialog.Code.ScriptFunLinked := True;
+    SetPartSource(Dialog.Code,
+        ReadScriptSource(Buffer, ScriptFileName, 'dialogue ' + Dialog.Name),
+        'Dialog.Code State=' + Dialog.Name, CreateObjects);
     InitCode.LocalVar.NamedItems[Dialog.Name].AsInteger := I;
   end;
   Count := Buffer.GetInt32;
@@ -4438,20 +4450,9 @@ begin
     DialogMessage := TScriptDialogMsg.Create;
     DialogMessages.Add(DialogMessage);
     DialogMessage.Name := Buffer.ReadWideString;
-    Analyzer := TCodeAnalyzerEC.Create;
-    Analyzer.Tokenize(ReadScriptSource(Buffer, ScriptFileName, 'message ' + IntToWideString(I) + ' ' + DialogMessage.Name));
-    Analyzer.RemoveComments;
-    Analyzer.RemoveNewlines;
-    Analyzer.RemoveWhitespace;
-    Analyzer.ValidateDelimiters;
-    ErrorText := DialogMessage.Code.Compile(Analyzer, nil, nil, nil, nil);
-    Analyzer.Free;
-    if ErrorText <> '' then
-      RaiseWideMessage('DialogMsg.Code.Compiler. Error=' + ErrorText + ' State=' + DialogMessage.Name);
-    DialogMessage.Code.LinkAll(ScriptFunctionScope, False);
-    DialogMessage.Code.LinkAll(SharedScriptVariables, False);
-    DialogMessage.Code.LinkAll(InitCode.LocalVar, False);
-    DialogMessage.Code.ScriptFunLinked := True;
+    SetPartSource(DialogMessage.Code,
+        ReadScriptSource(Buffer, ScriptFileName, 'message ' + IntToWideString(I) + ' ' + DialogMessage.Name),
+        'DialogMsg.Code State=' + DialogMessage.Name, CreateObjects);
   end;
   Count := Buffer.GetInt32;
   for I := 0 to Count - 1 do
@@ -4459,34 +4460,12 @@ begin
     DialogAnswer := TScriptDialogAnswer.Create;
     DialogAnswers.Add(DialogAnswer);
     DialogAnswer.Name := Buffer.ReadWideString;
-    Analyzer := TCodeAnalyzerEC.Create;
-    Analyzer.Tokenize(ReadScriptSource(Buffer, ScriptFileName, 'answer ' + IntToWideString(I) + ' ' + DialogAnswer.Name));
-    Analyzer.RemoveComments;
-    Analyzer.RemoveNewlines;
-    Analyzer.RemoveWhitespace;
-    Analyzer.ValidateDelimiters;
-    ErrorText := DialogAnswer.AnswerCode.Compile(Analyzer, nil, nil, nil, nil);
-    Analyzer.Free;
-    if ErrorText <> '' then
-      RaiseWideMessage('DialogAnswer.CodeAnswer.Compiler. Error=' + ErrorText + ' State=' + DialogAnswer.Name);
-    DialogAnswer.AnswerCode.LinkAll(ScriptFunctionScope, False);
-    DialogAnswer.AnswerCode.LinkAll(SharedScriptVariables, False);
-    DialogAnswer.AnswerCode.LinkAll(InitCode.LocalVar, False);
-    DialogAnswer.AnswerCode.ScriptFunLinked := True;
-    Analyzer := TCodeAnalyzerEC.Create;
-    Analyzer.Tokenize(ReadScriptSource(Buffer, ScriptFileName, 'answer action ' + IntToWideString(I) + ' ' + DialogAnswer.Name));
-    Analyzer.RemoveComments;
-    Analyzer.RemoveNewlines;
-    Analyzer.RemoveWhitespace;
-    Analyzer.ValidateDelimiters;
-    ErrorText := DialogAnswer.ActionCode.Compile(Analyzer, nil, nil, nil, nil);
-    Analyzer.Free;
-    if ErrorText <> '' then
-      RaiseWideMessage('DialogAnswer.Code.Compiler. Error=' + ErrorText + ' State=' + DialogAnswer.Name);
-    DialogAnswer.ActionCode.LinkAll(ScriptFunctionScope, False);
-    DialogAnswer.ActionCode.LinkAll(SharedScriptVariables, False);
-    DialogAnswer.ActionCode.LinkAll(InitCode.LocalVar, False);
-    DialogAnswer.ActionCode.ScriptFunLinked := True;
+    SetPartSource(DialogAnswer.AnswerCode,
+        ReadScriptSource(Buffer, ScriptFileName, 'answer ' + IntToWideString(I) + ' ' + DialogAnswer.Name),
+        'DialogAnswer.CodeAnswer State=' + DialogAnswer.Name, CreateObjects);
+    SetPartSource(DialogAnswer.ActionCode,
+        ReadScriptSource(Buffer, ScriptFileName, 'answer action ' + IntToWideString(I) + ' ' + DialogAnswer.Name),
+        'DialogAnswer.Code State=' + DialogAnswer.Name, CreateObjects);
   end;
   if CreateObjects then
   begin
@@ -4731,19 +4710,43 @@ begin
   Result := True;
 end;
 
+var
+  ScriptFiles: TStringList = nil;
+
 function TScript.LoadFromFile(FileName: WideString; AnchorStar: TStar; FirstPlanet: TPlanet; CreateObjects: Boolean): Boolean;
 var
   Control: TCBufControlEC;
   CachedBuffer: TCBufEC;
+  Index: Integer;
+  FileCopy: TBufEC;
 begin
   Control := nil;
   ScriptFileName := FileName;
+  // p12-seamless: a guest of a network game loads the same scripts every day; their files stay in memory.
+  if not CreateObjects and CoopNetworkClient then
+  begin
+    if ScriptFiles = nil then
+      ScriptFiles := TStringList.Create;
+    Index := ScriptFiles.IndexOf(UTF8Encode(FileName));
+    if Index >= 0 then
+    begin
+      TBufEC(ScriptFiles.Objects[Index]).SetPosition(0);
+      Exit(LoadFromBuffer(TBufEC(ScriptFiles.Objects[Index]), AnchorStar, FirstPlanet, CreateObjects));
+    end;
+  end;
   try
     try
       Control := TCBufControlEC.Create;
       GlobalCache.ResetControl(Control);
       Control.SetCacheKey(FileName);
       CachedBuffer := AcquireOrCreateBuffer(Control);
+      if not CreateObjects and CoopNetworkClient then
+      begin
+        FileCopy := TBufEC.Create;
+        FileCopy.SetSize(CachedBuffer.Buffer.DataSize);
+        Move(CachedBuffer.Buffer.Data^, FileCopy.Data^, FileCopy.DataSize);
+        ScriptFiles.AddObject(UTF8Encode(FileName), FileCopy);
+      end;
       Result := LoadFromBuffer(CachedBuffer.Buffer, AnchorStar, FirstPlanet, CreateObjects);
     except
       on E: Exception do
@@ -4827,6 +4830,7 @@ begin
       Buffer.AddAnsiChar(AnsiChar(Kind));
     end;
   end;
+  TurnCode.Prepare;
   Count := TurnCode.LocalVar.Count;
   Buffer.AddWideChar(WideChar(Count));
   for I := 0 to Count - 1 do
@@ -5064,7 +5068,14 @@ begin
   for I := 0 to Count - 1 do
   begin
     Name := Buffer.ReadWideString;
-    Cell := TurnCode.LocalVar.GetVarNE(Name);
+    if Assigned(TurnCode.OnPrepare) then
+    begin
+      if LateTurnVariables = nil then
+        LateTurnVariables := TVarArrayEC.Create;
+      Cell := LateTurnVariables.Add(Name, vkEmpty);
+    end
+    else
+      Cell := TurnCode.LocalVar.GetVarNE(Name);
     if Cell = nil then
     begin
       Cell := TVarEC.Create(vkEmpty);
@@ -5548,6 +5559,7 @@ end;
 
 procedure RunScriptCode(ContextName: WideString; Code, ParentCode: TCodeEC);
 begin
+  Code.Prepare;
   Code.LinkAll(SharedScriptVariables, False);
   if not Code.ScriptFunLinked then
   begin

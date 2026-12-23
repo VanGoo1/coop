@@ -8,6 +8,8 @@ uses
   GameSystem,
   EC_Buf,
   EC_Thread,
+  GI_MessageLoop,
+  Classes,
   SyncObjs;
 
 type
@@ -42,6 +44,9 @@ var
 
   SaveWriter: TSaver = nil;
 
+  // p12-seamless: a network client replaces its galaxy each day (StepRetiredGalaxy).
+  CoopRetireGalaxies: Boolean = False;
+
   MemorySnapshotXorSeed: Integer;
 
   // Private in-memory object token, not a serialized save field.
@@ -72,6 +77,23 @@ function LoadGameFromFile(FileName: WideString): Boolean;
 // LoadGameFromFile does from disk. SourceName only names it in the log.
 function LoadGameFromSaveImage(Image: TBufEC; const SourceName: WideString): Boolean;
 
+// p12-seamless: the next day of a network game, loaded in parts while the film of the day before plays.
+// PrepareSaveAhead unpacks the save on a thread; StepSaveAhead then loads its stars, for about BudgetMs at a
+// time, on the UI thread; LoadGameFromSaveImage takes what is ready and loads the rest. Image stays the
+// caller's and must not go before DropSaveAhead or the loading.
+procedure PrepareSaveAhead(Image: TBufEC);
+procedure StepSaveAhead(BudgetMs: Double);
+procedure DropSaveAhead;
+// Once for each day ahead, when its stars are there: the images of the star StarId that are not in memory
+// yet (a ship that has just come), for the cache's own thread. nil if there is nothing to load.
+function TakeAheadImages(StarId: Cardinal; Owner: TObjectGI): TList;
+// Image is the one being prepared.
+function IsSaveAhead(Image: TBufEC): Boolean;
+
+// The galaxy that LoadGameFromSaveImage replaced (CoopRetireGalaxies) goes in parts too.
+procedure StepRetiredGalaxy(BudgetMs: Double);
+procedure FinishRetiredGalaxy;
+
 procedure SaveGameToMemorySnapshot;
 
 procedure RestoreGameFromMemorySnapshot;
@@ -97,6 +119,7 @@ uses
   aGalaxy,
   aConst,
   aPlayer,
+  CoopLoadMarks,
   GR_Main,
   Globals,
   GlobalsV,
@@ -109,7 +132,6 @@ uses
   EC_Struct,
   aShip,
   aRuins,
-  GI_MessageLoop,
   fGov,
   fEquipmentShop,
   fCount2,
@@ -501,11 +523,297 @@ begin
   end;
 end;
 
+// The galaxy's part of a save file, still packed; the version of the save.
+function ReadPackedGalaxy(Image, PackedPart: TBufEC; const SourceName: WideString; out Seed: Integer; out Crc: Cardinal): Integer;
+var
+  Size: Integer;
+begin
+  Image.SetPosition(0);
+  if Image.ReadWideString <> 'RSG' then
+    raise EAbort.Create('Bad pre-signature of file' + SourceName);
+  Result := ExtractDigitsToIntW(Image.ReadWideString);
+  Image.ReadWideString;
+  StrToInt(Image.ReadWideString);
+  StrToInt(Image.ReadWideString);
+  Image.ReadWideString;
+  Image.ReadWideString;
+  if Image.ReadWideString <> 'EZ' then
+    raise EAbort.Create('Bad post-signature of file' + SourceName);
+  Image.ReadBytes(@Size, SizeOf(Size));
+  if Size > 0 then
+    Image.SetPosition(Image.Position + Size);
+  Image.ReadBytes(@Size, SizeOf(Size));
+  if Size > 0 then
+    Image.SetPosition(Image.Position + Size);
+  Image.ReadBytes(@Crc, SizeOf(Crc));
+  Image.ReadBytes(@Seed, SizeOf(Seed));
+  Image.ReadBytes(@Size, SizeOf(Size));
+  if Size > 0 then
+  begin
+    PackedPart.SetSize(Size);
+    try
+      Image.ReadBytes(PackedPart.Data, Size);
+    except
+      if ExceptObject is Exception then
+        AddGameExceptionContext(Exception(ExceptObject), 'Reading compressed galaxy from ' + SourceName);
+      raise;
+    end;
+  end;
+end;
+
+procedure UnpackGalaxy(Buffer: TBufEC; Seed: Integer; Crc: Cardinal);
+begin
+  Buffer.ApplyDatXorCipher(Seed);
+  if Buffer.ComputeCrc32 <> Crc then
+    raise EAbort.Create('Integrity check fail');
+  Buffer.ExpandZlibPayloadInPlace;
+end;
+
+type
+  TUnpackThread = class(TThread)
+    Buffer: TBufEC;
+    Seed: Integer;
+    Crc: Cardinal;
+    Failed: string;
+  protected
+    procedure Execute; override;
+  end;
+
+var
+  AheadImage: TBufEC = nil;
+  AheadImagePosition: Integer;
+  AheadVersion: Integer;
+  AheadThread: TUnpackThread = nil;
+  AheadGalaxy: TGalaxy = nil;
+  AheadImagesTaken: Boolean;
+  RetiredGalaxy: TGalaxy = nil;
+
+procedure TUnpackThread.Execute;
+begin
+  try
+    UnpackGalaxy(Buffer, Seed, Crc);
+  except
+    on E: Exception do
+      Failed := E.Message;
+  end;
+end;
+
+function IsSaveAhead(Image: TBufEC): Boolean;
+begin
+  Result := (Image <> nil) and (Image = AheadImage);
+end;
+
+procedure DropSaveAhead;
+begin
+  if AheadImage = nil then
+    Exit;
+  AheadImage := nil;
+  AheadThread.WaitFor;
+  FreeAndNil(AheadThread.Buffer);
+  FreeAndNil(AheadThread);
+  // A galaxy whose references are still numbers cannot be destroyed. It is left in memory: a day that is
+  // dropped while it loads is rare (the session ends during a film).
+  if AheadGalaxy <> nil then
+    LogGameMessage(gllInfo, 'save', 'A day loaded ahead was not needed');
+  AheadGalaxy := nil;
+end;
+
+procedure PrepareSaveAhead(Image: TBufEC);
+begin
+  if IsSaveAhead(Image) then
+    Exit;
+  DropSaveAhead;
+  AheadImagesTaken := False;
+  AheadThread := TUnpackThread.Create(True);
+  AheadThread.Buffer := TBufEC.Create;
+  AheadImage := Image;
+  try
+    AheadVersion := ReadPackedGalaxy(Image, AheadThread.Buffer, 'the next day', AheadThread.Seed, AheadThread.Crc);
+  except
+    // The loading itself will say what is wrong.
+    on E: Exception do
+      AheadThread.Failed := E.Message;
+  end;
+  AheadImagePosition := Image.Position;
+  AheadThread.Start;
+end;
+
+// To the beginning of the galaxy in the unpacked save, over what LoadSaveLocked and LoadGameFromSaveBuffer
+// read before it.
+procedure SkipToGalaxy(Buffer: TBufEC);
+var
+  I, Count: Integer;
+  Message: TMessagePlayer;
+begin
+  Buffer.SetPosition(0);
+  Buffer.GetInt32;
+  Buffer.GetInt32;
+  Buffer.GetInt32;
+  for I := 1 to 8 do
+    Buffer.GetByte;
+  Buffer.GetUInt32;
+  Buffer.GetInt32;
+  Count := Buffer.GetInt32;
+  for I := 0 to Count - 1 do
+  begin
+    Message := TMessagePlayer.Create;
+    try
+      Message.LoadFromBuffer(Buffer);
+    finally
+      Message.Free;
+    end;
+  end;
+  Count := Buffer.GetWord;
+  for I := 0 to Count - 1 do
+  begin
+    Buffer.GetByte;
+    Buffer.GetByte;
+    Buffer.GetUInt32;
+  end;
+end;
+
+procedure StepSaveAhead(BudgetMs: Double);
+var
+  EndAt: Double;
+  SavedGalaxy: TGalaxy;
+  SavedPirates: TPlanet;
+  SavedVersion: Integer;
+  Buffer: TBufEC;
+begin
+  if (AheadImage = nil) or not AheadThread.Finished or (AheadThread.Failed <> '')
+      or ((AheadGalaxy <> nil) and (AheadGalaxy.StarsToLoad = 0)) then
+    Exit;
+  EndAt := GamePreciseMs + BudgetMs;
+  Buffer := AheadThread.Buffer;
+  SavedGalaxy := Galaxy;
+  SavedPirates := MainPiratePlanet;
+  SavedVersion := LoadedSaveVersion;
+  // As while a save loads: objects take no numbers of their own.
+  Galaxy := nil;
+  LoadedSaveVersion := AheadVersion;
+  try
+    try
+      if AheadGalaxy = nil then
+      begin
+        CoopGalaxyAhead := True;
+        try
+          AheadGalaxy := TGalaxy.Create;
+        finally
+          CoopGalaxyAhead := False;
+        end;
+        SkipToGalaxy(Buffer);
+        AheadGalaxy.LoadHead(Buffer);
+      end
+      else
+      begin
+        Buffer.SetPosition(AheadGalaxy.AheadPosition);
+        MainPiratePlanet := TPlanet(AheadGalaxy.AheadPiratePlanet);
+      end;
+      while (AheadGalaxy.StarsToLoad > 0) and (GamePreciseMs < EndAt) do
+        AheadGalaxy.LoadNextStar(Buffer);
+      AheadGalaxy.AheadPosition := Buffer.Position;
+      AheadGalaxy.AheadPiratePlanet := MainPiratePlanet;
+    except
+      on E: Exception do
+      begin
+        LogCurrentGameException('save', 'Loading a day ahead');
+        AheadThread.Failed := E.Message;
+        AheadGalaxy := nil;
+      end;
+    end;
+  finally
+    Galaxy := SavedGalaxy;
+    MainPiratePlanet := SavedPirates;
+    LoadedSaveVersion := SavedVersion;
+  end;
+end;
+
+function TakeAheadImages(StarId: Cardinal; Owner: TObjectGI): TList;
+var
+  SavedGalaxy: TGalaxy;
+  I: Integer;
+begin
+  Result := nil;
+  if AheadImagesTaken or (AheadGalaxy = nil) or (AheadGalaxy.StarsToLoad > 0) then
+    Exit;
+  AheadImagesTaken := True;
+  SavedGalaxy := Galaxy;
+  // Its black holes come later; they are the same every day.
+  Galaxy := AheadGalaxy;
+  try
+    for I := 0 to AheadGalaxy.Stars.Count - 1 do
+      if TStar(AheadGalaxy.Stars[I]).Id = StarId then
+      begin
+        Result := TList.Create;
+        TStar(AheadGalaxy.Stars[I]).QueueSpaceImageLoads(Result, Owner);
+        if Result.Count = 0 then
+          FreeAndNil(Result);
+        Exit;
+      end;
+  finally
+    Galaxy := SavedGalaxy;
+  end;
+end;
+
+// LoadSaveLocked: the prepared parts instead of its own unpacking; False if the preparation failed.
+function TakeSaveAhead(var Buffer: TBufEC; var Made: TGalaxy): Boolean;
+begin
+  AheadThread.WaitFor;
+  Result := AheadThread.Failed = '';
+  if not Result then
+  begin
+    LogGameMessage(gllWarning, 'save', 'A day prepared ahead: ' + AheadThread.Failed);
+    DropSaveAhead;
+    Exit;
+  end;
+  Buffer := AheadThread.Buffer;
+  AheadThread.Buffer := nil;
+  FreeAndNil(AheadThread);
+  Made := AheadGalaxy;
+  AheadGalaxy := nil;
+  LoadedSaveVersion := AheadVersion;
+  AheadImage.SetPosition(AheadImagePosition);
+  AheadImage := nil;
+  Buffer.SetPosition(0);
+end;
+
+procedure StepRetiredGalaxy(BudgetMs: Double);
+var
+  EndAt: Double;
+  SavedGalaxy, Old: TGalaxy;
+begin
+  if RetiredGalaxy = nil then
+    Exit;
+  EndAt := GamePreciseMs + BudgetMs;
+  Old := RetiredGalaxy;
+  SavedGalaxy := Galaxy;
+  Galaxy := Old;
+  try
+    repeat
+      if not Old.DestroyPart then
+      begin
+        RetiredGalaxy := nil;
+        Old.Free;
+        Exit;
+      end;
+    until GamePreciseMs >= EndAt;
+  finally
+    Galaxy := SavedGalaxy;
+  end;
+end;
+
+procedure FinishRetiredGalaxy;
+begin
+  while RetiredGalaxy <> nil do
+    StepRetiredGalaxy(1000);
+end;
+
 // LoadGameFromFile and LoadGameFromSaveImage, with SaveLoadLock held: loads the save in
 // Image, or, when Image is nil, reads it from FileName first.
 function LoadSaveLocked(const FileName: WideString; Image: TBufEC): Boolean;
 var
   OwnImage: TBufEC;
+  MadeAhead: TGalaxy;
   Buffer, Films: TBufEC;
   Center: TPoint;
   Size, I, Count, Seed: Integer;
@@ -527,9 +835,18 @@ begin
       MemorySnapshotBuffer.Free;
     MemorySnapshotBuffer := nil;
     MemorySnapshotActive := False;
+    CoopLoadMark('');
+    FinishRetiredGalaxy;
     if (Galaxy <> nil) and not Galaxy.Destroying then
-      Galaxy.Free;
+      if CoopRetireGalaxies then
+      begin
+        Galaxy.Retire;
+        RetiredGalaxy := Galaxy;
+      end
+      else
+        Galaxy.Free;
     Galaxy := nil;
+    CoopLoadMark('free');
     if Image = nil then
     begin
       OwnImage := ReadSaveFile(FileName);
@@ -537,45 +854,24 @@ begin
         raise EAbort.Create('Cannot open file ' + FileName);
       Image := OwnImage;
     end;
-    Image.SetPosition(0);
-    if Image.ReadWideString <> 'RSG' then
-      raise EAbort.Create('Bad pre-signature of file' + SourceName);
-    LoadedSaveVersion := ExtractDigitsToIntW(Image.ReadWideString);
-    Image.ReadWideString;
-    StrToInt(Image.ReadWideString);
-    StrToInt(Image.ReadWideString);
-    Image.ReadWideString;
-    Image.ReadWideString;
-    if Image.ReadWideString <> 'EZ' then
-      raise EAbort.Create('Bad post-signature of file' + SourceName);
-    Buffer := TBufEC.Create;
-    Image.ReadBytes(@Size, SizeOf(Size));
-    if Size > 0 then
-      Image.SetPosition(Image.Position + Size);
-    Image.ReadBytes(@Size, SizeOf(Size));
-    if Size > 0 then
-      Image.SetPosition(Image.Position + Size);
-    Image.ReadBytes(@Crc, SizeOf(Crc));
-    Image.ReadBytes(@Seed, SizeOf(Seed));
-    Image.ReadBytes(@Size, SizeOf(Size));
-    if Size > 0 then
+    MadeAhead := nil;
+    if not IsSaveAhead(Image) or not TakeSaveAhead(Buffer, MadeAhead) then
     begin
-      Buffer.SetSize(Size);
-      try
-        Image.ReadBytes(Buffer.Data, Size);
-      except
-        if ExceptObject is Exception then
-          AddGameExceptionContext(Exception(ExceptObject), 'Reading compressed galaxy from ' + SourceName);
-        raise;
-      end;
+      DropSaveAhead;
+      Buffer := TBufEC.Create;
+      LoadedSaveVersion := ReadPackedGalaxy(Image, Buffer, SourceName, Seed, Crc);
+      UnpackGalaxy(Buffer, Seed, Crc);
     end;
-    Buffer.ApplyDatXorCipher(Seed);
-    if Buffer.ComputeCrc32 <> Crc then
-      raise EAbort.Create('Integrity check fail');
-    Buffer.ExpandZlibPayloadInPlace;
+    CoopLoadMark('unpack');
     ActiveLoadBuffer := Buffer;
     RequestedScreenId := TGameScreenId(Buffer.GetInt32);
-    Galaxy := TGalaxy.Create;
+    if MadeAhead <> nil then
+    begin
+      Galaxy := MadeAhead;
+      Galaxy.ResetSharedState;
+    end
+    else
+      Galaxy := TGalaxy.Create;
     Center.X := Buffer.GetInt32;
     Center.Y := Buffer.GetInt32;
     SpaceViewPosition := PointToPointF(Center);
@@ -596,7 +892,9 @@ begin
       Message := CreatePersistentPlayerMessage;
       Message.LoadFromBuffer(Buffer);
     end;
+    CoopLoadMark('create');
     LoadGameFromSaveBuffer(Buffer);
+    CoopLoadMark('last');
     Films := nil;
     try
       Films := TBufEC.Create;

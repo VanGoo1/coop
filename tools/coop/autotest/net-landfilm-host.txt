@@ -1,0 +1,14 @@
+# The server's side of net-landfilm-client.txt (p12-route, p12-landing).
+waitfor screen=mainmenu timeout=120
+waitfor net:clients == 1 timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300
+click Ok
+waitfor net:acked >= 1 timeout=600
+waitfor net:clients == 0 timeout=600
+end

@@ -1,7 +1,7 @@
 # p12-arrival, server side: an arrival or an order carried out stops nobody's clock.
 # Guest A flies to a point, then jumps to the next star
 # (net-arrival-client.txt), guest B lands on a planet (net-arrival-client2.txt), with the auto-pause on.
-# Every pause there was must have another reason (a chance hail, an attack in the other star).
+# Every pause there was must have another reason (an attack in the other star).
 # run-net.ps1 -StandingOrders -Clients 2 -HostArgs '--coop-server','--coop-players=2','--coop-test-terron' -HostScript tools/coop/autotest/net-arrival-host.txt -ClientScript tools/coop/autotest/net-arrival-client.txt -Client2Script tools/coop/autotest/net-arrival-client2.txt
 waitfor screen=mainmenu timeout=120
 waitfor net:clients == 2 timeout=120
@@ -20,7 +20,7 @@ waitfor star 1 != $s0 && hyper 1 == 0 timeout=900
 log guest A is in the other star
 set d day
 waitfor day >= $d + 2 timeout=300           # the time goes on
-set r net:alerthail + net:alertattack
+set r net:alertattack
 assert net:autopauses <= $r
 waitfor net:clients == 0 timeout=900
 assert net:mismatched == 0

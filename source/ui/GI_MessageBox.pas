@@ -26,6 +26,9 @@ const
   // Co-op: ENTER does not press a lone Cancel button (ESC still does).
   mbgNoEnterCancel = $80;
 
+  // Co-op: no window: the screen under it stays in sight as it is, and takes no input.
+  mbgBare = $100;
+
   mbgResultOK = 1;
 
   mbgResultCancel = 2;
@@ -68,6 +71,7 @@ uses
   EC_Str,
   GI_GraphButton,
   GI_Image,
+  GI_GraphBuf,
   GI_Label,
   GI_Main,
   GI_Window,
@@ -89,11 +93,22 @@ var
   VerticalFactor, TargetRatio, ActualRatio, Scale: Single;
   Attempts, IconTop: Integer;
   Borders: TRect;
+  Background: TGraphBufGI;
 begin
   VerticalFactor := 0.4;
   TargetRatio := 1.6178011;
   BottomMargin := GiScalePixels(35);
   ContentPanel.KeyDownCallback := DialogKeyDown;
+  if Options and mbgBare <> 0 then
+  begin
+    ViewportRect := Classes.Rect(0, 0, GameScreenWidth, GameScreenHeight);
+    Background := TGraphBufGI.Create(BackgroundPanel, HardwareRenderingEnabled);
+    Background.SetDepth(1E30);
+    Background.SetSize(Classes.Point(GameScreenWidth, GameScreenHeight));
+    Background.AllocateBuffer(GameScreenWidth, GameScreenHeight, False);
+    Background.CopyScreenRectToBuffer(ViewportRect, ViewportRect);
+    Exit;
+  end;
   Window := TWindowGI.Create(ContentPanel);
   Window.SetDepth(1);
   Window.SetConfigPath('Style.Window.' + GiResourceSuffix + 'MessageBox');

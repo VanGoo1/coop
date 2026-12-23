@@ -1563,3 +1563,39 @@ Revisit if the live test shows the debug build too slow, or logs too few to expl
   another battle track.
 - A category with one track repeats it instead of the original's fall-back to any track of the game: that
   is how a race's planet theme got into space.
+
+## 2026-12-24: No window while waiting, portraits of the team (p12-no-wait, p12-portraits, p12-pauses, p12-pause-label)
+
+The players of the first live game of three said the wait's full-screen window is what makes the
+game feel broken: it came between any two days when somebody was not ready, and hid the map.
+
+- **The star map waits by itself.** With the clock a turn sent from the map leaves the map as it is:
+  it scrolls, takes orders (they are sent again), its screens open (the orders come back first).
+  The film's last frame stands until the next day comes. Only a take-off and the other places that
+  have no map under them wait in a loop of their own, and it shows no window either. The old way
+  (`--coop-hold-orders`) keeps its window: its tests are about it.
+- **Who is waited for is a portrait, not a text.** A row of the team's faces stands above the End
+  Turn button on every screen with the main panel. The ring says it at a glance: green goes on,
+  amber is waited for, blue is safe in a dock, orange holds the pause. "?" marks a ship with no order.
+  The name and the words are under the mouse. Amber comes after 0.4 s, so the usual turn, where
+  everybody's orders arrive within a moment, does not blink.
+- **A hail pauses nobody.** The hailed ranger's dialogue already holds the day until it is
+  answered, so the pause only added a press of the button for everybody. The portrait says whom the
+  day waits for. The hull's alarm comes once until the hull is mended to a half; it came each day of
+  a fight before.
+- **The pause's word is big and blinks slowly**, its reasons below it do not: they are read.
+
+## 2026-12-24: Days without a seam (p12-motion, p12-seamless, p12-route, p12-landing)
+
+- **The next day is loaded by parts on the game's own thread, during the film.** A worker thread would need
+  its own copy of every global the loading touches, and a mistake there is a desync that shows days later.
+  Only unpacking the snapshot is on a thread. If the parts are not ready in time, the usual loading runs.
+- **A script is compiled when it first runs.** Most scripts of a day never run on a guest.
+- **Motion is drawn between the film's steps.** The steps stay as they are: what a day does is the same,
+  only its picture is smoother.
+- **The route shows the rest of the film too.** An order given in a film starts at the day's end, so its
+  dots alone hang in space ahead of the ship. The dots of the film's way go as the ship passes them.
+- **A planet is where the player sees it.** During a film the click's place is measured from the drawn
+  planet, with a margin of 10 around it. A second click on the planet the ship already flies to keeps the
+  landing; the original's "fly to this point instead" let the planet go away from the ship. Without a film
+  taking orders the original's rule stays.

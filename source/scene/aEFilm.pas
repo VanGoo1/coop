@@ -111,6 +111,10 @@ type
     SceneObject: TObjectSE;
     KindName: WideString;
     GraphKey: WideString;
+    // p12-motion: where the last step took it from and to, shown in between (TfStarMap.ShowGlide).
+    Glides: Boolean;
+    GlideFrom: TPointF;
+    GlideTo: TPointF;
   end;
 
   PEFilmCommand = PointerToTEFilmCommand;

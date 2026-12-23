@@ -421,6 +421,13 @@ function CoopOrdersSentInFilm: Boolean;
 // The next day has come; CoopApplyHeldDay applies it (the caller closes the screen).
 function CoopNextDayHeld: Boolean;
 procedure CoopApplyHeldDay;
+// p12-no-wait: the turn ended by the player on the star map: its orders go and the map stays open until
+// the next day comes (TfStarMap.StartDayWait). CoopMapWaitOver: there is nothing to wait for any more:
+// the host gave the orders back, or the connection is lost.
+function CoopCanWaitOnMap: Boolean;
+procedure CoopSendOrdersFromMap;
+function CoopMapWaitOver: Boolean;
+procedure CoopApplyWaitedDay;
 // At the film's end: the next day has not come yet but may any moment; the last frame stays.
 function CoopNextDayComing: Boolean;
 procedure CoopNoteFilmEnd;
@@ -462,6 +469,9 @@ function CoopAlertDue: Boolean;
 function CoopClockFrameMs: Integer;
 // "Paused: <ranger>" while paused, else ''.
 function CoopPauseText: UnicodeString;
+// Its two parts: "Pause: <ranger>", and an auto-pause's reasons, a line each.
+function CoopPauseTitle: UnicodeString;
+function CoopPauseReasons: UnicodeString;
 // Asks the host (or, on the host, does it); it takes effect when the host's answer comes.
 procedure CoopSetPaused(Value: Boolean);
 procedure CoopSetSpeed(Value: Integer);
@@ -505,7 +515,21 @@ type
   TCoopPlayerRows = array of TCoopPlayerRow;
 function CoopPlayerRows: TCoopPlayerRows;
 
-// Autotest values net:<name>: clients, sent, acked, mismatched, orders (applied), rejected,
+type
+  // p12-portraits: what the round portrait of a slot's ranger shows. Text: the lines under the name.
+  TCoopFaceRing = (cfrFree, cfrGoes, cfrAwaited, cfrSafe, cfrAway, cfrPause);
+  TCoopFaceBadge = (cfbNone, cfbNoOrder, cfbPause);
+  TCoopFace = record
+    Name, Picture, Text: UnicodeString;
+    Ring: TCoopFaceRing;
+    Badge: TCoopFaceBadge;
+  end;
+  TCoopFaces = array of TCoopFace;
+function CoopFaces: TCoopFaces;
+
+// Autotest values net:<name>: stands (1: the star map waits for the next day), mapx (its centre), face<n>
+// (that ranger's portrait: its ring * 10 + its mark), facenote (the length of the note under the mouse);
+// clients, sent, acked, mismatched, orders (applied), rejected,
 // aimed (orders with weapon targets), commands (applied), refused (commands) (host); connected,
 // applied, day, matched, mismatched, ready (orders sent), taken, issued (commands sent),
 // commands (done by the host), refused (commands the host refused), dialogues (dialogue traces
@@ -552,6 +576,7 @@ uses
   GI_MessageLoop,
   CoopChatPanel,
   CoopClockPanel,
+  CoopPortraits,
   GI_Edit,
   GI_Label,
   GameInput,
@@ -576,6 +601,7 @@ uses
   CoopEndings,
   CoopHails,
   CoopNet,
+  CoopLoadMarks,
   CoopOrders,
   CoopServerLaunch,
   fCoopChat,
@@ -781,6 +807,12 @@ var
   // Both: the slots in a minigame (TurnStatus; p5-parked); this copy's own kind.
   ParkedMask: Byte;
   LocalParked: Byte = ParkNone;
+  // p12-portraits: what each slot's ranger does and where (sa...), the host's word.
+  SlotActivity: array[0..MaxHumanPlayers - 1] of Byte;
+  SlotPlace: array[0..MaxHumanPlayers - 1] of UnicodeString;
+  AwaitedSince: QWord = 0;
+  // Host: the hull's alert of this slot was made and the hull has not been repaired since.
+  HullWarned: array[0..MaxHumanPlayers - 1] of Boolean;
   // Both: the planet of this copy's quest or battle; each slot's minigame and planet as the turn
   // status has them (p5-lock). Client: the answer to a battle claim (-1 none yet, 0 refused,
   // 1 granted) and the slot that holds the planet's battle. Battle offers the government held
@@ -1336,6 +1368,8 @@ begin
     CoopServerExtraArgs := CoopServerExtraArgs + ' ' + UnicodeString(Argument);
   end
   // p7-delta experiment (host): log what each new day changes ([delta] lines).
+  else if Argument = '--coop-measure-load' then
+    CoopMeasureLoad := True
   else if Argument = '--coop-measure-delta' then
     MeasureDeltas := True
   else if Copy(Argument, 1, 17) = '--coop-admin-key=' then
@@ -1700,7 +1734,7 @@ begin
       // A talk with a ship and the trade it opens (p8-tests: a server's next day came inside one,
       // the client crashed in TfTalk).
       and not TalkSessionOpen
-      and ((CurrentScreenId <> screenStarMap) or ((StarMapScreen.Mode = smmOrders)
+      and ((CurrentScreenId <> screenStarMap) or ((StarMapScreen.Mode = smmOrders) and not StarMapScreen.WaitsForDay
           // A talk about to open (the autotest's "talk"): its ship is this galaxy's.
           and (StarMapScreen.PendingTalkShip = nil)));
 end;
@@ -2948,19 +2982,30 @@ begin
 end;
 
 function SlotRangerName(Index: Integer): UnicodeString; forward;
+function HumanActivity(Human: TPlayer; out Place: UnicodeString): Byte; forward;
 
-function AlertText(const Alert: TCoopAlert): UnicodeString;
+function AlertKey(const Alert: TCoopAlert): UnicodeString;
 const
   Keys: array[akAttack..akHull] of UnicodeString = ('Attack', 'Hail', '', '', 'Captured', 'Broken', 'Hull');
 begin
   Result := LocalizedText('Coop.Alert' + Keys[Min(Alert.Kind, akHull)]);
+end;
+
+// Without the ranger's name.
+function AlertReason(const Alert: TCoopAlert): UnicodeString;
+begin
+  Result := UnicodeStringReplace(AlertKey(Alert), '<Ranger>: ', '', []);
+  Result := UnicodeStringReplace(Result, '<Name>', Alert.Name, []);
+end;
+
+function AlertText(const Alert: TCoopAlert): UnicodeString;
+begin
+  Result := AlertKey(Alert);
   Result := UnicodeStringReplace(Result, '<Ranger>', SlotRangerName(Alert.Slot), []);
   Result := UnicodeStringReplace(Result, '<Name>', Alert.Name, []);
 end;
 
-function CoopPauseText: UnicodeString;
-var
-  I: Integer;
+function CoopPauseTitle: UnicodeString;
 begin
   Result := '';
   if not CoopClockPaused then
@@ -2968,9 +3013,28 @@ begin
   Result := LocalizedText('Coop.ClockPaused');
   if (PausedBy >= 0) and (AutoPauseTurn < 0) then
     Result := Result + ': ' + SlotRangerName(PausedBy);
-  if AutoPauseTurn >= 0 then
-    for I := 0 to High(Alerts) do
-      Result := Result + #13#10 + AlertText(Alerts[I]);
+end;
+
+function CoopPauseReasons: UnicodeString;
+var
+  I: Integer;
+begin
+  Result := '';
+  if not CoopClockPaused or (AutoPauseTurn < 0) then
+    Exit;
+  for I := 0 to High(Alerts) do
+  begin
+    if Result <> '' then
+      Result := Result + #13#10;
+    Result := Result + AlertText(Alerts[I]);
+  end;
+end;
+
+function CoopPauseText: UnicodeString;
+begin
+  Result := CoopPauseTitle;
+  if CoopPauseReasons <> '' then
+    Result := Result + #13#10 + CoopPauseReasons;
 end;
 
 function CoopIsOrderWait(Loop: TObject): Boolean;
@@ -3418,7 +3482,7 @@ procedure NoteAlerts;
 var
   I, Count: Integer;
   Human: TPlayer;
-  Attacker, Hailer: TShip;
+  Attacker: TShip;
   Present: Boolean;
   Name: UnicodeString;
   Watched: Boolean;
@@ -3476,24 +3540,27 @@ begin
     end;
     if Present and Watched then
     begin
-      if Length(Human.CoopHails) > 0 then
-      begin
-        Hailer := TShip(Galaxy.IdToShip(Human.CoopHails[0].ShipId, False));
-        if Hailer <> nil then
-          Add(akHail, Hailer.GetFullName(' '));
-      end;
+      // A hail makes no pause (p12-pauses): the day waits for its ranger's answer anyway and goes on by
+      // itself after it.
       if DayStart[I].Turn = Galaxy.CurrentTurn - 1 then
       begin
         // An arrival or an order carried out is no reason to stop everybody.
         if (DayStart[I].Place <> 0) and PlaceCaptured(Human) and (CapturedPlace[I] <> CoopPlaceKey(Human)) then
           Add(akCaptured, Human.CurrentPlanet.Name);
-        if not DayStart[I].HullLow and Human.InNormalSpace and (Human.GetHullIntegrityPercent < 25) then
+        // Once until the hull is repaired: in a long fight it went under and over the line day by day.
+        if not DayStart[I].HullLow and not HullWarned[I] and Human.InNormalSpace
+            and (Human.GetHullIntegrityPercent < 25) then
+        begin
           Add(akHull, '');
+          HullWarned[I] := True;
+        end;
       end;
       if Human.CoopBrokenNoted then
         Add(akBroken, '');
     end;
     Human.CoopBrokenNoted := False;
+    if Human.GetHullIntegrityPercent >= 50 then
+      HullWarned[I] := False;
     CapturedPlace[I] := 0;
     if PlaceCaptured(Human) then
       CapturedPlace[I] := CoopPlaceKey(Human);
@@ -4086,6 +4153,9 @@ var
   Payload: TBufEC;
   Kinds: array[0..MaxHumanPlayers - 1] of Byte;
   Planets: array[0..MaxHumanPlayers - 1] of Cardinal;
+  Activity: Byte;
+  Place: UnicodeString;
+  Changed: Boolean;
 begin
   if (Galaxy = nil) or (PublishedTurn < 0) or (Galaxy.CurrentTurn <> PublishedTurn) then Exit;
   Mask := Ord(not CoopServerMode and (HostReadyTurn <> PublishedTurn));
@@ -4106,7 +4176,18 @@ begin
   end;
   Parked := HostParkedMask;
   Offline := HostOfflineMask;
-  if not Force and (StatusTurn = PublishedTurn) and (Mask = MissingMask) and (StatusTimerTurn = TimerTurn)
+  Changed := False;
+  if not IsTurnCalculationRunning then
+    for I := 0 to Min(Galaxy.HumanPlayers.Count, MaxHumanPlayers) - 1 do
+    begin
+      Activity := HumanActivity(TPlayer(Galaxy.HumanPlayers[I]), Place);
+      if (Activity = SlotActivity[I]) and (Place = SlotPlace[I]) then
+        Continue;
+      SlotActivity[I] := Activity;
+      SlotPlace[I] := Place;
+      Changed := True;
+    end;
+  if not Force and not Changed and (StatusTurn = PublishedTurn) and (Mask = MissingMask) and (StatusTimerTurn = TimerTurn)
       and (Parked = ParkedMask) and (Offline = OfflineMask) and CompareMem(@Kinds, @SlotParkKind, SizeOf(Kinds))
       and CompareMem(@Planets, @SlotParkPlanet, SizeOf(Planets)) then Exit;
   StatusTurn := PublishedTurn;
@@ -4132,6 +4213,11 @@ begin
         Payload.AddDWord(SlotParkPlanet[I]);
       end;
     Payload.AddByte(OfflineMask);
+    for I := 0 to MaxHumanPlayers - 1 do
+    begin
+      Payload.AddByte(SlotActivity[I]);
+      Payload.AddWideStringZ(SlotPlace[I]);
+    end;
     for I := 0 to Peers.Count - 1 do
       if TCoopPeer(Peers[I]).Welcomed then TCoopPeer(Peers[I]).Send(cmTurnStatus, Payload);
   finally
@@ -4527,6 +4613,205 @@ begin
       Result[I].Link := '';
   end;
 end;
+
+const
+  // What a slot's ranger does (cmTurnStatus).
+  saNone = 0;
+  saFlies = 1;
+  saNoOrder = 2;
+  saPlanet = 3;
+  saStation = 4;
+  saHyperspace = 5;
+  saCapsule = 6;
+  saTalk = 7;
+
+function HumanActivity(Human: TPlayer; out Place: UnicodeString): Byte;
+begin
+  Place := '';
+  if IsHumanInCapsule(Human) then
+    Result := saCapsule
+  else if Human.InHyperspace then
+    Result := saHyperspace
+  else if Length(Human.CoopHails) > 0 then
+    Result := saTalk
+  else if Human.CurrentPlanet <> nil then
+  begin
+    Result := saPlanet;
+    Place := Human.CurrentPlanet.Name;
+  end
+  else if Human.DockedTo <> nil then
+  begin
+    Result := saStation;
+    Place := Human.DockedTo.GetFullName(' ');
+  end
+  else if (Human.Order = soNone) and (Human.FollowTarget = nil) then
+    Result := saNoOrder
+  else
+    Result := saFlies;
+end;
+
+// Whose orders keep the day of this copy, whose own part of it is over (a guest's film too: until then
+// everybody's orders are still to come). The others' change every day for a moment: only after AwaitedMs.
+function AwaitedMask: Byte;
+const
+  AwaitedMs = 400;
+var
+  Stands: Boolean;
+begin
+  Result := 0;
+  if (Galaxy = nil) or (StatusTurn <> Galaxy.CurrentTurn) or ClockPaused then
+    Stands := False
+  else if CoopIsOrderWait(GetInnermostScreenLoop) then
+    Stands := True
+  else
+    Stands := (CurrentScreenId = screenStarMap) and StarMapScreen.StandsForDay;
+  if not Stands then
+  begin
+    AwaitedSince := 0;
+    // The day waits for this copy's player alone.
+    if (Galaxy <> nil) and (StatusTurn = Galaxy.CurrentTurn) and not ClockPaused and (Slot >= 0)
+        and (MissingMask = 1 shl Slot) and not CoopOrdersOut and (GetPlayer <> nil) and not DockedApart(GetPlayer)
+        and ((CurrentScreenId <> screenStarMap) or (StarMapScreen.Mode = smmOrders)) then
+      Result := MissingMask;
+    Exit;
+  end;
+  if AwaitedSince = 0 then
+    AwaitedSince := GetTickCount64;
+  if GetTickCount64 - AwaitedSince < AwaitedMs then
+    Exit;
+  Result := MissingMask;
+  if (CoopRole = crClient) and (Slot >= 0) then
+    Result := Result and not (1 shl Slot);
+end;
+
+function CoopFaces: TCoopFaces;
+var
+  I, J, OwnSlot: Integer;
+  Human: TPlayer;
+  Awaited, Link, Activity: Byte;
+  Place: UnicodeString;
+
+  procedure Line(const Text: UnicodeString);
+  begin
+    if Result[I].Text <> '' then
+      Result[I].Text := Result[I].Text + #13#10;
+    Result[I].Text := Result[I].Text + Text;
+  end;
+
+  procedure Placed(const Key: UnicodeString);
+  begin
+    Line(UnicodeStringReplace(LocalizedText(Key), '<Place>', Place, []));
+  end;
+
+begin
+  Result := nil;
+  if Galaxy = nil then
+    Exit;
+  OwnSlot := Slot;
+  if CoopRole = crHost then
+    OwnSlot := 0;
+  Awaited := AwaitedMask;
+  SetLength(Result, Min(Galaxy.HumanPlayers.Count, MaxHumanPlayers));
+  for I := 0 to High(Result) do
+  begin
+    Human := TPlayer(Galaxy.HumanPlayers[I]);
+    Result[I].Name := Human.Name;
+    Result[I].Picture := 'GI,' + Human.GetCaptainPortraitResourceBase + 'i';
+    Result[I].Ring := cfrGoes;
+    Link := SlotLinks[I];
+    if I = OwnSlot then
+    begin
+      Link := Link or LinkPlaying;
+      Activity := HumanActivity(Human, Place);
+    end
+    else
+    begin
+      Activity := SlotActivity[I];
+      Place := SlotPlace[I];
+    end;
+    if Human.CoopEnded then
+    begin
+      Result[I].Ring := cfrFree;
+      Line(LocalizedText('Coop.PlaceEnded'));
+      Continue;
+    end;
+    if (OfflineMask and (1 shl I) <> 0) and (I <> OwnSlot) then
+    begin
+      Result[I].Ring := cfrFree;
+      Line(LocalizedText('Coop.TableOffline'));
+      Continue;
+    end;
+    if Link and LinkPlaying = 0 then
+    begin
+      Result[I].Ring := cfrFree;
+      Line(LocalizedText('Coop.TableFree'));
+      Continue;
+    end;
+    if ParkedMask and (1 shl I) <> 0 then
+    begin
+      Result[I].Ring := cfrAway;
+      Line(LocalizedText('Coop.TableMinigame'));
+    end
+    else
+      case Activity of
+        saFlies: Line(LocalizedText('Coop.FaceFlies'));
+        saNoOrder:
+          begin
+            Line(LocalizedText('Coop.FaceNoOrder'));
+            Result[I].Badge := cfbNoOrder;
+          end;
+        saPlanet:
+          begin
+            Placed('Coop.FacePlanet');
+            Result[I].Ring := cfrSafe;
+          end;
+        saStation:
+          begin
+            Placed('Coop.FaceStation');
+            Result[I].Ring := cfrSafe;
+          end;
+        saHyperspace: Line(LocalizedText('Coop.FaceHyperspace'));
+        saCapsule:
+          begin
+            Line(LocalizedText('Coop.FaceCapsule'));
+            Result[I].Ring := cfrAway;
+          end;
+        saTalk:
+          begin
+            Line(LocalizedText('Coop.FaceTalk'));
+            Result[I].Ring := cfrAway;
+          end;
+      end;
+    if Awaited and (1 shl I) <> 0 then
+    begin
+      Result[I].Ring := cfrAwaited;
+      if I = OwnSlot then
+        Line(LocalizedText('Coop.FaceAwaitsYou'))
+      else
+        Line(LocalizedText('Coop.FaceAwaited'));
+    end;
+    if not CoopClockPaused then
+      Continue;
+    if AutoPauseTurn < 0 then
+    begin
+      if PausedBy = I then
+      begin
+        Result[I].Badge := cfbPause;
+        Result[I].Ring := cfrPause;
+        Line(LocalizedText('Coop.FacePause'));
+      end;
+    end
+    else
+      for J := 0 to High(Alerts) do
+        if Alerts[J].Slot = I then
+        begin
+          Result[I].Badge := cfbPause;
+          Result[I].Ring := cfrPause;
+          Line(LocalizedText('Coop.ClockPaused') + ': ' + AlertReason(Alerts[J]));
+        end;
+  end;
+end;
+
 procedure CoopSendChat(const Text: UnicodeString);
 var
   Clean: UnicodeString;
@@ -5235,6 +5520,8 @@ begin
   end;
   if CanWithdraw then
     Result := Result + #13#10 + LocalizedText('Coop.ChangeOrder');
+  if CoopClockRuns then
+    Exit;
   Chat := RecentChatText(ChatWaitMs);
   if Chat <> '' then
     Result := Result + #13#10#13#10 + Chat;
@@ -5312,6 +5599,14 @@ begin
         Options := 0;
         if CanWithdraw then
           Options := mbgCancel or mbgNoEnterCancel;
+        // p12-no-wait: the screen stays in sight, the wait's text in the banner's place (TickSession).
+        if CoopClockRuns then
+        begin
+          CoopChatPanelLeave(WaitParent);
+          CoopClockLeave(WaitParent);
+          CoopPortraitsLeave(WaitParent);
+          Options := Options or mbgBare;
+        end;
         Code := ShowMessageBoxGI(WaitParent, OrderWaitCaption(True), Options);
         if Code = 0 then
           ExitScreenLoop := True
@@ -5800,6 +6095,49 @@ begin
   end;
 end;
 
+procedure ForgetPending;
+begin
+  if IsSaveAhead(Pending) then
+    DropSaveAhead;
+  FreeAndNil(Pending);
+end;
+
+// Client (p12-seamless): between the frames of a film the next day, if it is here, loads as far as it can
+// (aSaveLoad.StepSaveAhead), and what is left of the day before it goes. Not while the game loads, on its
+// own thread or this one, nor under a battle's or a turn's calculation.
+var
+  AheadStepAt: Double = 0;
+
+procedure AheadTick;
+var
+  Loads: TList;
+const
+  // At most a part of a frame's time, once a frame.
+  StepEveryMs = 8;
+  StepMs = 2.5;
+begin
+  if (CoopRole <> crClient) or not InPlaceDays or (Loading <> nil) or (AckReady <> 0) or (Galaxy = nil)
+      or MemorySnapshotActive or IsTurnCalculationRunning
+      or (CurrentScreenId in [screenNone, screenMainMenu, screenLoad, screenGameLoad]) then
+    Exit;
+  if GamePreciseMs - AheadStepAt < StepEveryMs then
+    Exit;
+  if (Pending <> nil) and (CurrentScreenId = screenStarMap) and StarMapScreen.CoopReplayingFilm then
+    PrepareSaveAhead(Pending);
+  if IsSaveAhead(Pending) then
+  begin
+    StepSaveAhead(StepMs);
+    if (CurrentScreenId = screenStarMap) and (PlayerStar <> nil) and not CacheLoader.IsRunning then
+    begin
+      Loads := TakeAheadImages(PlayerStar.Id, StarMapScreen.RootUiObject);
+      if Loads <> nil then
+        CacheLoader.SetPendingLoads(Loads, True);
+    end;
+  end;
+  StepRetiredGalaxy(StepMs);
+  AheadStepAt := GamePreciseMs;
+end;
+
 procedure ClientFilm(Payload: TBufEC);
 var
   Size: Integer;
@@ -5845,7 +6183,7 @@ begin
   if Pending = nil then
     Exit;
   LogGameMessage(gllInfo, 'net', Format('Snapshot %d of day %d dropped: %s', [PendingSequence, PendingTurn, Why]));
-  FreeAndNil(Pending);
+  ForgetPending;
   DayWanted := True;
 end;
 
@@ -5870,7 +6208,7 @@ var
 begin
   if Pending <> nil then
     LogGameMessage(gllInfo, 'net', Format('Snapshot %d replaced by a newer one before it was applied', [PendingSequence]));
-  FreeAndNil(Pending);
+  ForgetPending;
   PendingSequence := Payload.GetUInt32;
   PendingTurn := Payload.GetInt32;
   PendingFingerprint := Payload.GetUInt32;
@@ -6053,7 +6391,8 @@ end;
 procedure FlushDialogTrace; forward;
 
 const
-  // How long the film's last frame waits for the next day before the dialog says whom it waits for.
+  // Without the clock: how long the film's last frame waits for the next day before the dialog says whom
+  // it waits for. With it the map stands at its last frame until the day comes (p12-no-wait).
   NextDayGraceMs = 700;
 
 procedure TakeAck; forward;
@@ -6169,7 +6508,7 @@ function CoopNextDayComing: Boolean;
 begin
   CoopNoteFilmEnd;
   Result := CoopOrdersSentInFilm and (Pending = nil) and (Server <> nil) and not HostLost
-      and (GetTickCount64 - FilmEndedAt < NextDayGraceMs);
+      and (CoopClockRuns or (GetTickCount64 - FilmEndedAt < NextDayGraceMs));
 end;
 
 procedure CoopNoteFilmEnd;
@@ -6181,7 +6520,39 @@ end;
 procedure CoopApplyHeldDay;
 begin
   Inc(HeldDays);
-  FilmFollows := True;
+  // A longer stand is the wait for the others, not a gap between two films.
+  FilmFollows := (FilmEndedAt = 0) or (GetTickCount64 - FilmEndedAt < NextDayGraceMs);
+  ApplyPending;
+end;
+
+function CoopCanWaitOnMap: Boolean;
+begin
+  Result := (CoopRole = crClient) and CoopClockRuns and (Server <> nil) and not Server.IsClosed and (Slot >= 0)
+      and not HostLost and (GetPlayer <> nil) and GetPlayer.InNormalSpace and not ResultWait;
+end;
+
+procedure CoopSendOrdersFromMap;
+begin
+  Withdrawn := False;
+  if SubmittedTurn <> Galaxy.CurrentTurn then
+    SubmitOrders;
+end;
+
+function CoopMapWaitOver: Boolean;
+begin
+  if Withdrawn then
+  begin
+    // Back to the orders of the same day.
+    Withdrawn := False;
+    DialogTraceEnabled := True;
+    LogGameMessage(gllInfo, 'net', WideFormat('%s is back at the orders for day %d', [GetPlayer.Name, Galaxy.CurrentTurn]));
+    Exit(True);
+  end;
+  Result := HostLost or (Server = nil) or not CoopOrdersOut;
+end;
+
+procedure CoopApplyWaitedDay;
+begin
   ApplyPending;
 end;
 
@@ -6664,7 +7035,7 @@ begin
   begin
     Inc(StaleDropped);
     LogGameMessage(gllInfo, 'net', Format('Snapshot %d dropped: made before the minigame''s result', [PendingSequence]));
-    FreeAndNil(Pending);
+    ForgetPending;
   end;
 end;
 
@@ -6923,7 +7294,7 @@ begin
     begin
       Inc(StaleDropped);
       LogGameMessage(gllInfo, 'net', Format('Snapshot %d dropped: made before the host took the minigame''s result', [PendingSequence]));
-      FreeAndNil(Pending);
+      ForgetPending;
     end;
   end
   // p10-screens: the day held here does not have this command's effect yet, the next one does.
@@ -7227,6 +7598,7 @@ begin
   try
     CoopKeepSavedWealthStats := True;
     try
+      CoopRetireGalaxies := InPlaceDays;
       Result := LoadGameFromSaveImage(Loading, WideFormat('co-op snapshot %d', [LoadingSequence]));
     finally
       CoopKeepSavedWealthStats := False;
@@ -7235,7 +7607,9 @@ begin
       Exit;
     if Galaxy.CurrentTurn = TestDesyncTurn then
       SpoilForTest;
+    CoopLoadMark('films');
     Fingerprint := StateFingerprint;
+    CoopLoadMark('fingerprint');
     SetLength(AckDiffs, 0);
     AckMs := GetTickCount64 - StartedAt;
     Inc(LoadMsSum, AckMs);
@@ -7257,9 +7631,14 @@ begin
           [AckSequence, AckTurn, Fingerprint, LoadingFingerprint]));
       FindStateDiffs;
     end;
+    CoopLoadMark('');
     SelectOwnRanger;
     TakeCarriedOrders;
+    CoopLoadMark('ranger');
     TakeLoadedFilm;
+    CoopLoadMark('film');
+    if CoopMeasureLoad then
+      LogGameMessage(gllInfo, 'net', 'Load of the day by parts, ms: ' + CoopTakeLoadMarks);
     InterLockedExchange(AckReady, 1);
   finally
     FreeAndNil(Loading);
@@ -7465,8 +7844,8 @@ begin
   CoopNoteFilmEnd;
   Inc(FilmsFinished);
   LastFilmMs := FilmEndedAt - FilmStartedAt;
-  LogGameMessage(gllInfo, 'net', Format('Film of day %d played to its end in %d ms (speed %d)',
-      [SecondaryFilm.Turn, LastFilmMs, ClockSpeed]));
+  LogGameMessage(gllInfo, 'net', Format('Film of day %d played to its end in %d ms (speed %d): %d frames, the longest %.1f ms',
+      [SecondaryFilm.Turn, LastFilmMs, ClockSpeed, StarMapScreen.FilmFrames, StarMapScreen.FilmLongestFrameMs]));
 end;
 
 { both }
@@ -7897,6 +8276,11 @@ begin
                 SlotParkPlanet[I] := Message.Payload.GetUInt32;
               end;
             OfflineMask := Message.Payload.GetByte;
+            for I := 0 to MaxHumanPlayers - 1 do
+            begin
+              SlotActivity[I] := Message.Payload.GetByte;
+              SlotPlace[I] := Message.Payload.ReadWideString;
+            end;
           end;
         cmDayRequest:
           if (CoopRole = crHost) and Peer.Welcomed then
@@ -8436,6 +8820,21 @@ begin
     // A server waiting for its guests' orders saves there for its administrator (p8-admin).
     if CoopServerMode and (CoopRole = crHost) then
       RunAdminActions(True);
+    if (WaitParent.ChildLoop is TMessageBoxGI) and (TMessageBoxGI(WaitParent.ChildLoop).Options and mbgBare <> 0) then
+    begin
+      Text := OrderWaitCaption(True);
+      if OrderWaitCaption = '' then
+        WaitParent.ChildLoop.RequestClose(1)
+      else if WaitParent.ChildLoop.OverlayPanel <> nil then
+      begin
+        if CanWithdraw then
+          TMessageBoxGI(WaitParent.ChildLoop).Options := mbgBare or mbgCancel or mbgNoEnterCancel
+        else
+          TMessageBoxGI(WaitParent.ChildLoop).Options := mbgBare;
+        SetTurnBanner(WaitParent.ChildLoop, Text);
+      end;
+      Exit;
+    end;
     if WaitParent.ChildLoop <> nil then
       if OrderWaitCaption <> WaitCaption then
         WaitParent.ChildLoop.RequestClose(1)
@@ -8523,7 +8922,12 @@ begin
     Timer := '';
     if not HostLost then
       Timer := TurnTimerText;
-    if HostLost or (Timer <> '') or ((MissingMask <> 0) and (MissingMask <> (1 shl Galaxy.HumanPlayers.Count) - 1))
+    if CoopClockRuns then
+    begin
+      if HostLost then
+        Text := TurnStatusText;
+    end
+    else if HostLost or (Timer <> '') or ((MissingMask <> 0) and (MissingMask <> (1 shl Galaxy.HumanPlayers.Count) - 1))
         or (OthersParked <> 0) or (OthersOffline <> 0) then
       Text := TurnStatusText;
     // p10-screens: how far the world has gone while the ranger is here.
@@ -8546,8 +8950,10 @@ procedure Tick;
 begin
   TickSession;
   try
+    AheadTick;
     CoopChatPanelTick;
     CoopClockTick;
+    CoopPortraitsTick;
   except
     on E: Exception do
       LogCurrentGameException('net', 'Co-op chat panel');
@@ -8671,6 +9077,7 @@ begin
   CoopScreenChangeHook := nil;
   CoopChatPanelRemoveAll;
   CoopClockRemoveAll;
+  CoopPortraitsRemoveAll;
   ClockSpeed := CoopClockDefaultSpeed;
   ClockPaused := False;
   ClockBy := -1;
@@ -8702,7 +9109,9 @@ begin
   CoopStopNetwork(Peers);
   Server := nil;
   FreeAndNil(Peers);
-  FreeAndNil(Pending);
+  ForgetPending;
+  FinishRetiredGalaxy;
+  CoopRetireGalaxies := False;
   FreeAndNil(KnownLayout);
   PendingRefusals := nil;
   HostReadyTurn := -1;
@@ -8721,6 +9130,9 @@ begin
   Withdrawn := False;
   MissingMask := 0;
   ParkedMask := 0;
+  FillChar(SlotActivity, SizeOf(SlotActivity), 0);
+  FillChar(HullWarned, SizeOf(HullWarned), 0);
+  AwaitedSince := 0;
   LocalParked := ParkNone;
   LocalParkPlanet := 0;
   FillChar(SlotParkKind, SizeOf(SlotParkKind), 0);
@@ -8958,6 +9370,7 @@ function CoopSessionValue(const Name: string; out Value: Int64): Boolean;
 var
   I: Integer;
   Key: string;
+  Rows: TCoopFaces;
 begin
   Result := True;
   Value := 0;
@@ -9143,8 +9556,31 @@ begin
     Value := OrdersCarried
   else if Name = 'filmopen' then
     Value := Ord(StarMapScreen.FilmOrdersOpen)
+  else if Name = 'stands' then
+    Value := Ord((CurrentScreenId = screenStarMap) and StarMapScreen.StandsForDay)
+  else if Name = 'mapx' then
+    Value := StarMapScreen.GetMapCenter.X
+  else if (Copy(Name, 1, 4) = 'face') and (Length(Name) = 5) then
+  begin
+    Rows := CoopFaces;
+    I := StrToIntDef(string(Copy(Name, 5, 1)), 0) - 1;
+    if (I >= 0) and (I <= High(Rows)) then
+      Value := Ord(Rows[I].Ring) * 10 + Ord(Rows[I].Badge);
+  end
+  else if Name = 'facenote' then
+    Value := Length(CoopPortraitNote)
   else if Name = 'route' then
     Value := StarMapScreen.RouteLength
+  // p12-route: the dots of the way this film's ship still flies.
+  else if Name = 'filmdots' then
+    Value := StarMapScreen.FilmDotCount
+  // p12-landing: how far from the middle of its planet or station the ranger is to land.
+  else if Name = 'landoffset' then
+  begin
+    Value := -1;
+    if (GetPlayer <> nil) and (GetPlayer.Order = soLand) then
+      Value := Round(PointDistance(MakePointF(0, 0), GetPlayer.OrderDestination));
+  end
   else if Name = 'afterfilm' then
     Value := Ord(StarMapScreen.FilmAction)
   else if Name = 'helddays' then

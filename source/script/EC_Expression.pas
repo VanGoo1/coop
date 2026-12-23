@@ -63,6 +63,8 @@ type
 
   TScriptStepCallback = procedure(StatementCount: Integer);
 
+  TCodePrepareEvent = procedure(Code: TCodeEC) of object;
+
   {$Z1}
   TVarKind = (
       vkEmpty = 0,
@@ -439,6 +441,10 @@ type
     Process: TCodeProcessEC;
     DebugContext: TScriptDebugState;
     ScriptFunLinked: Boolean;
+    // p12-seamless: code compiled when it first runs (TScript.SetPartSource).
+    LateSource: WideString;
+    LateName: WideString;
+    OnPrepare: TCodePrepareEvent;
     constructor Create;
     destructor Destroy; override;
     procedure Clear;
@@ -468,6 +474,7 @@ type
     ): WideString;
     procedure LinkAll(Scope: TVarArrayEC; OnlyUnlinked: Boolean);
     procedure LinkLocalScopes;
+    procedure Prepare;
     procedure Run(Process: TCodeProcessEC);
     procedure RunDebug(Process: TCodeProcessEC; DebugContext: TScriptDebugState);
   end;
@@ -5303,6 +5310,8 @@ begin
     DeleteCodeUnit(Last);
   LocalVar.Clear;
   ScriptFunLinked := False;
+  OnPrepare := nil;
+  LateSource := '';
 end;
 
 procedure TCodeEC.CopyFrom(Source: TCodeEC);
@@ -6561,6 +6570,17 @@ begin
   ScriptStepInterval := Interval;
 end;
 
+procedure TCodeEC.Prepare;
+var
+  Event: TCodePrepareEvent;
+begin
+  if not Assigned(OnPrepare) then
+    Exit;
+  Event := OnPrepare;
+  OnPrepare := nil;
+  Event(Self);
+end;
+
 procedure TCodeEC.Run(Process: TCodeProcessEC);
 var
   Item: TCodeUnitEC;
@@ -6571,6 +6591,7 @@ var
 begin
   ScriptCallTracePosition := 0;
   ScriptCallTraceCount := 0;
+  Prepare;
   LinkAll(LocalVar, False);
   Caught := nil;
   Item := First;
@@ -6679,6 +6700,7 @@ var
 begin
   ScriptCallTracePosition := 0;
   ScriptCallTraceCount := 0;
+  Prepare;
   LinkAll(LocalVar, False);
   Caught := nil;
   Events[0] := DebugContext.StopEvent;

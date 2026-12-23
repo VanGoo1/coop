@@ -1,0 +1,17 @@
+# p12-seamless, p12-motion: guest A takes off and flies 6 days (with measure-day-host.txt); its log has the
+# parts of each day's loading and how evenly the film moved ([net] lines "Load of the day", "Motion").
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+starclick planet far
+shot flight
+click PM_EndTurn
+waitfor net:helddays >= 6 timeout=120
+assert net:mismatched == 0
+end

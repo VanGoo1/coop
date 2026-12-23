@@ -19,7 +19,7 @@ click CoopSpeed4
 waitfor net:speed == 4 timeout=10
 wait 1000
 assert order 1 == $o                         # the click on the speed switch gave no order
-endturns net:alertattack >= 1 && net:autopaused == 1 timeout=600   # a hail alone may come first
+endturns net:alertattack >= 1 && net:autopaused == 1 timeout=600
 wait 1500
 shot client-attack
 assert net:alertattack >= 1

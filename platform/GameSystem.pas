@@ -301,14 +301,23 @@ begin
 {$ENDIF}
 end;
 
+var
+  PreciseBase: QWord = 0;
+  TickBase: Int64 = 0;
+
 function GameTickCount: Cardinal;
 begin
   // Game deadlines deliberately retain their original 32-bit wraparound arithmetic.
+{$IFDEF MSWINDOWS}
+  // p12-motion: GetTickCount64 moves in steps of about 16 ms. The original's timeGetTime moved by 1 ms:
+  // with the coarse clock the steps of a film came in bunches and half of the frames were not shown.
+  if TickBase = 0 then
+    TickBase := Int64(GetTickCount64) - Trunc(GamePreciseMs);
+  Result := Cardinal(TickBase + Trunc(GamePreciseMs));
+{$ELSE}
   Result := Cardinal(GetTickCount64);
+{$ENDIF}
 end;
-
-var
-  PreciseBase: QWord = 0;
 
 function GamePreciseMs: Double;
 var

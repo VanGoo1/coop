@@ -1,0 +1,84 @@
+# p12-no-wait, guest A (human 1): guest B holds a day; A's map stays open with no window: it scrolls, takes
+# new orders (sent again), a screen asked for takes the orders back and opens at once. The portraits say
+# whom the day waits for and who holds the pause; the note under the mouse says it in words.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 1
+shot client-docked
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+assert net:face1 == 21                     # amber: the day waits for this one alone; "?": no order
+click CoopSpeed4
+click PM_EndTurn
+waitfor net:helddays >= 1 timeout=60
+click CoopSpeed1                           # the signal for guest B, on its planet
+waitfor net:speed == 2 timeout=300         # B's: it is in its ship's screen and holds the day
+waitfor net:stands == 1 timeout=60         # A's film is over
+wait 1500
+assert net:stands == 1
+assert nodialog
+assert net:face2 >= 20                     # amber: the day waits for B
+assert net:face2 <= 21
+set d day
+move face 2
+wait 300
+assert net:facenote >= 10
+shot client-waits
+move 500 300
+wait 300
+assert net:facenote == 0
+set x net:mapx
+keydown LEFT
+wait 600
+keyup LEFT
+assert net:mapx < $x                       # the map moves
+key HOME
+set r net:resent
+starclick space 200 -150                   # another order for the same day
+waitfor net:resent > $r timeout=5
+assert net:route >= 1
+assert net:stands == 1
+assert day == $d
+click PM_Ship                              # the orders come back, the screen opens
+waitfor screen=ship timeout=20
+assert day == $d
+assert net:withdrawn >= 1
+key ESC
+waitfor screen=starmap
+waitfor net:stands == 1 timeout=20         # its turn goes again by itself, from order mode
+wait 800
+assert nodialog
+assert net:face2 >= 20
+assert net:face2 <= 21
+starclick planet far                       # and here too orders are taken
+wait 500
+assert target 1 != 0
+assert net:stands == 1
+shot client-waits-orders
+key SPACE                                  # the pause in the wait
+waitfor net:paused == 1 timeout=5
+assert net:face1 == 52
+move face 1
+wait 300
+shot client-paused
+wait 500
+shot client-paused2
+key SPACE
+waitfor net:paused == 0 timeout=5
+assert day == $d
+assert net:stands == 1
+click CoopSpeed5                           # B leaves its screen
+waitfor day > $d timeout=60
+waitfor net:filmopen == 1 timeout=20
+assert target 1 != 0
+assert net:face1 == 10
+set e day + 2
+waitfor day >= $e timeout=60
+assert net:mismatched == 0
+assert net:refused == 0
+end

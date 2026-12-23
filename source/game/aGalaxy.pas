@@ -350,11 +350,31 @@ type
     Destroying: Boolean;
     GenerationMachineHash: Cardinal;
     SpecialSimulationMode: Byte;
+    // p12-seamless: what LoadHead read, for LoadFromBuffer.
+    HeadLoaded: Boolean;
+    StarsToLoad: Integer;
+    // Where the part loaded ahead ends (aSaveLoad.StepSaveAhead), and the pirates' planet found in it.
+    AheadPosition: Integer;
+    AheadPiratePlanet: TObject;
+    LoadedTamper: Boolean;
+    LoadedFlag0A: Boolean;
+    LoadedCheatPoints: Integer;
+    SavedRandomState: Cardinal;
+    SavedAverageCapital: Integer;
+    SavedMaxWealth: Integer;
+    // Retire was called: the game's shared state is another galaxy's now.
+    Retired: Boolean;
+    RetiredStars: Integer;
     CheatsDisabled: Boolean;
     constructor Create;
     destructor Destroy; override;
     procedure InitializeCampaignState;
     procedure SaveToBuffer(Buffer: TBufEC);
+    procedure ResetSharedState;
+    procedure LoadHead(Buffer: TBufEC);
+    procedure LoadNextStar(Buffer: TBufEC);
+    procedure Retire;
+    function DestroyPart: Boolean;
     procedure LoadFromBuffer(Buffer: TBufEC);
     procedure SaveEditableState;
     procedure ApplyEditableState;
@@ -864,6 +884,8 @@ var
   // played on a client. Such a human gets no turn in the host's hot-seat round; its orders
   // come over the network before the day (TGalaxy.IsRemoteHuman).
   CoopNetworkHost: Boolean = False;
+  // p12-seamless: a galaxy created now is not the game's yet (TGalaxy.ResetSharedState).
+  CoopGalaxyAhead: Boolean = False;
   CoopServerMode: Boolean = False;
   // Tests (--coop-test-fast, p8-tests): the day's film runs through as on a server, 20 of its
   // steps a frame; nothing else of the game changes.
@@ -1094,11 +1116,42 @@ begin
       AddOrUpdatePlayerBubbleFor(HumanPlayerAt(I), Kind, Turn, Text, Key);
 end;
 
+// What the original's constructor did outside the galaxy itself. A galaxy made ahead (CoopGalaxyAhead)
+// does it when it becomes the game's.
+procedure TGalaxy.ResetSharedState;
+var
+  Template: TScriptTemplUnit;
+  TemplateCount, I: Integer;
+begin
+  for I := 0 to 8 do
+    HangarScreen.ShipSlots[I].ShipId := 0;
+  if not MemorySnapshotActive then
+    GR_Main.CCInterface.Buffer.Clear;
+  SetCheatPoints(0);
+  if PrimaryFilm <> nil then
+    PrimaryFilm.Clear;
+  if SecondaryFilm <> nil then
+    SecondaryFilm.Clear;
+  ClearPersistentPlayerMessages;
+  SharedScriptVariables.CopyFrom(GlobalScriptVariables, True);
+  TemplateCount := ScriptTemplates.Count;
+  for I := 0 to TemplateCount - 1 do
+  begin
+    Template := ScriptTemplates[I];
+    Template.UseCount := 0;
+    Template.LastTurn := 0;
+    Template.ConditionCode.LinkAll(SharedScriptVariables, False);
+    Template.ConditionCode.LinkAll(ScriptFunctionScope, False);
+    Template.ConditionCode.ScriptFunLinked := True;
+    Template.ActiveScriptIndex := -1;
+  end;
+  PreviousFilmActivity := 0;
+  ShownPlayerTips := 0;
+end;
+
 constructor TGalaxy.Create;
 var
   ModuleName: WideString;
-  Template: TScriptTemplUnit;
-  TemplateCount, I: Integer;
   DllSuffix, LibraryPrefix: WideString;
   Block: TBlockParEC;
 
@@ -1174,18 +1227,13 @@ begin
   CoopCapsuleCallFactor := CoopNewCapsuleCallFactor;
   DeferredHumanStars := TList.Create;
   PreparedDeferredStars := TList.Create;
-  for I := 0 to 8 do
-    HangarScreen.ShipSlots[I].ShipId := 0;
   SaveCount := 0;
   LoadCount := 0;
-  if not MemorySnapshotActive then
-    GR_Main.CCInterface.Buffer.Clear;
   if CoopForcedGenerationSeed <> 0 then
     RandSeed := CoopForcedGenerationSeed
   else
     Randomize;
   GenerationSeed := RandomIntRange(100000, MaxInt);
-  SetCheatPoints(0);
   RandomState := GenerationSeed;
   AverageRangerCapital := 3000;
   MaxRangerWealth := 3000;
@@ -1203,11 +1251,6 @@ begin
   LiberationGroups := TList.Create;
   PlanetNews := TList.Create;
   CustomWeaponTypes := TList.Create;
-  if PrimaryFilm <> nil then
-    PrimaryFilm.Clear;
-  if SecondaryFilm <> nil then
-    SecondaryFilm.Clear;
-  ClearPersistentPlayerMessages;
   JumpGates := TList.Create;
   NextConstellationId := 1;
   NextStarId := 1;
@@ -1218,20 +1261,6 @@ begin
   NextShipId := 1;
   NextItemId := 1;
   NextMissileId := 1;
-  SharedScriptVariables.CopyFrom(GlobalScriptVariables, True);
-  TemplateCount := ScriptTemplates.Count;
-  for I := 0 to TemplateCount - 1 do
-  begin
-    Template := ScriptTemplates[I];
-    Template.UseCount := 0;
-    Template.LastTurn := 0;
-    Template.ConditionCode.LinkAll(SharedScriptVariables, False);
-    Template.ConditionCode.LinkAll(ScriptFunctionScope, False);
-    Template.ConditionCode.ScriptFunLinked := True;
-    Template.ActiveScriptIndex := -1;
-  end;
-  PreviousFilmActivity := 0;
-  ShownPlayerTips := 0;
   EminentCareerShips[rcTrader] := nil;
   EminentCareerShips[rcPirate] := nil;
   EminentCareerShips[rcWarrior] := nil;
@@ -1253,6 +1282,90 @@ begin
   InterfaceSizeOverrides := TObjectList.Create;
   LoadedShips := TList.Create;
   SpecialSimulationMode := 0;
+  if not CoopGalaxyAhead then
+    ResetSharedState;
+end;
+
+// The destructor's part outside the galaxy itself.
+procedure ReleaseSharedState(Galaxy: TGalaxy);
+var
+  ResourceFailure: Boolean;
+begin
+  SetPlayer(nil, Galaxy);
+  PlayerStar := nil;
+  if DominatorSpawnPlanet <> nil then
+  begin
+    DominatorSpawnPlanet.Free;
+    DominatorSpawnPlanet := nil;
+  end;
+  ClearPersistentPlayerMessages;
+  if PrimaryFilm <> nil then
+    PrimaryFilm.Clear;
+  if SecondaryFilm <> nil then
+    SecondaryFilm.Clear;
+  if not MemorySnapshotActive then
+  begin
+    ResourceFailure := GR_Main.CCInterface.GetResourceChecksumFailed;
+    GR_Main.CCInterface.Reset;
+    GR_Main.CCInterface.SetResourceChecksumFailed(ResourceFailure);
+  end;
+  ClearPendingScriptRequests;
+end;
+
+// p12-seamless: another galaxy takes this one's place, which gives up everything outside itself now and is
+// destroyed later, in parts between the frames (DestroyPart). Its scene is closed already.
+procedure TGalaxy.Retire;
+begin
+{$IFDEF NATIVE_UTILITY_FUNCTIONS_PACK}
+  ResetUtilityFunctionsPack;
+{$ENDIF}
+{$IFDEF NATIVE_AUTOSEARCH}
+  ResetAutoSearch;
+{$ENDIF}
+  Destroying := True;
+  if GR_Main.CCInterface.GetProtectedStateXorSeed <> 0 then
+    RestoreProtectedState;
+  ClearTemporaryShopSlotGrid;
+  ClearJumpGates;
+  ReleaseSharedState(Self);
+  BlazerShip := nil;
+  KellerShip := nil;
+  TerronShip := nil;
+  MainPiratePlanet := nil;
+  Retired := True;
+end;
+
+// One star's ships, or one script; False when only the rest is left, which Free does. The global Galaxy
+// must be this one meanwhile: ships and planets leave its lists as they go.
+function TGalaxy.DestroyPart: Boolean;
+var
+  Star: TStar;
+  J: Integer;
+begin
+  Result := True;
+  if RetiredStars < Stars.Count then
+  begin
+    Star := Stars[RetiredStars];
+    Inc(RetiredStars);
+    while Star.Ships.Count > 0 do
+      TObject(Star.Ships[0]).Free;
+    for J := 0 to Star.Planets.Count - 1 do
+      while TPlanet(Star.Planets[J]).Warriors.Count > 0 do
+        TObject(TPlanet(Star.Planets[J]).Warriors[0]).Free;
+  end
+  else if Scripts.Count > 0 then
+  begin
+    TObject(Scripts[Scripts.Count - 1]).Free;
+    Scripts.Delete(Scripts.Count - 1);
+  end
+  else if Stars.Count > 1 then
+  begin
+    // The list owns them.
+    Stars.Delete(Stars.Count - 1);
+    RetiredStars := Stars.Count;
+  end
+  else
+    Result := False;
 end;
 
 destructor TGalaxy.Destroy;
@@ -1264,16 +1377,17 @@ var
   News: PPlanetNewsEntry;
   WeaponInfo: PWeaponInfo;
   Stored: TStoredItem;
-  ResourceFailure: Boolean;
 begin
 {$IFDEF NATIVE_UTILITY_FUNCTIONS_PACK}
-  ResetUtilityFunctionsPack;
+  if not Retired then
+    ResetUtilityFunctionsPack;
 {$ENDIF}
 {$IFDEF NATIVE_AUTOSEARCH}
-  ResetAutoSearch;
+  if not Retired then
+    ResetAutoSearch;
 {$ENDIF}
   Destroying := True;
-  if GR_Main.CCInterface.GetProtectedStateXorSeed <> 0 then
+  if not Retired and (GR_Main.CCInterface.GetProtectedStateXorSeed <> 0) then
     RestoreProtectedState;
   if ConstellationOutlineJunctions <> nil then
   begin
@@ -1319,7 +1433,8 @@ begin
     LiberationGroups.Free;
     LiberationGroups := nil;
   end;
-  ClearTemporaryShopSlotGrid;
+  if not Retired then
+    ClearTemporaryShopSlotGrid;
   Stars.Free;
   Stars := nil;
   Holes.Free;
@@ -1357,18 +1472,8 @@ begin
   ClearJumpGates;
   JumpGates.Free;
   JumpGates := nil;
-  SetPlayer(nil, Self);
-  PlayerStar := nil;
-  if DominatorSpawnPlanet <> nil then
-  begin
-    DominatorSpawnPlanet.Free;
-    DominatorSpawnPlanet := nil;
-  end;
-  ClearPersistentPlayerMessages;
-  if PrimaryFilm <> nil then
-    PrimaryFilm.Clear;
-  if SecondaryFilm <> nil then
-    SecondaryFilm.Clear;
+  if not Retired then
+    ReleaseSharedState(Self);
   SpaceBackgroundEntries := nil;
   GalaxyEvents.Free;
   GalaxyEvents := nil;
@@ -1384,14 +1489,7 @@ begin
   InterfaceSizeOverrides := nil;
   LoadedShips.Free;
   LoadedShips := nil;
-  if not MemorySnapshotActive then
-  begin
-    ResourceFailure := GR_Main.CCInterface.GetResourceChecksumFailed;
-    GR_Main.CCInterface.Reset;
-    GR_Main.CCInterface.SetResourceChecksumFailed(ResourceFailure);
-  end;
   Destroying := False;
-  ClearPendingScriptRequests;
   if CustomWeaponTypes <> nil then
   begin
     for I := 0 to CustomWeaponTypes.Count - 1 do
@@ -1845,43 +1943,16 @@ begin
   end;
 end;
 
-procedure TGalaxy.LoadFromBuffer(Buffer: TBufEC);
+// p12-seamless: the part of LoadFromBuffer up to the stars. It changes nothing outside this galaxy but
+// MainPiratePlanet, so a day of a network game can load it while the day before is still on the screen.
+procedure TGalaxy.LoadHead(Buffer: TBufEC);
 var
-  I, J, K, Count, TemplateIndex, ShipCount: Integer;
-  X, Y: Single;
-  Star: TStar;
-  Ship: TShip;
-  OldQuest: PPlayerOldQuest;
-  Gate: PJumpGateEntry;
+  I, J, Count: Integer;
   Constellation: TConstellation;
-  Template: TScriptTemplUnit;
-  Script: TScript;
-  Group: TGroup;
-  ShopSlot: TShopSlot;
-  Hole: THole;
-  Career: TRangerCareer;
-  News: PPlanetNewsEntry;
-  Variables: TVarArrayEC;
-  Variable, Existing: TVarEC;
-  Series: TDominatorSeries;
-  Difficulty: Byte;
-  LoadedPlanet: TPlanet;
-  SavedRandomState: Cardinal;
-  Event: TGalaxyEvent;
-  StateOverride: TInterfaceStateOverride;
-  TextOverride: TInterfaceTextOverride;
-  ImageOverride: TInterfaceImageOverride;
-  PositionOverride: TInterfacePosOverride;
-  SizeOverride: TInterfaceSizeOverride;
   Stage: Integer;
-  SavedPlayerId, SavedFollowTargetId: Cardinal;
-  TemplateName, SavedMods: WideString;
-  SavedAverageCapital, SavedMaxWealth: Integer;
-  Stored: TStoredItem;
+  SavedMods: WideString;
   WeaponInfo: PWeaponInfo;
   Crc: Cardinal;
-  Race: TOwnerId;
-
 begin
   Stage := 0;
   try
@@ -1903,15 +1974,15 @@ begin
     SavedMaxWealth := MaxRangerWealth;
     AverageRangerStrength := Buffer.GetSingle;
     BestRangerStrength := Buffer.GetSingle;
-    GR_Main.CCInterface.SetTamperDetected(Buffer.GetBoolean);
-    GR_Main.CCInterface.SetFlag0A(Buffer.GetBoolean);
+    LoadedTamper := Buffer.GetBoolean;
+    LoadedFlag0A := Buffer.GetBoolean;
     if LoadedSaveVersion = 136 then
-      GR_Main.CCInterface.SetFlag0A(False);
+      LoadedFlag0A := False;
     case LoadedSaveVersion of
-      136, 140, 142: GR_Main.CCInterface.SetTamperDetected(False);
+      136, 140, 142: LoadedTamper := False;
     end;
     Buffer.GetInt32;
-    SetCheatPoints(Buffer.GetInt32);
+    LoadedCheatPoints := Buffer.GetInt32;
     SaveCount := Buffer.GetInt32;
     LoadCount := Buffer.GetInt32 + 1;
     if LoadedSaveVersion >= 127 then
@@ -1976,18 +2047,81 @@ begin
       Constellations.Add(Constellation);
       Constellation.LoadFromBuffer(Buffer, Self);
     end;
-    CanRecordAchievements;
     MainPiratePlanet := nil;
     Stage := 2;
-    Count := Buffer.GetWord;
-    if (Count < 1) or (Count > MaxSavedListCount) then
+    StarsToLoad := Buffer.GetWord;
+    if (StarsToLoad < 1) or (StarsToLoad > MaxSavedListCount) then
       raise EAbort.Create('Err');
-    for I := 0 to Count - 1 do
+    HeadLoaded := True;
+  except
+    on E: Exception do
     begin
-      Star := TStar.Create;
-      Stars.Add(Star);
-      Star.LoadFromBuffer(Buffer, Self);
+      AddGameExceptionContext(E, 'TGalaxy.LoadHead; stage=' + IntToStr(Stage));
+      raise;
     end;
+  end;
+end;
+
+procedure TGalaxy.LoadNextStar(Buffer: TBufEC);
+var
+  Star: TStar;
+begin
+  Dec(StarsToLoad);
+  Star := TStar.Create;
+  Stars.Add(Star);
+  Star.LoadFromBuffer(Buffer, Self);
+end;
+
+procedure TGalaxy.LoadFromBuffer(Buffer: TBufEC);
+var
+  I, J, K, Count, TemplateIndex, ShipCount: Integer;
+  X, Y: Single;
+  Star: TStar;
+  Ship: TShip;
+  OldQuest: PPlayerOldQuest;
+  Gate: PJumpGateEntry;
+  Constellation: TConstellation;
+  Template: TScriptTemplUnit;
+  Script: TScript;
+  Group: TGroup;
+  ShopSlot: TShopSlot;
+  Hole: THole;
+  Career: TRangerCareer;
+  News: PPlanetNewsEntry;
+  Variables: TVarArrayEC;
+  Variable, Existing: TVarEC;
+  Series: TDominatorSeries;
+  Difficulty: Byte;
+  LoadedPlanet: TPlanet;
+  Event: TGalaxyEvent;
+  StateOverride: TInterfaceStateOverride;
+  TextOverride: TInterfaceTextOverride;
+  ImageOverride: TInterfaceImageOverride;
+  PositionOverride: TInterfacePosOverride;
+  SizeOverride: TInterfaceSizeOverride;
+  Stage: Integer;
+  SavedPlayerId, SavedFollowTargetId: Cardinal;
+  TemplateName: WideString;
+  Stored: TStoredItem;
+  Race: TOwnerId;
+
+begin
+  Stage := 0;
+  try
+    if HeadLoaded then
+    begin
+      Buffer.SetPosition(AheadPosition);
+      MainPiratePlanet := TPlanet(AheadPiratePlanet);
+    end
+    else
+      LoadHead(Buffer);
+    Stage := 2;
+    while StarsToLoad > 0 do
+      LoadNextStar(Buffer);
+    GR_Main.CCInterface.SetTamperDetected(LoadedTamper);
+    GR_Main.CCInterface.SetFlag0A(LoadedFlag0A);
+    SetCheatPoints(LoadedCheatPoints);
+    CanRecordAchievements;
     Stage := 3;
     Count := Buffer.GetWord;
     if (Count < 0) or (Count > MaxSavedListCount) then

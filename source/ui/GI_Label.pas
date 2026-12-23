@@ -85,6 +85,9 @@ type
 
 function MeasureLabelTextBounds(const Text: WideString; const FontName: WideString): TRect;
 
+// Co-op: a text of several lines (#13#10 between them), as a label draws it.
+function MeasureLabelLinesBounds(const Text: WideString; const FontName: WideString): TRect;
+
 function MeasureWrappedLabelBounds(Width: Integer; TextLines: TStringsEC; Font: TCFontEC): TRect;
 
 procedure DrawWrappedLabelLines(Buffer: TGraphBufGR; Width: Integer; X: Integer; Y: Integer; TextLines: TStringsEC; Font: TCFontEC);
@@ -1409,6 +1412,37 @@ begin
   end;
   Inc(Result.Bottom, 2);
   Inc(Result.Right, 4);
+end;
+
+function MeasureLabelLinesBounds(const Text, FontName: WideString): TRect;
+var
+  Control: TCFontControlEC;
+  Rest, Line: WideString;
+  Split, Step: Integer;
+begin
+  Control := TCFontControlEC.Create;
+  try
+    GlobalCache.ResetControl(Control);
+    Control.SetCacheKey(FontName);
+    Step := AcquireCachedFont(Control).GetLineHeight;
+    Control.Release;
+  finally
+    Control.Free;
+  end;
+  Rest := StringReplace(Text, #13, '', [rfReplaceAll]);
+  Result := Classes.Rect(0, 0, 0, 2);
+  repeat
+    Split := Pos(#10, Rest);
+    if Split > 0 then
+      Line := Copy(Rest, 1, Split - 1)
+    else
+      Line := Rest;
+    Delete(Rest, 1, Length(Line) + 1);
+    if Line <> '' then
+      with MeasureLabelTextBounds(Line, FontName) do
+        Result.Right := Max(Result.Right, Right - Left);
+    Inc(Result.Bottom, Step);
+  until Split = 0;
 end;
 
 function MeasureWrappedLabelBounds(Width: Integer; TextLines: TStringsEC; Font: TCFontEC): TRect;

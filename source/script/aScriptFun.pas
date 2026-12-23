@@ -1486,7 +1486,10 @@ begin
     Script := Galaxy.Scripts[Index];
     Value := Script.InitCode.LocalVar.GetVarNE(av[2].AsString);
     if Value = nil then
-      Value := Script.TurnCode.LocalVar.GetVarNE(av[2].AsString);
+      begin
+        Script.TurnCode.Prepare;
+        Value := Script.TurnCode.LocalVar.GetVarNE(av[2].AsString);
+      end;
     if Value = nil then
       Value := ScriptFunctionScope.GetVarNE(av[2].AsString);
     if Value = nil then
@@ -1535,7 +1538,10 @@ begin
   Name := 'g_' + av[2].AsString;
   Value := Script.InitCode.LocalVar.GetVarNE(Name);
   if Value = nil then
-    Value := Script.TurnCode.LocalVar.GetVarNE(Name);
+    begin
+      Script.TurnCode.Prepare;
+      Value := Script.TurnCode.LocalVar.GetVarNE(Name);
+    end;
   if (Value = nil) or (Value.ValueKind <> vkFunction) then
     raise Exception.Create('Error.Script RunFunctionFromScript - function ' + Name + ' not found in script ' + av[1].AsString);
   CallCode := TCodeEC.Create;

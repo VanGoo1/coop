@@ -15,7 +15,7 @@ unit CoopAutotest;
 //   keydown <name> | keyup <name>  the key held down until its keyup (TAB: the players' table)
 //   type <text>                    characters, for edit boxes
 //   click <x> <y> | click <control>   left click; rclick the same with the right button
-//   move <x> <y>
+//   move <x> <y> | move face <n>   the mouse there (over that ranger's portrait)
 //   answers                        log the answers of the open dialogue
 //   answer <n|first|last|text>     click an answer: number (1-based, all answers), the first
 //                                  or last enabled one, or the first enabled one containing
@@ -315,7 +315,7 @@ implementation
 
 uses
   Classes, SysUtils, Types, EC_Buf, EC_Data, GI_GI, GR_GraphBuf, ab_MainForm, ab_Ship, GameDiagnostics, GameInput, GameSystem, GameWindow, GR_Main, Globals, GlobalsV,
-  GI_MessageBox, GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, CoopTeamJournal, CoopEndings, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
+  GI_MessageBox, GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, CoopTeamJournal, CoopEndings, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, CoopPortraits, fEquipmentShop, fGov, fHangar, fPlanetNO,
   fRuinsTalk, fSaveManager, aSaveLoad, EC_Str, fShip2, fStarMap, fCoopCapsule, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot, aScriptFun, ab_Hit, EC_Struct, Achievements, CoopTeamSummary, CoopNet, CoopHails;
 
 {$ifdef windows}
@@ -656,6 +656,9 @@ begin
   begin
     StarMap := RegisteredScreens[screenStarMap];
     if (StarMap is TfStarMap) and (TfStarMap(StarMap).Mode <> smmOrders) and not DialogOpen then
+      Exit;
+    // p12-no-wait: its turn has ended, the map waits for the next day.
+    if (StarMap is TfStarMap) and TfStarMap(StarMap).WaitsForDay then
       Exit;
   end;
   Active := 0;
@@ -3782,6 +3785,12 @@ begin
       Center := ControlCenter(Row);
       TestLogW('  answer "' + AnswerText(Row) + UnicodeString(Format('" at %d,%d', [Center.X, Center.Y])));
       QueueClick(Center.X, Center.Y, False);
+    end
+    else if (Command = 'move') and (Words[1] = 'face') then
+    begin
+      if not CoopPortraitCenter(StrToInt(Words[2]) - 1, Center) then
+        raise Exception.Create('no portrait ' + Words[2]);
+      AddMicro(mkMove, Center.X, Center.Y, 0, False, StepPause);
     end
     else if Command = 'move' then
       AddMicro(mkMove, StrToInt(Words[1]), StrToInt(Words[2]), 0, False, StepPause)

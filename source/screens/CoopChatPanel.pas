@@ -31,6 +31,8 @@ function CoopChatPanelKey(Loop: TMessageLoopGI; Key: Cardinal): Boolean;
 function CoopChatPanelMouse(Loop: TMessageLoopGI; Message: Cardinal; Point: TPoint; Delta: Integer): Boolean;
 // The session ended: every panel and table goes.
 procedure CoopChatPanelRemoveAll;
+// A loop that takes a picture of this one as its background follows (the wait for orders).
+procedure CoopChatPanelLeave(Loop: TMessageLoopGI);
 // Autotest: the panel's state (net:chatpanel): 0 none, 1 collapsed and hidden, 2 collapsed
 // showing new lines, 3 expanded; plus 4 when its input line has the focus.
 function CoopChatPanelState: Integer;
@@ -754,6 +756,12 @@ begin
     Exit;
   end;
   FocusInput(Panel);
+end;
+
+procedure CoopChatPanelLeave(Loop: TMessageLoopGI);
+begin
+  if LoopAlive(Loop) then
+    RemoveFrom(Loop);
 end;
 
 procedure CoopChatPanelRemoveAll;

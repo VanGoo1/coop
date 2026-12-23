@@ -1,0 +1,26 @@
+# p12-no-wait, guest B (human 2): holds a day in its ship's screen from A's speed 1 to its speed 5.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+waitfor net:speed == 1 timeout=600
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+click PM_EndTurn
+waitfor net:filmopen == 1 timeout=60
+click PM_Ship
+waitfor screen=ship timeout=60
+key MINUS
+key PLUS
+waitfor net:speed == 2 timeout=10
+waitfor net:speed == 5 timeout=300
+key ESC
+waitfor screen=starmap
+set e day + 5
+waitfor day >= $e timeout=600
+assert net:mismatched == 0
+end
