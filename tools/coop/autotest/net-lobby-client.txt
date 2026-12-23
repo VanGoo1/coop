@@ -3,18 +3,18 @@ waitfor idle
 click CoopLobby
 click LobbyJoin
 click LobbySlot
+click LobbySlot
+click LobbySlot                            # place 3
 click LobbyAccept
 waitfor net:joindenied == 1 timeout=180   # slot 3 in a two-seat room
 shot unavailable-slot
 click LobbyBack
 waitfor control=LobbySlot
-click LobbySlot
-click LobbySlot
-click LobbySlot                            # cycle from place 3 over 4 and 1 back to 2
 click LobbyName
 key END
 type 2
 shot guest
+click LobbySlotLess                        # back from place 3 to 2
 click LobbyAccept
 waitfor control=RoomPlaces timeout=180
 waitfor idle

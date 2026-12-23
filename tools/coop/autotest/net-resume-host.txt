@@ -16,6 +16,8 @@ click LobbyCount
 click LobbyName
 key END
 type A
+click LobbySlot
+click LobbySlot                            # place 2
 click LobbyAccept
 waitfor net:connected == 1 timeout=120
 waitfor control=RoomPlaces timeout=120

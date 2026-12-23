@@ -123,12 +123,14 @@ var
 
 const
   CoopTurnTimerGraceMs = 10000;
+  CoopAnyPlace = 255;
 
 // Menu lobby. Slot zero belongs to the host, who uses the original new-game screen; a server's
 // (--coop-server) is a guest's too, and its new game screen only sets the galaxy.
 function OpenCoopRoom(Players: Integer): Boolean;
 // A server's new campaign starts (its new game screen's Ok): the room is locked (p8-slots).
 procedure CoopServerLockRoom;
+// RangerSlot CoopAnyPlace: the first free place, the player takes another in the room.
 procedure JoinCoopRoom(const Address: string; RangerSlot: Integer; const Choice: TCoopRangerChoice);
 procedure LeaveCoopRoom;
 // Every place has its ranger (and, in a new campaign's room, every guest but the administrator
@@ -962,6 +964,7 @@ var
   // A save's human that has left the game (its ending, CoopEnded): no guest is waited for.
   RoomEnded: array[0..MaxHumanPlayers - 1] of Boolean;
   RoomPlayers, PreviousPlayers, RequestedSlot: Integer;
+  RequestedAny: Boolean;   // no place asked for, until the room gives one
   RoomChoices: array[0..MaxHumanPlayers - 1] of TCoopRangerChoice;
   RoomRoster, RoomError: UnicodeString;
   // p8-launch: the server's owner (a lobby's game; 0: started by hand), how long it waits with no
@@ -1150,8 +1153,12 @@ procedure JoinCoopRoom(const Address: string; RangerSlot: Integer; const Choice:
 begin
   MenuRoom := True;
   PreviousPlayers := CoopNewGamePlayers;
-  RequestedSlot := RangerSlot;
-  RoomChoices[RangerSlot] := Choice;
+  RequestedAny := RangerSlot = CoopAnyPlace;
+  if RequestedAny then
+    RequestedSlot := 0
+  else
+    RequestedSlot := RangerSlot;
+  RoomChoices[RequestedSlot] := Choice;
   JoinHost := Address;
   CoopRole := crClient;
   StartCoopSession;
@@ -1252,6 +1259,7 @@ begin
   StartSent := False;
   Slot := -1;
   RequestedSlot := 0;
+  RequestedAny := False;
   ReconnectAt := 0;
   Rejected := False;
   PublishedTurn := -1;
@@ -1998,6 +2006,7 @@ begin
       LastSlot := Own;
     end;
     RequestedSlot := Own;
+    RequestedAny := False;
     if not ViewSave then
       RoomChoices[Own] := ViewPlace[Own].Choice;
   end;
@@ -2549,6 +2558,21 @@ begin
     end;
     if (Previous >= 0) and (Previous = Wanted) and SlotOccupied(Wanted) then
       ReleaseSlotForReconnect(Peer, Wanted);
+    // p11-lobby: a player of a new room that asks for no place gets the first free one.
+    if (Wanted = CoopAnyPlace) and not ContinueRoom then
+    begin
+      if RoomLocked then
+      begin
+        SendReject(Peer, RejectStarted, 'campaign already started');
+        Exit;
+      end;
+      Wanted := FreeSlot;
+      if Wanted < 0 then
+      begin
+        SendReject(Peer, RejectFull, 'no free ranger');
+        Exit;
+      end;
+    end;
     // p9-continue: a new player of a save takes a ranger nobody has, the one it asked for if free.
     if ContinueRoom and ((Wanted < FirstGuestSlot) or (Wanted >= RoomPlayers) or SlotOccupied(Wanted) or RoomEnded[Wanted]) then
     begin
@@ -5754,7 +5778,10 @@ begin
     Payload.AddByte(Ord(MenuRoom));
     if MenuRoom then
     begin
-      Payload.AddByte(RequestedSlot);
+      if RequestedAny then
+        Payload.AddByte(CoopAnyPlace)
+      else
+        Payload.AddByte(RequestedSlot);
       WriteRangerChoice(Payload, RoomChoices[RequestedSlot]);
       Payload.AddByte(Ord(CoopRoomReadyOnJoin));
     end;
@@ -7751,6 +7778,9 @@ begin
               RejectSlot: RoomError := LocalizedText('Coop.SlotUnavailable');
               RejectSelection: RoomError := LocalizedText('Coop.InvalidRanger');
               RejectStarted: RoomError := LocalizedText('Coop.AlreadyStarted');
+              RejectNameTaken: RoomError := LocalizedText('Coop.JoinNameTaken');
+              RejectFull: RoomError := LocalizedText('Coop.JoinFull');
+              RejectVersion: RoomError := LocalizedText('Coop.JoinVersion') + #13#10#13#10 + Text;
               // p8-admin: the server's administrator removed this guest or ended the game. In the
               // game the copy leaves for the main menu once the message is read (Tick).
               RejectKicked, RejectStopped:

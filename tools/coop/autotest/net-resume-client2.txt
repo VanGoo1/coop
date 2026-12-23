@@ -7,10 +7,12 @@ waitfor idle
 wait 25000
 click CoopLobby
 click LobbyJoin
-click LobbySlot
 click LobbyName
 key END
 type C
+click LobbySlot
+click LobbySlot
+click LobbySlot                            # place 3
 click LobbyAccept
 waitfor control=RoomPlaces timeout=180
 waitfor idle

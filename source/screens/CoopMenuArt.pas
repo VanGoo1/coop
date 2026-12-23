@@ -2,6 +2,8 @@ unit CoopMenuArt;
 
 {$I GameOptions.inc}
 
+// Pictures for the co-op windows, put together from the game's own when they open.
+//
 // The main menu's entries are pictures with their words drawn in, and the game has no font for
 // them. The LAN game entry is put together from the game's own: the plate of "New game" with its
 // words taken off, and letters cut out of the entries that have them. Nothing is added to the
@@ -10,16 +12,29 @@ unit CoopMenuArt;
 interface
 
 uses
-  GI_GraphButton, GI_MessageLoop;
+  GI_GraphButton, GI_Image, GI_MessageLoop, GR_GraphBuf;
 
 // Gives Button the pictures of a menu entry (at rest, under the mouse, pressed). False, with the
 // button unchanged: the menu's pictures are not the ones known here (a mod's, another language).
 function MakeCoopMenuPictures(Menu: TMessageLoopGI; Button: TGraphButtonGI): Boolean;
 
+// p11-lobby: the save list's frame (973x655) for the LAN game window: without the list's scroll
+// strip, the word AUTOSAVE and the middle one of its three button sockets.
+function MakeLobbyFrame: TGraphBufGR;
+
+// A card to choose from (440x45): a save's row without the places for its captain, day and money.
+type
+  TCardState = (csRest, csLit, csChosen);
+
+function MakeLobbyCard(State: TCardState): TGraphBufGR;
+
+// Image (its path 'GraphBuf') shows Picture and owns it.
+procedure TakePicture(Image: TImageGI; Picture: TGraphBufGR);
+
 implementation
 
 uses
-  Classes, Math, Types, GameDiagnostics, GI_GI, GI_Image, GR_GraphBuf;
+  Classes, Math, Types, GameDiagnostics, GI_GI;
 
 const
   EntryWidth = 316;
@@ -195,6 +210,93 @@ begin
     DrawLetters(Result, Source, Letters, X, WordLeft, Lit, Shift);
     Inc(X, Letters.Last - Letters.First + 1);
     Source.Free;
+  end;
+end;
+
+function MakeLobbyFrame: TGraphBufGR;
+const
+  StripLeft = 572;
+  StripRight = 594;
+  SocketTop = 553;
+  SocketBottom = 588;
+var
+  X, Y: Integer;
+  Pixel, Above, Below: PColorBGRA;
+  Strip, Screen: TColorBGRA;
+begin
+  Result := TGraphBufGR.Create(False);
+  LoadGiByPathIntoGraphBuf('Bm.FormSave2.2Bg', Result);
+  if (Result.Width <> 973) or (Result.Height <> 655) then
+    Exit;
+  // The strip is the screens' own surface, darker, with two arrows; the screens' edge stays.
+  for Y := 47 to 606 do
+    for X := StripLeft to StripRight do
+    begin
+      if ((Y >= 70) and (Y <= 95)) or ((Y >= 477) and (Y <= 502)) then
+        Strip := PixelAt(Result, X, 110)^
+      else
+        Strip := PixelAt(Result, X, Y)^;
+      if Strip.R < 40 then
+        Continue;
+      Screen := PixelAt(Result, StripLeft - 1, Y)^;
+      Pixel := PixelAt(Result, X, Y);
+      Pixel.R := Min(Screen.R, Strip.R * 7 div 5);
+      Pixel.G := Min(Screen.G, Strip.G * 5 div 4);
+      Pixel.B := Min(Screen.B, Strip.B * 6 div 5);
+    end;
+  for Y := 599 to 608 do
+    for X := 91 to 292 do
+      PixelAt(Result, X, Y)^ := PixelAt(Result, 300 + (X - 91) mod 10, Y)^;
+  for X := 632 to 755 do
+  begin
+    Above := PixelAt(Result, X, SocketTop);
+    Below := PixelAt(Result, X, SocketBottom);
+    for Y := SocketTop + 1 to SocketBottom - 1 do
+    begin
+      Pixel := PixelAt(Result, X, Y);
+      Pixel.R := Above.R + (Below.R - Above.R) * (Y - SocketTop) div (SocketBottom - SocketTop);
+      Pixel.G := Above.G + (Below.G - Above.G) * (Y - SocketTop) div (SocketBottom - SocketTop);
+      Pixel.B := Above.B + (Below.B - Above.B) * (Y - SocketTop) div (SocketBottom - SocketTop);
+    end;
+  end;
+end;
+
+function MakeLobbyCard(State: TCardState): TGraphBufGR;
+const
+  Top = 36;       // rows of the row's picture above its places, and under them
+  Bottom = 52;
+  EdgeWidth = 6;
+var
+  Source: TGraphBufGR;
+  Path: WideString;
+  X, Y: Integer;
+  Pixel: PColorBGRA;
+begin
+  Path := 'Bm.FormSave2.2SlotN';
+  if State = csChosen then
+    Path := 'Bm.FormSave2.2SlotD';
+  Source := TGraphBufGR.Create(False);
+  LoadGiByPathIntoGraphBuf(Path, Source);
+  if (Source.Width < 2 * EdgeWidth) or (Source.Height <= Bottom) then
+    Exit(Source);
+  Result := TGraphBufGR.Create(False);
+  Result.AllocateRgbaTight(Source.Width, Top + Source.Height - Bottom);
+  Result.CopyRect32(Classes.Point(0, 0), Source, Rect(0, 0, Source.Width, Top));
+  Result.CopyRect32(Classes.Point(0, Top), Source, Rect(0, Bottom, Source.Width, Source.Height));
+  Source.Free;
+  for Y := 0 to Result.Height - 1 do
+  begin
+    // The row begins at its emblem; the card has the right edge on both sides.
+    for X := 0 to EdgeWidth - 1 do
+      PixelAt(Result, X, Y)^ := PixelAt(Result, Result.Width - 1 - X, Y)^;
+    if State = csLit then
+      for X := 0 to Result.Width - 1 do
+      begin
+        Pixel := PixelAt(Result, X, Y);
+        Pixel.R := Min(255, Pixel.R + 26);
+        Pixel.G := Min(255, Pixel.G + 26);
+        Pixel.B := Min(255, Pixel.B + 26);
+      end;
   end;
 end;
 

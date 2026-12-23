@@ -1,5 +1,5 @@
-# p9-settings, the creator: its lobby's "Create game" starts the server and joins it on place 2,
-# its administrator. The guest (net-settings-client.txt) comes on place 1 and marks itself ready.
+# p9-settings, the creator: its lobby's "Create game" starts the server and joins it with no place asked: place 1,
+# its administrator. The guest (net-settings-client.txt) comes the same way on place 2 and marks itself ready.
 # On the room window's "Game" part the creator clicks the difficulty's third preset (every
 # component "hard") and the advanced adjustment on; its page opens from the room's panel, an option
 # (Akrin) comes by the room's protocol and the page shows it; the rescue capsule's rules too. The
@@ -15,12 +15,12 @@ key END
 type A
 click LobbyAccept
 waitfor control=RoomPlaces timeout=120
-waitfor net:roomslot == 2 timeout=60
+waitfor net:roomslot == 1 timeout=60
 waitfor idle
 assert net:roomadmin == 1
 assert net:roomsetting:level0 == 1
 assert net:roomsetting:rules == 0
-waitfor net:roomreadyat:1 == 1 timeout=300
+waitfor net:roomreadyat:2 == 1 timeout=300
 click RoomTabGame
 waitfor idle
 shot game-part
@@ -49,7 +49,7 @@ assert net:roomsetting:level0 == 2
 assert net:roomsetting:rules == 1
 assert net:roomsetting:rule.akrinmod == 50
 assert net:roomrefused == 0
-assert net:roomreadyat:1 == 1
+assert net:roomreadyat:2 == 1
 assert net:chats >= 6
 waitfor net:roomfull == 1 timeout=30
 waitfor idle
@@ -59,7 +59,7 @@ waitfor net:applied >= 1 timeout=400
 waitfor idle
 shot game
 assert humans == 2
-assert human == 2
+assert human == 1
 assert galaxy:level0 == 2
 assert galaxy:level7 == 2
 assert galaxy:rules == 1

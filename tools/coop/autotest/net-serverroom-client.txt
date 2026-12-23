@@ -5,13 +5,11 @@ waitfor screen=mainmenu timeout=180
 waitfor idle
 click CoopLobby
 click LobbyJoin
-click LobbySlot
-click LobbySlot
-click LobbySlot
 click LobbyName
 key END
 type 1
 shot join
+click LobbySlot                            # place 1
 click LobbyAccept
 waitfor control=RoomPlaces timeout=180
 waitfor idle

@@ -54,7 +54,7 @@ const
   FaceWidth = 99;
   FaceHeight = 110;
   // The room's own settings panel under the places on the "Game" part.
-  RulesHeight = 340;
+  RulesHeight = 372;
   RulesPadding = 16;
   SliderWidth = 199;
   // A typed name goes to the room once the player stops typing for this long; so do the
@@ -62,15 +62,27 @@ const
   NameSettleMs = 700;
   SettingSettleMs = 350;
   RefusalShownMs = 6000;
-  // A screen this much wider than 1024 shows both parts side by side, each moved half of it out.
+  // A screen this much wider than 1024 shows both parts side by side, spread over it (LayOutWide).
   WideExtraWidth = 500;
-  WideShift = 245;
+  // p11-room: the visible sizes of the new game screen's panels: the ranger's (its left edge is
+  // CharLeft inside the panel) and the difficulty's; the height of the footer; and what the wide
+  // screen's places have around their cards more than the small one's.
+  CharLeft = 14;
+  CharWidth = 458;
+  CharHeight = 665;
+  LevelsHeight = 185;
+  FooterHeight = 103;
+  WidePlacesPad = 10;
+  WideGapMax = 72;
+  WideRowGapMax = 48;
   // The turn timer's slider: seconds at each position (0: no limit).
   TimerSteps: array[0..14] of Integer = (0, 30, 60, 90, 120, 180, 240, 300, 420, 600, 900, 1200, 1800, 2700, 3600);
   // p9-chat: the room's chat panel.
-  ChatTop = 56;          // under the window's dotted line
+  ChatTop = 68;          // under the window's dotted line (58)
   ChatInputHeight = 22;
-  ChatWideHeight = 200;
+  ChatBottom = 24;       // the input line is clear of the window's cut corner
+  ChatWideHeight = 200;  // the least; ChatWideMax on a tall screen
+  ChatWideMax = 260;
   VkSlash = $BF;         // the "/ ?" key (VK_OEM_2)
   VkDivide = $6F;        // numeric keypad "/"
 
@@ -104,6 +116,9 @@ type
     Page: Integer;
     ExtendedOpen: Boolean;
     PlacesRangerAt, PlacesGameAt: TPoint;
+    // p11-room: the wide layout's: the room's panel, the chat and its height, the cards' offset.
+    RulesAt, ChatAt: TPoint;
+    ChatHeight, PlacesPad: Integer;
     TabRanger, TabGame: TGraphButtonGI;
     Rules: TPanelGI;
     CustomLabel: TLabelGI;
@@ -136,6 +151,7 @@ type
     ChatInput: TEditGI;
     ChatFit, ChatBack, ChatFirst, ChatShown, ChatTotalShown, ChatBackShown: Integer;
     ChatSwallowUntil: QWord;
+    procedure LayOutWide;
     procedure BuildChat;
     procedure RefreshChat(Force: Boolean);
     procedure ChatBarChanged(Sender: TObjectGI);
@@ -269,6 +285,35 @@ begin
   Result.SetDepth(5);
 end;
 
+// p11-room: three columns with room between them, as much as the screen has: the ranger; the places
+// over the starting bonuses; the difficulty, the room's settings and the chat. In the middle of
+// what the footer leaves, their tops in one line.
+procedure TfCoopRoom.LayOutWide;
+var
+  Column, Gap, RowGap, Total, X, Y, Free: Integer;
+begin
+  Column := GetByName('PanelLevels').ClientSize.X;
+  PlacesPad := WidePlacesPad;
+  Gap := EnsureRange((GameScreenWidth - CharWidth - 2 * Column) div 8, 14, WideGapMax);
+  ChatHeight := EnsureRange(ChatWideHeight + (GameScreenHeight - 900) div 4, ChatWideHeight, ChatWideMax);
+  Free := GameScreenHeight - FooterHeight;
+  Total := LevelsHeight + RulesHeight + ChatHeight;
+  RowGap := EnsureRange((Free - Total) div 4, 8, WideRowGapMax);
+  Total := Max(CharHeight, Total + 2 * RowGap);
+  X := (GameScreenWidth - CharWidth - 2 * Column - 2 * Gap) div 2;
+  Y := Max(4, (Free - Total) div 2);
+  GetByName('PanelChar').SetPosition(Classes.Point(X - CharLeft, Y));
+  Inc(X, CharWidth + Gap);
+  PlacesRangerAt := Classes.Point(X, Y);
+  PlacesGameAt := PlacesRangerAt;
+  with GetByName('PanelSkills') do
+    SetPosition(Classes.Point(X + (Column - ClientSize.X) div 2, Y + PlacesHeight + 2 * PlacesPad + RowGap));
+  Inc(X, Column + Gap);
+  GetByName('PanelLevels').SetPosition(Classes.Point(X, Y));
+  RulesAt := Classes.Point(X, Y + LevelsHeight + RowGap);
+  ChatAt := Classes.Point(X, RulesAt.Y + RulesHeight + RowGap);
+end;
+
 procedure TfCoopRoom.InitializeLayout;
 var
   Origin: TPoint;
@@ -282,12 +327,6 @@ var
     Result.SetSize(Classes.Point(CardWidth + CardGap, 16));
     Result.SetTextAlignX(taxCenter);
     Result.SetDepth(5);
-  end;
-
-  procedure Shift(const PanelName: WideString; DX: Integer);
-  begin
-    with GetByName(PanelName) do
-      SetPosition(Classes.Point(LocalPosition.X + DX, LocalPosition.Y));
   end;
 
   procedure MakeReady(Owner: TObjectGI; X, Y: Integer);
@@ -330,17 +369,13 @@ begin
   // of the left column on the game's.
   Wide := (ExtraScreenWidth >= WideExtraWidth) and not SaveRoom;
   if Wide then
-  begin
-    Shift('PanelChar', -WideShift);
-    Shift('PanelSkills', -WideShift);
-    Shift('PanelLevels', WideShift);
-    PlacesRangerAt := GetByName('PanelLevels').LocalPosition;
-    PlacesRangerAt.X := PlacesRangerAt.X - 2 * WideShift;
-    PlacesGameAt := PlacesRangerAt;
-  end
+    LayOutWide
   else
   begin
     PlacesRangerAt := GetByName('PanelLevels').LocalPosition;
+    // The places are higher than the original's difficulty: the bonuses under them go down a little.
+    with GetByName('PanelSkills') do
+      SetPosition(Classes.Point(LocalPosition.X, LocalPosition.Y + 16));
     with GetByName('PanelChar') do
       PlacesGameAt := Classes.Point(LocalPosition.X + (ClientSize.X - GetByName('PanelLevels').ClientSize.X) div 2,
           PlacesRangerAt.Y);
@@ -349,7 +384,7 @@ begin
   Places := TPanelGI.Create(GetByName('MainPanel'));
   Places.SetName('RoomPlaces');
   Places.SetPosition(Origin);
-  Places.SetSize(Classes.Point(GetByName('PanelLevels').ClientSize.X, PlacesHeight));
+  Places.SetSize(Classes.Point(GetByName('PanelLevels').ClientSize.X, PlacesHeight + 2 * PlacesPad));
   Places.SetDepth(45);
   with TWindowGI.Create(Places) do
   begin
@@ -371,7 +406,7 @@ begin
     // The place's card as one button on top: a free place is taken by a click.
     PlaceButtons[I] := TGraphButtonGI.Create(Places);
     PlaceButtons[I].SetName('RoomPlace' + IntToStr(I + 1));
-    PlaceButtons[I].SetSize(Classes.Point(CardWidth, PlacesHeight - 30));
+    PlaceButtons[I].SetSize(Classes.Point(CardWidth, PlacesHeight - 30 + PlacesPad));
     PlaceButtons[I].SetDepth(1);
     PlaceButtons[I].HitKind := gbhRect;
     PlaceButtons[I].UpOnlyDown := True;
@@ -381,7 +416,7 @@ begin
   Status := TLabelGI.Create(Places);
   Status.SetName('RoomStatus');
   Status.SetFontName(RangerFontName);
-  Status.SetPosition(Classes.Point(12, PlacesHeight - 22));
+  Status.SetPosition(Classes.Point(12, PlacesHeight - 22 + PlacesPad));
   Status.SetSize(Classes.Point(Places.ClientSize.X - 24, 18));
   Status.SetTextAlignX(taxCenter);
   Status.SetDepth(5);
@@ -466,7 +501,7 @@ begin
   Rules := TPanelGI.Create(GetByName('MainPanel'));
   Rules.SetName('RoomRules');
   if Wide then
-    Rules.SetPosition(Classes.Point(GetByName('PanelLevels').LocalPosition.X, PlacesGameAt.Y + PlacesHeight + 8))
+    Rules.SetPosition(RulesAt)
   else
     Rules.SetPosition(Classes.Point(PlacesGameAt.X, PlacesGameAt.Y + PlacesHeight + 8));
   Rules.SetSize(Classes.Point(Width, RulesHeight));
@@ -481,38 +516,38 @@ begin
   Title := TLabelGI.Create(Rules);
   Title.SetName('RoomRulesTitle');
   Title.SetFontName(RangerFontName);
-  Title.SetPosition(Classes.Point(RulesPadding, 14));
+  Title.SetPosition(Classes.Point(RulesPadding, 22));
   Title.SetSize(Classes.Point(Width - 2 * RulesPadding, 18));
   Title.SetTextAlignX(taxCenter);
   Title.SetTextColor(CurrentPixelFormat.PackRgbBytes(97, 149, 168));
   Title.SetText(WideUpperCase(LocalizedText('Coop.RoomSettings')));
   Title.SetDepth(5);
-  AddRuleRow(CoopRoomSettingPlayers, 2, MaxHumanPlayers, 46, LocalizedText('Coop.PlayersHelp'));
-  AddRuleRow(CoopRoomSettingTimer, 0, High(TimerSteps), 80, LocalizedText('Coop.TurnTimeHelp'));
+  AddRuleRow(CoopRoomSettingPlayers, 2, MaxHumanPlayers, 70, LocalizedText('Coop.PlayersHelp'));
+  AddRuleRow(CoopRoomSettingTimer, 0, High(TimerSteps), 104, LocalizedText('Coop.TurnTimeHelp'));
   Title := TLabelGI.Create(Rules);
   Title.SetName('RoomRulesCapsule');
   Title.SetFontName(RangerFontName);
-  Title.SetPosition(Classes.Point(RulesPadding, 124));
+  Title.SetPosition(Classes.Point(RulesPadding, 148));
   Title.SetSize(Classes.Point(Width - 2 * RulesPadding, 18));
   Title.SetTextAlignX(taxCenter);
   Title.SetTextColor(CurrentPixelFormat.PackRgbBytes(97, 149, 168));
   Title.SetText(WideUpperCase(LocalizedText('Coop.Capsule')));
   Title.SetDepth(5);
   AddRuleRow(CoopRule(CoopRuleCapsuleDays).Key, CoopRule(CoopRuleCapsuleDays).Minimum,
-      CoopRule(CoopRuleCapsuleDays).Maximum, 152, LocalizedText('Coop.RuleCapsuleDaysHelp'));
+      CoopRule(CoopRuleCapsuleDays).Maximum, 178, LocalizedText('Coop.RuleCapsuleDaysHelp'));
   AddRuleRow(CoopRule(CoopRuleCapsuleFee).Key, CoopRule(CoopRuleCapsuleFee).Minimum,
-      CoopRule(CoopRuleCapsuleFee).Maximum, 186, LocalizedText('Coop.RuleCapsuleFeeHelp'));
+      CoopRule(CoopRuleCapsuleFee).Maximum, 212, LocalizedText('Coop.RuleCapsuleFeeHelp'));
   AddRuleRow(CoopRule(CoopRuleCapsuleCall).Key, CoopRule(CoopRuleCapsuleCall).Minimum,
-      CoopRule(CoopRuleCapsuleCall).Maximum, 220, LocalizedText('Coop.RuleCapsuleCallHelp'));
+      CoopRule(CoopRuleCapsuleCall).Maximum, 246, LocalizedText('Coop.RuleCapsuleCallHelp'));
   OpenButton := NewButton(Rules, 'RoomRulesOpen', GetByName('ButReset') as TGraphButtonGI, LocalizedText('Coop.RulesOpen'));
   OpenButton.SetKind(gbkNormal);
-  OpenButton.SetPosition(Classes.Point(Width - RulesPadding - OpenButton.ClientSize.X, 270));
+  OpenButton.SetPosition(Classes.Point(Width - RulesPadding - OpenButton.ClientSize.X, 296));
   OpenButton.UpCallback := OpenExtendedClicked;
   OpenButton.HelpText := LocalizedText('Coop.RulesOpenHelp');
   CustomLabel := TLabelGI.Create(Rules);
   CustomLabel.SetName('RoomRulesCustom');
   CustomLabel.SetFontName(NormalFontName);
-  CustomLabel.SetPosition(Classes.Point(RulesPadding, 270));
+  CustomLabel.SetPosition(Classes.Point(RulesPadding, 296));
   CustomLabel.SetSize(Classes.Point(OpenButton.LocalPosition.X - RulesPadding - 8, OpenButton.ClientSize.Y));
   CustomLabel.SetTextAlignX(taxLeft);
   CustomLabel.SetTextAlignY(tayCenterEx);
@@ -543,7 +578,7 @@ begin
     SaveLabel := TLabelGI.Create(Rules);
     SaveLabel.SetName('RoomSaveName');
     SaveLabel.SetFontName(NormalFontName);
-    SaveLabel.SetPosition(Classes.Point(RulesPadding, 46));
+    SaveLabel.SetPosition(Classes.Point(RulesPadding, 70));
     SaveLabel.SetSize(Classes.Point(Width - 2 * RulesPadding, 20));
     SaveLabel.SetTextAlignX(taxLeft);
     SaveLabel.SetTextAlignY(tayCenterEx);
@@ -566,8 +601,8 @@ begin
   Chat.SetName('RoomChat');
   if Wide then
   begin
-    Height := ChatWideHeight;
-    Chat.SetPosition(Classes.Point(GetByName('PanelLevels').LocalPosition.X, Rules.LocalPosition.Y + RulesHeight + 8));
+    Height := ChatHeight;
+    Chat.SetPosition(ChatAt);
   end
   else
   begin
@@ -586,13 +621,13 @@ begin
   Title := TLabelGI.Create(Chat);
   Title.SetName('RoomChatTitle');
   Title.SetFontName(RangerFontName);
-  Title.SetPosition(Classes.Point(RulesPadding, 14));
+  Title.SetPosition(Classes.Point(RulesPadding, 22));
   Title.SetSize(Classes.Point(Width - 2 * RulesPadding, 18));
   Title.SetTextAlignX(taxCenter);
   Title.SetTextColor(CurrentPixelFormat.PackRgbBytes(97, 149, 168));
   Title.SetText(WideUpperCase(LocalizedText('Coop.Chat')));
   Title.SetDepth(5);
-  HistoryHeight := Height - ChatTop - ChatInputHeight - RulesPadding - 10;
+  HistoryHeight := Height - ChatTop - ChatInputHeight - ChatBottom - 10;
   // The game's own scroll bar (its lists' look) at the right of the lines.
   ChatBar := TScrollBarGI.Create(Chat);
   ChatBar.SetName('RoomChatBar');
@@ -619,7 +654,7 @@ begin
   ChatFit := Max(1, HistoryHeight div Max(12, ChatHistory.GetLineHeight));
   ChatInput := TEditGI.Create(Chat);
   ChatInput.SetName('RoomChatInput');
-  ChatInput.SetPosition(Classes.Point(RulesPadding, Height - RulesPadding - ChatInputHeight));
+  ChatInput.SetPosition(Classes.Point(RulesPadding, Height - ChatBottom - ChatInputHeight));
   ChatInput.SetSize(Classes.Point(Width - 2 * RulesPadding, ChatInputHeight));
   ChatInput.SetFontName(NormalFontName);
   ChatInput.SetTextColor(CurrentPixelFormat.PackRgbBytes(236, 246, 250));
@@ -962,11 +997,11 @@ begin
       Continue;
     X := Left + I * (CardWidth + CardGap);
     PlaceButtons[I].SetPosition(Classes.Point(X, 8));
-    Faces[I].SetPosition(Classes.Point(X + (CardWidth - FaceWidth) div 2, 12));
-    Names[I].SetPosition(Classes.Point(X - CardGap div 2, 126));
-    Races[I].SetPosition(Classes.Point(X - CardGap div 2, 145));
-    Careers[I].SetPosition(Classes.Point(X - CardGap div 2, 159));
-    Marks[I].SetPosition(Classes.Point(X - CardGap div 2, 173));
+    Faces[I].SetPosition(Classes.Point(X + (CardWidth - FaceWidth) div 2, 12 + PlacesPad));
+    Names[I].SetPosition(Classes.Point(X - CardGap div 2, 126 + PlacesPad));
+    Races[I].SetPosition(Classes.Point(X - CardGap div 2, 145 + PlacesPad));
+    Careers[I].SetPosition(Classes.Point(X - CardGap div 2, 159 + PlacesPad));
+    Marks[I].SetPosition(Classes.Point(X - CardGap div 2, 173 + PlacesPad));
     Place := CoopRoomPlace(I);
     PlaceButtons[I].HelpText := '';
     if Place.Choice.Name = '' then

@@ -244,6 +244,22 @@ and its outline opaque. `CoopMenuArt.pas` puts "СЕТЕВАЯ ИГРА" / "LAN 
 letters when the menu opens, and falls back to plain text if the pictures are not the known ones.
 A decoded GI is BGRA. The entries go down by half a step (25) for it. Test: `autotest/menu-entry.txt`.
 
+**The LAN game window (p11-lobby).** `fCoopLobby` stands in the save list's frame, `Bm.FormSave2.2Bg`
+(973x655): the large screen is x 33-595, y 47-514, the bottom one y 528-615, the two right ones are
+holes in the picture (619,47 and 619,273, 300x225 each) with the noise `2Anim` behind them, the button
+sockets are at 638,507 / 638,557 / 638,589. `CoopMenuArt.MakeLobbyFrame` paints out the scroll strip
+(x 572-594), the drawn word AUTOSAVE and the middle socket in a decoded copy. The darkened menu behind
+is `CaptureScreenBackground(True, 0)` before the window opens. A `TGraphButtonGI` that must open pressed
+needs kind `gbkFix`: a `gbkNormal` one loses `Down` in `OnActivate`.
+A guest that asks for no place sends 255 (`CoopAnyPlace`), the server gives the first free one
+(protocol 49). `autotest.ps1` tests `lobby-window.txt` and `room-window.txt` take the shots (both use
+port 47100: not at the same time). `dumpart <path>` writes the game's pictures as PNG.
+
+**The room window on wide screens (p11-room).** `TfCoopRoom.LayOutWide`, from 1524 pixels of width:
+columns 458, 474 and 474 wide, a gap of 14-72 between them, 8-48 between the panels of a column, the chat
+200-260 high, all in the middle of what the footer (103) leaves. The `2Simple` window has a dotted
+line at y 58: what stands under its title begins at 68 or lower.
+
 The main menu's LAN game entry opens `fCoopLobby`. A host opens 2–4 places on port 47100.
 A guest enters the host's IPv4 address or Windows computer name, chooses a numbered place,
 name, race and career, and joins. Once every place is filled, the host can open the original
@@ -4664,8 +4680,7 @@ Left out: `server.pid` (the key) and `coopid.txt` (the player's id).
 
 The launcher (`PlayCoop.exe`: `Launcher.xaml`, `Launcher.cs`, `Shapes.cs`; WPF of .NET Framework 4,
 which Windows 10 and 11 have, built by the framework's own `csc.exe`) finds the game by the saved
-path, GOG's registry key or Steam's libraries, tells another version than 2.1.2500, shows this PC's
-addresses, starts the game and waits for it. It makes a report by itself when the game's log has no
+path, GOG's registry key or Steam's libraries, tells another version than 2.1.2500, starts the game and waits for it. It makes a report by itself when the game's log has no
 "Session ended; exit code=0" after the game is gone, or the server's has none and its process is
 gone; on request from its settings (a hung game). `--report` makes one without a window;
 `--shot=<png> --state=ready|nogame|settings|running|crash` draws the window to a file.

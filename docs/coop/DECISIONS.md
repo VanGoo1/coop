@@ -1506,4 +1506,20 @@ Logs are written all the time; a report (one zip of them) is made by the launche
 crash and on request while the game hangs, which a button in the game would not do. The player sends
 it; nothing is sent by itself. The launcher is English and simple: the game's shapes and colours drawn
 flat, one Play button, the game's folder in Settings (the user's wish of 2026-12-23).
+It does not show the PC's addresses: the user did not want them in it (`Почати.txt` tells how to find one).
 Revisit if the live test shows the debug build too slow, or logs too few to explain a problem.
+
+## 2026-12-23: The LAN game window in the save list's frame (p11-lobby, p11-room)
+
+- The small light message box is gone: the window looks like the game's Load screen (the user's wish),
+  its frame and noise screens over the darkened menu.
+- One thing per level: create or join (tabs), which game (two cards) or whose (the address), the room,
+  the player's ranger. One main button named by what it does (Create, Choose, Join), Back under it. The
+  upper right screen says what comes next, the bottom one hints and problems.
+- Values have a minus and a plus, disabled at their ends, instead of a button that goes round.
+- The place is "any" at first. Before, everyone asked for place 2, so the second friend with the
+  defaults was refused; the exact place is chosen in the room anyway.
+- Back while connecting returns to the form with what was typed; the cross closes the window. A
+  refusal is told in the game's language with what to do about it.
+- The room's panels are not scaled on large screens (the game's art is pixels, and the game itself does
+  not scale there): they are spread apart as the screen allows.

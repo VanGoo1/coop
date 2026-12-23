@@ -33,7 +33,7 @@ uses
   CoopSocket;
 
 const
-  CoopProtocolVersion = 48;
+  CoopProtocolVersion = 49;
   CoopDefaultPort = 47100;
   PingIntervalMs = 2000;
   CoopFrameMagic = $50435253;   // "SRCP"

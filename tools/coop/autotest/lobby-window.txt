@@ -1,0 +1,47 @@
+# p11-lobby: the LAN game window in the save list's frame: create (new, saved), join, its
+# messages, waiting for a server that does not answer. Look at the shots.
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/lobby-window.txt [-Language english] [-VideoMode '2560,1440']
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click CoopLobby
+waitfor control=LobbyAccept
+wait 700
+move 5 5
+shot create
+click LobbyCount
+click LobbyCount
+click LobbyTimer
+click LobbyTimer
+click LobbySlot
+move 5 5
+wait 300
+shot create-set
+click LobbyGame
+move 5 5
+wait 300
+shot saved
+click LobbyNew
+click LobbyTimerLess
+click LobbyTimerLess
+click LobbyCountLess
+click LobbySlotLess
+move 5 5
+wait 300
+shot create-back
+click LobbyJoin
+move 5 5
+wait 300
+shot join
+click LobbyAccept
+wait 700
+shot join-wait
+wait 12000
+shot join-later
+click LobbyBack
+wait 500
+shot join-back
+click LobbyClose
+waitfor screen=mainmenu timeout=20
+wait 700
+shot menu
+end

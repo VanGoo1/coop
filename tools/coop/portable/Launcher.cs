@@ -3,8 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Net.NetworkInformation;
-using System.Net.Sockets;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
@@ -13,7 +11,6 @@ using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace CoopLauncher
@@ -86,7 +83,6 @@ namespace CoopLauncher
             // "Build: da4db5c (clean), 2026-12-23 17:25"
             Text("Build", File.Exists(build) ? File.ReadLines(build).First().Replace("Build: ", "Build ").Replace(" (clean)", "") : "Build unknown");
             game = FindGame();
-            ShowAddresses();
             Refresh();
             WatchRunningGame();
         }
@@ -179,7 +175,6 @@ namespace CoopLauncher
         {
             var play = Part<Button>("Play");
             play.IsEnabled = running == null;
-            Show("AddressBlock", game != "" && Part<StackPanel>("Addresses").Children.Count > 0);
             Part<Button>("Browse").IsEnabled = running == null;
             string version = game == "" ? "" : VersionOf(game);
             bool other = version != "" && version != GameVersion;
@@ -212,43 +207,6 @@ namespace CoopLauncher
             Part<TextBlock>("StatusIcon").Foreground = (Brush)window.FindResource(colour);
             Text("StatusTitle", title);
             Text("StatusText", text);
-        }
-
-        // This computer's addresses, the network with a way out first; VPNs for games (Hamachi,
-        // Radmin) are among them, virtual machines' networks are not.
-        private void ShowAddresses()
-        {
-            var panel = Part<StackPanel>("Addresses");
-            var found = NetworkInterface.GetAllNetworkInterfaces()
-                .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback
-                    && !n.Name.StartsWith("vEthernet") && n.Description.IndexOf("VirtualBox", StringComparison.OrdinalIgnoreCase) < 0
-                    && n.Description.IndexOf("VMware", StringComparison.OrdinalIgnoreCase) < 0)
-                .OrderByDescending(n => n.GetIPProperties().GatewayAddresses.Count)
-                .SelectMany(n => n.GetIPProperties().UnicastAddresses
-                    .Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork && !a.Address.ToString().StartsWith("169.254."))
-                    .Select(a => new { Address = a.Address.ToString(), n.Name }))
-                .Take(2).ToList();
-            foreach (var one in found) panel.Children.Add(AddressRow(one.Address, one.Name));
-        }
-
-        private UIElement AddressRow(string address, string network)
-        {
-            var copy = new Button { Content = "Copy", Height = 32, Width = 84, Padding = new Thickness(0), FontSize = 14, Margin = new Thickness(16, 0, 0, 0) };
-            System.Windows.Automation.AutomationProperties.SetName(copy, "Copy " + address);
-            copy.Click += delegate
-            {
-                try { Clipboard.SetText(address); copy.Content = "Copied"; }
-                catch (System.Runtime.InteropServices.COMException) { copy.Content = "Try again"; } // held by another program
-                var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-                timer.Tick += delegate { timer.Stop(); copy.Content = "Copy"; };
-                timer.Start();
-            };
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
-            row.Children.Add(new TextBlock { Text = address, FontSize = 17, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center });
-            row.Children.Add(new TextBlock { Text = network, FontSize = 14, Foreground = (Brush)window.FindResource("Quiet"), VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(12, 1, 0, 0), MaxWidth = 130, TextTrimming = TextTrimming.CharacterEllipsis });
-            row.Children.Add(copy);
-            return row;
         }
 
         // ---- the game's run

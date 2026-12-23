@@ -8,6 +8,8 @@ click LobbyJoin
 click LobbyName
 key END
 type 2
+click LobbySlot
+click LobbySlot                            # place 2
 click LobbyAccept
 waitfor control=RoomPlaces timeout=180
 waitfor idle
@@ -34,12 +36,10 @@ waitfor screen=mainmenu timeout=180
 waitfor idle
 click CoopLobby
 click LobbyJoin
-click LobbySlot
-click LobbySlot
-click LobbySlot
 click LobbyName
 key END
 type 2
+click LobbySlot                            # place 1
 click LobbyAccept
 waitfor net:applied >= 1 timeout=600
 waitfor idle

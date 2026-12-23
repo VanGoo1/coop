@@ -1,0 +1,30 @@
+# p11-room: the room window by itself, its creator alone in it (Create starts a hidden server on
+# the lobby's port 47100, so one such run at a time). Look at the shots: on a wide screen the
+# panels are spread over it.
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/room-window.txt [-VideoMode '2560,1440']
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click CoopLobby
+waitfor control=LobbyAccept
+click LobbyCount
+click LobbyAccept
+waitfor control=RoomPlaces timeout=120
+waitfor idle
+assert net:roomslot == 1
+click RoomChatInput
+type Привет
+key ENTER
+type Кто с нами?
+key ENTER
+wait 1200
+shot room
+click RoomRulesOpen
+waitfor control=ButCloseExt timeout=30
+wait 500
+shot extended
+click ButCloseExt
+wait 500
+click Cancel
+wait 1500
+shot left
+end

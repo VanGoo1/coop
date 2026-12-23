@@ -16,6 +16,8 @@ click LobbyName
 key END
 type A
 shot create
+click LobbySlot
+click LobbySlot                            # place 2
 click LobbyAccept
 waitfor net:connected == 1 timeout=120
 waitfor control=RoomPlaces timeout=120
@@ -50,11 +52,13 @@ wait 3000
 # server seats it on its ranger by the name.
 click CoopLobby
 click LobbyJoin
-click LobbySlot
 click LobbyName
 key END
 type A
 shot rejoin
+click LobbySlot
+click LobbySlot
+click LobbySlot                            # place 3
 click LobbyAccept
 waitfor net:applied >= 1 timeout=400
 waitfor idle

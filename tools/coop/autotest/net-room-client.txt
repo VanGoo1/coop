@@ -9,12 +9,10 @@ waitfor idle
 wait 5000
 click CoopLobby
 click LobbyJoin
-click LobbySlot
-click LobbySlot
-click LobbySlot
 click LobbyName
 key END
 type B
+click LobbySlot                            # place 1
 click LobbyAccept
 waitfor net:connected == 1 timeout=180
 waitfor net:roomslot == 1 timeout=60

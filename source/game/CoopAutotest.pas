@@ -56,6 +56,8 @@ unit CoopAutotest;
 //   shot <name>                    <user dir>\Autotest\<name>.png
 //   dumpui                         log the visible named controls of the top screen
 //   dumpstyle [path]               the game's UI style data (that block of it) to <user dir>\Autotest\style.txt
+//   dumpart <path> [prefix]        the game's still pictures (GI) under that path of its data (Bm.FormSave2),
+//                                  those whose name starts with prefix, to <user dir>\Autotest\art\<name>.png
 //   set <var> <value> [+|- <value> ...]   e.g. set m1 money 1; set e day + $t
 //   assert <condition>
 //   cheat money <human> <amount>   set the money
@@ -308,7 +310,7 @@ procedure StartCoopAutotest;
 implementation
 
 uses
-  Classes, SysUtils, Types, EC_Buf, ab_MainForm, ab_Ship, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
+  Classes, SysUtils, Types, EC_Buf, EC_Data, GI_GI, GR_GraphBuf, ab_MainForm, ab_Ship, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
   GI_MessageBox, GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, CoopTeamJournal, CoopEndings, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
   fRuinsTalk, fSaveManager, aSaveLoad, EC_Str, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot, aScriptFun, ab_Hit, EC_Struct, Achievements, CoopTeamSummary, CoopNet, CoopHails;
 
@@ -521,6 +523,40 @@ begin
   Bounds := Control.HitTestBounds;
   Result := Control.LogicalToScreenPoint(
       Types.Point((Bounds.Left + Bounds.Right) div 2, (Bounds.Top + Bounds.Bottom) div 2));
+end;
+
+procedure DumpArt(const Path, Prefix: string);
+var
+  Entry: TDataElEC;
+  Picture: TGraphBufGR;
+  Folder: string;
+begin
+  Folder := string(GetGameUserDirectory) + 'Autotest\art\';
+  ForceDirectories(Folder);
+  Entry := CacheDataRoot.FindEntryByPath(WideString(Path));
+  if (Entry = nil) or (Entry.ChildData = nil) then
+    raise Exception.Create('no pictures under ' + Path);
+  Entry := Entry.ChildData.FirstEntry;
+  while Entry <> nil do
+  begin
+    if (Entry.ChildData = nil) and SameText(Copy(string(Entry.Name), 1, Length(Prefix)), Prefix) then
+    begin
+      Picture := TGraphBufGR.Create(False);
+      try
+        try
+          LoadGiByPathIntoGraphBuf(WideString(Path) + '.' + Entry.Name, Picture);
+          Picture.SavePng(WideString(Folder) + Entry.Name + '.png');
+          TestLog(Format('art %s %dx%d', [string(Entry.Name), Picture.Width, Picture.Height]));
+        except
+          on E: Exception do
+            TestLog('art ' + string(Entry.Name) + ': not a still picture');
+        end;
+      finally
+        Picture.Free;
+      end;
+    end;
+    Entry := Entry.Next;
+  end;
 end;
 
 procedure DumpControls(Control: TObjectGI; Depth: Integer);
@@ -3700,6 +3736,13 @@ begin
             PWideChar(GetGameUserDirectory + 'Autotest\style.txt'), False, False)
       else
         UiStyleConfig.SaveTextFile(PWideChar(GetGameUserDirectory + 'Autotest\style.txt'), False, False);
+    end
+    else if Command = 'dumpart' then
+    begin
+      if Words.Count > 2 then
+        DumpArt(Words[1], Words[2])
+      else
+        DumpArt(Words[1], '');
     end
     else if Command = 'set' then
     begin
