@@ -753,6 +753,8 @@ var
   HumanPlace: array[0..MaxHumanPlayers - 1] of Cardinal;
   HumanPlaceSince: array[0..MaxHumanPlayers - 1] of Integer;
   LateCommands, LateOrders: Integer;
+  // Client: the government shown again on the day with its battle's result (p12-refusals).
+  GovernmentReopened: Integer = 0;
   NewestDay: Integer = -1;
   PendingPlace: Cardinal = 0;
   PendingPlaceFlags: Byte = 0;
@@ -862,6 +864,8 @@ var
   PendingSequence: Cardinal;
   PendingTurn: Integer;
   PendingFingerprint: Cardinal;
+  // This client's slot when it came: the connection may be lost before it is applied.
+  PendingSlot: Integer = -1;
   PendingTable: TStateTable;
   // p7-delta experiment (host): the table of the last new day and what deltas would have weighed.
   DeltaPrev: TStateTable;
@@ -4834,7 +4838,7 @@ begin
     LogGameMessage(gllInfo, 'net', WideFormat('Server: the administrator loads %s', [Name]));
     // The guests hear it before the server's room closes; they come back by name (p8-slots).
     SendAdminReply(nil, arLoading, Name);
-    PendingLoadFileName := AnsiString(AdminSavePath(Name));
+    PendingLoadFileName := AdminSavePath(Name);
     RequestedScreenId := screenGameLoad;
     TMessageLoopGI(RegisteredScreens[CurrentScreenId]).RequestClose(1);
     Result := True;
@@ -5460,9 +5464,21 @@ begin
         // (the government's end of a prison term, its dialogue after a planetary battle).
         else if (Turn <> Galaxy.CurrentTurn) and not (IsResult and (Turn <= Galaxy.CurrentTurn))
             and not ((Peer.ResultTurn >= 0) and (Turn = Peer.ResultTurn)) then
+        // p12-capsule-show: the rescue service called during the film, after this day's orders went. It
+        // comes at the end of the day the host is on; there already, it has nothing to do.
+        if (Turn < Galaxy.CurrentTurn) and (Command.GetByteAt(Command.Position) = ckCapsuleCall) then
+        begin
+          Late := True;
+          Done := ApplyHumanCommand(Human, Command, Text, Later);
+          if not Done then
+          begin
+            Done := True;
+            Text := 'the ranger is out of its capsule already';
+          end;
+        end
         // p10-screens: the ranger is still where it was on that day. The command is repeated as made on
         // that day, so terms and offers counted from the date are the ones the client saw.
-        if LateFromPlace(Peer, Human, Turn) then
+        else if LateFromPlace(Peer, Human, Turn) then
         begin
           Late := True;
           Today := Galaxy.CurrentTurn;
@@ -5567,15 +5583,27 @@ var
   I, Held: Integer;
   Peer: TCoopPeer;
   Human: TPlayer;
-  Ids: array of Cardinal;
+  Ids, HoleIds: array of Cardinal;
 begin
   Ids := nil;
+  HoleIds := nil;
   for I := 0 to Peers.Count - 1 do
   begin
     Peer := TCoopPeer(Peers[I]);
     Human := PeerHuman(Peer);
     if Human = nil then
       Continue;
+    // p12-parked-hole: its arcade is played on the client, or opens there when its film is over.
+    if Peer.Parked = ParkArcade then
+      Human.CoopHoleArcadeDay := 0;
+    if not Peer.IsClosed and Human.InHyperspace and (Human.Order = soJumpHole)
+        and ((Peer.Parked = ParkArcade) or ((Human.CoopHoleArcadeDay > 0)
+            and (Galaxy.CurrentTurn <= Human.CoopHoleArcadeDay + CoopHoleArcadeWaitDays))) then
+    begin
+      Insert(Human.Id, HoleIds, Length(HoleIds));
+      LogGameMessage(gllInfo, 'net', WideFormat('%s stays in the black hole on day %d: its arcade is not over',
+          [Human.Name, Galaxy.CurrentTurn]));
+    end;
     if not Peer.IsClosed and (Peer.Parked <> ParkNone) then
     begin
       Insert(Human.Id, Ids, Length(Ids));
@@ -5593,6 +5621,7 @@ begin
     end;
   end;
   CoopMinigameHumanIds := Ids;
+  CoopHoleHumanIds := HoleIds;
 end;
 
 // Host, a day starts (p10-screens): the market and the equipment shop stand still where a guest is that did
@@ -5845,6 +5874,7 @@ begin
   PendingSequence := Payload.GetUInt32;
   PendingTurn := Payload.GetInt32;
   PendingFingerprint := Payload.GetUInt32;
+  PendingSlot := Slot;
   PendingPlace := 0;
   PendingPlaceFlags := 0;
   for I := 0 to Integer(Payload.GetByte) - 1 do
@@ -5969,7 +5999,7 @@ begin
   if PendingAlert then
     DueAlertTurn := PendingTurn;
   Loading := Pending;
-  LoadingSlot := Slot;
+  LoadingSlot := PendingSlot;
   LoadingSequence := PendingSequence;
   LoadingFingerprint := PendingFingerprint;
   LoadingTable := PendingTable;
@@ -7026,6 +7056,20 @@ begin
     end;
 end;
 
+// p12-refusals: a planetary battle takes as long as the player likes, and the days go by meanwhile. The
+// government that thanks for it is shown again on the day with the result in it: its next offers, the
+// reward item and the money are then the host's (they were of the battle's first day, and what the
+// player did with them was refused).
+function CanReopenGovernment: Boolean;
+begin
+  Result := InPlaceDays and (CurrentScreenId = screenGovernment) and (GovernmentScreen.BattleOutcome <> 0)
+      and (Loading = nil) and (WaitParent = nil) and not ResultWait and not CoopTestHoldSnapshots
+      and (LocalParked = ParkNone) and (CommandsOut = 0) and not DialogTracePending and not OrdersUnanswered
+      and (AckReady = 0) and (Galaxy <> nil) and (GetPlayer <> nil) and DockedApart(GetPlayer)
+      and (SubmittedTurn <> Galaxy.CurrentTurn) and ScreenAtRest and NavigationFree and not MemorySnapshotActive
+      and not IsTurnCalculationRunning and not HasPendingScriptRequests;
+end;
+
 procedure ClientTick;
 var
   Shop: TGameScreenId;
@@ -7044,7 +7088,15 @@ begin
     AlertAskedTurn := DueAlertTurn;
     RequestClock(ClockAlert, DueAlertTurn and $FF);
   end;
-  if (Pending <> nil) and ClientCanApply then
+  if (Pending <> nil) and CanReopenGovernment then
+  begin
+    GovernmentScreen.KeepBattleOutcome(PendingTurn);
+    ApplyPending;
+    ReturnScreenId := screenGovernment;
+    Inc(GovernmentReopened);
+    TMessageLoopGI(RegisteredScreens[CurrentScreenId]).RequestClose(1);
+  end
+  else if (Pending <> nil) and ClientCanApply then
   begin
     Shop := CurrentScreenId;
     ApplyPending;
@@ -8678,6 +8730,7 @@ begin
   BattleOffersHeld := 0;
   BattlesRefused := 0;
   CoopMinigameHumanIds := nil;
+  CoopHoleHumanIds := nil;
   CoopHeldPlaces := nil;
   FillChar(HumanPlaceSince, SizeOf(HumanPlaceSince), $FF);
   NewestDay := -1;
@@ -9037,6 +9090,10 @@ begin
   end
   else if Name = 'dayrequests' then
     Value := DayRequests
+  else if Name = 'stepsskipped' then
+    Value := DialogStepsSkipped
+  else if Name = 'govreopened' then
+    Value := GovernmentReopened
   else if Name = 'latecommands' then
     Value := LateCommands
   else if Name = 'lateorders' then

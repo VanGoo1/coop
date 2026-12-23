@@ -12328,6 +12328,8 @@ begin
       FilmAlphaStep := 0;
       Countdown := OrderStateData and $FFFF;
       Dec(Countdown);
+      if (Countdown <= 0) and IsHumanHeldInHole(Self) then
+        Countdown := 1;
       OrderStateData := ((OrderStateData shr 16) shl 16) or Countdown;
       if Countdown <= 0 then
       begin

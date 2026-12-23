@@ -210,6 +210,9 @@ type
     CoopScriptVars: TObject;
     // Not saved: InHyperspace when the day's computation began (TGalaxy.NoteHyperspaceEntries).
     CoopInHyperspaceAtDayStart: Boolean;
+    // Not saved, a network host's: the day this client's ranger went into a black hole whose arcade
+    // it has not begun yet (TGalaxy.NoteHyperspaceEntries; p12-parked-hole), 0 if none.
+    CoopHoleArcadeDay: Integer;
     // Co-op (DECISIONS.md 2026-12-08, CoopEndings): the human chose an ending of its own (PC_final's
     // scene) and left the game, which goes on for the others; CoopEndReason is its EndGame number.
     // Busy for good (TGalaxy.IsHumanBusy). Saved at the end of the co-op block.
@@ -407,9 +410,19 @@ function IsHumanKillTarget(Ship: TObject): Boolean;
 // original treats the player in its text quest: its docked days do not grow and it still counts
 // for its star's control.
 function IsHumanInMinigame(Ship: TObject): Boolean;
+// Co-op host (p12-parked-hole): Ship is a client's ranger inside a black hole whose arcade is played on the
+// client now, or is about to open there. It stays in the hole until the arcade is over: the days that go by
+// meanwhile do not fly it out, where it would be shot at with nobody at its controls.
+function IsHumanHeldInHole(Ship: TObject): Boolean;
+
+const
+  // How many days a hole's arcade that the client has not begun yet holds its ranger (its film of
+  // the day it went in may still run there).
+  CoopHoleArcadeWaitDays = 5;
 
 var
   CoopMinigameHumanIds: array of Cardinal = nil;
+  CoopHoleHumanIds: array of Cardinal = nil;
   // Co-op host (p10-screens, CoopSession): the planets and stations (CoopPlaceKey) whose market and
   // equipment shop stand still in the day computed: a guest is there with a copy of an older day and
   // trades by the prices and items it sees.
@@ -467,8 +480,6 @@ const
   CoopCapsuleConditionMin = 10;
   CoopCapsuleConditionMax = 30;
   CoopCapsuleHullPercent = 10;
-  // How opaque the wreck of a rescue capsule is drawn in space (255: as a ship).
-  CoopCapsuleAlpha = 210;
 
 // Co-op: some human's CurrentStar is Star (the original "GetPlayer.CurrentStar = Star");
 // ...InNormalSpace also asks TShip.InNormalSpace of that human.
@@ -657,6 +668,18 @@ begin
     Exit;
   for I := 0 to High(CoopMinigameHumanIds) do
     if CoopMinigameHumanIds[I] = TPlayer(Ship).Id then
+      Exit(True);
+end;
+
+function IsHumanHeldInHole(Ship: TObject): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if (Length(CoopHoleHumanIds) = 0) or not IsHumanPlayer(Ship) then
+    Exit;
+  for I := 0 to High(CoopHoleHumanIds) do
+    if CoopHoleHumanIds[I] = TPlayer(Ship).Id then
       Exit(True);
 end;
 
@@ -1608,6 +1631,7 @@ var
   Item: TItem;
 begin
   CapsuleDay := Max(1, Galaxy.CurrentTurn);
+  CapsuleDue := False;
   Dropped := 0;
   Damaged := 0;
   for I := Inventory.Count - 1 downto 0 do
@@ -1708,6 +1732,7 @@ begin
     Position := Station.Position;
   CapsuleDay := 0;
   CapsuleCalled := False;
+  CapsuleDue := False;
   CapsuleCarrier := nil;
   RefreshDerivedStats(True);
   CalculateWealth;

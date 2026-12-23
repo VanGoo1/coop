@@ -1533,3 +1533,25 @@ Revisit if the live test shows the debug build too slow, or logs too few to expl
 - A ranger that has carried out its order pauses nobody either (35 of the 106): everybody waited for one
   player, who can give the next order on the move. Its ship stands still meanwhile. The players'
   portraits (p12-portraits) are to show who has no order.
+
+## 2026-12-23: Capsules, quests and saves after the first live game of three (p12, group 1)
+
+- A ranger whose arcade is played on its own computer stays in the black hole until the arcade is over
+  (p12-parked-hole). The passage takes two days, the player may fight for ten: the server flew the ship
+  out, where it was shot down with nobody at its controls. This replaces "out of the star in a black
+  hole, so it is safe" of 2026-12-01. An arcade that has not begun yet holds it for at most 5 days; a lost
+  connection holds nothing, as before.
+- The result of an arcade changes nothing for a ranger already in its capsule, and a rescue clears a
+  capsule still due (p12-capsule-again): the same loss counted twice. A script's arcade lost on a planet
+  gives no capsule at take-off once the hull is repaired.
+- A capsule is a pod in films too, from the explosion on, with its panel (p12-capsule-show). The ship
+  was drawn whole in every film, and the pod only in the half second between two of them. The rescue
+  service called during a film counts for the day the server is on.
+- The government shown after a planetary battle opens again, with the same words, on the day that has the
+  battle's result (p12-refusals). It stayed on the day the battle began, so the server refused what the
+  player did next: a quest it no longer offered, a ship without the reward item.
+- On a planet or a station the hold may be over its limit, as in the game: the hangar just does not let
+  the ship take off. The server used to refuse it.
+- A dialogue's script is looked for by its name and its human when the answer comes from an older day
+  (p12-dialog-script). If it has ended since, the answer is skipped with a line in the log, not refused:
+  there is nobody left to hear it, and the player can do nothing about it.

@@ -254,6 +254,7 @@ type
     // Points of the player's route shown on the map (tests).
     function RouteLength: Integer;
     procedure CapsuleBeacon(Timer: PCallbackTimerGI; UserData: PtrInt);
+    procedure RunCapsuleBeacon(Pods: Integer);
     procedure EndTurnClicked(Sender: TObjectGI);
     procedure MapKeyDown(Sender: TObjectGI; Key: Cardinal);
     procedure MapKeyUp(Sender: TObjectGI; Key: Cardinal);
@@ -1593,18 +1594,26 @@ end;
 procedure TfStarMap.CapsuleBeacon(Timer: PCallbackTimerGI; UserData: PtrInt);
 var
   I: Integer;
-  Ship: TShip;
 begin
-  if PlayerStar = nil then
-    Exit;
-  for I := 0 to PlayerStar.Ships.Count - 1 do
+  for I := 0 to PodCount - 1 do
   begin
-    Ship := PlayerStar.Ships[I];
-    if IsCapsuleInSpace(Ship) then
-    begin
-      AddMapAnimation(Ship.Position, 'Bm.SI.' + GiResourceSuffix + 'Ring', 0);
-      AddMapAnimation(Ship.Position, 'Bm.SI.' + GiResourceSuffix + 'Ring', 300);
-    end;
+    AddMapAnimation(PodPosition(I), 'Bm.SI.' + GiResourceSuffix + 'Ring', 0);
+    AddMapAnimation(PodPosition(I), 'Bm.SI.' + GiResourceSuffix + 'Ring', 300);
+  end;
+end;
+
+// The rings are there while there are pods, in films too.
+procedure TfStarMap.RunCapsuleBeacon(Pods: Integer);
+begin
+  if (Pods > 0) and (CapsuleBeaconTimer = nil) then
+  begin
+    CapsuleBeacon(nil, 0);
+    CapsuleBeaconTimer := ScheduleCallbackTimer(1500, 1500, CapsuleBeacon);
+  end
+  else if (Pods = 0) and (CapsuleBeaconTimer <> nil) then
+  begin
+    CancelCallbackTimer(CapsuleBeaconTimer);
+    CapsuleBeaconTimer := nil;
   end;
 end;
 
@@ -3726,11 +3735,7 @@ begin
   end;
   // Co-op: the rescue capsules' wrecks with pulsing rings, the camera on the active human's own,
   // and its panel.
-  if (ShowCapsuleWrecks > 0) and (CapsuleBeaconTimer = nil) then
-  begin
-    CapsuleBeacon(nil, 0);
-    CapsuleBeaconTimer := ScheduleCallbackTimer(1500, 1500, CapsuleBeacon);
-  end;
+  RunCapsuleBeacon(ShowCapsuleWrecks);
   if IsHumanInCapsule(GetPlayer) then
     CenterOnShip(GetPlayer);
   RefreshCapsulePanel(Self, True);
@@ -3745,11 +3750,7 @@ begin
   ClearTouchItem;
   RefreshCapsulePanel(Self, False);
   HidePods;
-  if CapsuleBeaconTimer <> nil then
-  begin
-    CancelCallbackTimer(CapsuleBeaconTimer);
-    CapsuleBeaconTimer := nil;
-  end;
+  RunCapsuleBeacon(0);
   Galaxy.CheckIntegrityChecksum(26);
   if DeferredEndTurnTimer <> nil then
   begin
@@ -7690,6 +7691,9 @@ end;
 procedure TfStarMap.StopTurnFilm(StopTurnProcessing: Boolean);
 begin
   CloseFilmOrders;
+  RefreshCapsulePanel(Self, False);
+  HidePods;
+  RunCapsuleBeacon(0);
   CoopReplayingFilm := False;
   if CoopDepartureReplay then
   begin
@@ -7865,6 +7869,8 @@ begin
           NextFilmCommand := NextFilmCommand.Next;
         end;
       end;
+      Stage := 32;
+      RunCapsuleBeacon(UpdateFilmPods(Self, SecondaryFilm, FilmStepIndex = 0));
     end;
     Stage := 7;
     MainPanel.DateSlideProgress := FilmStepIndex / 200;

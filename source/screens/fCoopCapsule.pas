@@ -9,7 +9,7 @@ unit fCoopCapsule;
 
 interface
 
-uses GI_MessageLoop;
+uses EC_Struct, GI_MessageLoop, aEFilm;
 
 // Shows (Show and the active human is in its capsule) or hides the panel over Screen.
 procedure RefreshCapsulePanel(Screen: TMessageLoopGI; Show: Boolean);
@@ -17,13 +17,21 @@ procedure RefreshCapsulePanel(Screen: TMessageLoopGI; Show: Boolean);
 // space, a little faded and with their engines dark: the day's film took the destroyed ships out
 // of it. Returns how many there are.
 function ShowCapsuleWrecks: Integer;
-// Takes the capsules' sprites out of space again (the star map stops taking orders).
+// The same during a day's film, after each of its steps: the film draws the ship of a ranger in its
+// capsule as any other one. A pod is there from the moment the ship is destroyed, and to the end of the
+// film of the day in which the capsule is rescued or taken on board; the active human's capsule panel
+// comes with its pod. FirstStep: the film begins. Returns how many pods there are.
+function UpdateFilmPods(Screen: TMessageLoopGI; Film: TEFilm; FirstStep: Boolean): Integer;
+// Takes the capsules' sprites out of space again (the star map stops taking orders, a film ends).
 procedure HidePods;
+// Where the pods shown now are.
+function PodCount: Integer;
+function PodPosition(Index: Integer): EC_Struct.TPointF;
 
 implementation
 
 uses
-  Classes, SysUtils, Types, aConst, aMyFunction, aPlayer, CoopSession, GameDiagnostics,
+  Classes, Math, SysUtils, Types, aConst, aMyFunction, aPlayer, CoopSession, GameDiagnostics,
   Globals, GlobalsV, GR_Main, GI_Main, GI_Window, GI_GraphButton, GI_Label, GI_Panel, SE_Space, SE_Ship2, SE_Process, aGalaxy, aShip;
 
 const
@@ -44,6 +52,27 @@ const
 var
   Handler: TCapsulePanelHandler = nil;
   Pods: TList = nil;
+  // The human of each pod.
+  PodHumans: array of Cardinal;
+  // The capsules out in space as the last film or the order screen showed them: one that is gone in the
+  // galaxy at the end of a film's day was still there during that day.
+  Shown: array[0..MaxHumanPlayers - 1] of record
+    HumanId, StarId: Cardinal;
+    Turn: Integer;
+    Position: EC_Struct.TPointF;
+  end;
+  // The film's ship of a human destroyed in its day was seen in space (then it is gone: destroyed).
+  SeenAlive: array[0..MaxHumanPlayers - 1] of Boolean;
+  FilmPanelShown: Boolean = False;
+  // The rescue service called on this copy: the next day's copy may not have it yet.
+  CalledDay: Integer = -1;
+  CalledCapsule: Integer = -1;
+
+function RescueCalled(Human: TPlayer): Boolean;
+begin
+  Result := Human.CapsuleCalled
+      or ((CalledCapsule = Human.CapsuleDay) and (CalledDay >= 0) and (Galaxy.CurrentTurn - CalledDay in [0, 1]));
+end;
 
 function DarkText: Cardinal;
 begin
@@ -166,11 +195,11 @@ begin
   if Panel = nil then
     Panel := BuildPanel(Screen);
   Handler.Screen := Screen;
-  CanCall := IsHumanInCapsule(Human) and not Human.CapsuleCalled;
+  CanCall := IsHumanInCapsule(Human) and not RescueCalled(Human);
   if not IsHumanInCapsule(Human) then
     // A teammate's capsule on this ranger's board (DECISIONS.md 2026-12-07, step 3).
     Text := CapsuleText('Coop.CapsuleOnBoard', Carried.Name, Carried.CapsuleCarryFee)
-  else if Human.CapsuleCalled then
+  else if RescueCalled(Human) then
     Text := LocalizedText('Coop.CapsuleCalled')
   else
   begin
@@ -201,8 +230,7 @@ begin
   FullFrameRedrawRequested := True;
 end;
 
-// The capsules' own sprites: a rotating grey container of the game's items ('Item.c3_N'), made
-// when the star map starts taking orders and taken away when it stops (the film shows the wreck).
+// The capsules' own sprites: a rotating grey container of the game's items ('Item.c3_N').
 procedure HidePods;
 var
   I: Integer;
@@ -216,13 +244,134 @@ begin
     ReleaseSpaceObject(Pod);
   end;
   Pods.Clear;
+  SetLength(PodHumans, 0);
+end;
+
+function PodCount: Integer;
+begin
+  Result := Pods.Count;
+end;
+
+function PodPosition(Index: Integer): EC_Struct.TPointF;
+begin
+  Result := TObjectSE(Pods[Index]).Position;
+end;
+
+procedure AddPod(Human: TPlayer; Position: EC_Struct.TPointF);
+var
+  Pod: TObjectSE;
+begin
+  Pod := nil;
+  RetainSpaceObject(Pod, CreateSpaceObjectByName('Container', CoopCapsuleSprite, Classes.Point(0, 0)));
+  Pod.SetPosition(Position);
+  Pod.AttachToSpace(SpaceProcess.Space);
+  Pods.Add(Pod);
+  Insert(Human.Id, PodHumans, Length(PodHumans));
+end;
+
+procedure NoteShown(Human: TPlayer; Turn: Integer; Position: EC_Struct.TPointF);
+var
+  Index: Integer;
+begin
+  Index := Galaxy.HumanPlayers.IndexOf(Human);
+  if (Index < 0) or (Index > High(Shown)) then
+    Exit;
+  Shown[Index].HumanId := Human.Id;
+  Shown[Index].StarId := PlayerStar.Id;
+  Shown[Index].Turn := Turn;
+  Shown[Index].Position := Position;
+end;
+
+procedure HideShip(Scene: TObjectSE);
+begin
+  if Scene = nil then
+    Exit;
+  Scene.SetAlpha(0);
+  if Scene is TShip2SE then
+    TShip2SE(Scene).SetTailMode(0);
+end;
+
+function UpdateFilmPods(Screen: TMessageLoopGI; Film: TEFilm; FirstStep: Boolean): Integer;
+var
+  I, J: Integer;
+  Human: TPlayer;
+  Obj: TEFilmObj;
+  Scene: TObjectSE;
+  Position: EC_Struct.TPointF;
+  Pod, HasPod, OwnPod: Boolean;
+begin
+  if FirstStep then
+  begin
+    HidePods;
+    FillChar(SeenAlive, SizeOf(SeenAlive), 0);
+  end;
+  Result := 0;
+  if (Film = nil) or (Galaxy = nil) or (Galaxy.HumanPlayers.Count < 2) or (PlayerStar = nil) or (SpaceProcess = nil)
+      or (SpaceProcess.Space = nil) then
+    Exit;
+  OwnPod := False;
+  for I := 0 to Min(Galaxy.HumanPlayers.Count - 1, High(Shown)) do
+  begin
+    Human := TPlayer(Galaxy.HumanPlayers[I]);
+    Obj := Film.FindObjectById('Ship2', Human.Id);
+    if Obj <> nil then
+      Scene := Obj.SceneObject
+    else
+      Scene := nil;
+    Position := Human.Position;
+    Pod := False;
+    if IsCapsuleInSpace(Human) and (Human.CurrentStar = PlayerStar) then
+    begin
+      if Human.CapsuleDay < Film.Turn then
+        Pod := True
+      else if Human.CapsuleDay = Film.Turn then
+      begin
+        if (Scene <> nil) and Scene.IsAttachedToSpace then
+          SeenAlive[I] := True
+        else
+          Pod := SeenAlive[I];
+      end;
+      if Pod then
+        NoteShown(Human, Film.Turn, Position);
+    end
+    // Rescued or taken on board in this film's day: a capsule to its end.
+    else if (Shown[I].HumanId = Human.Id) and (Shown[I].StarId = PlayerStar.Id)
+        and ((Shown[I].Turn = Film.Turn) or (Shown[I].Turn = Film.Turn - 1))
+        and not (IsHumanInCapsule(Human) and (Human.CapsuleDay >= Film.Turn)) then
+    begin
+      Pod := True;
+      Position := Shown[I].Position;
+      // The next film has it no more.
+      Shown[I].Turn := Film.Turn - 1;
+    end;
+    if not Pod then
+      Continue;
+    HideShip(Scene);
+    HasPod := False;
+    for J := 0 to High(PodHumans) do
+      if PodHumans[J] = Human.Id then
+        HasPod := True;
+    if not HasPod then
+    begin
+      AddPod(Human, Position);
+      LogGameMessage(gllInfo, 'capsule', WideFormat('The capsule of %s is shown in the film of day %d in %s%s',
+          [Human.Name, Film.Turn, PlayerStar.Name, Copy(' from its start', 1, 15 * Ord(FirstStep))]));
+    end;
+    if Human = GetPlayer then
+      OwnPod := IsHumanInCapsule(Human);
+  end;
+  Result := Pods.Count;
+  if FirstStep or (OwnPod <> FilmPanelShown) then
+  begin
+    FilmPanelShown := OwnPod;
+    RefreshCapsulePanel(Screen, OwnPod);
+  end;
 end;
 
 function ShowCapsuleWrecks: Integer;
 var
   I: Integer;
   Ship: TShip;
-  Pod: TObjectSE;
 begin
   Result := 0;
   HidePods;
@@ -237,16 +386,11 @@ begin
     Inc(Result);
     // The ship stays in space, unseen, where clicks on the capsule find it.
     Ship.Graphic.SetPosition(Ship.Position);
-    Ship.Graphic.SetAlpha(0);
-    if Ship.Graphic is TShip2SE then
-      TShip2SE(Ship.Graphic).SetTailMode(0);
+    HideShip(Ship.Graphic);
     if Ship.Graphic.Space = nil then
       Ship.Graphic.AttachToSpace(SpaceProcess.Space);
-    Pod := nil;
-    RetainSpaceObject(Pod, CreateSpaceObjectByName('Container', CoopCapsuleSprite, Classes.Point(0, 0)));
-    Pod.SetPosition(Ship.Position);
-    Pod.AttachToSpace(SpaceProcess.Space);
-    Pods.Add(Pod);
+    AddPod(TPlayer(Ship), Ship.Position);
+    NoteShown(TPlayer(Ship), Galaxy.CurrentTurn, Ship.Position);
   end;
   if Result > 0 then
     LogGameMessage(gllInfo, 'capsule', WideFormat('%d rescue capsules shown in %s', [Result, PlayerStar.Name]));
@@ -259,6 +403,8 @@ begin
   Human := GetPlayer;
   if (Human = nil) or not Human.CallRescueNow then
     Exit;
+  CalledDay := Galaxy.CurrentTurn;
+  CalledCapsule := Human.CapsuleDay;
   if CoopRole = crClient then
     CoopSendCapsuleCall;
   RefreshCapsulePanel(Screen, True);

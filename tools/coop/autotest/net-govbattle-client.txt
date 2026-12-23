@@ -1,0 +1,69 @@
+# p12-refusals, guest A (human 1): wins a government battle that lasts while days go by (a test battle), the
+# government thanks for it on the day with the result, and gives it a quest of that day.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 1
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+click CoopSpeed5
+waitfor net:speed == 5 timeout=10
+planets
+land gov
+click PM_EndTurn
+waitfor screen=planet timeout=400
+waitfor idle
+waitfor net:behind >= 2 timeout=120
+click PP_Gov
+waitfor screen=government timeout=60
+waitfor idle
+wait 1000
+set d day
+set m money 1
+answers
+cheat battleresult 3                       # won
+cheat battlehold 20000
+govanswer quest
+wait 1000
+govanswer battle
+wait 1000
+govanswer battlenone
+waitfor net:results >= 1 timeout=120
+waitfor net:govreopened == 1 timeout=60
+waitfor screen=government timeout=60
+waitfor idle
+wait 1500
+shot client-thanks
+assert day >= $d + 3                       # the days of the battle are seen here
+assert battles 1 == 1
+assert wins 1 == 1
+assert money 1 > $m
+answers
+assert govexit == 1
+govanswer quest                            # another battle (--coop-test-battles): no more of them
+wait 1500
+govanswer declineall
+wait 1500
+govanswer declineallyes
+wait 1500
+waitfor idle
+govanswer quest                            # a text quest
+wait 1500
+govanswer accept
+wait 1500
+waitfor idle
+assert quests 1 == 1
+waitfor net:commands >= 3 timeout=60
+assert net:refused == 0
+govanswer exit
+waitfor screen=planet timeout=60
+waitfor idle
+assert net:behind <= 1                     # caught up on the way out: the quest is the host's too
+assert quests 1 == 1
+assert net:mismatched == 0
+assert net:refused == 0
+end

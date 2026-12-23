@@ -1,0 +1,11 @@
+# p12-capsule-show, guest B (human 2): flies along, sees A's pod in its own films if it is in the star.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+cheat hull 2 100000
+endturns capsule 1 > 0 timeout=900
+endturns capsule 1 == 0 timeout=900
+assert net:mismatched == 0
+assert net:refused == 0
+end

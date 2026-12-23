@@ -9,6 +9,7 @@ assert net:mismatched == 0
 assert human == 2
 assert docked 2 == 1
 wait 5000                                  # the host has made its test items by now
+cheat protoplasm 2 120
 cheat micromodule 2 hull
 cheat micromodule 2 engine
 cheat storehull 2
@@ -68,4 +69,37 @@ assert net:refused == 0
 assert modules 2 == $m1
 assert hullid 2 == $h1
 assert stored 2 == $t1
+# p12-refusals: the hold all but filled, then an item taken out of storage into it: over what it
+# carries, as the game allows on a station; the host takes it too.
+click PR_Goods
+waitfor screen=goodsshop
+waitfor idle
+click Tov0
+waitfor dialog
+click Ok
+waitfor nodialog
+waitfor idle
+assert free 2 >= 0
+set f free 2
+click PM_Ship
+waitfor dialog
+wait 1500
+storageclick item
+wait 1000
+holdclick empty
+wait 1500
+waitfor idle
+shot client-over
+assert free 2 < $f
+assert free 2 < 0
+key ESC
+waitfor nodialog
+waitfor idle
+set n1 net:applied
+click PM_EndTurn
+waitfor net:applied > $n1 timeout=300
+waitfor idle
+assert net:refused == 0
+assert net:mismatched == 0
+assert free 2 < 0
 end

@@ -1,0 +1,36 @@
+# p12-capsule-show, guest A (human 1): shot down, it sees its capsule as a pod in the film of that very
+# day and in every film after it, the capsule panel with it; the rescuers called during a film come.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 1
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+endturns capsule 1 > 0 timeout=900         # the day it is shot down in: its film plays now
+waitfor podsfilm >= 1 timeout=60
+assert day == capsule 1 + 1                # still the film of that day
+wait 300
+shot capsule-first-film
+set d day
+endturns day > $d timeout=120
+waitfor podsfilm >= 1 timeout=60
+shot capsule-next-film
+set d day
+endturns day > $d timeout=120
+waitfor podsfilm >= 1 timeout=60
+wait 700                                   # the orders of the film's day have gone by now or go soon
+click CoopCapsuleCall
+wait 300
+shot capsule-called
+set c day
+endturns capsule 1 == 0 timeout=120
+assert day <= $c + 3
+waitfor screen=planet timeout=120
+waitfor idle
+assert planet 1 > 0
+assert net:refused == 0
+assert net:mismatched == 0
+end

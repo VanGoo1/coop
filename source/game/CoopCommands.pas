@@ -2550,7 +2550,10 @@ var
       begin
         if Inventory[ShipIndex] = 0 then
           Exit('the hull is not first');
-        if (Free[ShipIndex] < 0) and (Free[ShipIndex] < Ships[ShipIndex].GetCargoFreeSpace) then
+        // On a planet or a station the hold may be over (an item taken out of storage): the hangar just
+        // does not let such a ship take off (TfHangar).
+        if (Free[ShipIndex] < 0) and (Free[ShipIndex] < Ships[ShipIndex].GetCargoFreeSpace)
+            and (Human.CurrentPlanet = nil) and (Human.DockedTo = nil) then
           Exit(WideFormat('the hold of %s would be %d over', [UnicodeString(Ships[ShipIndex].GetName), -Free[ShipIndex]]));
       end;
   end;
@@ -4173,6 +4176,12 @@ begin
   Result := True;
 end;
 
+// A script's request for a minigame waits for Human.
+function WaitsFor(Human: TPlayer; Asked: TObject; Script: TScript): Boolean;
+begin
+  Result := (Script <> nil) and ((Asked = Human) or ((Asked = nil) and (Script.CoopOwner = Human)));
+end;
+
 // ckMinigameResult, mgPlanetBattle, pbScript (checklist p6-owner): the battle a script of Human's
 // asked for (StartRobots) in the host's day, played on the client. Its request waits in the host's
 // queue meanwhile (the snapshots carry it to the client); the script resumes here with
@@ -4187,12 +4196,14 @@ var
   I, Status, Quests, Arcades, Videos: Integer;
 begin
   Result := False;
-  if (ScriptIndex < 0) or (ScriptIndex >= Galaxy.Scripts.Count) then
+  if ScriptIndex < 0 then
   begin
     Text := WideFormat('no script %d', [ScriptIndex]);
     Exit;
   end;
-  Script := Galaxy.Scripts[ScriptIndex];
+  Script := nil;
+  if ScriptIndex < Galaxy.Scripts.Count then
+    Script := Galaxy.Scripts[ScriptIndex];
   Request := nil;
   // The battle waits for Human: the request's human (a script's owner, or the client whose
   // dialogue asked for it), or, from a save without them, the script's owner.
@@ -4204,9 +4215,20 @@ begin
       Request := QueuedPlanetaryBattles[I];
       Break;
     end;
+  // Scripts ended since the client's day (p12-dialog-script): the first battle waiting for Human, the one
+  // its copy played.
+  if Request = nil then
+    for I := 0 to QueuedPlanetaryBattles.Count - 1 do
+      if WaitsFor(Human, PScriptPBRequest(QueuedPlanetaryBattles[I]).CoopHuman, PScriptPBRequest(QueuedPlanetaryBattles[I]).Script) then
+      begin
+        Request := QueuedPlanetaryBattles[I];
+        Script := Request.Script;
+        ScriptIndex := Galaxy.Scripts.IndexOf(Script);
+        Break;
+      end;
   if Request = nil then
   begin
-    Text := WideFormat('script %d (%s) has no planetary battle waiting for the ranger', [ScriptIndex, Script.ScriptFileName]);
+    Text := WideFormat('script %d has no planetary battle waiting for the ranger', [ScriptIndex]);
     Exit;
   end;
   if (MapId >= 0) and (RobotMapIdByFile(Request.MapName) <> MapId) then
@@ -4473,9 +4495,11 @@ var
   Script: TScript;
   Request: PScriptABRequest;
 begin
-  if (ScriptIndex < 0) or (ScriptIndex >= Galaxy.Scripts.Count) then
+  if ScriptIndex < 0 then
     Exit(WideFormat('; no script %d', [ScriptIndex]));
-  Script := Galaxy.Scripts[ScriptIndex];
+  Script := nil;
+  if ScriptIndex < Galaxy.Scripts.Count then
+    Script := Galaxy.Scripts[ScriptIndex];
   Request := nil;
   for I := 0 to QueuedArcadeBattles.Count - 1 do
     if (PScriptABRequest(QueuedArcadeBattles[I]).Script = Script)
@@ -4485,8 +4509,18 @@ begin
       Request := QueuedArcadeBattles[I];
       Break;
     end;
+  // As in ScriptBattleResult.
   if Request = nil then
-    Exit(WideFormat('; script %d (%s) has no arcade waiting for the ranger', [ScriptIndex, Script.ScriptFileName]));
+    for I := 0 to QueuedArcadeBattles.Count - 1 do
+      if WaitsFor(Human, PScriptABRequest(QueuedArcadeBattles[I]).CoopHuman, PScriptABRequest(QueuedArcadeBattles[I]).Script) then
+      begin
+        Request := QueuedArcadeBattles[I];
+        Script := Request.Script;
+        ScriptIndex := Galaxy.Scripts.IndexOf(Script);
+        Break;
+      end;
+  if Request = nil then
+    Exit(WideFormat('; script %d has no arcade waiting for the ranger', [ScriptIndex]));
   Result := WideFormat('; the arcade of script %d (%s) on %s, its GABStatus %d', [ScriptIndex, Script.ScriptFileName,
       Request.MapName, Status]);
   Quests := QueuedTextQuests.Count;
@@ -4529,8 +4563,15 @@ begin
     Text := 'the ranger has no hull';
     Exit;
   end;
-  Human.GetHull.HullPoints := Max(1, Min(Hull, Human.GetHull.Weight));
-  if (Hull <= 0) and CoopCapsulesEnabled then
+  Human.CoopHoleArcadeDay := 0;
+  // The ranger may have been shot down meanwhile (its connection was lost in the arcade and the ship
+  // left the hole): its capsule has nothing to do with this arcade's end (p12-capsule-again).
+  if IsHumanInCapsule(Human) then
+    LogGameMessage(gllInfo, 'capsule', WideFormat('%s is in its capsule already: hull %d of the arcade not taken',
+        [Human.Name, Hull]))
+  else
+    Human.GetHull.HullPoints := Max(1, Min(Hull, Human.GetHull.Weight));
+  if (Hull <= 0) and CoopCapsulesEnabled and not IsHumanInCapsule(Human) then
   begin
     Human.CapsuleDue := True;
     LogGameMessage(gllInfo, 'capsule', WideFormat('%s lost the arcade: rescue capsule once out in a star', [Human.Name]));
@@ -4852,9 +4893,9 @@ begin
   Request := nil;
   if Source = qsScript then
   begin
-    if (ScriptIndex < -1) or (ScriptIndex >= Galaxy.Scripts.Count) then
+    if ScriptIndex < -1 then
     begin
-      Text := WideFormat('a script''s quest for script %d, the host has %d scripts', [ScriptIndex, Galaxy.Scripts.Count]);
+      Text := WideFormat('a script''s quest for script %d', [ScriptIndex]);
       Exit;
     end;
     if not (ScriptStatus in [Ord(sqsNone), Ord(sqsSuccess), Ord(sqsFailure)]) then
@@ -4862,7 +4903,7 @@ begin
       Text := WideFormat('a script''s quest ended with GQuestStatus %d', [ScriptStatus]);
       Exit;
     end;
-    if ScriptIndex >= 0 then
+    if (ScriptIndex >= 0) and (ScriptIndex < Galaxy.Scripts.Count) then
       Script := Galaxy.Scripts[ScriptIndex];
     for I := 0 to QueuedTextQuests.Count - 1 do
       if (PQueuedTextQuest(QueuedTextQuests[I]).Script = Script)
@@ -4873,6 +4914,16 @@ begin
         Request := QueuedTextQuests[I];
         Break;
       end;
+    // As in ScriptBattleResult.
+    if (Request = nil) and (ScriptIndex >= 0) then
+      for I := 0 to QueuedTextQuests.Count - 1 do
+        if WaitsFor(Human, PQueuedTextQuest(QueuedTextQuests[I]).CoopHuman, PQueuedTextQuest(QueuedTextQuests[I]).Script) then
+        begin
+          Request := QueuedTextQuests[I];
+          Script := Request.Script;
+          ScriptIndex := Galaxy.Scripts.IndexOf(Script);
+          Break;
+        end;
   end;
   if (StartTurn > Galaxy.CurrentTurn) or (Days < 0) or (Days > 100000) then
   begin

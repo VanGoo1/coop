@@ -1,0 +1,56 @@
+# p12-save-over: a save made in the save window under a Russian name (as the game names it), seen in the
+# list, written over and loaded, on a PC whose code page has no Cyrillic too.
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/save-cyrillic.txt
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300
+click Ok
+waitfor screen=ruinstalk timeout=300
+waitfor idle
+answeruntil "вылетаю|first" screen!=ruinstalk
+waitfor idle
+key ESC
+waitfor screen=gamemenu
+waitfor idle
+click Save
+waitfor screen=savemanager
+waitfor idle
+set s0 saves
+type Кефрон
+click ButSave
+waitfor screen!=savemanager timeout=60
+waitfor idle                               # back in the game
+cheat money 1 77777
+key ESC
+waitfor screen=gamemenu
+waitfor idle
+click Save
+waitfor screen=savemanager
+waitfor idle
+assert saves == $s0 + 1                    # it is in the list
+selectsave
+shot save-list
+click ButSave                              # written over
+waitfor screen!=savemanager timeout=60
+waitfor idle
+cheat money 1 5
+key ESC
+waitfor screen=gamemenu
+waitfor idle
+click Load
+waitfor screen=savemanager
+waitfor idle
+assert saves == $s0 + 1                    # still one
+loadsave *
+waitfor screen!=savemanager timeout=120
+wait 3000
+waitfor idle
+assert humans == 1
+assert money 1 == 77777                    # the second one
+shot loaded
+end

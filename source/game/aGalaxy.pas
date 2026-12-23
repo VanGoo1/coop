@@ -4274,6 +4274,10 @@ begin
       TScript(Scripts[I]).RunTurnCode;
   if Assigned(HoleEntryHook) then
     HoleEntryHook(Human);
+  // As CoopSession.CoopArcadeDue on the client.
+  if (TPlayer(Human).OrderTarget is THole)
+      and ((QueuedArcadeBattles.Count > Arcades) or (Pos('SkipAB', THole(TPlayer(Human).OrderTarget).ArcadeMapName) <> 1)) then
+    TPlayer(Human).CoopHoleArcadeDay := CurrentTurn;
   LogGameMessage(gllInfo, 'net', WideFormat('%s went into a black hole on day %d: its scripts ran; %d arcades asked for',
       [TPlayer(Human).Name, CurrentTurn, QueuedArcadeBattles.Count - Arcades]));
 end;
@@ -4318,7 +4322,14 @@ begin
       LogGameMessage(gllInfo, 'hotseat', WideFormat('%s sat out day %d, time debt left %d',
           [Human.Name, CurrentTurn, Human.TimeDebt]));
     end;
-    // Co-op: a ranger that lost an arcade goes into its capsule once it is out in a star.
+    // Co-op: a ranger that lost an arcade goes into its capsule once it is out in a star. A script's
+    // arcade lost on a planet or a station leaves it there: once its hull is repaired, it just flies on.
+    if Human.CapsuleDue and ((Human.CurrentPlanet <> nil) or (Human.DockedTo <> nil)) and (Human.GetHull <> nil)
+        and (Human.GetHull.HullPoints > 1) then
+    begin
+      Human.CapsuleDue := False;
+      LogGameMessage(gllInfo, 'capsule', WideFormat('%s repaired its ship after the lost arcade: no capsule', [Human.Name]));
+    end;
     if Human.CapsuleDue and (Human.CapsuleDay = 0) and not Human.InHyperspace and (Human.CurrentPlanet = nil)
         and (Human.DockedTo = nil) and (Human.CurrentStar <> nil) then
     begin
@@ -5072,7 +5083,7 @@ begin
   Result :=
       Player.InNormalSpace
           or ((Player.Order = soTakeoff) and ((Player.CurrentPlanet <> nil) or (Player.DockedTo <> nil)))
-          or (Player.InHyperspace and (Cardinal(Player.OrderStateData and $FFFF) <= 1));
+          or (Player.InHyperspace and (Cardinal(Player.OrderStateData and $FFFF) <= 1) and not IsHumanHeldInHole(Player));
 end;
 
 procedure FreeJumpGate(Entry: PJumpGateEntry);
@@ -7512,12 +7523,9 @@ begin
     Ship := Ships[I];
     if Ship.InNormalSpace then
     begin
-      // Co-op: a rescue capsule is shown as the ship's faded wreck, its engines dark.
-      // (on a teammate's board it is not seen at all)
-      if IsHumanInCapsule(Ship) and not IsCapsuleInSpace(Ship) then
+      // Co-op: a rescue capsule is shown as a pod (fCoopCapsule), its ship not at all.
+      if IsHumanInCapsule(Ship) then
         Ship.Graphic.SetAlpha(0)
-      else if IsHumanInCapsule(Ship) then
-        Ship.Graphic.SetAlpha(CoopCapsuleAlpha)
       else
         Ship.Graphic.SetAlpha(255);
       if Ship.Graphic is TShip2SE then

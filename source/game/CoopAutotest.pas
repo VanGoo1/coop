@@ -21,8 +21,8 @@ unit CoopAutotest;
 //                                  or last enabled one, or the first enabled one containing
 //                                  the text; alternatives: "ÐžÑ‚ÐºÐ°Ð·Ð°Ñ‚ÑŒÑÑ|first" ("" for spaces)
 //   answeruntil <answer> <condition>   answer (up to 40 times) until the condition holds
-//   storageclick hull              click the first visible storage slot of the open ship screen
-//                                  that holds a hull
+//   storageclick <hull|item>       click the first visible storage slot of the open ship screen
+//                                  that holds a hull, or anything else
 //   holdclick <goods|stack|item|module|empty>  click the first hold slot of the open ship screen
 //                                  that shows goods, a stack (protoplasm, ...), another item, a
 //                                  micromodule, or nothing
@@ -219,6 +219,9 @@ unit CoopAutotest;
 //                                  starts the client again (checklist p8-tests)
 //   save <name>                    save the game as F2 does, to <user dir>\Save\<name>.sav
 //   loadsave <name>                in the save list opened for loading: select that save, press Load
+//                                  ("*": the newest one)
+//   selectsave                     in the open save list: select the newest save
+//   cheat scriptend <script> <h>   that human's script of this name ends now
 //   log <text>
 //   end                            exit code 0; a failed command exits with 3
 // Conditions: idle, dialog, nodialog, talk (the talk screen is open), message <substring>, screen=<name|id>, screen!=<name|id>, control=<name>, or
@@ -310,9 +313,9 @@ procedure StartCoopAutotest;
 implementation
 
 uses
-  Classes, SysUtils, Types, EC_Buf, EC_Data, GI_GI, GR_GraphBuf, ab_MainForm, ab_Ship, GameDiagnostics, GameInput, GameWindow, GR_Main, Globals, GlobalsV,
+  Classes, SysUtils, Types, EC_Buf, EC_Data, GI_GI, GR_GraphBuf, ab_MainForm, ab_Ship, GameDiagnostics, GameInput, GameSystem, GameWindow, GR_Main, Globals, GlobalsV,
   GI_MessageBox, GI_MessageLoop, GI_GraphButton, GI_Label, GI_PanelScrollBar, GI_ScrollBar, aConst, aMyFunction, aGalaxy, aGalaxyEvent, aGalaxyStruct, aItem, aPlanet, aPlayer, aRuins, aScript, EC_Expression, CoopTeamJournal, CoopEndings, aShip, aTranclucator, ThreadCalc, CoopCommands, CoopDialogs, CoopSession, fEquipmentShop, fGov, fHangar, fPlanetNO,
-  fRuinsTalk, fSaveManager, aSaveLoad, EC_Str, fShip2, fStarMap, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot, aScriptFun, ab_Hit, EC_Struct, Achievements, CoopTeamSummary, CoopNet, CoopHails;
+  fRuinsTalk, fSaveManager, aSaveLoad, EC_Str, fShip2, fStarMap, fCoopCapsule, fTalk, fPlanetQuest, GI_Panel, aRanger, aKling, Robot, fLoadRobot, aScriptFun, ab_Hit, EC_Struct, Achievements, CoopTeamSummary, CoopNet, CoopHails;
 
 {$ifdef windows}
 function TerminateProcessNow(Process: THandle; ExitCode: Cardinal): LongBool; stdcall; external 'kernel32.dll' name 'TerminateProcess';
@@ -403,8 +406,8 @@ var
   I: Integer;
 begin
   for I := 1 to ParamCount do
-    if Copy(ParamStr(I), 1, Length(Name) + 1) = Name + '=' then
-      Exit(Copy(ParamStr(I), Length(Name) + 2, MaxInt));
+    if Copy(GameArgument(I), 1, Length(Name) + 1) = Name + '=' then
+      Exit(Copy(GameArgument(I), Length(Name) + 2, MaxInt));
   Result := '';
 end;
 
@@ -811,7 +814,7 @@ begin
 end;
 
 // The control of the first visible storage slot of the ship screen that holds a hull.
-function StorageHullControl: string;
+function StorageItemControl(Hull: Boolean): string;
 var
   I, Index: Integer;
   Entry: PStorageEntry;
@@ -824,10 +827,10 @@ begin
     if Index < 0 then
       Continue;
     Entry := GetPlayer.StorageEntries[Index];
-    if Entry.Item is THull then
+    if (Entry.Item is THull) = Hull then
       Exit(Format('Storage_%di', [I]));
   end;
-  raise Exception.Create('storageclick: no hull in the visible storage slots');
+  raise Exception.Create('storageclick: nothing of the kind in the visible storage slots');
 end;
 
 // The control of the first visible hold slot of the ship screen that shows What (goods, stack,
@@ -1392,6 +1395,35 @@ begin
   end;
 end;
 
+// cheat scriptend: as TGalaxy frees a script that has ended.
+procedure EndHumanScript(const Name: string; Human: TPlayer);
+var
+  I, J: Integer;
+  Script: TScript;
+begin
+  // A server computes its next day ahead.
+  if IsTurnCalculationRunning then
+    WaitForTurnCalculation;
+  for I := 0 to Galaxy.Scripts.Count - 1 do
+  begin
+    Script := TScript(Galaxy.Scripts[I]);
+    if (Script.CoopOwner <> Human) or (Pos(LowerCase(Name), LowerCase(string(Script.ScriptFileName))) = 0) then
+      Continue;
+    // The game ends a script once no ship is bound to it.
+    Script.ClearShipBindings;
+    Galaxy.Scripts.Delete(I);
+    Script.Free;
+    for J := 0 to ScriptTemplates.Count - 1 do
+      if TScriptTemplUnit(ScriptTemplates[J]).ActiveScriptIndex = I then
+        TScriptTemplUnit(ScriptTemplates[J]).ActiveScriptIndex := -1
+      else if TScriptTemplUnit(ScriptTemplates[J]).ActiveScriptIndex > I then
+        Dec(TScriptTemplUnit(ScriptTemplates[J]).ActiveScriptIndex);
+    LogGameMessage(gllInfo, 'autotest', WideFormat('Script %d %s of %s ended', [I, WideString(Name), Human.Name]));
+    Exit;
+  end;
+  raise Exception.CreateFmt('no script %s of that human', [Name]);
+end;
+
 // cheat dominate: the Klissans take Human's star as TStar's day does (no news, no ships): its
 // inhabited planets are theirs until the star's next day gives them back.
 procedure DominateHumanStar(Human: TPlayer);
@@ -1501,6 +1533,8 @@ begin
     Result := Ord(Human.InHyperspace)
   else if Field = 'debt' then
     Result := Human.TimeDebt
+  else if Field = 'free' then
+    Result := Human.GetCargoFreeSpace
   else if Field = 'capsule' then
     Result := Human.CapsuleDay
   else if Field = 'hails' then
@@ -1690,7 +1724,7 @@ begin
       or (Field = 'face') or (Field = 'bskills') or (Field = 'storedmask')
       or (Field = 'hullid') or (Field = 'modules') or (Field = 'config') or (Field = 'floating')
       or (Field = 'satellites') or (Field = 'loot') or (Field = 'tranc') or (Field = 'trancgoods') or (Field = 'trancskills')
-      or (Field = 'relation') or (Field = 'battles') or (Field = 'nobattles') or (Field = 'wins') or (Field = 'hyper') or (Field = 'closed') or (Field = 'prison')
+      or (Field = 'relation') or (Field = 'battles') or (Field = 'nobattles') or (Field = 'wins') or (Field = 'hyper') or (Field = 'free') or (Field = 'closed') or (Field = 'prison')
       or (Field = 'station') or (Field = 'nodes') or (Field = 'carried') or (Field = 'loan') or (Field = 'deposit')
       or (Field = 'policy') or (Field = 'stimulants') or (Field = 'diseases')
       or (Field = 'deadline') or (Field = 'dockdays') or (Field = 'dominated') or (Field = 'interron')
@@ -2482,6 +2516,7 @@ function GovernmentAnswer(const Action: string): TObjectGI; forward;
 
 function ReadValue(Words: TStrings; var Index: Integer): Int64;
 var
+  I: Integer;
   Word: string;
 begin
   if Index >= Words.Count then
@@ -2598,6 +2633,22 @@ begin
     Exit(Galaxy.CurrentTurn);
   if Word = 'human' then
     Exit(Galaxy.HumanPlayers.IndexOf(GetPlayer) + 1);
+  // Rescue capsules shown on the star map now; podsfilm: only while a film plays.
+  if (Word = 'pods') or (Word = 'podsfilm') then
+  begin
+    if (CurrentScreenId <> screenStarMap) or ((Word = 'podsfilm') and (StarMapScreen.Mode <> smmTurnFilm)) then
+      Exit(0);
+    Exit(PodCount);
+  end;
+  // The saves in the open save list.
+  if Word = 'saves' then
+  begin
+    Result := 0;
+    for I := 0 to SaveManagerScreen.Slots.Count - 1 do
+      if not SaveManagerScreen.IsSlotEmpty(I) then
+        Inc(Result);
+    Exit;
+  end;
   if Word = 'humans' then
     Exit(Galaxy.HumanPlayers.Count);
   if Word = 'maps' then
@@ -3589,9 +3640,9 @@ begin
     end
     else if Command = 'storageclick' then
     begin
-      if LowerCase(Words[1]) <> 'hull' then
-        raise Exception.CreateFmt('storageclick: hull, not "%s"', [Words[1]]);
-      WaitCondition := 'control=' + StorageHullControl;
+      if (LowerCase(Words[1]) <> 'hull') and (LowerCase(Words[1]) <> 'item') then
+        raise Exception.CreateFmt('storageclick: hull or item, not "%s"', [Words[1]]);
+      WaitCondition := 'control=' + StorageItemControl(LowerCase(Words[1]) = 'hull');
       WaitDeadline := GetTickCount64 + 10000;
       Waiting := True;
       ClickAfterWait := Copy(WaitCondition, 9, MaxInt);
@@ -3881,6 +3932,8 @@ begin
       end
       else if LowerCase(Words[1]) = 'scriptrun' then
         RunScriptLine(Words[2], Trim(Copy(Text, Pos(Words[2], Text) + Length(Words[2]), MaxInt)))
+      else if LowerCase(Words[1]) = 'scriptend' then
+        EndHumanScript(Words[2], HumanAt(Words[3]))
       else if LowerCase(Words[1]) = 'scripttalk' then
       begin
         TalkTestHuman := HumanAt(Words[2]);
@@ -4124,12 +4177,24 @@ begin
         raise Exception.Create('loadsave: the save list is not open for loading');
       Index := -1;
       for I := 0 to SaveManagerScreen.Slots.Count - 1 do
-        if SameText(string(ExtractFileNameNoExtW(PSMSlot(SaveManagerScreen.Slots[I]).FileName)), Words[1]) then
+        if WideSameText(ExtractFileNameNoExtW(PSMSlot(SaveManagerScreen.Slots[I]).FileName), UTF8Decode(Text)) then
           Index := I;
+      if Words[1] = '*' then
+        Index := SaveManagerScreen.FindNewestSlot;
       if Index < 0 then
         raise Exception.CreateFmt('loadsave: no save %s', [Words[1]]);
       SaveManagerScreen.SelectSlot(Index);
       SaveManagerScreen.LoadClicked(nil);
+    end
+    else if Command = 'selectsave' then
+    begin
+      if CurrentScreenId <> screenSaveManager then
+        raise Exception.Create('selectsave: the save list is not open');
+      Index := SaveManagerScreen.FindNewestSlot;
+      if Index < 0 then
+        raise Exception.Create('selectsave: no save');
+      SaveManagerScreen.SelectSlot(Index);
+      TestLogW('  selected ' + PSMSlot(SaveManagerScreen.Slots[Index]).FileName);
     end
     else if Command = 'planets' then
       LogPlanets

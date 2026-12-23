@@ -28,6 +28,10 @@ type
     PlanetPanel: TfPanelPlanet;
     LoadPanel: TfPanelLoad;
     DialogText: WideString;
+    // How the battle that the words shown now are about ended (PendingTransition 2..4), 0 once the
+    // player answered; KeptOutcome: they are shown again when the screen opens on day KeptTurn.
+    BattleOutcome, KeptOutcome, KeptTurn: Integer;
+    BattleText: WideString;
     FormattedTextLength: Integer;
     DialogRefreshTimer: PCallbackTimerGI;
     NextChoiceTop: Integer;
@@ -61,6 +65,9 @@ type
     procedure UpdatePortraitAnimation(Talking: Boolean);
     procedure RememberChoiceScroll;
     procedure ClearDialogChoices;
+    procedure BuildCancelledBattleChoices;
+    // The day of the galaxy that comes next has the battle's result: the screen says the same on it.
+    procedure KeepBattleOutcome(Turn: Integer);
     procedure AddChoice(Text: WideString; Value: PtrInt; Callback: TDialogChoiceEventGI);
     procedure ChoiceMouseEnter(Sender: TObjectGI);
     procedure ChoiceMouseLeave(Sender: TObjectGI);
@@ -835,29 +842,25 @@ begin
                 'FormGov.PlanetBattle.GovAfterCancel',
                 (Galaxy.CurrentTurn div 10) * GetPlayer.CurrentPlanet.GenerationSeed + 124
             );
-        ClearDialogChoices;
-        AddChoice(
-            PickLocalizedTextVariant(
-                'FormGov.PlanetBattle.PlayerAfterCancelNormal',
-                (Galaxy.CurrentTurn div 10) * GetPlayer.CurrentPlanet.GenerationSeed + 123
-            ),
-            0,
-            DeclineBattleAndLeave
-        );
-        AddChoice(
-            PickLocalizedTextVariant(
-                'FormGov.PlanetBattle.PlayerAfterCancelPrison',
-                (Galaxy.CurrentTurn div 10) * GetPlayer.CurrentPlanet.GenerationSeed + 123
-            ),
-            0,
-            ChoosePrisonInsteadOfBattle
-        );
+        BuildCancelledBattleChoices;
       end;
+      BattleOutcome := PendingTransition;
+      BattleText := DialogText;
       Stage := 25;
     end;
     Stage := 26;
-    if PendingTransition = 0 then
+    // Co-op client (p12-refusals): the same words on the day with the battle's result.
+    if (PendingTransition = 0) and (KeptOutcome <> 0) and (KeptTurn = Galaxy.CurrentTurn) then
+    begin
+      DialogText := BattleText;
+      if KeptOutcome = 4 then
+        BuildCancelledBattleChoices
+      else
+        BuildGovernmentChoices(True);
+    end
+    else if PendingTransition = 0 then
       RefreshGovernmentDialog;
+    KeptOutcome := 0;
     PendingTransition := 0;
     Stage := 27;
     RestartTextPresentation(False);
@@ -877,6 +880,33 @@ begin
       raise;
     end;
   end;
+end;
+
+procedure TfGov.BuildCancelledBattleChoices;
+begin
+  ClearDialogChoices;
+  AddChoice(
+      PickLocalizedTextVariant(
+          'FormGov.PlanetBattle.PlayerAfterCancelNormal',
+          (Galaxy.CurrentTurn div 10) * GetPlayer.CurrentPlanet.GenerationSeed + 123
+      ),
+      0,
+      DeclineBattleAndLeave
+  );
+  AddChoice(
+      PickLocalizedTextVariant(
+          'FormGov.PlanetBattle.PlayerAfterCancelPrison',
+          (Galaxy.CurrentTurn div 10) * GetPlayer.CurrentPlanet.GenerationSeed + 123
+      ),
+      0,
+      ChoosePrisonInsteadOfBattle
+  );
+end;
+
+procedure TfGov.KeepBattleOutcome(Turn: Integer);
+begin
+  KeptOutcome := BattleOutcome;
+  KeptTurn := Turn;
 end;
 
 procedure TfGov.OnClose;
@@ -1014,6 +1044,7 @@ procedure TfGov.ClearDialogChoices;
 var
   Child, Panel: TObjectGI;
 begin
+  BattleOutcome := 0;
   NextChoiceTop := 0;
   Panel := GetByName('TalkPA');
   Child := Panel.FirstChild;

@@ -17,6 +17,9 @@ waitfor net:clients >= 1 timeout=120
 waitfor net:acked >= 1 timeout=120
 set i0 items 2
 endturns hyper 2 == 1 timeout=900
+set d day
+endturns day >= $d + 5 timeout=900
+assert hyper 2 == 1                        # p12-parked-hole: its arcade holds it in the hole
 endturns items 2 > $i0 timeout=900
 assert hull 2 <= 40
 endturns hyper 2 == 0 timeout=900

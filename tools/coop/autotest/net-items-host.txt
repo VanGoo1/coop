@@ -17,6 +17,7 @@ waitfor idle
 assert humans == 2
 waitfor net:clients >= 1 timeout=120
 waitfor net:acked >= 1 timeout=120
+cheat protoplasm 2 120
 cheat micromodule 2 hull
 cheat micromodule 2 engine
 cheat storehull 2

@@ -79,6 +79,8 @@ var
 
   // Host: dialogues whose scripts ended in another state than on the client.
   DialogStateDiffs: Integer = 0;
+  // Host: dialogue steps of an older day whose script had ended since.
+  DialogStepsSkipped: Integer = 0;
   // Host: the humans (bit = index) whose commands it applied since its last snapshot. A guest's
   // dialogue ends in the client's scripts' state only when no other human changed them meanwhile
   // (a server's guests talk on the same day; p8-tests): else the states are not compared.
@@ -176,7 +178,7 @@ type
   TTraceStep = record
     Kind: Byte;
     Script, Current: Integer;
-    ScriptName: WideString;
+    ScriptName, CurrentName: WideString;
     Arg: Integer;
     Text: WideString;
     StarId: Cardinal;
@@ -337,6 +339,10 @@ begin
   else
     Steps[Result].ScriptName := '';
   Steps[Result].Current := ScriptIndex(CurrentScript);
+  if (CurrentScript <> nil) and (Steps[Result].Current >= 0) then
+    Steps[Result].CurrentName := CurrentScript.ScriptFileName
+  else
+    Steps[Result].CurrentName := '';
   Steps[Result].Arg := 0;
   Steps[Result].Text := '';
   Steps[Result].StarId := 0;
@@ -639,6 +645,7 @@ begin
     Command.AddWord(Word(SmallInt(Steps[I].Script)));
     Command.AddWideStringZ(Steps[I].ScriptName);
     Command.AddWord(Word(SmallInt(Steps[I].Current)));
+    Command.AddWideStringZ(Steps[I].CurrentName);
     Command.AddInt32(Steps[I].Arg);
     Command.AddWideStringZ(Steps[I].Text);
     Command.AddDWord(Steps[I].StarId);
@@ -702,6 +709,44 @@ begin
   end;
 end;
 
+// The script of a client's step. On the day its copy is of, the one at its place in the list; on a
+// later day scripts may have ended and others started since (p12-dialog-script: a guest's last answer
+// at a station came six days late and met another script at that place), so it is looked for by its name:
+// Human's own, then one that is nobody's, then another human's that is not made for each human. nil if gone.
+function FindStepScript(Human: TPlayer; Index: Integer; const Name: WideString): TScript;
+var
+  I, Rank, BestRank: Integer;
+  Script: TScript;
+begin
+  Result := nil;
+  if (Index >= 0) and (Index < Galaxy.Scripts.Count) and not CoopFromOlderDay then
+    Exit(TScript(Galaxy.Scripts[Index]));
+  if (Index < 0) or not CoopFromOlderDay then
+    Exit;
+  BestRank := 0;
+  for I := 0 to Galaxy.Scripts.Count - 1 do
+  begin
+    Script := TScript(Galaxy.Scripts[I]);
+    if Script.ScriptFileName <> Name then
+      Continue;
+    if Script.CoopOwner = Human then
+      Rank := 6
+    else if Script.CoopOwner = nil then
+      Rank := 4
+    else if not CoopPerHumanScript(Name) then
+      Rank := 2
+    else
+      Continue;
+    if I = Index then
+      Inc(Rank);
+    if Rank > BestRank then
+    begin
+      BestRank := Rank;
+      Result := Script;
+    end;
+  end;
+end;
+
 // One step as the client made it; '' when it went the same way.
 function ReplayStep(Human: TPlayer; const Step: TTraceStep; Embedded: TEmbeddedCommandProc): UnicodeString;
 var
@@ -732,17 +777,23 @@ begin
   Script := nil;
   if Step.Script >= 0 then
   begin
-    if Step.Script >= Galaxy.Scripts.Count then
+    Script := FindStepScript(Human, Step.Script, Step.ScriptName);
+    if (Script = nil) and CoopFromOlderDay then
+    begin
+      // It ended since: there is nobody to hear the answer.
+      Inc(DialogStepsSkipped);
+      LogGameMessage(gllInfo, 'net', WideFormat('A dialogue step (%s) of %s skipped: %s has ended since the client''s day',
+          [UnicodeString(StepName(Step.Kind)), Human.Name, Step.ScriptName]));
+      Exit;
+    end;
+    if Script = nil then
       Exit(WideFormat('script %d (%s) is not there', [Step.Script, Step.ScriptName]));
-    Script := Galaxy.Scripts[Step.Script];
     if Script.ScriptFileName <> Step.ScriptName then
       Exit(WideFormat('script %d is %s, the client''s is %s', [Step.Script, Script.ScriptFileName, Step.ScriptName]));
   end
   else if not (Step.Kind in [stGlobalScripts, stText, stTalkEnter..stTalkClose]) then
     Exit('no script');
-  Current := nil;
-  if (Step.Current >= 0) and (Step.Current < Galaxy.Scripts.Count) then
-    Current := Galaxy.Scripts[Step.Current];
+  Current := FindStepScript(Human, Step.Current, Step.CurrentName);
   Galaxy.RandomState := Step.RandomBefore;
   ScriptDialogIndex := Step.DialogBefore;
   CurrentScript := Current;
@@ -808,7 +859,7 @@ begin
   begin
     if ScriptDialogIndex <> Step.DialogAfter then
       Exit(WideFormat('dialogue message %d, the client''s %d', [ScriptDialogIndex, Step.DialogAfter]));
-    if Galaxy.Scripts.Count <> Step.ScriptsAfter then
+    if not CoopFromOlderDay and (Galaxy.Scripts.Count <> Step.ScriptsAfter) then
       Exit(WideFormat('%d scripts, the client has %d', [Galaxy.Scripts.Count, Step.ScriptsAfter]));
   end;
 end;
@@ -850,6 +901,7 @@ begin
     Trace[I].Script := SmallInt(Buffer.GetWord);
     Trace[I].ScriptName := Buffer.ReadWideString;
     Trace[I].Current := SmallInt(Buffer.GetWord);
+    Trace[I].CurrentName := Buffer.ReadWideString;
     Trace[I].Arg := Buffer.GetInt32;
     Trace[I].Text := Buffer.ReadWideString;
     Trace[I].StarId := Buffer.GetUInt32;

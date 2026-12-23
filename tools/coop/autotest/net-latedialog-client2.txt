@@ -1,0 +1,20 @@
+# p12-dialog-script, guest B (human 2): answers its start dialogue on a copy some days old.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor screen=ruinstalk timeout=120
+waitfor idle
+assert human == 2
+waitfor net:behind >= 3 timeout=600        # A flies
+answers
+set c net:commands
+answer 1
+waitfor net:commands > $c timeout=60
+assert net:refused == 0
+wait 4000                                  # the server ends the script
+set c net:commands
+answers
+answer 1
+waitfor net:commands > $c timeout=60
+assert net:refused == 0
+assert net:mismatched == 0
+end

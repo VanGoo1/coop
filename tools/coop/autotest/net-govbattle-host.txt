@@ -1,0 +1,23 @@
+# p12-refusals, server side: guest A's government battle lasts while guest B's days go by; what A does in the
+# government after it is of the day with its result: nothing is refused.
+# run-net.ps1 -StandingOrders -Clients 2 -HostArgs '--coop-server','--coop-no-auto-pause','--coop-players=2','--coop-test-battles','--coop-test-quests' -ClientArgs '--coop-test-battles','--coop-test-quests' -HostScript tools/coop/autotest/net-govbattle-host.txt -ClientScript tools/coop/autotest/net-govbattle-client.txt -Client2Script tools/coop/autotest/net-govbattle-client2.txt
+waitfor screen=mainmenu timeout=120
+waitfor net:clients == 2 timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300
+click Ok
+waitfor planet 1 != 0 timeout=900
+cheat relation 1 40
+waitfor battles 1 == 1 timeout=600
+waitfor quests 1 == 1 timeout=300
+waitfor net:clients == 0 timeout=900
+assert wins 1 == 1
+assert net:mismatched == 0
+assert net:rejected == 0
+assert net:refused == 0
+end

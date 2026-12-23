@@ -71,7 +71,7 @@ waitfor idle
 # The administrator's save goes to this player's Save folder.
 key SLASH
 waitfor control=ChatInput timeout=30
-type /save launch1
+type /save Кефрон 1
 key ENTER
 waitfor net:adminreply == 1 timeout=60
 key ESC
@@ -102,7 +102,7 @@ shot lobby-saved
 click LobbyAccept
 waitfor screen=savemanager timeout=60
 waitfor idle
-loadsave launch1
+loadsave Кефрон 1
 # p9-continue: the save's room first, its places named by the save's rangers; this player is
 # back on its own (its player id), the guest by its name; the creator's Next once it is ready.
 waitfor control=RoomPlaces timeout=180

@@ -1,0 +1,17 @@
+# p12-refusals, guest B (human 2): stands in space, the days go by.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+click PM_EndTurn
+set n net:applied
+endturns quests 1 == 1 timeout=900
+endturns net:applied > $n + 3 timeout=300
+assert net:mismatched == 0
+end

@@ -1,0 +1,15 @@
+# p12-dialog-script, guest A (human 1): takes off, the days go by.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 1
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+set d day + 14
+endturns day >= $d timeout=600
+assert net:mismatched == 0
+assert net:refused == 0
+end
