@@ -1,0 +1,30 @@
+# p10-scripttalk, on a server with a turn timer of 20 s: a dialogue a script starts only once waits for a
+# guest that lets the day go by over it. Its late answer is refused, the dialogue opens once more.
+# ./tools/coop/run-net.ps1 -Clients 2 -HostArgs '--coop-server','--coop-players=2','--coop-turn-timer=20' -HostScript tools/coop/autotest/net-scriptlate-host.txt -ClientScript tools/coop/autotest/net-scriptlate-client.txt -Client2Script tools/coop/autotest/net-scriptlate-client2.txt
+waitfor screen=mainmenu timeout=120
+waitfor net:clients == 2 timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300
+click Ok
+waitfor net:acked >= 2 timeout=600
+waitfor planet 1 == 0 && docked 1 == 0 && planet 2 == 0 && docked 2 == 0 timeout=600
+cheat pirateclan 1
+cheat piraterank 1 5
+cheat script 1 PC_pla18
+cheat scriptowner PC_pla18 1
+cheat scripttalk 1 PC_pla18 DialogGreeting
+waitfor hails 1 == 1 timeout=300
+set d day
+waitfor day > $d timeout=300               # the day goes on over the open dialogue
+assert hails 1 == 1                        # and the dialogue still waits
+waitfor hails 1 == 0 timeout=300
+waitfor net:clients == 0 timeout=600
+assert net:rejected == 0
+assert net:refused == 1                    # the late answer
+assert net:mismatched == 0
+end

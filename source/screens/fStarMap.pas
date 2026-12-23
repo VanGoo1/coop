@@ -287,6 +287,9 @@ type
     procedure TalkWithPendingShip;
     // Co-op (CoopHails): a hail the network guest's human got during the host's day, shown at its
     // orders as single play shows it in the day's film; the human's answer (1 accepted, else 0).
+    // Co-op (CoopHails): the current script's dialogue ScriptDialogIndex with Ship, one the script
+    // started for the guest's human in the host's day.
+    procedure RunScriptTalk(Ship: TShip);
     function RunHailTalk(Ship: TShip; Kind: TTalkKind; Amount: Integer; const Text: WideString): Byte;
     procedure GalaxyClicked(Sender: TObjectGI);
     procedure ShipClicked(Sender: TObjectGI);
@@ -3392,6 +3395,17 @@ begin
   PendingTalkShip := nil;
   CurrentScript := nil;
   ScriptDialogIndex := -1;
+  TalkScripted := False;
+  RunTalkDialogs;
+  ClearPathOverlay(True);
+  GetPlayer.BuildOrderMovementPath(FullPathNodeLimit);
+  BuildShipPathOverlay(GetPlayer, False, '');
+end;
+
+procedure TfStarMap.RunScriptTalk(Ship: TShip);
+begin
+  TalkShip := Ship;
+  TalkPlanet := nil;
   TalkScripted := False;
   RunTalkDialogs;
   ClearPathOverlay(True);

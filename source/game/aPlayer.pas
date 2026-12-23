@@ -87,11 +87,15 @@ type
 
   // A hail the human answers after the day (CoopHails).
   TCoopHail = record
-    Kind: Byte;          // TTalkKind: tkMoneyDemand, tkGoodsDemand, tkTruceOffer, tkAttack
+    Kind: Byte;          // TTalkKind: tkMoneyDemand, tkGoodsDemand, tkTruceOffer, tkAttack; or CoopScriptTalk
     ShipId: Cardinal;    // the ship that hailed
     TargetId: Cardinal;  // tkAttack: the ship to attack together, else 0
     Amount: Integer;     // tkMoneyDemand: the money asked, tkTruceOffer: the money offered
     Day: Integer;        // Galaxy.CurrentTurn when it hailed
+    // CoopScriptTalk only (checklist p10-scripttalk): a dialogue a script started in the day.
+    Script: WideString;    // the script's file name
+    Dialog: WideString;    // the dialogue's name in it
+    DestroyShip: Boolean;  // the script destroyed the ship after its talk: done once it is over
   end;
 
   TPlayer = class(TRanger)

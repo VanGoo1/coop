@@ -4579,6 +4579,54 @@ player's); `run-net.ps1 -Lobby` passes it to the host copy unless `-LaunchServer
     ship of parts (`cheat dominionshop`: a 500 pirate hull of a coalition race with a hook slot
     and a weapon, first in the shop).
 
+### Dialogues a script starts in the day (2026-12-23, checklist `p10-scripttalk`)
+
+Survey of 2026-12-23 (every stream of `scripts.pkg` inflated, streams of 65536 bytes joined to the
+next; read from the scripts' source, not played). `Dialog(` is in 7 story scripts and in one small
+test script; none in `Main.txt`, `CacheData.txt`, `Lang.txt`; every call is given a ship or a
+group, never a planet. For the server's active human it returns 0, for any other human it is left
+out (`ScriptUiMuted`). A click on the ship runs its state's own dialogue
+(`State.DialogTextOrVariable`), which helps only where that is the same dialogue:
+- Stuck: PC_part5 (pirate career, step 5) at `quest_state` 19, the choice about the Ataman
+  (`DialogAtamanChoice`): `ataman_choice` is set only there, a click on the Ataman gives another
+  message (`DialogAtaman`, message 12). PC_pla15 (a ruler's task): the Maloc is hired
+  (`MalocHired`) only in `DialogMalocYes` after the duel, and the task needs all five hired.
+- A way round by a click: MS_Begin's kill quest (`dDron`, `dPartner`), PC_part5's first meeting
+  (`DialogShu` at state 0) and its diplomat (state 10).
+- Lost once and for all, the line goes on: PC_pla09 (`DialogNotSoHard`, `DialogNowRun`), PC_pla15
+  (`DialogRulerStart`, `Help`, `Win`, `DialogMalocNo`), PC_pla18 (`DialogGreeting`, two answers
+  before the attack): their flags are set before the call.
+- PC_part2 (`DialogStukach`): `stukach_talk` stays 0 and the ship is destroyed after the call, so
+  it is made and destroyed again while the capsule lies near the ranger.
+- PC_fem_rangers: the warnings (`diplo_annoy`, `supply_annoy`, `center_warning`) never come, so
+  what they lead to does not either; a partner's break-up is not told.
+
+Before this step a guest's human got none of them: `TShip.OpenPlayerConversation` refuses a remote
+human, and `ScriptUiMuted` leaves out the call of a script that runs for a human who is not active.
+
+- `SF_Dialog` on the host, for a script whose human (`GetPlayer` inside `EnterScriptOwner`) is a
+  guest's, runs nothing of the dialogue and puts it on the human (`DeferDialogToGuest`,
+  `CoopHails.CoopDeferScriptTalk`): `TPlayer.CoopHails`, kind `CoopScriptTalk` = 100, with the
+  script, the dialogue's name and the ship. These fields are saved for that kind only, so older saves
+  load. The ship may be landed, as in the original (only the same star is asked): PC_part5's
+  Ataman stands on his planet when his choice comes.
+- The guest opens it as a hail (`ShowHail` -> `ShowScriptTalk`): `CoopPublishShip`, `CoopCallDialog`,
+  `TfStarMap.RunScriptTalk`, all of it steps of a `ckDialog`. The host takes the talk off the human
+  when it repeats the dialogue's step (`CoopTakeScriptTalk`), so flags the dialogue's code sets
+  (`ataman_choice`, `stukach_talk`) stay unset until the guest has opened it.
+- An unanswered talk stays for the next days while the ship is in the ranger's star. A script that asks
+  daily keeps one. An answer made on an older day is refused by the host and the talk opens again.
+- `ShipDestroy` of a ship whose talk was put off the same day waits for the talk (`CoopHoldShipDestroy`).
+- Found on the way: a refusal that came after the copy had loaded the next day held that day's
+  dialogue steps and ship layout back (`LayoutHeld`). A refusal of a command made on an older day no
+  longer does (`OlderDaySequence`).
+- Test aids: `cheat scripttalk <human> <script> <dialogue> [destroy]`, `cheat scriptrun <script> <code>`.
+  A script started by `cheat script` lacks what its task sets up when it is taken (PC_pla15's
+  `members_status` array, PC_part5's `quest_star`): set it by `scriptrun`.
+- Tests on a server: `net-scripttalk` (both guests, active or not, a destroyed ship), `net-scriptchoice`
+  (PC_part5's own code to the Ataman's choice and on to state 22), `net-scriptlate` (a late answer).
+  PC_part2's, PC_pla09's, MS_Begin's and PC_fem_rangers' own talks were not played.
+
 ## 6. Open questions
 
 - Whether a 32-bit host's snapshot loads in a 64-bit client (the other way works,
@@ -4586,7 +4634,3 @@ player's); `run-net.ps1 -Lobby` passes it to the host copy unless `-LaunchServer
 - Two processes with separate profiles work on one PC (section 3). Two visible,
   simultaneously usable game windows still need a desktop test (`p0-window`).
 - Linux/macOS battles: Wine or automatic victory (`rh-nonwin`).
-- Script dialogues a day starts (`Dialog()` through `TShip.OpenPlayerConversation(False)`,
-  `TPlanet.RequestDialog`) for a guest's human: still refused, on a normal host and on a server
-  (p8-autopilot). The ships' own hails are deferred since p8-nohost; a script's dialogue would
-  need its script, dialogue and ship carried to the guest and its answers traced back.

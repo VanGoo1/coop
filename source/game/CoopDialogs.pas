@@ -156,7 +156,8 @@ uses
   Globals,
   GlobalsV,
   aMyFunction,
-  CoopCommands;
+  CoopCommands,
+  CoopHails;
 
 const
   stGlobalScripts = 1;
@@ -760,6 +761,8 @@ begin
         Cell := Script.InitCode.LocalVar.GetVarNE(Step.Text);
         if (Cell = nil) or (Cell.AsInteger <> Step.Arg) then
           Exit(WideFormat('dialogue %s of %s is not %d', [Step.Text, Step.ScriptName, Step.Arg]));
+        // The client opened a dialogue the script had started in the day (CoopHails).
+        CoopTakeScriptTalk(Human, Step.ScriptName, Step.Text);
         Script.CallDialog(Step.Arg);
       end;
     stMessage:

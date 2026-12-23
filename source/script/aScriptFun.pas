@@ -1312,6 +1312,7 @@ implementation
 uses
   GameDiagnostics,
   CoopEndings,
+  CoopHails,
 {$IFDEF NATIVE_UTILITY_FUNCTIONS_PACK}
   UtilityFunctionsPack,
 {$ENDIF}
@@ -3000,6 +3001,9 @@ begin
   end;
 
   av[0].AsInteger := Ord(TShip(av[1].AsDword).DestroyQueued);
+  // Co-op (CoopHails): its talk with a guest, started just now, comes after the day.
+  if ((High(av) <= 1) or (av[2].AsInteger > 0)) and CoopHoldShipDestroy(TShip(av[1].AsDword)) then
+    Exit;
   if High(av) <= 1 then
     TShip(av[1].AsDword).DestroyQueued := True
   else if av[2].AsInteger >= 0 then
@@ -3831,6 +3835,62 @@ begin
   av[0].AsString := RemoveTextTagsW(av[1].AsString);
 end;
 
+// Co-op (checklist p10-scripttalk): Dialog() of a script that runs on the host for a network guest's
+// human, the active one or not (GetPlayer is the script's human here). The guest holds the dialogue
+// on its copy after the day (CoopHails); nothing of it runs now. False: not such a call.
+function DeferDialogToGuest(av: array of TVarEC): Boolean;
+var
+  I, J: Integer;
+  Obj: TObject;
+  Ship: TShip;
+  Name: WideString;
+
+  function CanTalk(Candidate: TShip): Boolean;
+  begin
+    // Landed too, as OpenPlayerConversation has it (PC_part5's Ataman).
+    Result := (Candidate <> nil) and (Candidate <> GetPlayer) and (Candidate.CurrentStar = GetPlayer.CurrentStar);
+  end;
+
+begin
+  Result := not ScriptReplayActive and (Galaxy <> nil) and (GetPlayer <> nil) and Galaxy.IsRemoteHuman(GetPlayer);
+  if not Result or (High(av) < 2) then
+    Exit;
+  av[0].AsInteger := 0;
+  if (CurrentScript = nil) or not GetPlayer.InNormalSpace or GetPlayer.CoopEnded or (GetPlayer.CapsuleDay <> 0)
+      or not ScriptDialoguesOffered(CurrentScript) then
+    Exit;
+  if (av[1].AsInteger < 0) or (av[1].AsInteger >= CurrentScript.Dialogs.Count) then
+    raise Exception.Create('Error.Script Dialog');
+  Name := TScriptDialog(CurrentScript.Dialogs[av[1].AsInteger]).Name;
+  Ship := nil;
+  for I := 2 to High(av) do
+  begin
+    Obj := TObject(av[I].AsDword);
+    if Obj = nil then
+      Continue;
+    // A small group ID or a full object address, as below.
+    if PtrUInt(Obj) < $10000 then
+    begin
+      for J := 0 to CurrentScript.Ships.Count - 1 do
+        if (Ship = nil) and (TScriptShip(CurrentScript.Ships[J]).GroupIndex = Integer(PtrUInt(Obj)))
+            and CanTalk(TScriptShip(CurrentScript.Ships[J]).Ship) then
+          Ship := TScriptShip(CurrentScript.Ships[J]).Ship;
+    end
+    else if (Obj is TShip) and CanTalk(TShip(Obj)) then
+      Ship := TShip(Obj);
+    if Ship <> nil then
+      Break;
+  end;
+  if Ship = nil then
+  begin
+    LogGameMessage(gllInfo, 'net', 'Dialogue ' + Name + ' of ' + CurrentScript.ScriptFileName + ' for ' + GetPlayer.Name
+        + ': no ship in its star to talk with');
+    Exit;
+  end;
+  CoopDeferScriptTalk(GetPlayer, CurrentScript.ScriptFileName, Name, Ship);
+  av[0].AsInteger := 1;
+end;
+
 procedure SF_Dialog(av: array of TVarEC; code: TCodeEC);
 var
   I, Count, J, ShipCount: Integer;
@@ -3839,6 +3899,8 @@ var
   Immediate: Boolean;
   Snapshot: TScriptContextSnapshot;
 begin
+  if DeferDialogToGuest(av) then
+    Exit;
   if ScriptUiMuted('Dialog') then
     Exit;
   if High(av) < 1 then

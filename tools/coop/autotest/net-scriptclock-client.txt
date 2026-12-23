@@ -1,0 +1,24 @@
+# p10-scripttalk under the clock, guest A (with net-scriptclock-host.txt): the script's dialogue opens
+# after the day's film; it takes 12 s to answer, then the days go on.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 1
+wait 3000
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+endturns talk timeout=600
+wait 12000
+answers
+shot guest-clock
+answeruntil first nodialog
+set d day
+endturns day > $d + 3 timeout=300
+assert hails 1 == 0
+assert net:refused == 0
+assert net:mismatched == 0
+end

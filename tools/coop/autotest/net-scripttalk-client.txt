@@ -1,0 +1,28 @@
+# p10-scripttalk, a guest's side (with net-scripttalk-host.txt): takes off, ends its turns until the
+# script's dialogue opens at its orders after the day, answers it to its end, plays four more days.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+set me human
+wait 3000
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+endturns talk timeout=600                  # the script's dialogue
+waitfor idle
+wait 1500
+answers
+shot guest-scripttalk
+answeruntil first nodialog
+waitfor idle
+assert hails $me == 0
+set n net:applied
+endturns net:applied > $n + 4 timeout=300
+waitfor idle
+assert hails $me == 0                      # once only
+assert net:refused == 0
+assert net:mismatched == 0
+end

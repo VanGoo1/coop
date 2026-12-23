@@ -1,0 +1,17 @@
+# p10-scripttalk, guest B (with net-scriptlate-host.txt): ends its turns while guest A talks.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+wait 3000
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+set d day
+endturns day > $d + 5 timeout=900
+waitfor idle
+assert net:refused == 0
+assert net:mismatched == 0
+end

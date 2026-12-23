@@ -950,6 +950,10 @@ var
   // The host refused a command: this copy is ahead of the host's galaxy until the next snapshot,
   // and the host would refuse a layout made on it.
   LayoutHeld: Boolean = False;
+  // The day of the last command, and the last command made before the copy got a newer day: that day
+  // has it done or, if refused, not at all, so its refusal holds nothing here (p10-scripttalk).
+  LastCommandTurn: Integer = -1;
+  OlderDaySequence: Cardinal = 0;
   PendingRefusals: array of UnicodeString;
   MenuRoom, RoomLocked: Boolean;
   // p7-save: the room is a loaded save's (names from the save, kept when a guest leaves); the
@@ -6200,6 +6204,7 @@ begin
     Exit;
   end;
   Inc(CommandSequence);
+  LastCommandTurn := Galaxy.CurrentTurn;
   Payload := TBufEC.Create;
   try
     Payload.AddInt32(Galaxy.CurrentTurn);
@@ -6816,6 +6821,8 @@ begin
   LayoutHeld := False;
   if (CoopRole <> crClient) or (GetPlayer = nil) then
     Exit;
+  if Galaxy.CurrentTurn > LastCommandTurn then
+    OlderDaySequence := CommandSequence;
   KnownLayout := TBufEC.Create;
   WriteShipLayout(KnownLayout, GetPlayer);
 end;
@@ -6911,7 +6918,8 @@ begin
   else
   begin
     Inc(CommandsDenied);
-    LayoutHeld := True;
+    if (Sequence > OlderDaySequence) or (Galaxy = nil) or (GetPlayer = nil) or DockedApart(GetPlayer) then
+      LayoutHeld := True;
     Insert(Text, PendingRefusals, Length(PendingRefusals));
     LogGameMessage(gllWarning, 'net', WideFormat('The host refused command %d: %s', [Sequence, Text]));
   end;
@@ -8098,6 +8106,48 @@ begin
   TGraphButtonGI(Button).UpCallback(Button);
 end;
 
+// Checklist p10-scripttalk (CoopHails): a dialogue a script started for the client's human in the
+// host's day. It runs here as the script's dialogue on the talk screen; its steps go to the host as
+// any talk's (CoopDialogs), from the dialogue's own code on.
+procedure ShowScriptTalk(const Talk: TCoopHail);
+var
+  Ship: TShip;
+  Script: TScript;
+  I: Integer;
+  Text: UnicodeString;
+begin
+  Text := CoopScriptTalkCheck(GetPlayer, Talk, Ship);
+  Script := nil;
+  if Text = '' then
+  begin
+    // Several humans may have a script of this name: the ship's own first, then the human's.
+    if (Ship.ScriptShip is TScriptShip) and (TScriptShip(Ship.ScriptShip).Script.ScriptFileName = Talk.Script) then
+      Script := TScriptShip(Ship.ScriptShip).Script
+    else
+      for I := 0 to Galaxy.Scripts.Count - 1 do
+        if (TScript(Galaxy.Scripts[I]).ScriptFileName = Talk.Script)
+            and ((Script = nil) or (TScript(Galaxy.Scripts[I]).CoopOwner = GetPlayer)) then
+          Script := Galaxy.Scripts[I];
+    if Script = nil then
+      Text := 'the script has ended';
+  end;
+  CoopTakeScriptTalk(GetPlayer, Talk.Script, Talk.Dialog);
+  if Text <> '' then
+  begin
+    LogGameMessage(gllInfo, 'net', WideFormat('Dialogue %s of %s not shown: %s', [Talk.Dialog, Talk.Script, Text]));
+    Exit;
+  end;
+  LogGameMessage(gllInfo, 'net', WideFormat('Day %d: dialogue %s of %s with %s, started on day %d, shown', [
+      Galaxy.CurrentTurn, Talk.Dialog, Talk.Script, Ship.GetFullName(' '), Talk.Day]));
+  SetDialogScreen(dscTalk);
+  CoopPublishShip(Script, Ship, False);
+  CurrentScript := Script;
+  ScriptDialogIndex := -1;
+  CoopCallDialog(Script, Talk.Dialog);
+  if ScriptDialogIndex >= 0 then
+    StarMapScreen.RunScriptTalk(Ship);
+end;
+
 // Checklist p8-nohost (CoopHails): a hail the client's human got during the host's day, shown at its
 // orders on the star map, one at a time. The answer is done on this copy and sent as a command; a
 // ship gone from the star meanwhile is declined with no talk.
@@ -8118,6 +8168,11 @@ begin
     Exit;
   Result := True;
   Hail := GetPlayer.CoopHails[0];
+  if Hail.Kind = CoopScriptTalk then
+  begin
+    ShowScriptTalk(Hail);
+    Exit;
+  end;
   Text := CoopHailCheck(GetPlayer, Hail, Ship, Target);
   Answer := 0;
   if (Ship <> nil) and GetPlayer.InNormalSpace and Ship.InNormalSpace and (Ship.CurrentStar = GetPlayer.CurrentStar)

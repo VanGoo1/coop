@@ -99,6 +99,12 @@ unit CoopAutotest;
 //   cheat hail <human> <money|goods|truce|attack>   in the next day the nearest ship of its star
 //                                  (a pirate first) hails it (CoopHails): a network guest's human
 //                                  answers after the day
+//   cheat scripttalk <human> <script> <dialogue> [destroy]   in the next day the running script starts
+//                                  its dialogue (e.g. PC_pla18 DialogGreeting) with the nearest ship
+//                                  by its own function Dialog() (destroy: then ShipDestroy() of it, as
+//                                  PC_part2): a guest's human holds it after the day (CoopHails)
+//   cheat scriptrun <script> <code>   run a line of script code in the running script's variables, as
+//                                  its human (e.g. PC_pla15 members_status=newarray(5);)
 //   cheat satellite <human>        a satellite into the hold
 //   cheat loot <human>             a stack of 4 protoplasm found on the planet where it is landed
 //   cheat questdays <n>            the open text quest takes n days, as its steps with days do
@@ -2085,6 +2091,86 @@ begin
   TestLogW(WideFormat('  RaisePirateRank(%s): rank %d', [Human.Name, Integer(Human.PirateRank)]));
 end;
 
+// cheat scriptrun: Text has the whole line, Code starts after the script's name.
+procedure RunScriptLine(const Name, Code: string);
+var
+  I: Integer;
+  Script, SavedScript: TScript;
+  SavedOwner: TObject;
+begin
+  Script := nil;
+  for I := 0 to Galaxy.Scripts.Count - 1 do
+    if (Script = nil) and (Pos(LowerCase(Name), LowerCase(string(TScript(Galaxy.Scripts[I]).ScriptFileName))) > 0) then
+      Script := Galaxy.Scripts[I];
+  if Script = nil then
+    raise Exception.CreateFmt('no running script %s', [Name]);
+  SavedScript := CurrentScript;
+  CurrentScript := Script;
+  SavedOwner := EnterScriptOwner(Script);
+  try
+    ExecuteScriptText(WideString(Code), Script.InitCode.LocalVar);
+  finally
+    LeaveScriptOwner(SavedOwner);
+    CurrentScript := SavedScript;
+  end;
+  TestLog('  run in ' + string(Script.ScriptFileName) + ': ' + Code);
+end;
+
+var
+  TalkTestHuman: TPlayer = nil;
+  TalkTestScript, TalkTestDialog: string;
+  TalkTestDestroy: Boolean;
+
+// cheat scripttalk: a script's Dialog() (and ShipDestroy()) in the day, with the script functions.
+procedure StartScriptTalk;
+var
+  I: Integer;
+  Script, SavedScript: TScript;
+  SavedOwner: TObject;
+  Ship: TShip;
+  Args: array[0..2] of TVarEC;
+begin
+  Script := nil;
+  for I := 0 to Galaxy.Scripts.Count - 1 do
+    if (Script = nil) and (Pos(LowerCase(TalkTestScript), LowerCase(string(TScript(Galaxy.Scripts[I]).ScriptFileName))) > 0) then
+      Script := Galaxy.Scripts[I];
+  Ship := nil;
+  if TalkTestHuman.InNormalSpace then
+    Ship := CoopNearestShip(TalkTestHuman, nil, False);
+  if (Script = nil) or (Ship = nil) then
+  begin
+    TestLog('  no script talk: no such script or no ship near');
+    Exit;
+  end;
+  SavedScript := CurrentScript;
+  CurrentScript := Script;
+  SavedOwner := EnterScriptOwner(Script);
+  for I := 0 to 2 do
+    Args[I] := TVarEC.Create(vkInt);
+  try
+    Args[1].AsInteger := Script.InitCode.LocalVar.GetVar(WideString(TalkTestDialog)).AsInteger;
+    FreeAndNil(Args[2]);
+    Args[2] := TVarEC.Create(vkDword);
+    Args[2].AsDword := PtrUInt(Ship);
+    SF_Dialog(Args, nil);
+    TestLogW(WideFormat('  %s: Dialog(%s, ship %d) for %s returned %d', [Script.ScriptFileName, UnicodeString(TalkTestDialog),
+        Ship.Id, TalkTestHuman.Name, Args[0].AsInteger]));
+    if TalkTestDestroy then
+    begin
+      Args[1].Free;
+      Args[1] := TVarEC.Create(vkDword);
+      Args[1].AsDword := PtrUInt(Ship);
+      SF_ShipDestroy(Args[0..1], nil);
+      TestLog(Format('  ShipDestroy: destroyed now %d', [Ord(Ship.DestroyQueued)]));
+    end;
+  finally
+    LeaveScriptOwner(SavedOwner);
+    CurrentScript := SavedScript;
+    for I := 0 to 2 do
+      Args[I].Free;
+  end;
+end;
+
 // cheat scriptarcade: the arcade a script of Human's asks for with the script functions themselves.
 procedure AskScriptArcade(Human: TPlayer; const Name: string);
 var
@@ -3749,6 +3835,17 @@ begin
         else
           raise Exception.Create('cheat hail: money, goods, truce or attack');
         TestLog('  the hail comes in the next day');
+      end
+      else if LowerCase(Words[1]) = 'scriptrun' then
+        RunScriptLine(Words[2], Trim(Copy(Text, Pos(Words[2], Text) + Length(Words[2]), MaxInt)))
+      else if LowerCase(Words[1]) = 'scripttalk' then
+      begin
+        TalkTestHuman := HumanAt(Words[2]);
+        TalkTestScript := Words[3];
+        TalkTestDialog := Words[4];
+        TalkTestDestroy := (Words.Count > 5) and (LowerCase(Words[5]) = 'destroy');
+        CoopTestInDay := StartScriptTalk;
+        TestLog('  the script talks in the next day');
       end
       else if LowerCase(Words[1]) = 'fuel' then
       begin

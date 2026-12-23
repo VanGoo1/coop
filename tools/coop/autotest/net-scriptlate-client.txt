@@ -1,0 +1,30 @@
+# p10-scripttalk, guest A (with net-scriptlate-host.txt): the script's dialogue is open while the turn
+# timer and its grace run out and the day goes on; the answer comes too late, the dialogue opens again.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 1
+wait 3000
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+endturns talk timeout=600
+wait 40000                                 # 20 s, the grace of 10 s, the day
+answeruntil first net:refused == 1         # then a message about it
+endturns talk timeout=120                  # the same dialogue again
+waitfor idle
+wait 1000
+answers
+shot guest-again
+answeruntil first nodialog
+waitfor idle
+set n net:applied
+endturns net:applied > $n + 1 timeout=300
+waitfor idle
+assert hails 1 == 0
+assert net:refused == 1
+assert net:mismatched == 0
+end

@@ -1,0 +1,32 @@
+# p10-scripttalk, on a server: the pirate career's step 5 (PC_part5) by its own code. The state after the
+# Ataman's arcade (quest_state 19) is set, its ship state starts the choice about the Ataman in the
+# day, guest A makes it after the day, the line goes on (20, then 22 once the Ataman is gone). Before
+# p10-scripttalk it stood still here.
+# ./tools/coop/run-net.ps1 -Clients 2 -HostArgs '--coop-server','--coop-players=2' -HostScript tools/coop/autotest/net-scriptchoice-host.txt -ClientScript tools/coop/autotest/net-scriptchoice-client.txt -Client2Script tools/coop/autotest/net-scriptchoice-client2.txt
+waitfor screen=mainmenu timeout=120
+waitfor net:clients == 2 timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300
+click Ok
+waitfor net:acked >= 2 timeout=600
+waitfor planet 1 == 0 && docked 1 == 0 && planet 2 == 0 && docked 2 == 0 timeout=600
+cheat pirateclan 1
+cheat piraterank 1 5
+cheat scriptowner PC_part5 1
+cheat scriptrun PC_part5 tmp_x=0; while(PlanetOwner(StarPlanets(ShipStar(Player()),tmp_x))>=5){tmp_x=tmp_x+1;} quest_planet2=Id(StarPlanets(ShipStar(Player()),tmp_x)); quest_star2=Id(ShipStar(Player()));
+cheat scriptrun PC_part5 quest_planet=quest_planet2; quest_star=Id(StarNearbyStars(ShipStar(Player()),1)); ataman_name='Ataman';
+cheat scriptrun PC_part5 ShipJoin(GroupAtaman,BuyPirate(IdToPlanet(quest_planet2),100)); quest_started=CurTurn(); quest_state=19;
+assert scriptvar:PC_part5.ataman_choice == 0
+waitfor scriptvar:PC_part5.quest_state >= 20 timeout=600   # the guest's choice
+assert scriptvar:PC_part5.ataman_choice == 1
+waitfor scriptvar:PC_part5.quest_state == 22 timeout=300   # the line goes on
+waitfor net:clients == 0 timeout=600
+assert net:rejected == 0
+assert net:refused == 0
+assert net:mismatched == 0
+end

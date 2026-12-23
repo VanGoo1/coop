@@ -1483,3 +1483,16 @@ The player's answers to stage 10's open questions, and the approach chosen with 
 - Items to pick up are part of the orders now. Before, a guest's cargo hook never worked in space.
 - Only guests with standing orders. Single play, hot-seat, a host with a ranger of its own and the
   tests with `--coop-hold-orders` keep films without orders, and the original's break.
+
+## 2026-12-23: A script's own dialogue waits for its guest (p10-scripttalk)
+
+- A dialogue that a script starts in the day comes to a guest after the day's film, as the ships'
+  hails do. The day never waits for it: that would stop every player for one.
+- It pauses the clock by itself with the hail's reason, and the ranger's turn does not end until it is
+  answered. Teammates are named the ranger and the ship, not told what is said; the talk itself is in the
+  journal's "Team" tab once it is over.
+- Unlike a hail it is not lost when a day goes by unanswered: many scripts ask once only, and two story
+  lines (PC_part5, PC_pla15) cannot go on without the answer. It is given up when the ship is gone or in
+  another star.
+- A ship its script destroys right after the talk (PC_part2) lives until the talk is over.
+- Following a teammate's dialogue live stays open (2026-12-08: read-only, later).

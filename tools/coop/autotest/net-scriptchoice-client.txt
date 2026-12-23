@@ -1,0 +1,27 @@
+# p10-scripttalk, guest A (with net-scriptchoice-host.txt): PC_part5's choice about the Ataman opens
+# after the day; the last answer: kill him.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 1
+wait 3000
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+endturns talk && hails 1 == 0 && scriptvar:PC_part5.ataman_choice == 1 timeout=600   # not a chance hail's
+waitfor idle
+wait 1500
+answers
+shot guest-ataman
+answer last
+waitfor nodialog timeout=60
+waitfor idle
+assert scriptvar:PC_part5.quest_state == 20
+endturns scriptvar:PC_part5.quest_state == 22 timeout=300
+waitfor idle
+assert net:refused == 0
+assert net:mismatched == 0
+end

@@ -1,0 +1,19 @@
+# p10-scripttalk under the clock, guest B (with net-scriptclock-host.txt): flies on, sees whom the pause
+# is about, plays on.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+wait 3000
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+endturns net:alerthail >= 1 && net:autopaused == 1 timeout=600
+wait 1500
+shot guest2-paused
+set d day
+endturns day > $d + 4 timeout=600
+assert net:refused == 0
+assert net:mismatched == 0
+end

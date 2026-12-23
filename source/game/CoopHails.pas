@@ -19,6 +19,18 @@ unit CoopHails;
 //   the goods are no longer there): the answer is refused then. Hails not answered when the host
 //   starts the next day are dropped (CoopDropHails): it may hail again.
 // The host's own human and every human in hot-seat still get the talk in the film as before.
+//
+// Script talks (checklist p10-scripttalk): a script starts a dialogue of its own in the day
+// (Dialog(), SF_Dialog) for a guest's human. It waits in the same list, Kind CoopScriptTalk, with
+// the script, the dialogue and the ship; none of the dialogue's code has run on the host then.
+// - The guest's copy opens it after the day as its own script dialogue: the dialogue's code, the
+//   messages and the answers are steps of a ckDialog command (CoopDialogs), repeated by the host.
+//   Starting it takes the talk off the human on both copies (CoopTakeScriptTalk).
+// - A script that asks again every day until it was answered keeps one talk. One that asks only
+//   once would lose it, so an unanswered talk is not dropped with the hails: it waits while the ship
+//   is there to talk with (CoopScriptTalkCheck).
+// - PC_part2 destroys the ship right after its talk: the ship stays until the talk is over
+//   (CoopHoldShipDestroy).
 
 interface
 
@@ -58,6 +70,27 @@ procedure LoadCoopHails(Buffer: TBufEC; Human: TPlayer);
 
 function CoopHailKindName(Kind: Byte): UnicodeString;
 
+const
+  // TCoopHail.Kind of a dialogue a script started (the ships' own hails have their TTalkKind).
+  CoopScriptTalk = 100;
+
+// Host: a script's dialogue for Human, whose copy is a guest's, waits for it after the day.
+procedure CoopDeferScriptTalk(Human: TPlayer; const Script, Dialog: WideString; Ship: TShip);
+
+// Why the waiting dialogue cannot be held ('' when it can); Ship its ship.
+function CoopScriptTalkCheck(Human: TPlayer; const Talk: TCoopHail; out Ship: TShip): UnicodeString;
+
+// Human's dialogue starts (its own copy, then the host's repetition) or is given up: it is taken off
+// the human, and a ship its script destroyed meanwhile goes with the next day.
+procedure CoopTakeScriptTalk(Human: TPlayer; const Script, Dialog: WideString);
+
+// Host: a script destroys Ship. True if a dialogue with it, started this day, waits for a guest: the
+// ship is destroyed once that is over.
+function CoopHoldShipDestroy(Ship: TShip): Boolean;
+
+// The nearest ship of the human's star with no truce with it (a pirate's first), for the test aids.
+function CoopNearestShip(Human: TPlayer; Skip: TShip; PiratesFirst: Boolean): TShip;
+
 // Co-op test aid (autotest "cheat hail <human> <money|goods|truce|attack>"): on the next day the
 // nearest ship of the human's star with no truce with it (a pirate's first) hails it, as TryExtortShip and the joint
 // attack's request do: a money demand for a 30th of the ship's wealth, a truce offer of 100, a
@@ -65,6 +98,8 @@ function CoopHailKindName(Kind: Byte): UnicodeString;
 var
   CoopTestHailHuman: TObject = nil;
   CoopTestHailKind: Integer = -1;
+  // Run once in the next day (autotest "cheat scripttalk").
+  CoopTestInDay: procedure = nil;
 
 procedure CoopRunTestHail;
 
@@ -97,6 +132,7 @@ begin
     Ord(tkGoodsDemand): Result := 'goods demand';
     Ord(tkTruceOffer): Result := 'truce offer';
     Ord(tkAttack): Result := 'joint attack';
+    CoopScriptTalk: Result := 'script dialogue';
   else
     Result := 'hail ' + IntToStr(Kind);
   end;
@@ -255,26 +291,146 @@ begin
   Result := True;
 end;
 
-procedure CoopDropHails;
+procedure RemoveHail(Human: TPlayer; Index: Integer);
 var
   I: Integer;
+begin
+  for I := Index to High(Human.CoopHails) - 1 do
+    Human.CoopHails[I] := Human.CoopHails[I + 1];
+  SetLength(Human.CoopHails, Length(Human.CoopHails) - 1);
+end;
+
+function FindScriptTalk(Human: TPlayer; const Script, Dialog: WideString): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to High(Human.CoopHails) do
+    if (Human.CoopHails[I].Kind = CoopScriptTalk) and (Human.CoopHails[I].Script = Script)
+        and (Human.CoopHails[I].Dialog = Dialog) then
+      Exit(I);
+  Result := -1;
+end;
+
+procedure DestroyTalkShip(const Talk: TCoopHail);
+var
+  Ship: TObject;
+begin
+  if not Talk.DestroyShip then
+    Exit;
+  Ship := Galaxy.IdToShip(Talk.ShipId, False);
+  if Ship is TShip then
+    TShip(Ship).DestroyQueued := True;
+end;
+
+procedure CoopDeferScriptTalk(Human: TPlayer; const Script, Dialog: WideString; Ship: TShip);
+var
+  I: Integer;
+begin
+  I := FindScriptTalk(Human, Script, Dialog);
+  if I < 0 then
+  begin
+    I := Length(Human.CoopHails);
+    SetLength(Human.CoopHails, I + 1);
+  end
+  else if Human.CoopHails[I].ShipId <> Ship.Id then
+    DestroyTalkShip(Human.CoopHails[I]);
+  Human.CoopHails[I].Kind := CoopScriptTalk;
+  Human.CoopHails[I].ShipId := Ship.Id;
+  Human.CoopHails[I].TargetId := 0;
+  Human.CoopHails[I].Amount := 0;
+  Human.CoopHails[I].Day := Galaxy.CurrentTurn;
+  Human.CoopHails[I].Script := Script;
+  Human.CoopHails[I].Dialog := Dialog;
+  Human.CoopHails[I].DestroyShip := False;
+  LogGameMessage(gllInfo, 'net', WideFormat('Day %d: dialogue %s of %s with %s waits for %s after the day', [
+      Galaxy.CurrentTurn, Dialog, Script, Ship.GetFullName(' '), Human.Name]));
+end;
+
+function CoopScriptTalkCheck(Human: TPlayer; const Talk: TCoopHail; out Ship: TShip): UnicodeString;
+var
+  Found: TObject;
+begin
+  Result := '';
+  Ship := nil;
+  Found := Galaxy.IdToShip(Talk.ShipId, False);
+  if not (Found is TShip) then
+    Exit('the ship is gone');
+  Ship := TShip(Found);
+  if Human.CoopEnded or (Human.CapsuleDay <> 0) then
+    Result := 'the ranger is out of the game or in its capsule'
+  else if not Human.InNormalSpace or (Human.CurrentStar = nil) then
+    Result := 'the ranger is not in a star''s space'
+  else if Ship.CurrentStar <> Human.CurrentStar then
+    Result := 'the ship is not in the ranger''s star';
+end;
+
+procedure CoopTakeScriptTalk(Human: TPlayer; const Script, Dialog: WideString);
+var
+  I: Integer;
+begin
+  I := FindScriptTalk(Human, Script, Dialog);
+  if I < 0 then
+    Exit;
+  DestroyTalkShip(Human.CoopHails[I]);
+  RemoveHail(Human, I);
+end;
+
+function CoopHoldShipDestroy(Ship: TShip): Boolean;
+var
+  I, J: Integer;
   Human: TPlayer;
+begin
+  Result := False;
+  if (Galaxy = nil) or not CoopNetworkHost then
+    Exit;
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+  begin
+    Human := TPlayer(Galaxy.HumanPlayers[I]);
+    for J := 0 to High(Human.CoopHails) do
+      if (Human.CoopHails[J].Kind = CoopScriptTalk) and (Human.CoopHails[J].ShipId = Ship.Id)
+          and (Human.CoopHails[J].Day = Galaxy.CurrentTurn) then
+      begin
+        Human.CoopHails[J].DestroyShip := True;
+        Result := True;
+      end;
+  end;
+end;
+
+procedure CoopDropHails;
+var
+  I, J, Dropped: Integer;
+  Human: TPlayer;
+  Ship: TShip;
+  Reason: UnicodeString;
 begin
   if Galaxy = nil then
     Exit;
   for I := 0 to Galaxy.HumanPlayers.Count - 1 do
   begin
     Human := TPlayer(Galaxy.HumanPlayers[I]);
-    if Length(Human.CoopHails) > 0 then
+    Dropped := 0;
+    for J := High(Human.CoopHails) downto 0 do
     begin
-      LogGameMessage(gllInfo, 'net', WideFormat('%d hails to %s not answered before day %d', [
-          Length(Human.CoopHails), Human.Name, Galaxy.CurrentTurn]));
-      SetLength(Human.CoopHails, 0);
+      if Human.CoopHails[J].Kind = CoopScriptTalk then
+      begin
+        Reason := CoopScriptTalkCheck(Human, Human.CoopHails[J], Ship);
+        if Reason = '' then
+          Continue;
+        LogGameMessage(gllInfo, 'net', WideFormat('Dialogue %s of %s with %s given up: %s', [
+            Human.CoopHails[J].Dialog, Human.CoopHails[J].Script, Human.Name, Reason]));
+        DestroyTalkShip(Human.CoopHails[J]);
+      end
+      else
+        Inc(Dropped);
+      RemoveHail(Human, J);
     end;
+    if Dropped > 0 then
+      LogGameMessage(gllInfo, 'net', WideFormat('%d hails to %s not answered before day %d', [
+          Dropped, Human.Name, Galaxy.CurrentTurn]));
   end;
 end;
 
-function NearestShip(Human: TPlayer; Skip: TShip; PiratesFirst: Boolean): TShip;
+function CoopNearestShip(Human: TPlayer; Skip: TShip; PiratesFirst: Boolean): TShip;
 var
   I: Integer;
   Ship: TShip;
@@ -309,7 +465,14 @@ var
   Ship, Target: TShip;
   Response: WideString;
   Accepted: Boolean;
+  InDay: procedure;
 begin
+  if Assigned(CoopTestInDay) then
+  begin
+    InDay := CoopTestInDay;
+    CoopTestInDay := nil;
+    InDay();
+  end;
   if (CoopTestHailHuman = nil) or (CoopTestHailKind < 0) then
     Exit;
   Human := TPlayer(CoopTestHailHuman);
@@ -319,7 +482,7 @@ begin
     LogGameMessage(gllInfo, 'test', WideFormat('[test] no hail: %s is not in a star''s space', [Human.Name]));
     Exit;
   end;
-  Ship := NearestShip(Human, nil, CoopTestHailKind in [Ord(tkMoneyDemand), Ord(tkGoodsDemand)]);
+  Ship := CoopNearestShip(Human, nil, CoopTestHailKind in [Ord(tkMoneyDemand), Ord(tkGoodsDemand)]);
   if Ship = nil then
   begin
     LogGameMessage(gllInfo, 'test', WideFormat('[test] no hail: no ship near %s', [Human.Name]));
@@ -340,7 +503,7 @@ begin
       end;
     Ord(tkAttack):
       begin
-        Target := NearestShip(Human, Ship, False);
+        Target := CoopNearestShip(Human, Ship, False);
         if Target = nil then
         begin
           LogGameMessage(gllInfo, 'test', WideFormat('[test] no hail: no second ship near %s', [Human.Name]));
@@ -367,6 +530,12 @@ begin
       Buffer.AddDWord(TargetId);
       Buffer.AddInt32(Amount);
       Buffer.AddInt32(Day);
+      if Kind = CoopScriptTalk then
+      begin
+        Buffer.AddWideStringZ(Script);
+        Buffer.AddWideStringZ(Dialog);
+        Buffer.AddBoolean(DestroyShip);
+      end;
     end;
 end;
 
@@ -383,6 +552,15 @@ begin
       TargetId := Buffer.GetUInt32;
       Amount := Buffer.GetInt32;
       Day := Buffer.GetInt32;
+      Script := '';
+      Dialog := '';
+      DestroyShip := False;
+      if Kind = CoopScriptTalk then
+      begin
+        Script := Buffer.ReadWideString;
+        Dialog := Buffer.ReadWideString;
+        DestroyShip := Buffer.GetBoolean;
+      end;
     end;
 end;
 
