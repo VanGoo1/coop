@@ -1134,7 +1134,10 @@ begin
     FindControlByPath('StarFieldM').SetActive(Wind >= 1);
     if ResumeMode = smrTurnFilm then
     begin
-      SelectMusic;
+      // p12-music-flip: the map opens again for each day of a network game; the music of space, or of its
+      // battle, plays on (single play goes from film to film without opening it).
+      if not MusicManager.PlaysAnyOf(['StarMap', 'Battle', 'Destroyer']) then
+        SelectMusic;
       RebuildPartnerButtons;
       StartTurnFilm;
     end
@@ -10006,7 +10009,13 @@ begin
   end;
   if MusicInSpaceEnabled then
   begin
-    if (GetPlayer.GetHull.CapitalShip = 1) and (RandomIntRange(0, 100) < 20) then
+    // The battle's track ended in the battle: another one of it, not a day's worth of the space's first.
+    if CoopClockRuns and (Mode = smmTurnFilm) and SecondaryFilm.PlayerCombatRecorded and not DoNotChangeMusicInBattle then
+    begin
+      StarMapScreen.BattleMusicSelected := False;
+      MusicManager.PlayCategory('Battle');
+    end
+    else if (GetPlayer.GetHull.CapitalShip = 1) and (RandomIntRange(0, 100) < 20) then
     begin
       StarMapScreen.BattleMusicSelected := True;
       MusicManager.PlayCategory('Destroyer');

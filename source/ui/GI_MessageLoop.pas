@@ -3137,6 +3137,10 @@ end;
 
 procedure TMessageLoopGI.SelectMusic;
 begin
+  // p12-music-pause: a track ended while a dialog or a message is open over a screen: that screen
+  // chooses the next one (the original stayed silent until the dialog closed).
+  if (ParentLoop <> nil) and (ParentLoop <> Self) then
+    ParentLoop.SelectMusic;
 end;
 
 function TMessageLoopGI.ScheduleCallbackTimer(

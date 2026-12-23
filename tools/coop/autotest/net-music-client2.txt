@@ -1,0 +1,9 @@
+# p12-music, guest B (human 2): stays on its station until A has left.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 2
+waitfor net:behind >= 8 timeout=600         # it stays on its day (p10-screens)
+wait 25000
+assert net:mismatched == 0
+end

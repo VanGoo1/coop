@@ -472,6 +472,14 @@ started with `--coop-inplace-day` applies days without `fGameLoad`.
   N applies` lines): hangar `theo-inside`, star map `starflight` on days 302-304, the uninhabited
   planet's `cosmic` after the landing film, kept on the next days. Network autotests run with
   music off otherwise (`music=False` in their profiles).
+- What was wrong with it all the same (2026-12-24, p12-music): the star map opens anew each day, so
+  its `SelectMusic` ran each day. After a fight it asked for 'StarMap' while 'Battle' faded in and
+  back; `PlayCategory` compared the wanted category with the track that was fading out, not with the
+  one queued behind it, and with no other track in the category took one of 'All' (any place's music).
+  A dialog (a pause, the wait) is a loop of its own whose `SelectMusic` did nothing, so a track that
+  ended under it was followed by silence. Now: `TMusicControl.PlaysAnyOf`, `WantedCategory`,
+  `ComingFileName`; the base loop's `SelectMusic` asks its parent. Test `net-music`: 10 days beside
+  pirates, one new track.
 - The 4-player soak with in place by default (run `20261220-135229-net`, with `-Fast`, days
   301-405, PASSED): every client 104-105 days in place, 1-2 of them through the short load screen
   (249 images on day 302, 29-30 on hyperspace arrivals), 107 of 107 fingerprints matched, a day

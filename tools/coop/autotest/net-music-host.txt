@@ -1,0 +1,16 @@
+# p12-music, server side: guest A listens (net-music-client.txt), guest B is docked.
+# run-net.ps1 -StandingOrders -ClientSound -Clients 2 -HostArgs '--coop-server','--coop-no-auto-pause','--coop-players=2','--coop-test-pirates' -HostScript tools/coop/autotest/net-music-host.txt -ClientScript tools/coop/autotest/net-music-client.txt -Client2Script tools/coop/autotest/net-music-client2.txt
+waitfor screen=mainmenu timeout=120
+waitfor net:clients == 2 timeout=120
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300
+click Ok
+waitfor net:clients == 0 timeout=900
+assert net:mismatched == 0
+assert net:rejected == 0
+end

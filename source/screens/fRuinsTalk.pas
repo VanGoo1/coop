@@ -1455,6 +1455,9 @@ begin
     Exit;
   if GetPlayer.DockedTo.TypeId in [rstRangerCenter..rstCustomStation] then
   begin
+    // Co-op (p12-music-flip): the station opens again on each new day; its capital ship's music plays on.
+    if CoopIsNetworkClient and MusicManager.PlaysAnyOf(['Destroyer']) then
+      Exit;
     if (GetPlayer.GetHull.CapitalShip = 1) and (RandomIntRange(0, 100) < 40) then
     begin
       StarMapScreen.BattleMusicSelected := True;

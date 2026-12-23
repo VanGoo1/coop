@@ -1555,3 +1555,11 @@ Revisit if the live test shows the debug build too slow, or logs too few to expl
 - A dialogue's script is looked for by its name and its human when the answer comes from an older day
   (p12-dialog-script). If it has ended since, the answer is skipped with a line in the log, not refused:
   there is nobody left to hear it, and the player can do nothing about it.
+
+## 2026-12-24: Music goes on across days (p12-music)
+
+- A new day in space keeps the music that plays, also a battle's: it changes when the place changes, when
+  a fight begins or when a track ends. A battle's track that ends while the fight goes on is followed by
+  another battle track.
+- A category with one track repeats it instead of the original's fall-back to any track of the game: that
+  is how a race's planet theme got into space.

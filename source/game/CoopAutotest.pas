@@ -98,6 +98,7 @@ unit CoopAutotest;
 //   cheat today <day>              the galaxy's day becomes this one, nothing in between happens
 //   cheat dominate <human>         the Klissans take its star's inhabited planets (no ships; the
 //                                  star's next day gives them back)
+//   cheat musicend                 the music's track fades out, as at its end (p12-music)
 //   cheat hail <human> <money|goods|truce|attack>   in the next day the nearest ship of its star
 //                                  (a pirate first) hails it (CoopHails): a network guest's human
 //                                  answers after the day
@@ -2640,6 +2641,20 @@ begin
       Exit(0);
     Exit(PodCount);
   end;
+  // Tracks chosen so far, and the place of the last one: 1 space, 2 a battle there, 3 a planet or a
+  // station (p12-music; -ClientSound).
+  if Word = 'musicchanges' then
+    Exit(MusicManager.Changes);
+  if Word = 'musicplace' then
+  begin
+    if MusicManager.ComingFileName = '' then
+      Exit(0);
+    if (MusicManager.WantedCategory = 'StarMap') or (MusicManager.WantedCategory = 'Destroyer') then
+      Exit(1);
+    if MusicManager.WantedCategory = 'Battle' then
+      Exit(2);
+    Exit(3);
+  end;
   // The saves in the open save list.
   if Word = 'saves' then
   begin
@@ -3934,6 +3949,8 @@ begin
         RunScriptLine(Words[2], Trim(Copy(Text, Pos(Words[2], Text) + Length(Words[2]), MaxInt)))
       else if LowerCase(Words[1]) = 'scriptend' then
         EndHumanScript(Words[2], HumanAt(Words[3]))
+      else if LowerCase(Words[1]) = 'musicend' then
+        MusicManager.RequestFadeOut
       else if LowerCase(Words[1]) = 'scripttalk' then
       begin
         TalkTestHuman := HumanAt(Words[2]);

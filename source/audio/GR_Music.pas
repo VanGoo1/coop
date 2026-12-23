@@ -23,6 +23,8 @@ type
     DeferredPlayback: Boolean;
     RequestedFileName: WideString;
     ImmediateStop: Boolean;
+    // It was told to fade out, or fades out at its end: what is chosen now plays after it.
+    Fading: Boolean;
     Buffer: TSoundBuffer;
     DecodeLock: TCriticalSection;
     Stream: TFileStreamEC;
@@ -45,12 +47,20 @@ type
     Gap3C: array[0..3] of Byte;
     CurrentFileName: WideString;
     CategoryOverride: WideString;
+    // What was chosen last ('' once faded out with nothing after it), and how many times a new track was
+    // (p12-music; read by the network tests).
+    WantedCategory: WideString;
+    Changes: Integer;
     procedure Execute; override;
     constructor Create;
     destructor Destroy; override;
     procedure Clear;
     procedure PlayFile(const FileName: WideString);
     procedure PlayCategory(const Category: WideString);
+    // The track that plays, or is about to after the one that fades out; '' if none.
+    function ComingFileName: WideString;
+    // It was chosen from one of these categories: the place has not changed, it plays on.
+    function PlaysAnyOf(const Categories: array of WideString): Boolean;
     procedure RequestFadeOut;
     procedure StopImmediately;
     function HasSelectedMusic: Boolean;
@@ -114,6 +124,7 @@ end;
 procedure TMusicUnit.Clear;
 begin
   ImmediateStop := False;
+  Fading := False;
   if Decoder <> nil then
     Decoder.CloseStream;
   if Buffer <> nil then
@@ -228,7 +239,10 @@ begin
           Ended := not Buffer.WriteStream(Chunk, Decoder);
           if Stream.EndOfFile then
             if Stream.FillAvailable + Stream.ReadAvailable <= MusicEndFadeThresholdBytes then
+            begin
+              Fading := True;
               RequestStop;
+            end;
           Chunk := Buffer.WaitForChunk;
           if Chunk < 0 then
             Break;
@@ -378,9 +392,13 @@ begin
       Queued.WaitForIdle(INFINITE);
     end;
     Queued.LoadFile(FileName, True);
-    LogGameMessage(gllDebug, 'audio', 'Queued music playback: ' + FileName);
+    Inc(Changes);
+    LogGameMessage(gllInfo, 'audio', WideFormat('Music %d: %s (%s)', [Changes, FileName, WantedCategory]));
     if Current.IsRunning then
-      Current.RequestStop
+    begin
+      Current.Fading := True;
+      Current.RequestStop;
+    end
     else
       SetGameEvent(CompletionEvent);
   finally
@@ -391,23 +409,32 @@ end;
 procedure TMusicControl.PlayCategory(const Category: WideString);
 var
   Attempts: Integer;
-  Chosen: WideString;
+  Chosen, Coming: WideString;
 begin
   if MusicEnabled then
   begin
     ControlLock.Enter;
     try
+      WantedCategory := Category;
+      // p12-music-place: compared with the track that is coming, not with the one that fades out before
+      // it. The original compared the latter, so a place left and entered again within that second kept
+      // the other place's music.
+      Coming := ComingFileName;
       if CategoryOverride = '' then
       begin
-        Chosen := ChooseMusicFile(Category, Current.GetFileName);
-        if (Chosen <> '') and (Chosen = CurrentFileName) then
-          Chosen := ChooseMusicFile('All', Current.GetFileName);
+        // The original took any track of the game ('All') instead of the last one played: a planet's
+        // theme in space. Another one of the same category here; the last one again if it has no other.
+        Attempts := 0;
+        repeat
+          Chosen := ChooseMusicFile(Category, Coming);
+          Inc(Attempts);
+        until (Attempts > 20) or (Chosen = '') or (Chosen <> CurrentFileName);
       end
       else
       begin
         Attempts := 0;
         repeat
-          Chosen := ChooseMusicFile(CategoryOverride, Current.GetFileName);
+          Chosen := ChooseMusicFile(CategoryOverride, Coming);
           Inc(Attempts);
           if Attempts > 20 then
             Break;
@@ -421,10 +448,47 @@ begin
   end;
 end;
 
+function TMusicControl.ComingFileName: WideString;
+begin
+  Result := '';
+  if not MusicEnabled then
+    Exit;
+  ControlLock.Enter;
+  try
+    if Queued.IsRunning then
+      Result := Queued.GetFileName;
+    if (Result = '') and Current.IsRunning and not Current.Fading then
+      Result := Current.GetFileName;
+  finally
+    ControlLock.Leave;
+  end;
+end;
+
+function TMusicControl.PlaysAnyOf(const Categories: array of WideString): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 0 to High(Categories) do
+    if WantedCategory = Categories[I] then
+      Exit(ComingFileName <> '');
+end;
+
 procedure TMusicControl.RequestFadeOut;
 begin
-  if MusicEnabled and Current.IsRunning then
-    Current.RequestStop;
+  if not MusicEnabled then
+    Exit;
+  ControlLock.Enter;
+  try
+    WantedCategory := '';
+    if Current.IsRunning then
+    begin
+      Current.Fading := True;
+      Current.RequestStop;
+    end;
+  finally
+    ControlLock.Leave;
+  end;
 end;
 
 procedure TMusicControl.StopImmediately;

@@ -1,0 +1,53 @@
+# p12-music, guest A (human 1), with its music on (-ClientSound; the hidden copy's sound driver is a dummy):
+# a planet's or station's music there, the space's in space, among hostile pirates; the days go by
+# with no new track for each of them; a track that ends in a pause or under a dialog is followed by
+# another one of the place.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+assert human == 1
+waitfor musicplace == 3 timeout=30
+click PR_Goods
+waitfor screen=goodsshop
+waitfor idle
+click Tov0
+waitfor dialog
+wait 3000
+set c musicchanges
+cheat musicend
+waitfor musicchanges > $c timeout=20         # under the dialog
+assert musicplace == 3
+key ESC
+waitfor nodialog
+waitfor idle
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor idle
+waitfor musicplace <= 2 timeout=20
+assert musicplace >= 1
+click CoopSpeed5
+click PM_EndTurn
+waitfor net:filmsdone >= 2 timeout=120
+set c musicchanges
+set f net:filmsdone + 10
+waitfor net:filmsdone >= $f timeout=300
+assert musicchanges <= $c + 2                # at most the battle's, and a track's end
+assert musicplace >= 1
+assert musicplace <= 2
+waitfor net:filmstep >= 20 timeout=60
+key SPACE
+waitfor net:paused == 1 timeout=10
+wait 2000
+set c musicchanges
+cheat musicend
+waitfor musicchanges > $c timeout=20         # in the pause
+assert musicplace >= 1
+assert musicplace <= 2
+assert net:paused == 1
+key SPACE
+waitfor net:paused == 0 timeout=10
+assert net:mismatched == 0
+end
