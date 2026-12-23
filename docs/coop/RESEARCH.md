@@ -237,6 +237,13 @@ saw the new position without the flight animation. Quitting on the host left
 the guest on the star map unable to advance. These are player observations.
 The order and snapshot sequence for the repeated take-off was not captured.
 
+The main menu's entries are GI pictures of 316x45 with their words drawn in
+(`Bm.FormMain2.2But<New|Load|Settings|Records|About|Exit><N|A|D>`, `Bm.FormMain3.2ButAch*`: at rest,
+under the mouse, pressed); the game has no font like them. The plate is half transparent, a letter
+and its outline opaque. `CoopMenuArt.pas` puts "СЕТЕВАЯ ИГРА" / "LAN GAME" together from their
+letters when the menu opens, and falls back to plain text if the pictures are not the known ones.
+A decoded GI is BGRA. The entries go down by half a step (25) for it. Test: `autotest/menu-entry.txt`.
+
 The main menu's LAN game entry opens `fCoopLobby`. A host opens 2–4 places on port 47100.
 A guest enters the host's IPv4 address or Windows computer name, chooses a numbered place,
 name, race and career, and joins. Once every place is filled, the host can open the original

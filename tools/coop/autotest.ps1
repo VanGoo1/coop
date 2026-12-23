@@ -4,7 +4,7 @@
 Run a co-op autotest script (source/game/CoopAutotest.pas) against the real UI, without the
 real mouse, keyboard or a visible window.
 .DESCRIPTION
-The game runs with its own profile in a new run folder, windowed 1024x768. By default SDL
+The game runs with its own profile in a new run folder, windowed 1024x768 (-VideoMode '1920,1080': another size). By default SDL
 uses the dummy video and audio drivers and the software renderer, so nothing appears on
 screen and the user's mouse and keyboard are never touched; -Visible shows the window
 (input still comes only from the script). Screenshots from the script's "shot" commands
@@ -16,7 +16,8 @@ Documents\SpaceRangersHD is not used.
 ./tools/coop/autotest.ps1 -Script tools/coop/autotest/separate.txt -GameArgs '--coop-players=2'
 #>
 param([Parameter(Mandatory = $true)][string]$Script, [string]$Load = '', [string[]]$GameArgs = @(),
-      [switch]$Visible, [int]$TimeoutSeconds = 900, [string]$Language = 'russian')
+      [switch]$Visible, [int]$TimeoutSeconds = 900, [string]$Language = 'russian',
+      [string]$VideoMode = '1024,768')
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
 $exe = Join-Path $Coop '.local\win64-x86_64\debug\bin\Rangers.exe'
@@ -29,7 +30,7 @@ Copy-Item $Script (Join-Path $run 'script.txt')
 $cfg = [System.IO.File]::ReadAllText((Join-Path $Game 'CFG.TXT'))
 # MultiThread=True: the game's threads are not pinned to CPU 0 (the original's default). Without
 # CurrentVersion the game takes the profile for a first run and resets MultiThread to False.
-$cfg = $cfg.Replace('Window=False', 'Window=True').Replace('VideoMode=0,0', 'VideoMode=1024,768').Replace('MultiThread=False', 'MultiThread=True')
+$cfg = $cfg.Replace('Window=False', 'Window=True').Replace('VideoMode=0,0', "VideoMode=$VideoMode").Replace('MultiThread=False', 'MultiThread=True')
 if ($cfg -notmatch '(?m)^CurrentVersion=') { $cfg = $cfg.TrimEnd() + "`r`nCurrentVersion=2.1.2500`r`n" }
 [System.IO.File]::WriteAllText((Join-Path $profileDir 'CFG.TXT'), $cfg)
 $userBefore = Test-Path $UserDir

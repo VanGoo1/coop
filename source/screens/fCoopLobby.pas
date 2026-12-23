@@ -21,7 +21,7 @@ function CoopLobbyTakesSave(const FileName: WideString): Boolean;
 implementation
 
 uses
-  Classes, SysUtils, Types, aConst, aGalaxyStruct, CoopServerLaunch, CoopSession, GameDiagnostics,
+  Classes, SysUtils, Types, aConst, aGalaxyStruct, CoopMenuArt, CoopServerLaunch, CoopSession, GameDiagnostics,
   GameInput, Globals, GlobalsV, GR_Main, GI_Main, GI_MessageBox, GI_Window, GI_GraphButton, GI_Label,
   GI_Edit, fCoopRoom;
 
@@ -105,19 +105,37 @@ begin
   Result.UpCallback := OnClick;
 end;
 
+// The entry is the menu's first, above "New game". The game's entries go half a step down, so that
+// the column keeps its middle (the circle's) and stays clear of the game's title.
 procedure AddCoopMenuButton(Parent: TMessageLoopGI; OnClick: TObjectNotifyEventGI);
+const
+  Entries: array[0..6] of WideString = ('New', 'Load', 'Settings', 'Score', 'Achievements', 'About', 'Exit');
 var
-  NewButton: TObjectGI;
+  First, Entry: TObjectGI;
   Button: TGraphButtonGI;
+  Name: WideString;
+  Step: Integer;
 begin
-  NewButton := Parent.GetByName('New');
-  Button := TextButton(NewButton.Parent, 'CoopLobby', WideUpperCase(LocalizedText('Coop.Lobby')),
-      NewButton.LocalPosition.X, NewButton.LocalPosition.Y - 31, NewButton.ClientSize.X, OnClick);
-  Button.SetDepth(NewButton.Depth - 1);
-  Button.SetCaptionFontName(SmoothHugeFontName);
-  Button.SetCaptionColor(CurrentPixelFormat.PackRgbBytes(255, 221, 146));
-  Button.CaptionColors[1] := CurrentPixelFormat.PackRgbBytes(255, 255, 211);
-  Button.SetCaptionShadowOffset(2);
+  First := Parent.GetByName('New');
+  Step := Parent.GetByName('Load').LocalPosition.Y - First.LocalPosition.Y;
+  for Name in Entries do
+  begin
+    Entry := Parent.GetByName(Name);
+    Entry.SetPosition(Classes.Point(Entry.LocalPosition.X, Entry.LocalPosition.Y + Step div 2));
+  end;
+  Button := TextButton(First.Parent, 'CoopLobby', '', First.LocalPosition.X, First.LocalPosition.Y - Step,
+      First.ClientSize.X, OnClick);
+  Button.SetDepth(First.Depth);
+  Button.SetSize(First.ClientSize);
+  if not MakeCoopMenuPictures(Parent, Button) then
+  begin
+    Button.SetCaptionFontName(SmoothHugeFontName);
+    Button.SetCaption(WideUpperCase(LocalizedText('Coop.Lobby')));
+    Button.SetCaptionColor(CurrentPixelFormat.PackRgbBytes(255, 221, 146));
+    Button.CaptionColors[1] := CurrentPixelFormat.PackRgbBytes(255, 255, 211);
+    Button.SetCaptionShadowOffset(2);
+  end;
+  Button.UpdateStateVisuals;
 end;
 
 procedure TCoopLobby.OnOpen;

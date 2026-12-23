@@ -1,0 +1,19 @@
+# The main menu's "LAN game" entry: drawn like the game's own entries, lights up under the
+# mouse, opens the lobby.
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/menu-entry.txt [-Language english]
+waitfor screen=mainmenu timeout=120
+waitfor idle
+wait 1500
+move 10 10
+shot menu
+# The mouse over it, then over New game, to compare.
+move 768 270
+wait 500
+shot lit
+move 768 325
+wait 500
+shot litnew
+click CoopLobby
+wait 1500
+shot lobby
+end
