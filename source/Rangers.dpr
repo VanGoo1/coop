@@ -569,7 +569,11 @@ begin
     else if ParseCoopSessionArgument(ParamStr(ArgumentIndex)) then
     begin
       // Co-op network (checklists p3-tcp, p3-snapshot): --coop-host[=port], --coop-join=address[:port].
-      LogGameMessage(gllInfo, 'startup', 'Co-op network argument: ' + ParamStr(ArgumentIndex));
+      // The administrator's key stays out of the log: players send their logs around.
+      if Copy(ParamStr(ArgumentIndex), 1, 17) = '--coop-admin-key=' then
+        LogGameMessage(gllInfo, 'startup', 'Co-op network argument: --coop-admin-key=<key>')
+      else
+        LogGameMessage(gllInfo, 'startup', 'Co-op network argument: ' + ParamStr(ArgumentIndex));
       // A server (p8-autopilot) has no window and no sound.
       if CoopServerMode then
         GameHeadless := True;

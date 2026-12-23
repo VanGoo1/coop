@@ -41,6 +41,7 @@ the server and the clients ended, its result does not count. -StandInScript give
 rangers-fpc-crashed.log, printed as "client-crashed".
 -ClientSound gives the (first) client the sound and mutes the host instead: for playtests in which
 you play the client's planetary battle (net-manual-*.txt, with -Visible).
+-Exe runs another Rangers.exe than this repository's build: an unpacked package's (package.ps1).
 -StandingOrders (p10-standing): the guests keep their orders, and their turn in space ends by
 itself after each film, as in a real game. Without it every copy gets --coop-hold-orders: the
 scripted tests that give orders on the star map between films keep the old way.
@@ -50,11 +51,12 @@ scripted tests that give orders on the star map between films keep the old way.
 ./tools/coop/run-net.ps1 -Interactive -HostArgs '--coop-players=2'   # play the host, watch the client
 #>
 param([string]$HostScript = '', [string]$ClientScript = '', [string]$Client2Script = '', [string]$RestartScript = '', [string]$StandInScript = '', [string[]]$HostArgs = @(), [string[]]$ClientArgs = @(), [string[]]$Client2Args = @(),
-      [string]$Load = '', [int]$Port = 47100, [switch]$Visible, [switch]$Interactive, [switch]$Client32, [switch]$Lobby, [switch]$LaunchServer, [switch]$Server, [switch]$Fast, [int]$Clients = 1, [switch]$ClientSound, [switch]$StandingOrders,
+      [string]$Load = '', [string]$Exe = '', [int]$Port = 47100, [switch]$Visible, [switch]$Interactive, [switch]$Client32, [switch]$Lobby, [switch]$LaunchServer, [switch]$Server, [switch]$Fast, [int]$Clients = 1, [switch]$ClientSound, [switch]$StandingOrders,
       [int]$TimeoutSeconds = 900, [string]$Language = 'russian', [int]$Width = 1024, [int]$Height = 768)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
 $exe64 = Join-Path $Coop '.local\win64-x86_64\debug\bin\Rangers.exe'
+if ($Exe) { $exe64 = (Resolve-Path $Exe).Path }
 $exe32 = Join-Path $Coop '.local\win32-i386\debug\bin\Rangers.exe'
 $clientExe = if ($Client32) { $exe32 } else { $exe64 }
 foreach ($e in @($exe64, $clientExe)) { if (-not (Test-Path $e)) { throw "Not built: $e" } }

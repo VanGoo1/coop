@@ -219,7 +219,7 @@ Scripts are in `tools/coop/autotest/` (UTF-8).
 
 ### LAN lobby (2026-11-25, checklist `p3-lobby`)
 
-The Windows x64 manual-test archive in the workspace is
+(Outdated: see "Package and logs for the live test" for the package of today.) The Windows x64 manual-test archive in the workspace is
 `artifacts/SRHD-Coop-Win64-LAN-2026-11-26.zip`. Extract it into a writable
 folder on each PC. `PlayCoop.exe` takes the data directory from the original
 `Rangers.exe` selected in a Windows file dialog and remembers it in `game-path.txt`.
@@ -4626,6 +4626,41 @@ human, and `ScriptUiMuted` leaves out the call of a script that runs for a human
 - Tests on a server: `net-scripttalk` (both guests, active or not, a destroyed ship), `net-scriptchoice`
   (PC_part5's own code to the Ataman's choice and on to state 22), `net-scriptlate` (a late answer).
   PC_part2's, PC_pla09's, MS_Begin's and PC_fem_rangers' own talks were not played.
+
+### Package and logs for the live test (2026-12-23)
+
+`tools/coop/package.ps1` builds one zip (`artifacts/SRHD-Coop-Win64-<date>-<revision>.zip`, 15 MB):
+the program of the 64-bit debug build (the one all network tests run; its line numbers are in the
+backtraces), all DLLs, `robot_host.exe` (the zip of 2026-11-26 had none, so its battles ended at
+once), `PlayCoop.exe`, `CollectLogs.exe`, `build.txt`, licences, instructions. It refuses a changed
+working tree unless told otherwise. `run-net.ps1 -Exe <package>\bin\Rangers.exe` runs a network
+test on an unpacked package. The zips stay in `artifacts`: a memory dump is read with the very
+program that wrote it.
+
+What a player's PC keeps, all under the package's `Profile`:
+- `rangers-fpc.log` and `.1` ... `.9` (was 3): one a start, at most 4 MiB each. The first lines name
+  the revision, the mods and the PC; the last is "Session ended" unless the game crashed.
+- `CoopServer\rangers-fpc.log*`: the same of the server this player's lobby started.
+- `robot_host.log`, `.1`: the last two planetary battles (one until now: a crashed battle played
+  again lost its log).
+The administrator's key no longer goes to the server's log.
+
+`CollectLogs.exe` (`LogCollector.cs`, for the launcher to call too) zips them with `CFG.TXT`,
+`newgame.txt`, the three newest saves of the game and of the server, and:
+- Windows' Application log, events 1000 (crash) and 1002 (hang) of the last 14 days whose fields
+  name a program of the package: crashes that leave no exception in the log. No rights needed.
+- a minidump (~100 KB: stacks, threads, no heap) of every copy still running. For a hang:
+  `lldb -o "target create --core x.dmp Rangers.exe" -o "bt all"` gives the Pascal stack with files
+  and lines (checked on the packaged program in its main menu).
+- `summary.txt`: per log the build, mods, how it ended, its warnings and errors.
+Left out: `server.pid` (the key) and `coopid.txt` (the player's id).
+
+A new profile is taken for a first run, which sets `MultiThread=False`: the game then keeps to
+processor 0, and a player's game and its server would share it. `PlayCoop.exe` writes the first
+`CFG.TXT` from the game's own with `MultiThread=True` and `CurrentVersion`.
+
+The Application log also shows the compiler (`ppcx64.exe`) crashing now and then on this PC: a build
+that ends with no error of its own is to be run again.
 
 ## 6. Open questions
 

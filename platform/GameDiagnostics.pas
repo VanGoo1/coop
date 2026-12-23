@@ -89,6 +89,8 @@ uses
 const
   LogFileName = 'rangers-fpc.log';
   MaxLogFileBytes = 4 * 1024 * 1024;
+  // Every start of the game takes one: an evening of play must not lose its first crash.
+  KeptLogFiles = 9;
   MaxLogRecordBytes = 128 * 1024;
   MaxSessionHeaderBytes = 64 * 1024;
   RecordTruncated = ' [record truncated at 128 KiB]';
@@ -390,7 +392,7 @@ var
   I: Integer;
   OldPath, NewPath: UnicodeString;
 begin
-  for I := 3 downto 1 do
+  for I := KeptLogFiles downto 1 do
   begin
     if I = 1 then
       OldPath := Path

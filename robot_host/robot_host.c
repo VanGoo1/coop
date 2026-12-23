@@ -961,7 +961,13 @@ static const wchar_t *arg_value(int argc, wchar_t **argv, const wchar_t *name)
 static int run_link(int argc, wchar_t **argv)
 {
     const wchar_t *logPath = arg_value(argc, argv, L"--log");
-    if (logPath) g_log = _wfopen(logPath, L"w");
+    if (logPath) {
+        /* the battle before this one keeps its log: a crashed battle is often played again */
+        wchar_t previous[MAX_PATH];
+        if (swprintf(previous, MAX_PATH, L"%ls.1", logPath) > 0)
+            MoveFileExW(logPath, previous, MOVEFILE_REPLACE_EXISTING);
+        g_log = _wfopen(logPath, L"w");
+    }
     SetUnhandledExceptionFilter(crash_filter);
     InitializeCriticalSection(&g_lock);
     enable_dpi_awareness();
