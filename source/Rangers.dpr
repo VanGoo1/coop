@@ -338,12 +338,12 @@ var
   WineGetBuildId: TWineGetBuildId;
   WineHostOS: PAnsiChar;
   WineHostVersion: PAnsiChar;
-  LanguageFileName: AnsiString;
+  LanguageFileName: UnicodeString;
   LanguageLine: AnsiString;
   StartupText: WideString;
   LanguageFile: TextFile;
   // Co-op testing: --load=<save file> opens that save instead of the main menu.
-  StartupSaveFile: AnsiString = '';
+  StartupSaveFile: UnicodeString = '';
 
 procedure HandleApplicationActivated;
 var
@@ -412,24 +412,19 @@ begin
     Exit;
 end;
 
-procedure PurgeCacheDirectoryFiles; { Nonrecursive; restores the previous working directory. }
+procedure PurgeCacheDirectoryFiles; { Nonrecursive. }
 var
-  FileName, OldDirectory: AnsiString;
-  Search: TSearchRec;
+  Search: TUnicodeSearchRec;
 begin
-  OldDirectory := GetCurrentDir;
-  SetCurrentDir(NativeGamePath(AnsiString(GetGameUserDirectory + 'Cache\')));
   // Win32's *.* also included extensionless cache files.
-  if SysUtils.FindFirst('*', faAnyFile, Search) = 0 then
+  if SysUtils.FindFirst(NativeGamePath(GetGameUserDirectory + 'Cache\*'), faAnyFile, Search) = 0 then
   begin
     repeat
-      FileName := Search.Name;
-      if (FileName <> '.') and (FileName <> '..') then
-        SysUtils.DeleteFile(NativeGamePath(AnsiString(GetGameUserDirectory + 'Cache\' + WideString(FileName))));
+      if (Search.Name <> '.') and (Search.Name <> '..') then
+        SysUtils.DeleteFile(NativeGamePath(GetGameUserDirectory + 'Cache\' + Search.Name));
     until SysUtils.FindNext(Search) <> 0;
     SysUtils.FindClose(Search);
   end;
-  SetCurrentDir(NativeGamePath(OldDirectory));
 end;
 
 function CollectInstallLanguageCodes: WideString; { Comma-separated lowercase names from INSTALL_*.txt in the current directory. }
@@ -504,76 +499,76 @@ begin
   OnGameActivated := ApplicationEvents.ApplicationActivated;
   OnGameDeactivated := ApplicationEvents.ApplicationDeactivated;
   for ArgumentIndex := 1 to ParamCount do
-    if LowerCase(ParamStr(ArgumentIndex)) = 'savemergedcfg' then
+    if LowerCase(GameArgument(ArgumentIndex)) = 'savemergedcfg' then
       DumpLoadedConfig := True;
   // The executable can live in an app bundle; resources are selected explicitly.
   for ArgumentIndex := 1 to ParamCount do
-    if Copy(ParamStr(ArgumentIndex), 1, 11) = '--game-dir=' then
-      SetGameDirectory(UTF8Decode(Copy(ParamStr(ArgumentIndex), 12, MaxInt)))
-    else if Copy(ParamStr(ArgumentIndex), 1, 7) = '--load=' then
+    if Copy(GameArgument(ArgumentIndex), 1, 11) = '--game-dir=' then
+      SetGameDirectory(UTF8Decode(Copy(GameArgument(ArgumentIndex), 12, MaxInt)))
+    else if Copy(GameArgument(ArgumentIndex), 1, 7) = '--load=' then
       // Resolved now, before the game changes the working directory.
-      StartupSaveFile := ExpandFileName(Copy(ParamStr(ArgumentIndex), 8, MaxInt))
-    else if Copy(ParamStr(ArgumentIndex), 1, 15) = '--coop-players=' then
+      StartupSaveFile := ExpandFileName(UTF8Decode(Copy(GameArgument(ArgumentIndex), 8, MaxInt)))
+    else if Copy(GameArgument(ArgumentIndex), 1, 15) = '--coop-players=' then
     begin
       // Co-op (checklist p1-hotseat, step C): new games start with this many humans.
-      CoopNewGamePlayers := StrToIntDef(Copy(ParamStr(ArgumentIndex), 16, MaxInt), 0);
+      CoopNewGamePlayers := StrToIntDef(Copy(GameArgument(ArgumentIndex), 16, MaxInt), 0);
       if (CoopNewGamePlayers < 1) or (CoopNewGamePlayers > MaxHumanPlayers) then
       begin
         LogGameMessage(gllWarning, 'startup', Format('--coop-players takes 1 to %d; using 1: %s',
-            [MaxHumanPlayers, ParamStr(ArgumentIndex)]));
+            [MaxHumanPlayers, GameArgument(ArgumentIndex)]));
         CoopNewGamePlayers := 1;
       end
       else
         LogGameMessage(gllInfo, 'startup', Format('New games start with %d human players', [CoopNewGamePlayers]));
     end
-    else if ParamStr(ArgumentIndex) = '--coop-test-quests' then
+    else if GameArgument(ArgumentIndex) = '--coop-test-quests' then
     begin
       CoopTestQuests := True;
       LogGameMessage(gllInfo, 'startup', 'Test aid: governments offer only text quests');
     end
-    else if ParamStr(ArgumentIndex) = '--coop-test-battles' then
+    else if GameArgument(ArgumentIndex) = '--coop-test-battles' then
     begin
       CoopTestBattles := True;
       LogGameMessage(gllInfo, 'startup', 'Test aid: governments offer a planetary battle on every visit');
     end
-    else if ParamStr(ArgumentIndex) = '--coop-test-terron' then
+    else if GameArgument(ArgumentIndex) = '--coop-test-terron' then
     begin
       CoopTestTerron := True;
       LogGameMessage(gllInfo, 'startup', 'Test aid: new games put a landable Terron in the star nearest to the start');
     end
-    else if ParamStr(ArgumentIndex) = '--coop-test-hole' then
+    else if GameArgument(ArgumentIndex) = '--coop-test-hole' then
     begin
       CoopTestHole := True;
       LogGameMessage(gllInfo, 'startup', 'Test aid: new games open a black hole from the start star to the nearest star');
     end
-    else if ParamStr(ArgumentIndex) = '--coop-test-stations' then
+    else if GameArgument(ArgumentIndex) = '--coop-test-stations' then
     begin
       CoopTestStations := True;
       LogGameMessage(gllInfo, 'startup', 'Test aid: new games put a station of every kind but a pirate base and a dominion in the start star');
     end
-    else if ParamStr(ArgumentIndex) = '--coop-test-dominion' then
+    else if GameArgument(ArgumentIndex) = '--coop-test-dominion' then
     begin
       CoopTestDominion := True;
       LogGameMessage(gllInfo, 'startup', 'Test aid: with --coop-test-stations, a dominion in the start star too; dominions stay where they are and are kept whole');
     end
-    else if ParamStr(ArgumentIndex) = '--coop-test-pirate-base' then
+    else if GameArgument(ArgumentIndex) = '--coop-test-pirate-base' then
     begin
       CoopTestPirateBase := True;
       LogGameMessage(gllInfo, 'startup', 'Test aid: with --coop-test-stations, a pirate base in the start star too');
     end
-    else if ParamStr(ArgumentIndex) = '--coop-test-pirates' then
+    else if GameArgument(ArgumentIndex) = '--coop-test-pirates' then
     begin
       CoopTestPirates := True;
       LogGameMessage(gllInfo, 'startup', 'Test aid: new games put hostile pirates in the start star; pirates have no early-game grace for humans');
     end
-    else if ParseCoopSessionArgument(ParamStr(ArgumentIndex)) then
+    else if ParseCoopSessionArgument(GameArgument(ArgumentIndex)) then
     begin
       // Co-op network (checklists p3-tcp, p3-snapshot): --coop-host[=port], --coop-join=address[:port].
       // The administrator's key stays out of the log: players send their logs around.
-      if Copy(ParamStr(ArgumentIndex), 1, 17) = '--coop-admin-key=' then
+      if Copy(GameArgument(ArgumentIndex), 1, 17) = '--coop-admin-key=' then
         LogGameMessage(gllInfo, 'startup', 'Co-op network argument: --coop-admin-key=<key>')
       else
-        LogGameMessage(gllInfo, 'startup', 'Co-op network argument: ' + ParamStr(ArgumentIndex));
+        LogGameMessage(gllInfo, 'startup', 'Co-op network argument: ' + GameArgument(ArgumentIndex));
       // A server (p8-autopilot) has no window and no sound.
       if CoopServerMode then
         GameHeadless := True;
@@ -606,10 +601,10 @@ begin
         AvailableLanguageCodes := '';
         RequestedLanguage := '';
         for ArgumentIndex := 1 to ParamCount do
-          if Copy(ParamStr(ArgumentIndex), 1, 11) = '--language=' then
-            RequestedLanguage := UTF8Decode(Copy(ParamStr(ArgumentIndex), 12, MaxInt))
-          else if (ParamStr(ArgumentIndex) = '--language') and (ArgumentIndex < ParamCount) then
-            RequestedLanguage := UTF8Decode(ParamStr(ArgumentIndex + 1));
+          if Copy(GameArgument(ArgumentIndex), 1, 11) = '--language=' then
+            RequestedLanguage := UTF8Decode(Copy(GameArgument(ArgumentIndex), 12, MaxInt))
+          else if (GameArgument(ArgumentIndex) = '--language') and (ArgumentIndex < ParamCount) then
+            RequestedLanguage := UTF8Decode(GameArgument(ArgumentIndex + 1));
         InitializeAchievementDefinitions;
         if not SkipModsOnReload then
           InitializePlatformRuntimeAndMainWindow;
@@ -617,7 +612,7 @@ begin
           LogGameMessage(gllInfo, 'startup', 'Game data distributor=' + InstallConfig.GetParamByPathOrMarker('GameDistributor'));
         SelectedLanguage := 'english';
         AvailableLanguageCodes := CollectInstallLanguageCodes;
-        LanguageFileName := AnsiString(GetGameUserDirectory + 'Lang.txt');
+        LanguageFileName := GetGameUserDirectory + 'Lang.txt';
         if FileExists(NativeGamePath(LanguageFileName)) then
         begin
           AssignFile(LanguageFile, NativeGamePath(LanguageFileName));

@@ -1164,7 +1164,7 @@ end;
 procedure TfScore.ReloadTable;
 begin
   ClearEntries;
-  if not FileExists(NativeGamePath(AnsiString(GetGameUserDirectory + 'score.dat'))) then
+  if not FileExists(NativeGamePath(GetGameUserDirectory + 'score.dat')) then
     CreateDefaultTable
   else
   begin
@@ -1490,7 +1490,7 @@ begin
   else
   begin
     PostMouseMoveMessage;
-    SysUtils.DeleteFile(NativeGamePath(AnsiString(GetGameUserDirectory + 'score.dat')));
+    SysUtils.DeleteFile(NativeGamePath(GetGameUserDirectory + 'score.dat'));
     ReloadTable;
     SaveTableToDisk;
     RefreshDetails;

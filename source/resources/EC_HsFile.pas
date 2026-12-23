@@ -103,7 +103,7 @@ type
     function Close: Boolean;
     function CloseForDestroy: Boolean;
     function FindFreeOpenSlotIndex: Integer;
-    function OpenEntryByPath(EntryPath: AnsiString; DesiredAccess: Cardinal): Integer;
+    function OpenEntryByPath(const EntryPath: UnicodeString; DesiredAccess: Cardinal): Integer;
     function CreateLooseFile(FilePath: WideString): Integer;
     function CloseEntrySlot(SlotIndex: Cardinal): Boolean;
     function TryGetChainedBlockStoredSizeAtIndex(FirstBlockOffset: Cardinal; BlockIndex: Cardinal; out StoredSize: Cardinal): Boolean;
@@ -151,7 +151,7 @@ type
     function OpenAllPackages: Boolean;
     function CloseAllPackages: Boolean;
     function GetPackByIndex(PackIndex: Integer): TPackFileEC;
-    function OpenEntryByPathAcrossPackages(EntryPath: AnsiString; DesiredAccess: Cardinal; FirstPackageOnly: Boolean): Integer;
+    function OpenEntryByPathAcrossPackages(const EntryPath: UnicodeString; DesiredAccess: Cardinal; FirstPackageOnly: Boolean): Integer;
     function CreateLooseFile(FilePath: WideString): Integer;
     function CloseEntryHandle(Handle: Integer): Boolean;
     function ReadEntryHandle(Handle: Integer; var Buffer; ByteCount: Cardinal): Boolean;
@@ -167,7 +167,7 @@ var
 
   PackageFileLock: TCriticalSection;
 
-  LooseFileRoot: AnsiString;
+  LooseFileRoot: UnicodeString;
 
 function OffsetPackPointer(Data: Pointer; ByteOffset: Cardinal): Pointer;
 
@@ -437,7 +437,7 @@ begin
   Result := -1;
 end;
 
-function TPackFileEC.OpenEntryByPath(EntryPath: AnsiString; DesiredAccess: Cardinal): Integer;
+function TPackFileEC.OpenEntryByPath(const EntryPath: UnicodeString; DesiredAccess: Cardinal): Integer;
 var
   Slot: Integer;
   Entry: PPackEntryEC;
@@ -452,13 +452,14 @@ begin
     raise Exception.Create('Package not opened :' + EntryPath);
   if not UseLooseFiles then
   begin
-    Entry := RootFolder.ResolveEntryByPath(EntryPath);
+    Entry := RootFolder.ResolveEntryByPath(AnsiString(EntryPath));
     if Entry = nil then
       Exit;
   end
   else
   begin
-    // Package keys above are unchanged; only loose files need OS path lookup.
+    // Package keys above are unchanged; only loose files need OS path lookup, with every letter of
+    // the name (a save named in Russian on a PC without a Cyrillic code page).
     FilePath := NativeGamePath(LooseFileRoot + EntryPath);
     if not SysUtils.FileExists(FilePath) then
       Exit;
@@ -1150,7 +1151,7 @@ begin
 end;
 
 function TPackCollectionEC.OpenEntryByPathAcrossPackages(
-    EntryPath: AnsiString;
+    const EntryPath: UnicodeString;
     DesiredAccess: Cardinal;
     FirstPackageOnly: Boolean
 ): Integer;
@@ -1163,7 +1164,7 @@ begin
   Slot := -1;
   if UseFastNameIndex and not FirstPackageOnly then
   begin
-    HashSlot := NameToPackIndexHash.FindOrInsertKeySlot(EntryPath);
+    HashSlot := NameToPackIndexHash.FindOrInsertKeySlot(AnsiString(EntryPath));
     if HashSlot <> -1 then
     begin
       MappedIndex := NameToPackIndexHash.GetSlotMappedValue(HashSlot);

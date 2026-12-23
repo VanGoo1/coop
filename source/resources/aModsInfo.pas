@@ -476,7 +476,7 @@ begin
     ModConflictIndex := TBlockParEC.Create;
   if ModDependencyIndex = nil then
     ModDependencyIndex := TBlockParEC.Create;
-  Folder := NativeGamePath(WideString(GetCurrentDir) + '\Mods');
+  Folder := NativeGamePath(GameCurrentDirectory + '\Mods');
   ScanModFolders(Folder, '');
   if SelectedMods <> '' then
   begin

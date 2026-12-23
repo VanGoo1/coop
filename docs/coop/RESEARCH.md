@@ -4693,6 +4693,16 @@ processor 0, and a player's game and its server would share it. `PlayCoop.exe` w
 The Application log also shows the compiler (`ppcx64.exe`) crashing now and then on this PC: a build
 that ends with no error of its own is to be run again.
 
+### File names and the system's code page (p12-save-over)
+
+The game is built with 8-bit strings of the system's code page. On a Windows without a Cyrillic one (1252)
+`AnsiString(name)` makes "????" of a Russian save name: `FileExists` says no, `RenameFile` then fails
+with error 183, the save is missing from the list and cannot be opened. `ParamStr`, `GetCurrentDir` and
+`FindFirst` with `TSearchRec` lose the letters too. File names stay `UnicodeString` all the way:
+`NativeGamePath(name)` without a cast, `TUnicodeSearchRec`, `GameArgument` (UTF-8 bytes) for `ParamStr`,
+`GameCurrentDirectory` for `GetCurrentDir`; `TFileEC` opens loose files by the full name. The test
+`save-cyrillic.txt` shows it only on such a PC (`[Text.Encoding]::Default` in PowerShell).
+
 ## 6. Open questions
 
 - Whether a 32-bit host's snapshot loads in a 64-bit client (the other way works,

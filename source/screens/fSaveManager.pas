@@ -631,7 +631,7 @@ begin
   begin
     if not IsSlotEmpty(SelectedSlot) then
     begin
-      SysUtils.DeleteFile(NativeGamePath(AnsiString(PSMSlot(Slots[SelectedSlot]).FileName)));
+      SysUtils.DeleteFile(NativeGamePath(PSMSlot(Slots[SelectedSlot]).FileName));
       PSMSlot(Slots[SelectedSlot]).FileName := '';
     end;
     FileName := TrimWideString((GetByName('Slot' + IntToStr(SelectedSlot) + 'Edit') as TEditGI).Text);
@@ -668,9 +668,9 @@ begin
         WasAutoSave := True
       else
         WasAutoSave := False;
-      SysUtils.DeleteFile(NativeGamePath(AnsiString(PSMSlot(Slots[SelectedSlot]).FileName)));
+      SysUtils.DeleteFile(NativeGamePath(PSMSlot(Slots[SelectedSlot]).FileName));
       if SysUtils.FileExists(NativeGamePath(GetSaveConfigPath(PSMSlot(Slots[SelectedSlot]).FileName))) then
-        SysUtils.DeleteFile(NativeGamePath(AnsiString(GetSaveConfigPath(PSMSlot(Slots[SelectedSlot]).FileName))));
+        SysUtils.DeleteFile(NativeGamePath(GetSaveConfigPath(PSMSlot(Slots[SelectedSlot]).FileName)));
       if WasAutoSave then
         SelectedSlot := 0;
       RebuildSlotControls;
@@ -1047,13 +1047,12 @@ end;
 procedure TfSaveManager.ScanSaveFiles;
 var
   Slot: PSMSlot;
-  PreviousDirectory: AnsiString;
 
   I: Integer;
   AutoSlot, NewSlot: PSMSlot;
   FileObject: TFileEC;
   AutoPath: WideString;
-  FindData: TSearchRec;
+  FindData: TUnicodeSearchRec;
 
   procedure InsertScannedSaveSlotByTime; { Nested helper of TfSaveManager.ScanSaveFiles; requires its parent stack frame. }
   var
@@ -1107,8 +1106,6 @@ var
 begin
   FileObject := TFileEC.Create;
   AutoPath := GetAutoSavePath;
-  PreviousDirectory := GetCurrentDir;
-  SetCurrentDir(NativeGamePath(GetGameUserDirectory + 'Save'));
   AutoSlot := nil;
   NewSlot := nil;
   for I := 0 to Slots.Count - 1 do
@@ -1129,7 +1126,7 @@ begin
   try
 
     // Windows also found .SAV files; Unix wildcard matching would omit them.
-    if SysUtils.FindFirst('*', faAnyFile, FindData) = 0 then
+    if SysUtils.FindFirst(NativeGamePath(GetGameUserDirectory + 'Save\*'), faAnyFile, FindData) = 0 then
     begin
       repeat
         if ((FindData.Attr and faDirectory) = 0) and SameText(ExtractFileExt(FindData.Name), '.sav') then
@@ -1181,7 +1178,6 @@ begin
     end;
   finally
     FileObject.Free;
-    SetCurrentDir(NativeGamePath(PreviousDirectory));
   end;
   if NewSlot <> nil then
     Slots.Insert(0, NewSlot);

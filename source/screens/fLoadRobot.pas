@@ -912,7 +912,7 @@ var
 begin
   CompletionData := nil;
   FileName := GetGameUserDirectory + 'robotcomplate.dat';
-  if SysUtils.FileExists(NativeGamePath(AnsiString(FileName))) then
+  if SysUtils.FileExists(NativeGamePath(FileName)) then
   begin
     try
       Buffer := TBufEC.Create;
@@ -935,7 +935,6 @@ var
   Buffer: TBufEC;
   F: TFileEC;
   I: Integer;
-  FileName: AnsiString;
 begin
   Buffer := TBufEC.Create;
   Buffer.AddDWord(0);
@@ -944,8 +943,7 @@ begin
     Buffer.AddIntegerValue(CompletionData[I]);
   PCardinal(Buffer.Data)^ := Buffer.ComputeCrc32Range(4, Buffer.DataSize);
   F := TFileEC.Create;
-  FileName := AnsiString(GetGameUserDirectory + 'robotcomplate.dat');
-  F.SetFileName(WideString(FileName));
+  F.SetFileName(GetGameUserDirectory + 'robotcomplate.dat');
   F.CreateNew;
   F.WriteBuffer(Buffer.Data, Buffer.DataSize);
   F.Free;

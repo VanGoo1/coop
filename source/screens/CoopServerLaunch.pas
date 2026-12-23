@@ -143,7 +143,7 @@ begin
   Size := Length(Name);
   if not GetExitCodeProcess(Result, Code) or (Code <> STILL_ACTIVE)
       or not QueryFullProcessImageNameW(Result, 0, @Name[0], @Size)
-      or not SameText(UTF8Encode(WideString(Name)), UTF8Encode(UTF8Decode(ParamStr(0)))) then
+      or not SameText(UTF8Encode(WideString(Name)), UTF8Encode(UTF8Decode(GameArgument(0)))) then
   begin
     CloseHandle(Result);
     Result := 0;
@@ -267,8 +267,8 @@ begin
       Exit;
     end;
   end;
-  Exe := UTF8Decode(ParamStr(0));
-  Directory := UnicodeString(GetCurrentDir);
+  Exe := UTF8Decode(GameArgument(0));
+  Directory := GameCurrentDirectory;
   CommandLine := Quoted(Exe) + ' ' + Quoted('--game-dir=' + Directory) + ' '
       + Quoted('--user-dir=' + ExcludeTrailingPathDelimiter(CoopServerDirectory)) + ' '
       + '--language=' + UnicodeString(SelectedLanguage) + ' --coop-server'

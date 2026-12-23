@@ -768,7 +768,7 @@ var
   I, Count: Integer;
 begin
   CompletionData := nil;
-  if SysUtils.FileExists(NativeGamePath(AnsiString(GetGameUserDirectory + 'QuestComplate.dat'))) then
+  if SysUtils.FileExists(NativeGamePath(GetGameUserDirectory + 'QuestComplate.dat')) then
   begin
     try
       Buffer := TBufEC.Create;

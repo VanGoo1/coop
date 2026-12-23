@@ -323,7 +323,7 @@ begin
       begin
         Language := ExtractDelimitedPartW(AvailableLanguageCodes, I, ',');
         LanguageName := Language;
-        if FileExists(NativeGamePath(AnsiString('install_' + Language + '.txt'))) then
+        if FileExists(NativeGamePath('install_' + Language + '.txt')) then
         begin
           Block := TBlockParEC.Create;
           try
@@ -1935,7 +1935,7 @@ begin
         LanguageInstallConfig.Free;
         LanguageInstallConfig := nil;
       end;
-      if not FileExists(NativeGamePath(AnsiString('install_' + SelectedLanguage + '.txt'))) then
+      if not FileExists(NativeGamePath('install_' + SelectedLanguage + '.txt')) then
         raise Exception.Create(AnsiString('Not installed language: ' + SelectedLanguage))
       else
       begin

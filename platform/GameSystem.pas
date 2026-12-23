@@ -25,6 +25,10 @@ function GameOperatingSystemDescription: UnicodeString;
 function GameUserDirectory: UnicodeString;
 function SameGamePathName(const Left, Right: UnicodeString): Boolean;
 function NativeGamePath(const Path: UnicodeString): UnicodeString;
+// ParamStr and GetCurrentDir go through the system's code page: on a PC without a Cyrillic one a
+// folder or a save with a Russian name became question marks. An argument's bytes here are UTF-8.
+function GameArgument(Index: Integer): AnsiString;
+function GameCurrentDirectory: UnicodeString;
 // Return a backslash-separated game key with on-disk spelling below an absolute,
 // already-resolved native Root. This does not resolve symbolic links.
 function ResolveGameRelativePath(const Root, RelativePath: UnicodeString): UnicodeString;
@@ -400,6 +404,29 @@ begin
 end;
 {$ENDIF}
 
+{$IFDEF MSWINDOWS}
+function WideParamStr(Index: LongInt): UnicodeString; external name '_FPC_ParamStrU';
+{$ENDIF}
+
+function GameArgument(Index: Integer): AnsiString;
+var
+  Bytes: RawByteString;
+begin
+{$IFDEF MSWINDOWS}
+  Bytes := UTF8Encode(WideParamStr(Index));
+{$ELSE}
+  Bytes := ParamStr(Index);
+{$ENDIF}
+  // The bytes stay as they are when the text goes on as an AnsiString.
+  SetCodePage(Bytes, CP_ACP, False);
+  Result := Bytes;
+end;
+
+function GameCurrentDirectory: UnicodeString;
+begin
+  GetDir(0, Result);
+end;
+
 function NativeGamePath(const Path: UnicodeString): UnicodeString;
 begin
   // Package entry names keep their original separators. Only OS paths pass here.
@@ -466,9 +493,9 @@ begin
 {$ELSE}
   {$IFDEF MSWINDOWS}
   for I := 1 to ParamCount do
-    if Copy(ParamStr(I), 1, 11) = '--user-dir=' then
+    if Copy(GameArgument(I), 1, 11) = '--user-dir=' then
     begin
-      Result := UTF8Decode(Copy(ParamStr(I), 12, MaxInt));
+      Result := UTF8Decode(Copy(GameArgument(I), 12, MaxInt));
       if (ExtractFileDrive(Result) = '') or
           not IsPathDelimiter(Result, Length(ExtractFileDrive(Result)) + 1) then
         raise EInOutError.Create('--user-dir requires an absolute directory');

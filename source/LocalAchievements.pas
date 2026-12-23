@@ -63,7 +63,7 @@ var
   Cursor: PByte;
 begin
   FileName := GetGameUserDirectory + 'achievements.dat';
-  if FileExists(NativeGamePath(AnsiString(FileName))) then
+  if FileExists(NativeGamePath(FileName)) then
   begin
     Buffer := TBufEC.Create;
     try

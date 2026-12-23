@@ -18,7 +18,7 @@ var
   I: Integer;
 begin
   for I := 1 to ParamCount do
-    if ParamStr(I) = '--coop-save-probe' then
+    if GameArgument(I) = '--coop-save-probe' then
       Exit(True);
   Result := False;
 end;

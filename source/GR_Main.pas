@@ -4123,7 +4123,7 @@ begin
 {$ENDIF}
   UserSettingsConfig := TBlockParEC.Create;
   Text := GetGameUserDirectory + 'CFG.TXT';
-  if not FileExists(NativeGamePath(AnsiString(Text))) then
+  if not FileExists(NativeGamePath(Text)) then
   begin
     LogGameMessage(gllInfo, 'config', 'Creating user configuration: ' + Text);
     CopyGameFile('cfg.txt', Text);
@@ -4188,7 +4188,7 @@ begin
   EditableSaveBlock := TBlockParEC.Create;
   NewGameSettingsConfig := TBlockParEC.Create;
   Text := GetGameUserDirectory + 'newgame.txt';
-  if FileExists(NativeGamePath(AnsiString(PWideChar(Text)))) then
+  if FileExists(NativeGamePath(PWideChar(Text))) then
     NewGameSettingsConfig.LoadFromTextFileWithEncodingProbe(PWideChar(Text), True);
   if UserSettingsConfig.CountParamsByPath('MultiThread') > 0 then
     MultiThreadEnabled := ParseEnabledNameGI(UserSettingsConfig.GetParamByPathOrMarker('MultiThread'));

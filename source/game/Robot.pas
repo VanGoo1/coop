@@ -365,12 +365,12 @@ end;
 
 function RobotHostExecutable: UnicodeString;
 begin
-  Result := UnicodeString(ExtractFilePath(ParamStr(0))) + 'robot_host.exe';
+  Result := ExtractFilePath(UTF8Decode(GameArgument(0))) + 'robot_host.exe';
 end;
 
 function RobotEngineDirectory: UnicodeString;
 begin
-  Result := UnicodeString(GetCurrentDir);
+  Result := GameCurrentDirectory;
   if (InstallConfig <> nil) and (InstallConfig.CountParams('RobotPath') > 0) then
     Result := NativeGamePath(UnicodeString(InstallConfig.GetParam('RobotPath')));
   Result := IncludeTrailingPathDelimiter(Result);
@@ -1280,7 +1280,7 @@ end;
 
 function FRunMap(const MapName, StartText, WinText, LossText, TerronName: WideString): Integer;
 var
-  SavedDirectory: AnsiString;
+  SavedDirectory: UnicodeString;
   SavedSoundVolume, SavedMusicVolume: Single;
   Failed: Boolean;
   FailureReport: TGameExceptionReport;
@@ -1317,13 +1317,13 @@ begin
     if MusicEnabled and MusicManager.HasSelectedMusic then
       MusicManager.RequestFadeOut;
     LogGameMessage(gllInfo, 'robots', 'Preparing planetary battle: ' + MapName);
-    SavedDirectory := GetCurrentDir;
+    SavedDirectory := GameCurrentDirectory;
     LooseFileRoot := SavedDirectory + '\';
     try
       TMessageLoopGI(RegisteredScreens[CurrentScreenId]).CaptureCursorState(@CursorState);
       if InstallConfig.CountParams('RobotPath') > 0 then
       begin
-        SetCurrentDir(NativeGamePath(AnsiString(InstallConfig.GetParam('RobotPath'))));
+        SetCurrentDir(NativeGamePath(InstallConfig.GetParam('RobotPath')));
         GetCurrentDir;
       end;
       RobotSetProgress(0);

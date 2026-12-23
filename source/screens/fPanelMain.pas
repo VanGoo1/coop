@@ -912,7 +912,7 @@ begin
       Text := LookupLocalizedTextByKey('FormSaveManager.QueryQuick');
     if ShowMessageBoxGI(Screen, Text, mbgOK or mbgCancel or mbgQuestion) = mbgResultOK then
     begin
-      PendingLoadFileName := AnsiString(SaveManagerScreen.GetQuickSavePath(SlotIndex));
+      PendingLoadFileName := SaveManagerScreen.GetQuickSavePath(SlotIndex);
       RequestedScreenId := screenGameLoad;
       Screen.RequestClose(1);
       Exit;

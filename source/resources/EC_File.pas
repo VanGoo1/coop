@@ -82,7 +82,7 @@ begin
   begin
     PackageFileLock.Enter;
     try
-      Handle := PackageCollection.OpenEntryByPathAcrossPackages(AnsiString(FileName), fmOpenReadWrite, False);
+      Handle := PackageCollection.OpenEntryByPathAcrossPackages(FileName, fmOpenReadWrite, False);
     finally
       PackageFileLock.Leave;
     end;
@@ -98,7 +98,7 @@ begin
   begin
     PackageFileLock.Enter;
     try
-      Handle := PackageCollection.OpenEntryByPathAcrossPackages(AnsiString(FileName), fmOpenRead, FirstPackageOnly);
+      Handle := PackageCollection.OpenEntryByPathAcrossPackages(FileName, fmOpenRead, FirstPackageOnly);
     finally
       PackageFileLock.Leave;
     end;
@@ -114,7 +114,7 @@ begin
   begin
     PackageFileLock.Enter;
     try
-      Handle := PackageCollection.OpenEntryByPathAcrossPackages(AnsiString(FileName), fmOpenRead, FirstPackageOnly);
+      Handle := PackageCollection.OpenEntryByPathAcrossPackages(FileName, fmOpenRead, FirstPackageOnly);
     finally
       PackageFileLock.Leave;
     end;

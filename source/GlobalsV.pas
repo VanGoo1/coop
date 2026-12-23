@@ -159,7 +159,7 @@ var
 
   SmoothIntroFontName: WideString;
 
-  PendingLoadFileName: AnsiString;
+  PendingLoadFileName: UnicodeString;
 
   LoadedFilmCount: Integer;
 

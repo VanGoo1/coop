@@ -148,13 +148,13 @@ begin
     AutoName := SaveManagerScreen.GetAutoSavePath;
     TurnName := SaveManagerScreen.GetTurnSavePath;
     QuickName := SaveManagerScreen.GetQuickSavePath(1);
-    CreateDir(NativeGamePath(AnsiString(GetGameUserDirectory + 'Save')));
+    CreateDir(NativeGamePath(GetGameUserDirectory + 'Save'));
     F := nil;
     Image := nil;
     try
       F := TFileEC.Create;
       TempName := GetGameUserDirectory + 'Save\save.tmp';
-      if FileExists(NativeGamePath(AnsiString(TempName))) then
+      if FileExists(NativeGamePath(TempName)) then
         SysUtils.DeleteFile(NativeGamePath(TempName));
       F.SetFileName(TempName);
       F.CreateNew;
@@ -175,13 +175,13 @@ begin
             OldName := Prefix + IntToWideString(I) + '.sav'
           else
             OldName := QuickName;
-          if FileExists(NativeGamePath(AnsiString(NewName))) then
+          if FileExists(NativeGamePath(NewName)) then
             SysUtils.DeleteFile(NativeGamePath(NewName));
           RenameFile(NativeGamePath(OldName), NativeGamePath(NewName));
           NewName := OldName;
         end;
       end;
-      if FileExists(NativeGamePath(AnsiString(TargetName))) then
+      if FileExists(NativeGamePath(TargetName)) then
         SysUtils.DeleteFile(NativeGamePath(TargetName));
       if not RenameFile(NativeGamePath(SourceName), NativeGamePath(TargetName)) then
         RaiseLastOSError;
@@ -212,7 +212,7 @@ begin
       Image.Free;
     if F <> nil then
       F.Free;
-    if FileExists(NativeGamePath(AnsiString(TempName))) then
+    if FileExists(NativeGamePath(TempName)) then
       SysUtils.DeleteFile(NativeGamePath(TempName));
     if HeaderBuffer <> nil then
       HeaderBuffer.Free;
