@@ -3730,6 +3730,8 @@ begin
   ScannerSelectionActive := False;
   TalkSelectionActive := False;
   HideActionRanges;
+  // The talk's window covers the portraits, all but their tops.
+  CoopPortraitsLeave(Self);
   SetCursorActive(False);
   for Index := 0 to 2 do
   begin

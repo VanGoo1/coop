@@ -1574,8 +1574,9 @@ game feel broken: it came between any two days when somebody was not ready, and 
   The film's last frame stands until the next day comes. Only a take-off and the other places that
   have no map under them wait in a loop of their own, and it shows no window either. The old way
   (`--coop-hold-orders`) keeps its window: its tests are about it.
-- **Who is waited for is a portrait, not a text.** A row of the team's faces stands above the End
-  Turn button on every screen with the main panel. The ring says it at a glance: green goes on,
+- **Who is waited for is a portrait, not a text.** A row of the team's faces stands at the top,
+  left of the small map, on every screen with the main panel (first it stood above the End Turn button:
+  the player who asked for it meant the small map). The ring says it at a glance: green goes on,
   amber is waited for, blue is safe in a dock, orange holds the pause. "?" marks a ship with no order.
   The name and the words are under the mouse. Amber comes after 0.4 s, so the usual turn, where
   everybody's orders arrive within a moment, does not blink.

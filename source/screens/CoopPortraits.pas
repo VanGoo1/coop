@@ -2,9 +2,8 @@ unit CoopPortraits;
 
 {$I GameOptions.inc}
 
-// The session's rangers as round portraits (checklist p12-portraits; DECISIONS.md 2026-12-24): a row over
-// the End Turn button, right of the galaxy map's, on the star map and on the screens of a planet or a
-// station. The ring says what the ranger does: green goes on, amber the day waits for it, blue landed or
+// The session's rangers as round portraits (checklist p12-portraits; DECISIONS.md 2026-12-24): a row at
+// the top, left of the star map's small map, and in the same place on the screens of a planet or a station. The ring says what the ranger does: green goes on, amber the day waits for it, blue landed or
 // docked, violet away (a quest, a battle, a talk, a capsule), grey nobody plays it, red it holds the pause.
 // A small mark: "?" its ship stands without an order, two bars the pause. Under the mouse: a note with the
 // name and the state in words (CoopSession.CoopFaces).
@@ -37,7 +36,9 @@ const
   FaceRadius = 19.0;
   RingRadius = 22.0;
   MarkRadius = 7.5;
-  RowGap = 32;           // over the button: the speed switch is between them
+  RowTop = 10;
+  MapGap = 12;           // to the small map, over its frame
+  MapWidth = 162;        // of the small map with its frame
   NotePad = 8;
   NoteWidth = 330;
 
@@ -375,14 +376,15 @@ begin
   NoteText := Full;
   Head := MeasureLabelTextBounds(Face.Name, NormalBoldFontName);
   Lines := MeasureLabelLinesBounds(Face.Text, NormalFontName);
-  Width := Min(NoteWidth, Max(Head.Right - Head.Left, Lines.Right - Lines.Left) + 2 * NotePad + 6);
+  // This font is drawn up to 13% wider than it measures (126 measured, 143 on the screen).
+  Width := Min(NoteWidth, Max(Head.Right - Head.Left, Lines.Right - Lines.Left) * 7 div 6 + 2 * NotePad);
   Height := (Head.Bottom - Head.Top) + (Lines.Bottom - Lines.Top) + 2 * NotePad + 6;
   Left := EnsureRange(CenterX - Width div 2, 4, GameScreenWidth - Width - 6);
   Plate := TPortraitPlate.Create(Loop.OverlayPanel);
   Plate.SetName(RowName + 'Note');
   Plate.SetDepth(-1100);
   Plate.HitTestDisabled := True;
-  Plate.SetPosition(Classes.Point(Left, RowRect.Top - Height - 6));
+  Plate.SetPosition(Classes.Point(Left, RowRect.Bottom + 6));
   Plate.SetSize(Classes.Point(Width, Height));
   Title := TLabelGI.Create(Plate);
   Title.HitTestDisabled := True;
@@ -405,6 +407,19 @@ begin
   Plate.UpdateAbsolutePosition;
   Plate.UpdateSubtreeHitBounds;
   Redraw(Loop, Plate);
+end;
+
+// Where the star map's small map begins; a planet's and a station's screen have none, the row stays there.
+function SmallMapLeft: Integer;
+var
+  Map: TObjectGI;
+begin
+  Result := GameScreenWidth - MapWidth;
+  if (CurrentScreenId <> screenStarMap) or (StarMapScreen.RootUiObject = nil) then
+    Exit;
+  Map := StarMapScreen.RootUiObject.FindByNameRecursive('MapPanel');
+  if (Map <> nil) and (Map.HitTestBounds.Left > GameScreenWidth div 2) then
+    Result := Min(Result, Map.HitTestBounds.Left);
 end;
 
 procedure CoopPortraitsTick;
@@ -439,8 +454,8 @@ begin
   RowCount := Length(Faces);
   if RowCount = 0 then
     Exit;
-  RowRect.Right := Button.Right - 2;
-  RowRect.Bottom := Button.Top - RowGap;
+  RowRect.Right := SmallMapLeft - MapGap;
+  RowRect.Bottom := RowTop + FaceSize;
   RowRect.Left := RowRect.Right - (RowCount - 1) * FaceStep - FaceSize;
   RowRect.Top := RowRect.Bottom - FaceSize;
   Row := FindRow(Loop);
