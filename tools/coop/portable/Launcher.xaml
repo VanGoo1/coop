@@ -102,6 +102,15 @@
             </StackPanel>
           </DockPanel>
         </c:Chamfer>
+        <c:Chamfer x:Name="Update" Cut="10" Background="#E6081C2A" BorderBrush="{StaticResource Cyan}" BorderThickness="1" Padding="16,12" Margin="0,0,0,16" Visibility="Collapsed">
+          <DockPanel>
+            <Button x:Name="InstallUpdate" DockPanel.Dock="Right" Content="Update" Margin="16,0,0,0" MinWidth="112" VerticalAlignment="Center"/>
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock x:Name="UpdateTitle" FontWeight="SemiBold" Foreground="#FFFFFF" TextWrapping="Wrap"/>
+              <TextBlock x:Name="UpdateText" Foreground="{StaticResource Quiet}" FontSize="14" TextWrapping="Wrap"/>
+            </StackPanel>
+          </DockPanel>
+        </c:Chamfer>
         <DockPanel>
           <TextBlock x:Name="StatusIcon" FontFamily="Segoe MDL2 Assets" FontSize="16" VerticalAlignment="Top" Margin="0,3,12,0"/>
           <StackPanel>

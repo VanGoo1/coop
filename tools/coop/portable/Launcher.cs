@@ -20,7 +20,8 @@ namespace CoopLauncher
     // game that ended without its log's "Session ended" crashed: a report (LogCollector) is made at
     // once. The window is Launcher.xaml.
     // --report: makes a report without a window, its path on stdout.
-    // --shot=<png> [--state=nogame|settings|running|crash]: draws the window into a file, for a look at it.
+    // --shot=<png> [--state=nogame|settings|running|crash|update|updating]: draws the window into a file, for a look at it.
+    // --update-from=<address>/: takes updates from there instead of GitHub's releases, for a test.
     internal sealed class Launcher
     {
         private const string Title = "Space Rangers HD Co-op";
@@ -37,6 +38,9 @@ namespace CoopLauncher
         private string game = "";
         private string report = "";
         private Process running;
+        private string releases = Updater.Releases;
+        private Release update;
+        private bool updating;
 
         [STAThread]
         private static int Main(string[] args)
@@ -53,7 +57,11 @@ namespace CoopLauncher
                 if (shot != null)
                     launcher.Draw(shot, args.Where(a => a.StartsWith("--state=")).Select(a => a.Substring(8)).FirstOrDefault());
                 else
+                {
+                    launcher.releases = args.Where(a => a.StartsWith("--update-from=")).Select(a => a.Substring(14)).FirstOrDefault() ?? Updater.Releases;
+                    launcher.window.Loaded += delegate { launcher.LookForUpdate(); };
                     new Application().Run(launcher.window);
+                }
                 return 0;
             }
             catch (Exception error)
@@ -78,6 +86,7 @@ namespace CoopLauncher
             Click("OpenLogs", OpenLogs);
             Click("MakeReport", delegate { MakeReport(true); });
             Click("ShowReport", delegate { Reveal(report); });
+            Click("InstallUpdate", InstallUpdate);
 
             string build = Path.Combine(Root, "build.txt");
             // "Build: da4db5c (clean), 2026-12-23 17:25"
@@ -174,7 +183,8 @@ namespace CoopLauncher
         private void Refresh()
         {
             var play = Part<Button>("Play");
-            play.IsEnabled = running == null;
+            play.IsEnabled = running == null && !updating;
+            Part<Button>("InstallUpdate").IsEnabled = running == null && !updating;
             Part<Button>("Browse").IsEnabled = running == null;
             string version = game == "" ? "" : VersionOf(game);
             bool other = version != "" && version != GameVersion;
@@ -207,6 +217,54 @@ namespace CoopLauncher
             Part<TextBlock>("StatusIcon").Foreground = (Brush)window.FindResource(colour);
             Text("StatusTitle", title);
             Text("StatusText", text);
+        }
+
+        // ---- updates
+
+        // Without the internet, or with no release yet, nothing is said: the game can be played.
+        private void LookForUpdate()
+        {
+            string from = releases;
+            Task.Factory.StartNew(() => { Updater.CleanUp(Root); return Updater.Check(Root, from); }, TaskCreationOptions.LongRunning)
+                .ContinueWith(task => { if (!task.IsFaulted && !updating) ShowUpdate(task.Result); else GC.KeepAlive(task.Exception); },
+                    TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        private void ShowUpdate(Release release)
+        {
+            update = release;
+            Show("Update", release != null);
+            if (release == null) return;
+            Text("UpdateTitle", "Update available");
+            Text("UpdateText", "Build " + release.Revision.Substring(0, 7) + ". Everyone who plays together needs the same build.");
+        }
+
+        private void InstallUpdate()
+        {
+            if (Updater.InUse(Root))
+                throw new InvalidOperationException("The game or its server is still running.\nThe server stops by itself 5 minutes after the last player leaves.");
+            updating = true;
+            Refresh();
+            Text("UpdateTitle", "Updating");
+            Text("UpdateText", "Connecting");
+            var ui = TaskScheduler.FromCurrentSynchronizationContext();
+            Action<int> progress = percent => Task.Factory.StartNew(
+                () => Text("UpdateText", percent < 100 ? "Downloaded " + percent + "%" : "Installing"),
+                System.Threading.CancellationToken.None, TaskCreationOptions.None, ui);
+            Task.Factory.StartNew(() => Updater.Install(Root, releases, update, progress), TaskCreationOptions.LongRunning).ContinueWith(task =>
+            {
+                if (!task.IsFaulted)
+                {
+                    Process.Start(new ProcessStartInfo { FileName = Path.Combine(Root, "PlayCoop.exe"), WorkingDirectory = Root, UseShellExecute = false });
+                    window.Close();
+                    return;
+                }
+                updating = false;
+                Refresh();
+                ShowUpdate(update);
+                MessageBox.Show(window, "The update was not installed: " + task.Exception.InnerException.Message + "\nYou can go on playing with the build you have.",
+                    Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            }, ui);
         }
 
         // ---- the game's run
@@ -272,6 +330,7 @@ namespace CoopLauncher
             running = null;
             Refresh();
             if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+            LookForUpdate();
             if (!LogCollector.SessionEnded(Path.Combine(Profile, "rangers-fpc.log")))
                 CrashReport("The game closed unexpectedly");
             else if (LogCollector.ServerCrashed(Profile))
@@ -324,6 +383,8 @@ namespace CoopLauncher
             if (state == "nogame") { game = ""; Refresh(); }
             if (state == "settings") ShowSettings(true);
             if (state == "crash") Show("Crash", true);
+            if (state == "update" || state == "updating" || state == "crash") ShowUpdate(new Release { Revision = "0123456789" });
+            if (state == "updating") { updating = true; Refresh(); Text("UpdateTitle", "Updating"); Text("UpdateText", "Downloaded 45%"); }
             if (state == "running") { running = Process.GetCurrentProcess(); Refresh(); }
             var root = Part<Grid>("Root");
             var size = new Size(window.Width, window.Height);

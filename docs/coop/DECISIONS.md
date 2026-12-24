@@ -1600,3 +1600,13 @@ game feel broken: it came between any two days when somebody was not ready, and 
   planet, with a margin of 10 around it. A second click on the planet the ship already flies to keeps the
   landing; the original's "fly to this point instead" let the planet go away from the ship. Without a film
   taking orders the original's rule stays.
+
+## 2026-12-24: The launcher updates the package
+
+- **A push to `coop` is the release.** Commits stay local until their network tests have passed; GitHub
+  cannot run those (no game files there), it only builds. So nothing else needs to be pressed to give the
+  players a build, and nothing untested may be pushed.
+- **A button, not by itself.** All who play together need the same build. A silent update of one PC before
+  a game would part it from the others; the old build stays playable.
+- **The whole zip, not the changed files.** 15 MB; one checksum, one swap, and what is installed is always
+  a package that was built as one.

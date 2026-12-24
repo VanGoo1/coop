@@ -4692,10 +4692,28 @@ which Windows 10 and 11 have, built by the framework's own `csc.exe`) finds the 
 path, GOG's registry key or Steam's libraries, tells another version than 2.1.2500, starts the game and waits for it. It makes a report by itself when the game's log has no
 "Session ended; exit code=0" after the game is gone, or the server's has none and its process is
 gone; on request from its settings (a hung game). `--report` makes one without a window;
-`--shot=<png> --state=ready|nogame|settings|running|crash` draws the window to a file.
+`--shot=<png> --state=ready|nogame|settings|running|crash|update|updating` draws the window to a file.
 Its icon is `portable/icon/PlayCoop.ico`, our own drawing: two rangers' ships after the shape of the
 human hull from 48 px up (`large.svg`), plain wedges below (`small.svg`), where the ships cannot be
 read. After a change of a drawing run `portable/icon/make-icon.ps1` (Edge draws it).
+
+Updates (2026-12-24): a push to `coop` that changes the program, `robot_host` or the launcher runs
+`.github/workflows/coop-release.yml` on GitHub's Windows machine: `package.ps1`, then `release.ps1`
+makes the release `coop-<commit time>-<revision>` with the zip and `update.txt` (revision, commit
+time, tag, file, size, SHA-256). `PlayCoop.exe` (`Updater.cs`) reads
+`releases/latest/download/update.txt` at its start and after each game, and offers a build committed
+later than its own (`Committed` of `build.txt`; a package without that line is never updated).
+- The swap is by moves inside `<package>\Update`: the old parts to `old`, the new to their places,
+  then the file `done`. No `done` at the next start: the old parts go back. A running exe can be moved.
+- Refused while `Rangers.exe` or `robot_host.exe` of the package runs (the server lives 5 minutes
+  after its last player). `Profile`, `Reports`, `game-path.txt` are not touched.
+- A program compiled by `csc.exe` 4.0.30319 has no target framework mark, so TLS 1.2 is asked for
+  by hand; GitHub refuses less.
+- Tested by clicks on a local release server (`--update-from=http://127.0.0.1:<port>/`, the same
+  paths as on GitHub): updated and not offered again, no network, an older release, a damaged zip,
+  the package's program running, a file held open (moved back, the second try works), an update cut
+  off before `done`.
+- Workflow files run from the pushed branch; "Run workflow" by hand needs the file on `main`.
 
 A new profile is taken for a first run, which sets `MultiThread=False`: the game then keeps to
 processor 0, and a player's game and its server would share it. `PlayCoop.exe` writes the first

@@ -1,0 +1,112 @@
+# Each push to the branch coop that changes the game, the battle host or the launcher makes a
+# release: the zip of tools/coop/package.ps1 and update.txt, by which the players' launchers find it.
+# The network tests need the game's own files, so they are run before the push, not here.
+name: Co-op release
+
+on:
+  push:
+    branches: [coop]
+    paths:
+      - 'source/**'
+      - 'native/**'
+      - 'platform/**'
+      - 'robot_host/**'
+      - 'vendor/fpc'
+      - 'vendor/okgf'
+      - 'licenses/**'
+      - 'LICENSE'
+      - 'NOTICE.md'
+      - 'tools/*.py'
+      - 'tools/setup-windows.ps1'
+      - 'tools/coop/portable/**'
+      - 'tools/coop/package.ps1'
+      - 'tools/coop/release.ps1'
+      - '.github/workflows/coop-release.yml'
+      - '!platform/android/**'
+      - '!platform/wasm/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coop-release
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: powershell
+
+jobs:
+  package:
+    name: Build the package
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Cache the build tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .local/windows-tools
+          key: coop-tools-v1-${{ hashFiles('tools/setup-windows.ps1') }}
+
+      - name: Identify the compiler
+        id: compiler
+        run: '"fpc=$(git -C vendor/fpc rev-parse HEAD)" | Out-File $env:GITHUB_OUTPUT -Append -Encoding ascii'
+
+      - name: Cache the compiler
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .local/fpc
+          key: coop-fpc-v1-${{ steps.compiler.outputs.fpc }}-${{ hashFiles('tools/setup-windows.ps1', 'tools/compiler.py', 'tools/build_support.py', 'tools/targets.py') }}
+
+      - name: Build and package
+        run: |
+          $lines = @(./tools/coop/package.ps1)
+          $lines
+          ./tools/coop/release.ps1 $lines[-1]
+          New-Item -ItemType Directory release | Out-Null
+          Copy-Item $lines[-1], (Join-Path (Split-Path $lines[-1]) 'update.txt') release
+
+      - name: Upload the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coop-package
+          path: release/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coop-logs
+          path: .local/**/*.log
+          include-hidden-files: true
+          retention-days: 7
+
+  # Only this job may write to the repository; it runs nothing of the build.
+  publish:
+    name: Publish the release
+    needs: package
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coop-package
+          path: release
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: ./tools/coop/release.ps1 (Get-Item release/*.zip).FullName -Publish

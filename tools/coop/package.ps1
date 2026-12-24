@@ -51,6 +51,11 @@ if ($built -ne $head) { throw "The built program is of revision $built, the repo
 if ($state -ne 'clean' -and -not $AllowModified) { throw 'The program was built from a changed working tree: build it again (without -NoBuild)' }
 $protocol = [regex]::Match((Get-Content (Join-Path $Coop 'source\game\CoopNet.pas') -Raw), 'CoopProtocolVersion = (\d+);').Groups[1].Value
 
+# In UTC, of one form: the launcher tells a newer build by it (portable/Updater.cs).
+function Get-CommitTime {
+    $time = [DateTimeOffset]::FromUnixTimeSeconds([long](& git -C $Coop show -s --format=%ct HEAD)).UtcDateTime
+    $time.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture) + ' UTC'
+}
 $name = "SRHD-Coop-Win64-$(Get-Date -Format 'yyyy-MM-dd')-$($head.Substring(0, 7))"
 if ($state -ne 'clean') { $name += '-modified' }
 $stage = Join-Path (New-RunDirectory 'package') 'SRHD-Coop'
@@ -67,13 +72,14 @@ Get-ChildItem $portable -Filter '*.txt' | ForEach-Object {
 [IO.File]::WriteAllLines((Join-Path $stage 'build.txt'), @(
     "Build: $($head.Substring(0, 7)) ($state), $(Get-Date -Format 'yyyy-MM-dd HH:mm')"
     "Revision: $head"
+    "Committed: $(Get-CommitTime)"
     "Network protocol: $protocol"
     'Game data: 2.1.2500'))
 
 $net = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $references = @('System.Core.dll', 'System.IO.Compression.dll', 'System.Xaml.dll', 'WPF\WindowsBase.dll', 'WPF\PresentationCore.dll', 'WPF\PresentationFramework.dll') |
     ForEach-Object { "/reference:$(Join-Path $net $_)" }
-$sources = 'Launcher.cs', 'Shapes.cs', 'LogCollector.cs' | ForEach-Object { Join-Path $portable $_ }
+$sources = 'Launcher.cs', 'Shapes.cs', 'LogCollector.cs', 'Updater.cs' | ForEach-Object { Join-Path $portable $_ }
 & (Join-Path $net 'csc.exe') /nologo /codepage:65001 /optimize+ /platform:x64 /target:winexe "/out:$(Join-Path $stage 'PlayCoop.exe')" `
     "/win32icon:$(Join-Path $portable 'icon\PlayCoop.ico')" "/resource:$(Join-Path $portable 'Launcher.xaml'),Launcher.xaml" $references $sources | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "The launcher did not build ($LASTEXITCODE)" }
