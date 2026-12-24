@@ -265,6 +265,11 @@ var
       StartSystem.RefreshShipTypeCounts;
       if StartSystem.ShipTypeCounts[rstRangerCenter] = 0 then
         TRuins.Create.Init(rstRangerCenter, StartSystem, '');
+      // The start script (MS_Begin) needs all three at the ranger's start star, as the first human's has.
+      if StartSystem.ShipTypeCounts[rstScienceBase] = 0 then
+        TRuins.Create.Init(rstScienceBase, StartSystem, '');
+      if StartSystem.ShipTypeCounts[rstMedicalBase] = 0 then
+        TRuins.Create.Init(rstMedicalBase, StartSystem, '');
     end;
   end;
 
@@ -727,11 +732,10 @@ begin
     for I := 0 to Galaxy.Constellations.Count - 1 do
     begin
       Constellation := Galaxy.Constellations[I];
-      if Constellation.SharesOutlineSegment(GetPlayer.HomePlanet.CurrentStar.Constellation) then
-        Constellation.Visible := True
-      else
-        Constellation.Visible := False;
+      Constellation.ShowToAll(False);
     end;
+    for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+      Galaxy.OpenHomeSectors(Galaxy.HumanPlayers[I]);
     Stage := 13;
     if IsStopRequested then
       Exit;
@@ -825,7 +829,12 @@ begin
     if IsStopRequested then
       Exit;
     for K := 1 to ReservedGuests do
+    begin
       AddGuest(K);
+      Galaxy.OpenHomeSectors(Galaxy.HumanPlayers[K]);
+    end;
+    if ReservedGuests > 0 then
+      Galaxy.RunStartHandlersForGuests;
     // This galaxy half opens the first playable day. Its list of stars waiting
     // for orders must already include the newly created guests' systems.
     StartGalaxyTurnCalculation;

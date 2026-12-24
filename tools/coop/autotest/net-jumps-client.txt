@@ -1,0 +1,47 @@
+# p13-arrival, guest A of a server in continuous time: a jump to the next star with nobody else in space. The
+# film of its arrival follows the one of its departure; the empty map of the new star never stands there.
+# Then its window loses the focus (Alt+Tab): its days go on.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+set s0 star 1
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+terron
+set l net:loadscreens
+click CoopSpeed4
+waitfor hyper 1 == 1 timeout=300
+shot departure
+waitfor hyper 1 == 0 timeout=120
+shot arrival
+assert star 1 != $s0
+assert net:hyperstood == 0
+wait 1500
+assert net:filmgapmax <= 900
+assert net:loadscreens == $l               # no load screen in a jump
+key SLASH
+waitfor control=ChatInput timeout=30
+type the
+set d day
+waitfor day >= $d + 2 timeout=30           # who writes holds nobody
+wait 500
+assert net:chatpanel == 7                  # a new day takes neither the line nor its focus (p13-chat)
+type re
+key ENTER
+waitfor net:chats >= 1 timeout=30
+key ESC
+wait 300
+assert net:chatpanel == 3
+cheat focus off
+set d day
+waitfor day >= $d + 4 timeout=90           # the game goes on without the focus
+cheat focus on
+waitfor star 2 == $s0 && hyper 2 == 1 || star 2 != $s0 timeout=600
+waitfor day >= 334 timeout=600             # past the end of the month
+waitfor net:offline != 0 timeout=300
+assert net:mismatched == 0
+assert net:refused == 0
+end

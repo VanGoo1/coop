@@ -212,12 +212,16 @@ procedure LoadPendingAssets(PendingLoads: TList);
 var
   I, Count: Integer;
   Control: TCacheControlEC;
+  StartedAt: QWord;
 begin
   Count := PendingLoads.Count;
   for I := 0 to Count - 1 do
   begin
     Control := PendingLoads[I];
+    StartedAt := GetTickCount64;
     Control.AcquireData;
+    if GetTickCount64 - StartedAt >= 150 then
+      LogGameMessage(gllInfo, 'cache', WideFormat('%s took %d ms to load', [Control.CacheKey, GetTickCount64 - StartedAt]));
     Control.Release;
     Control.Free;
   end;

@@ -304,16 +304,16 @@ begin
     FullFrameRedrawRequested := True;
 end;
 
-function FindNote(Loop: TMessageLoopGI): TPortraitPlate;
+function FindNote(Loop: TMessageLoopGI): TObjectGI;
 begin
   Result := nil;
   if (Loop <> nil) and (Loop.OverlayPanel <> nil) then
-    Result := TPortraitPlate(Loop.OverlayPanel.FindByNameRecursive(RowName + 'Note'));
+    Result := Loop.OverlayPanel.FindByNameRecursive(RowName + 'Note');
 end;
 
 procedure RemoveNote(Loop: TMessageLoopGI);
 var
-  Plate: TPortraitPlate;
+  Plate: TObjectGI;
 begin
   NoteText := '';
   Plate := FindNote(Loop);
@@ -362,7 +362,8 @@ end;
 
 procedure ShowNote(Loop: TMessageLoopGI; const Face: TCoopFace; CenterX: Integer);
 var
-  Plate: TPortraitPlate;
+  Plate: TObjectGI;
+  Back: TPortraitPlate;
   Text: TLabelGI;
   Title: TLabelGI;
   Head, Lines: TRect;
@@ -380,12 +381,18 @@ begin
   Width := Min(NoteWidth, Max(Head.Right - Head.Left, Lines.Right - Lines.Left) * 7 div 6 + 2 * NotePad);
   Height := (Head.Bottom - Head.Top) + (Lines.Bottom - Lines.Top) + 2 * NotePad + 6;
   Left := EnsureRange(CenterX - Width div 2, 4, GameScreenWidth - Width - 6);
-  Plate := TPortraitPlate.Create(Loop.OverlayPanel);
+  Plate := TObjectGI.Create(Loop.OverlayPanel);
   Plate.SetName(RowName + 'Note');
   Plate.SetDepth(-1100);
   Plate.HitTestDisabled := True;
   Plate.SetPosition(Classes.Point(Left, RowRect.Bottom + 6));
   Plate.SetSize(Classes.Point(Width, Height));
+  // Behind the labels: a parent's own picture may be drawn over its children (the star map's
+  // continuous drawing), and the text was dimmed by the plate.
+  Back := TPortraitPlate.Create(Plate);
+  Back.HitTestDisabled := True;
+  Back.SetDepth(20);
+  Back.SetSize(Classes.Point(Width, Height));
   Title := TLabelGI.Create(Plate);
   Title.HitTestDisabled := True;
   Title.SetFontName(NormalBoldFontName);

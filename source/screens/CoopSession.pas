@@ -414,6 +414,8 @@ procedure CoopNetworkFilmFinished;
 // film's end, so the host's next day comes during the film and is held until it is over.
 const
   CoopOrdersLeadMs = 500;
+// That, and more for a guest far away (p13-delta): two round trips, half a second at most.
+function CoopOrdersLead: Integer;
 function CoopCanSendOrdersInFilm: Boolean;
 procedure CoopSendOrdersInFilm;
 // The orders for this copy's day went during its film (and were not taken back).
@@ -556,6 +558,8 @@ function CoopFaces: TCoopFaces;
 // clock last, 0 nobody), clockchanges (changes the host made or told), filmstep (the step of the film
 // on the star map), filmms (how long the last film took, client) (p10-clock);
 // filmorders (orders sent during a film), helddays (days held until the film was over), filmgap and
+// viewskept (days that began with the map where the last one left it), viewstep (the longest way the map went
+// between two steps of the films since the last reading), follows (the camera goes with the ship) (p13-camera).
 // filmgapmax (ms from a film's end to the next film, the last and the longest; client) (p10-pipeline).
 // False for an unknown name.
 function CoopSessionValue(const Name: string; out Value: Int64): Boolean;
@@ -601,6 +605,8 @@ uses
   CoopEndings,
   CoopHails,
   CoopNet,
+  CoopNotes,
+  CoopDelta,
   CoopLoadMarks,
   CoopOrders,
   CoopServerLaunch,
@@ -755,6 +761,9 @@ var
   FilmFollows: Boolean = False;
   FilmGapMs: Integer = -1;
   FilmGapMax: Integer = 0;
+  HyperspaceFilms: Integer = 0;
+  // Client: the star whose images were loaded ahead of a jump there (LoadJumpStarAhead).
+  JumpStarLoaded: Cardinal = 0;
   InTick: Boolean = False;
   Port: Word = CoopDefaultPort;
   JoinHost: string = '';
@@ -762,6 +771,8 @@ var
 
   // Host.
   SnapshotSequence: Cardinal = 0;
+  // Tests (p13-delta): the largest snapshot sent as a difference.
+  DeltaBytesMax: Integer = 0;
   PublishedTurn: Integer = -1;
   Sent: array[0..15] of TSentSnapshot;
   SentCount, AcksMatched, AcksMismatched: Integer;
@@ -955,6 +966,11 @@ var
   LoadingFilmTurn: Integer;
   LoadingFilmDeparture: Boolean;
   LoadingFilmView: TPointF;
+  // p13-camera: what the star map showed when the day began to apply; it goes on with it.
+  KeptViewStar: Cardinal = 0;
+  KeptViewCenter: TPoint;
+  KeptViewFollow: Boolean;
+  ViewsKept: Integer = 0;
   FilmReady: Boolean = False;
   FilmsStarted, FilmsFinished: Integer;
   // The day stopped the ranger's long flight (TStar.InterruptLongTravel, which the save
@@ -1353,6 +1369,16 @@ begin
   // Client: every new day through the game load screen, as before p10-inplace (comparisons).
   else if Argument = '--coop-day-load-screen' then
     InPlaceDays := False
+  // Tests: the lobby's port, here and on the server the lobby starts.
+  else if Copy(Argument, 1, 18) = '--coop-lobby-port=' then
+  begin
+    CoopLobbyPort := StrToIntDef(Copy(Argument, 19, MaxInt), CoopDefaultPort);
+    Port := CoopLobbyPort;
+    CoopServerExtraArgs := CoopServerExtraArgs + ' ' + UnicodeString(Argument);
+  end
+  // Client (p13-takeoff): it stops for orders after its take-off (tests; run-net.ps1 passes it unless -FlyOn).
+  else if Argument = '--coop-hold-takeoff' then
+    CoopTakeoffHold := True
   // Client (p10-standing): the old way, its orders after every film in space (the network tests
   // that drive the star map between films; run-net.ps1 passes it unless -StandingOrders).
   // A server its lobby starts goes the same way.
@@ -2714,6 +2740,7 @@ const
   PlaceFlagCaptured = 1;   // the planet is the Dominators' now
   PlaceFlagRequest = 2;    // a script asks this human for a quest, a battle, a video, a take-off
   PlaceFlagGameOver = 4;
+  PlaceFlagPassing = 8;    // it flies through hyperspace with nothing to see; the next day comes at once
   // The screens of a planet or a station whose place in the shop, hangar and so on is only a view: a new
   // day may load between two of them.
   DockedScreens = [screenPlanet, screenPlanetNO, screenRuinsTalk, screenHangar, screenGoodsShop,
@@ -3102,7 +3129,7 @@ end;
 
 // Host: the film of the day just computed for Peer's ranger goes ahead of the snapshot that
 // shows the day's end (cmFilm). Format: u32 snapshot sequence, i32 film day, u8 flags (1 departure,
-// 2 the day stopped the ranger's long flight), f32 x, f32 y (the view at the film's start), then
+// 2 the day stopped the ranger's long flight, 4 the film is packed), f32 x, f32 y (the view at the film's start), then
 // the film (TEFilm.SaveToBuffer).
 procedure SendDayFilm(Peer: TCoopPeer);
 var
@@ -3111,6 +3138,7 @@ var
   Departure, Interrupted: Boolean;
   View: TPointF;
   Data, Payload: TBufEC;
+  Raw: Integer;
 begin
   Human := PeerHuman(Peer);
   if Human = nil then
@@ -3118,6 +3146,8 @@ begin
   Film := FindHumanDayFilm(Human, Departure);
   if Film = nil then
     Exit;
+  if Human.InHyperspace and (Human.Order = soJump) then
+    Peer.HyperFilmTurn := Galaxy.CurrentTurn;
   if DayViewTurn[Peer.Slot] = Film.Turn then
     View := DayView[Peer.Slot]
   else
@@ -3129,14 +3159,15 @@ begin
     Payload.AddDWord(SnapshotSequence);
     Payload.AddInt32(Film.Turn);
     Interrupted := (Human.CurrentStar <> nil) and Human.CurrentStar.InterruptLongTravel;
-    Payload.AddByte(Ord(Departure) or (Ord(Interrupted) shl 1));
+    Raw := Data.DataSize;
+    Payload.AddByte(Ord(Departure) or (Ord(Interrupted) shl 1) or (Ord(Data.CompressZlibPayloadInPlace(False)) shl 2));
     Payload.AddSingle(View.X);
     Payload.AddSingle(View.Y);
     Payload.AddBytes(Data.Data, Data.DataSize);
     Peer.Send(cmFilm, Payload);
     Inc(FilmsSent);
-    LogGameMessage(gllInfo, 'net', WideFormat('Film of day %d for %s (%s, departure %d): %d commands, %d bytes',
-        [Film.Turn, Human.Name, Film.SystemProcessName, Ord(Departure), Film.CommandCount, Data.DataSize]));
+    LogGameMessage(gllInfo, 'net', WideFormat('Film of day %d for %s (%s, departure %d): %d commands, %d bytes, %d packed',
+        [Film.Turn, Human.Name, Film.SystemProcessName, Ord(Departure), Film.CommandCount, Raw, Data.DataSize]));
   finally
     Payload.Free;
     Data.Free;
@@ -3384,6 +3415,7 @@ var
   Human: TPlayer;
   Key: Cardinal;
   Flags: Byte;
+  Departure: Boolean;
 begin
   Human := TPlayer(Galaxy.HumanPlayers[Index]);
   Key := CoopPlaceKey(Human);
@@ -3399,6 +3431,9 @@ begin
     Flags := Flags or PlaceFlagRequest;
   if Galaxy.CoopGameOver then
     Flags := Flags or PlaceFlagGameOver;
+  if CoopServerMode and CoopStandingOrders and Human.InHyperspace and (Human.Order = soJump)
+      and (FindHumanDayFilm(Human, Departure) = nil) then
+    Flags := Flags or PlaceFlagPassing;
   Payload.AddDWord(Key);
   Payload.AddByte(Flags);
 end;
@@ -3411,10 +3446,9 @@ begin
   Human := PeerHuman(Peer);
   if (Human = nil) or not CoopStandingOrders then
     Exit(False);
-  if CoopPlaceKey(Human) <> 0 then
-    Result := HumanPlaceSince[Peer.Slot] < Galaxy.CurrentTurn
-  else
-    Result := not Human.InHyperspace and (HumanPlaceSince[Peer.Slot] = Galaxy.CurrentTurn);
+  // A take-off has its film (p13-takeoff): the ship appears at its planet or station; the ranger stops for
+  // its orders at that film's end (TfStarMap.NetworkTurnStop).
+  Result := (CoopPlaceKey(Human) <> 0) and (HumanPlaceSince[Peer.Slot] < Galaxy.CurrentTurn);
 end;
 
 { the auto-pause (checklist p10-stops) }
@@ -3609,19 +3643,24 @@ begin
   Galaxy.PrepareDeferredHumanStars;
 end;
 
+procedure ApplyRemoteNotes; forward;
+
 procedure Publish(NewTurn: Boolean);
 var
-  Header, Preview, SecondaryPreview, GameState, Films, Image, Payload: TBufEC;
+  Header, Preview, SecondaryPreview, GameState, Films, Image, Payload, ImageHead, Frame: TBufEC;
+  FrameBase: Cardinal;
+  FrameSize: Integer;
   SavedScreen: TGameScreenId;
   Fingerprint: Cardinal;
   Table: TStateTable;
-  StartedAt, CaptureMs: QWord;
-  I, Count, StateRaw, StateZ, FilmsRaw, FilmsZ, Ms: Integer;
+  StartedAt: QWord;
+  I, Count, StateRaw, StateZ, FilmsRaw, FilmsZ, ImageSize, Ms: Integer;
   Peer: TCoopPeer;
 begin
   StartedAt := GetTickCount64;
   if NewTurn then
     PrepareStarsAtRest;
+  ApplyRemoteNotes;
   // A loaded galaxy has its storages sorted (BuildStorageBubbles), and the day may add items to the end
   // (a station's gift of micromodules a year after the start).
   for I := 0 to Galaxy.HumanPlayers.Count - 1 do
@@ -3645,18 +3684,31 @@ begin
   FilmsRaw := Films.DataSize;
   StateZ := 0;
   FilmsZ := 0;
+  ImageSize := 0;
+  ImageHead := nil;
   try
-    Image := ComposeSaveImage(Header, Preview, SecondaryPreview, GameState, Films, SnapshotSeed);
-    StateZ := GameState.DataSize;
-    FilmsZ := Films.DataSize;
+    ImageHead := ComposeImageHead(Header, Preview, SecondaryPreview);
+    if MeasureDeltas then
+    begin
+      // What a whole snapshot took before p13-delta.
+      Image := TBufEC.Create;
+      try
+        Image.AddBytes(GameState.Data, GameState.DataSize);
+        Image.CompressZlibPayloadInPlace(False);
+        StateZ := Image.DataSize;
+      finally
+        Image.Free;
+      end;
+      Films.CompressZlibPayloadInPlace(False);
+      FilmsZ := Films.DataSize;
+      ImageSize := ImageHead.DataSize + StateZ + FilmsZ;
+    end;
   finally
     Header.Free;
     Preview.Free;
     SecondaryPreview.Free;
-    GameState.Free;
     Films.Free;
   end;
-  CaptureMs := GetTickCount64 - StartedAt;
   if NewTurn then
     NoteAlerts;
   Inc(SnapshotSequence);
@@ -3665,8 +3717,10 @@ begin
   Sent[SnapshotSequence mod Length(Sent)].Turn := Galaxy.CurrentTurn;
   Sent[SnapshotSequence mod Length(Sent)].Fingerprint := Fingerprint;
   Payload := TBufEC.Create;
+  Frame := nil;
+  FrameBase := 0;
+  FrameSize := 0;
   try
-    Payload.AddDWord(SnapshotSequence);
     Payload.AddInt32(Galaxy.CurrentTurn);
     Payload.AddDWord(Fingerprint);
     Payload.AddByte(Galaxy.HumanPlayers.Count);
@@ -3674,7 +3728,6 @@ begin
       WriteHumanPlace(Payload, I);
     Payload.AddByte(Ord((AlertTurn = Galaxy.CurrentTurn) and (AlertDoneTurn <> AlertTurn)));
     WriteStateTable(Payload, Table);
-    Payload.AddBytes(Image.Data, Image.DataSize);
     Count := 0;
     for I := 0 to Peers.Count - 1 do
     begin
@@ -3682,10 +3735,24 @@ begin
       if Peer.Welcomed and (NewTurn or Peer.NeedsSnapshot) then
       begin
         // Not of a ranger that stayed landed or docked: its copy shows none (TakeLoadedFilm).
-        // Nor of one that took off this day with standing orders: it stops for its orders at once.
         if NewTurn and not DayWithoutFilm(Peer) then
           SendDayFilm(Peer);
-        Peer.Send(cmSnapshot, Payload);
+        // Mostly every guest has the same day.
+        if (Frame = nil) or (FrameBase <> Peer.BaseSequence) then
+        begin
+          FreeAndNil(Frame);
+          FrameBase := Peer.BaseSequence;
+          Frame := PackSnapshot(SnapshotSequence, Payload, ImageHead, GameState, Peer.BaseSequence, Peer.BaseState);
+        end;
+        FrameSize := Max(FrameSize, Frame.DataSize);
+        if Peer.BaseSequence <> 0 then
+          DeltaBytesMax := Max(DeltaBytesMax, Frame.DataSize);
+        Peer.Send(cmSnapshot, Frame);
+        if Peer.BaseState = nil then
+          Peer.BaseState := TBufEC.Create;
+        Peer.BaseState.SetSize(GameState.DataSize);
+        Move(GameState.Data^, Peer.BaseState.Data^, GameState.DataSize);
+        Peer.BaseSequence := SnapshotSequence;
         Peer.NeedsSnapshot := False;
         Peer.SentTurn := Galaxy.CurrentTurn;
         Inc(Count);
@@ -3693,7 +3760,8 @@ begin
     end;
     Inc(SentCount, Count);
     LogGameMessage(gllInfo, 'net', Format('Snapshot %d of day %d (screen %d): %d bytes, fingerprint %.8x of %d objects, made in %d ms, sent to %d',
-        [SnapshotSequence, Galaxy.CurrentTurn, Ord(CurrentScreenId), Image.DataSize, Fingerprint, Length(Table), CaptureMs, Count]));
+        [SnapshotSequence, Galaxy.CurrentTurn, Ord(CurrentScreenId), FrameSize, Fingerprint, Length(Table),
+        GetTickCount64 - StartedAt, Count]));
     if NewTurn and CoopServerMode then
       Inc(ServerDays);
     if NewTurn and (ServerDayStart <> 0) then
@@ -3705,14 +3773,16 @@ begin
     end;
     if NewTurn and MeasureDeltas then
     begin
-      MeasureDayDelta(Table, StateRaw, StateZ, FilmsRaw, FilmsZ, Image.DataSize);
+      MeasureDayDelta(Table, StateRaw, StateZ, FilmsRaw, FilmsZ, ImageSize);
       MeasureFieldDelta;
       DeltaPrev := Table;
       DeltaPrevTurn := Galaxy.CurrentTurn;
     end;
   finally
     Payload.Free;
-    Image.Free;
+    Frame.Free;
+    ImageHead.Free;
+    GameState.Free;
   end;
   PublishedTurn := Galaxy.CurrentTurn;
   PublishTurnStatus(True);
@@ -4086,7 +4156,11 @@ var
 begin
   Human := PeerHuman(Peer);
   Result := (Human <> nil) and not Peer.IsClosed and (Peer.SentTurn = Galaxy.CurrentTurn)
-      and (Peer.OrdersTurn <> Galaxy.CurrentTurn) and not Galaxy.IsHumanBusy(Human)
+      and (Peer.OrdersTurn <> Galaxy.CurrentTurn)
+      // p13-arrival: a ranger in hyperspace has no orders to give, but a film to watch (its departure's, or
+      // the star it flies to): its copy ends the turn as the film begins, and no day of it gets lost.
+      and (not Galaxy.IsHumanBusy(Human) or (CoopServerMode and CoopStandingOrders and Human.InHyperspace
+          and (Human.TimeDebt = 0) and not Human.CoopEnded and (Peer.HyperFilmTurn = Galaxy.CurrentTurn)))
       and (Peer.Parked = ParkNone) and (CutTurn <> Galaxy.CurrentTurn) and not Galaxy.CoopGameOver
       and not DockedApart(Human);
 end;
@@ -5084,6 +5158,34 @@ begin
     SendAdminReply(Peer, arUnknown, '/' + Command);
 end;
 
+// Server (p13-autosave): the game saves itself on the first day of each month, as auto-<month>: a year of
+// them, each written over a year later. The lobby's "Load game" lists them with the other saves.
+var
+  AutoSaveMonth: Integer = -1;
+  AutoSaves: Integer = 0;
+
+procedure MonthlySave;
+var
+  Year, Month, Day: Word;
+  Name: UnicodeString;
+begin
+  DecodeDate(Galaxy.TurnToDateTime(Galaxy.CurrentTurn), Year, Month, Day);
+  if AutoSaveMonth < 0 then
+    AutoSaveMonth := Month;
+  if (AutoSaveMonth = Month) or Galaxy.CoopGameOver then
+    Exit;
+  AutoSaveMonth := Month;
+  Name := UnicodeString(Format('auto-%.2d', [Month]));
+  SaveManagerReturnScreenId := CurrentScreenId;
+  if SaveGameToFile(AdminSavePath(Name), WideString(Name)) then
+  begin
+    Inc(AutoSaves);
+    LogGameMessage(gllInfo, 'net', WideFormat('Server: a new month, saved day %d as %s', [Galaxy.CurrentTurn, Name]));
+  end
+  else
+    LogGameMessage(gllWarning, 'net', WideFormat('Server: day %d could not be saved as %s', [Galaxy.CurrentTurn, Name]));
+end;
+
 // Server: the administrator's save, load and stop when the server can do them. InWait: the server
 // waits for the guests' orders of a day it has published (WaitForOrders); only a save and a stop
 // are done there. True when a load closed the screen.
@@ -5100,6 +5202,8 @@ begin
     Exit;
   if not InWait and not OrdersAtRest then
     Exit;
+  if PublishedTurn = Galaxy.CurrentTurn then
+    MonthlySave;
   if AdminSaveName <> '' then
   begin
     Name := AdminSaveName;
@@ -5120,6 +5224,7 @@ begin
     AdminLoadName := '';
     CoopServerHoldTravel := False;
     Inc(AdminLoads);
+    AutoSaveMonth := -1;
     LogGameMessage(gllInfo, 'net', WideFormat('Server: the administrator loads %s', [Name]));
     // The guests hear it before the server's room closes; they come back by name (p8-slots).
     SendAdminReply(nil, arLoading, Name);
@@ -5478,11 +5583,18 @@ begin
   end;
 end;
 
+// Client (p13-arrival): the day here is one its ranger flies through hyperspace, with nothing to see on it;
+// the next one comes at once. The map keeps what it shows.
+function PendingPasses: Boolean;
+begin
+  Result := (Pending <> nil) and (PendingPlaceFlags and PlaceFlagPassing <> 0) and not HostLost;
+end;
+
 // Client: the day it waits for after its turn is here. A snapshot that came before the host answered the
 // orders, or is of a day they came too late for, is not it (p10-screens).
 function NextDayHere: Boolean;
 begin
-  Result := (Pending <> nil) and not (CoopStandingOrders and OrdersUnanswered);
+  Result := (Pending <> nil) and not (CoopStandingOrders and OrdersUnanswered) and not PendingPasses;
 end;
 
 function OrderWaitCaption(WithTimer: Boolean = False): UnicodeString;
@@ -5671,7 +5783,7 @@ begin
 end;
 
 // A client's command waits in its queue until the host's galaxy may be changed.
-procedure HostCommand(Peer: TCoopPeer; Payload: TBufEC);
+procedure HostCommand(Peer: TCoopPeer; Payload: TBufEC; Queue: TList);
 var
   Command: TBufEC;
 begin
@@ -5680,7 +5792,7 @@ begin
   if Payload.DataSize > 0 then
     Move(Payload.Data^, Command.Data^, Payload.DataSize);
   Command.SetPosition(0);
-  Peer.Commands.Add(Command);
+  Queue.Add(Command);
 end;
 
 procedure SendCommandResult(Peer: TCoopPeer; Sequence: Cardinal; Done: Boolean; const Text: UnicodeString);
@@ -5706,6 +5818,35 @@ begin
       and not IsTurnCalculationRunning;
 end;
 
+// Host (p13-bubbles): what the guests did with their bubbles and journals. The galaxy is not being computed.
+procedure ApplyRemoteNotes;
+var
+  I, Done: Integer;
+  Peer: TCoopPeer;
+  Notes: TBufEC;
+begin
+  for I := 0 to Peers.Count - 1 do
+  begin
+    Peer := TCoopPeer(Peers[I]);
+    while (Peer.Notes.Count > 0) and (PeerHuman(Peer) <> nil) do
+    begin
+      Notes := TBufEC(Peer.Notes[0]);
+      Peer.Notes.Delete(0);
+      try
+        try
+          Done := NotesApply(PeerHuman(Peer), Notes);
+          LogGameMessage(gllInfo, 'net', WideFormat('Notes of %s: %d changes done', [PeerHuman(Peer).Name, Done]));
+        except
+          on E: Exception do
+            LogGameMessage(gllWarning, 'net', Format('Peer %d: bad note changes: %s', [Peer.Id, E.Message]));
+        end;
+      finally
+        Notes.Free;
+      end;
+    end;
+  end;
+end;
+
 // Repeats the clients' queued commands, each client's in the order they came. A command of a
 // day that is over is refused: the client's copy it was made on is gone.
 procedure ApplyRemoteCommands;
@@ -5722,6 +5863,7 @@ var
 begin
   if (Peers = nil) or not CommandsCanApply then
     Exit;
+  ApplyRemoteNotes;
   // A dialog over the host's screen may hold the shop grid; at the start of a day the screens
   // have let it go.
   ShopGridBusy := not AwaitingOrders
@@ -5865,7 +6007,10 @@ begin
     if I <= High(DayView) then
     begin
       DayViewTurn[I] := Galaxy.CurrentTurn;
-      DayView[I] := TPlayer(Galaxy.HumanPlayers[I]).Position;
+      if TPlayer(Galaxy.HumanPlayers[I]).InHyperspace and (TPlayer(Galaxy.HumanPlayers[I]).Order = soJump) then
+        DayView[I] := ArrivalPoint(TPlayer(Galaxy.HumanPlayers[I]))
+      else
+        DayView[I] := TPlayer(Galaxy.HumanPlayers[I]).Position;
     end;
 end;
 
@@ -6108,6 +6253,39 @@ end;
 var
   AheadStepAt: Double = 0;
 
+// Client (p13-arrival): the images of the star its ranger is to jump to, or flies to, while the films
+// of the days before go on: seconds of loading, which stood between the departure and the arrival.
+procedure LoadJumpStarAhead;
+var
+  Star: TStar;
+  Loads: TList;
+  I: Integer;
+begin
+  if (CurrentScreenId <> screenStarMap) or not StarMapScreen.CoopReplayingFilm or CacheLoader.IsRunning
+      or (GetPlayer = nil) or (GetPlayer.Order <> soJump) then
+    Exit;
+  if GetPlayer.InHyperspace then
+    Star := GetPlayer.CurrentStar
+  else if (GetPlayer.OrderTarget <> nil) and (TObject(GetPlayer.OrderTarget) is TStar) then
+    Star := TStar(GetPlayer.OrderTarget)
+  else
+    Exit;
+  if (Star = nil) or (Star = PlayerStar) and not GetPlayer.InHyperspace or (Star.Id = JumpStarLoaded) then
+    Exit;
+  JumpStarLoaded := Star.Id;
+  Loads := TList.Create;
+  Star.QueueSpaceImageLoads(Loads, StarMapScreen.RootUiObject);
+  GlobalCache.QueueNamedLoadIfMissing(Loads, 'GAI', Star.GetBackgroundImagePath(I));
+  RemoveDuplicateCacheLoads(Loads);
+  if Loads.Count = 0 then
+  begin
+    Loads.Free;
+    Exit;
+  end;
+  LogGameMessage(gllInfo, 'net', WideFormat('%d images of %s load ahead of the jump there', [Loads.Count, Star.Name]));
+  CacheLoader.SetPendingLoads(Loads, True);
+end;
+
 procedure AheadTick;
 var
   Loads: TList;
@@ -6127,13 +6305,14 @@ begin
   if IsSaveAhead(Pending) then
   begin
     StepSaveAhead(StepMs);
-    if (CurrentScreenId = screenStarMap) and (PlayerStar <> nil) and not CacheLoader.IsRunning then
+    if (CurrentScreenId = screenStarMap) and (PlayerStar <> nil) and (GetPlayer <> nil) and not CacheLoader.IsRunning then
     begin
-      Loads := TakeAheadImages(PlayerStar.Id, StarMapScreen.RootUiObject);
+      Loads := TakeAheadImages(PlayerStar.Id, GetPlayer.Id, StarMapScreen.RootUiObject);
       if Loads <> nil then
         CacheLoader.SetPendingLoads(Loads, True);
     end;
   end;
+  LoadJumpStarAhead;
   StepRetiredGalaxy(StepMs);
   AheadStepAt := GamePreciseMs;
 end;
@@ -6156,6 +6335,8 @@ begin
   PendingFilm.SetSize(Size);
   if Size > 0 then
     Payload.ReadBytes(PendingFilm.Data, Size);
+  if Flags and 4 <> 0 then
+    PendingFilm.ExpandZlibPayloadInPlace;
   PendingFilm.SetPosition(0);
   LogGameMessage(gllInfo, 'net', Format('Film of day %d received for snapshot %d: %d bytes',
       [PendingFilmTurn, PendingFilmSequence, Size]));
@@ -6198,6 +6379,34 @@ begin
     Exit;
   Inc(DayRequests);
   Server.Send(cmDayRequest, nil);
+end;
+
+// Reader thread (p13-delta): a snapshot put together again from its difference, off the UI thread, as it
+// comes in the middle of a film. The payload becomes the sequence, the session's fields and a save's bytes.
+procedure SnapshotArrived(Peer: TCoopPeer; Kind: Word; var Payload: TBufEC);
+var
+  Sequence, BaseSequence: Cardinal;
+  Head, Image, State: TBufEC;
+begin
+  if (Kind <> cmSnapshot) or (Payload = nil) or (CoopRole <> crClient) then
+    Exit;
+  ReadSnapshotFrame(Payload, Sequence, BaseSequence);
+  if (BaseSequence <> 0) and (BaseSequence <> Peer.BaseSequence) then
+    raise EAbort.CreateFmt('snapshot %d needs snapshot %d, here is %d', [Sequence, BaseSequence, Peer.BaseSequence]);
+  if not UnpackSnapshot(Payload, Peer.BaseState, Head, Image, State) then
+    raise EAbort.CreateFmt('snapshot %d is not the host''s', [Sequence]);
+  FreeAndNil(Payload);
+  FreeAndNil(Peer.BaseState);
+  Peer.BaseState := State;
+  Peer.BaseSequence := Sequence;
+  Payload := TBufEC.Create;
+  Payload.AddDWord(Sequence);
+  Payload.AddBytes(Head.Data, Head.DataSize);
+  Payload.AddBytes(Image.Data, Image.DataSize);
+  AddRawState(Payload, State);
+  Payload.SetPosition(0);
+  Head.Free;
+  Image.Free;
 end;
 
 procedure ClientSnapshot(Payload: TBufEC);
@@ -6324,12 +6533,22 @@ begin
   end;
 end;
 
+procedure NotesTick(Now: Boolean); forward;
+
 procedure ApplyPending;
 begin
+  NotesTick(True);
   CarryOrders;
   LoadingFromPlace := 0;
   if (Galaxy <> nil) and (GetPlayer <> nil) and DockedApart(GetPlayer) then
     LoadingFromPlace := CoopPlaceKey(GetPlayer);
+  KeptViewStar := 0;
+  if (CurrentScreenId = screenStarMap) and (PlayerStar <> nil) then
+  begin
+    KeptViewStar := PlayerStar.Id;
+    KeptViewCenter := StarMapScreen.GetMapCenter;
+    KeptViewFollow := FilmCameraFollow;
+  end;
   ReturnScreenId := screenNone;
   CatchUpNow := False;
   OrdersForTurn := -1;
@@ -6476,6 +6695,13 @@ begin
   DialogTraceEnabled := False;
 end;
 
+function CoopOrdersLead: Integer;
+begin
+  Result := CoopOrdersLeadMs;
+  if (Server <> nil) and (Server.RoundTripMs > 0) then
+    Inc(Result, Min(2 * Server.RoundTripMs, 500));
+end;
+
 function CoopCanSendOrdersInFilm: Boolean;
 begin
   Result := (CoopRole = crClient) and (Server <> nil) and not Server.IsClosed and (Slot >= 0) and not HostLost
@@ -6507,7 +6733,7 @@ end;
 function CoopNextDayComing: Boolean;
 begin
   CoopNoteFilmEnd;
-  Result := CoopOrdersSentInFilm and (Pending = nil) and (Server <> nil) and not HostLost
+  Result := CoopOrdersSentInFilm and ((Pending = nil) or PendingPasses) and (Server <> nil) and not HostLost
       and (CoopClockRuns or (GetTickCount64 - FilmEndedAt < NextDayGraceMs));
 end;
 
@@ -7441,10 +7667,42 @@ begin
       and not IsTurnCalculationRunning and not HasPendingScriptRequests;
 end;
 
+// Client (p13-bubbles): what the player did with the bubbles and the journal goes to the host.
+var
+  NotesLookAt: QWord = 0;
+  NotesPeer: Integer = -1;
+
+procedure NotesTick(Now: Boolean);
+var
+  Notes: TBufEC;
+begin
+  if (CoopRole <> crClient) or (Galaxy = nil) or (GetPlayer = nil) or (Loading <> nil) or MemorySnapshotActive
+      or IsTurnCalculationRunning or (CurrentScreenId in [screenNone, screenMainMenu, screenLoad, screenGameLoad])
+      or (not Now and (GetTickCount64 < NotesLookAt)) then
+    Exit;
+  NotesLookAt := GetTickCount64 + 300;
+  NotesLook(GetPlayer);
+  if (Server = nil) or Server.IsClosed or (Slot < 0) then
+    Exit;
+  if NotesPeer <> Server.Id then
+  begin
+    NotesPeer := Server.Id;
+    NotesSendAgain;
+  end;
+  Notes := NotesToSend;
+  if Notes <> nil then
+    try
+      Server.Send(cmNotes, Notes);
+    finally
+      Notes.Free;
+    end;
+end;
+
 procedure ClientTick;
 var
   Shop: TGameScreenId;
 begin
+  NotesTick(False);
   if (Server = nil) and not Rejected and not CoopConnecting and (GetTickCount64 >= ReconnectAt) then
     CoopStartConnecting(JoinHost, Port, 1000);
   TakeAck;
@@ -7502,6 +7760,10 @@ begin
   PrimaryFilm.LoadFromBuffer(LoadingFilm);
   // The film's day is not in its own format (TFilmFile keeps it beside the film).
   PrimaryFilm.Turn := LoadingFilmTurn;
+  // The guest's own history of films (p13-delta): the host's was of the host's ranger.
+  if (FilmHistory.LastEntry <> nil) and (FilmHistory.LastEntry.Turn >= LoadingFilmTurn) then
+    FilmHistory.Clear;
+  FilmHistory.AddFilm(PrimaryFilm);
   if LoadingFilmDeparture then
   begin
     PlayerStar := FilmStar;
@@ -7545,6 +7807,23 @@ begin
   SpaceViewPosition := GetPlayer.Position;
   StarMapScreen.SetMapCenterManually(TruncatePointF(SpaceViewPosition));
   RequestedScreenId := PlayerScreen(GetPlayer);
+end;
+
+// Loader thread, after TakeLoadedFilm (p13-camera): a new day in the star the map showed leaves the map
+// where it was, following the ship or where the player scrolled it. Any other day begins at the ship.
+procedure KeepView;
+begin
+  if RequestedScreenId <> screenStarMap then
+    Exit;
+  if (KeptViewStar <> 0) and (PlayerStar <> nil) and (PlayerStar.Id = KeptViewStar) then
+  begin
+    StarMapScreen.SetMapCenter(KeptViewCenter);
+    SpaceViewPosition := PointToPointF(KeptViewCenter);
+    FilmCameraFollow := KeptViewFollow;
+    Inc(ViewsKept);
+  end
+  else
+    FilmCameraFollow := ViewFollowShip;
 end;
 
 function CoopSnapshotLoadPending: Boolean;
@@ -7636,6 +7915,8 @@ begin
     TakeCarriedOrders;
     CoopLoadMark('ranger');
     TakeLoadedFilm;
+    KeepView;
+    NotesLoaded(GetPlayer);
     CoopLoadMark('film');
     if CoopMeasureLoad then
       LogGameMessage(gllInfo, 'net', 'Load of the day by parts, ms: ' + CoopTakeLoadMarks);
@@ -7661,6 +7942,8 @@ begin
   StarMapScreen.CoopReplayingFilm := True;
   StarMapScreen.CoopDepartureReplay := LoadingFilmDeparture;
   Inc(FilmsStarted);
+  if GetPlayer.InHyperspace and not LoadingFilmDeparture then
+    Inc(HyperspaceFilms);
   FilmStartedAt := GetTickCount64;
   LogGameMessage(gllInfo, 'net', WideFormat('%s watches the film of day %d in %s: %d commands, %d of %d objects in the star; made for the film: %s',
       [GetPlayer.Name, PrimaryFilm.Turn, PlayerStar.Name, PrimaryFilm.CommandCount, Bound, PrimaryFilm.ObjectCount, Unmatched]));
@@ -8305,7 +8588,10 @@ begin
             ClientWithdrawn(Message.Payload);
         cmCommand:
           if CoopRole = crHost then
-            HostCommand(Peer, Message.Payload);
+            HostCommand(Peer, Message.Payload, Peer.Commands);
+        cmNotes:
+          if (CoopRole = crHost) and Peer.Welcomed then
+            HostCommand(Peer, Message.Payload, Peer.Notes);
         cmCommandResult:
           if CoopRole = crClient then
             ClientCommandResult(Message.Payload);
@@ -8743,6 +9029,8 @@ begin
     StopCoopSession;
     CoopRole := crNone;
   end;
+  if CurrentScreenId = screenStarMap then
+    StarMapScreen.LeaveMap;
   if MemorySnapshotBuffer <> nil then
     MemorySnapshotBuffer.Free;
   MemorySnapshotBuffer := nil;
@@ -9039,7 +9327,14 @@ begin
     LogGameMessage(gllInfo, 'net', Format('Co-op client: joining %s:%d', [JoinHost, Port]));
   end;
   GameNetworkTick := Tick;
+  GameRunsInBackground := True;
+  JumpStarLoaded := 0;
+  AutoSaveMonth := -1;
   GameKeyPreview := ChatKey;
+  CoopArrival := SnapshotArrived;
+  NotesForget;
+  if CoopRole = crClient then
+    FilmHistory.Clear;
   GameMousePreview := ChatMouse;
   GameClosingInput := ClosingInput;
   RobotBattleIdleHook := BattleIdle;
@@ -9070,7 +9365,9 @@ begin
   if not Started then
     Exit;
   GameNetworkTick := nil;
+  GameRunsInBackground := False;
   GameKeyPreview := nil;
+  NotesForget;
   GameMousePreview := nil;
   GameClosingInput := nil;
   CoopApplyDayHook := nil;
@@ -9412,6 +9709,13 @@ begin
     Value := AdminCommands
   else if Name = 'admindenied' then
     Value := AdminDenied
+  // p13-arrival: days in hyperspace a star map stood open on with no film; films of the star it flies to.
+  else if Name = 'hyperstood' then
+    Value := HyperspaceStood
+  else if Name = 'hyperfilms' then
+    Value := HyperspaceFilms
+  else if Name = 'autosaves' then
+    Value := AutoSaves
   else if Name = 'adminsaves' then
     Value := AdminSaves
   else if Name = 'adminloads' then
@@ -9583,6 +9887,28 @@ begin
   end
   else if Name = 'afterfilm' then
     Value := Ord(StarMapScreen.FilmAction)
+  // p13-delta: the largest day sent as a difference, bytes, since the last reading.
+  else if Name = 'deltabytes' then
+  begin
+    Value := DeltaBytesMax;
+    DeltaBytesMax := 0;
+  end
+  // p13-bubbles: changes of bubbles and journal made here (client), done for the guests (host).
+  else if Name = 'notes' then
+    if CoopRole = crHost then
+      Value := NotesDone
+    else
+      Value := NotesMade
+  else if Name = 'viewskept' then
+    Value := ViewsKept
+  else if Name = 'viewstep' then
+  begin
+    // Read and begun anew.
+    Value := Round(StarMapScreen.LongestCameraStep);
+    StarMapScreen.LongestCameraStep := 0;
+  end
+  else if Name = 'follows' then
+    Value := Ord(FilmCameraFollow)
   else if Name = 'helddays' then
     Value := HeldDays
   else if Name = 'filmgap' then

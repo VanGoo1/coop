@@ -45,13 +45,15 @@ you play the client's planetary battle (net-manual-*.txt, with -Visible).
 -StandingOrders (p10-standing): the guests keep their orders, and their turn in space ends by
 itself after each film, as in a real game. Without it every copy gets --coop-hold-orders: the
 scripted tests that give orders on the star map between films keep the old way.
+-FlyOn (p13-takeoff): a guest that has taken off flies on after that day's film, as in a real game.
+Without it the guests get --coop-hold-takeoff: they stop there for their first orders.
 .EXAMPLE
 ./tools/coop/run-net.ps1 -HostScript tools/coop/autotest/net-host.txt -ClientScript tools/coop/autotest/net-client.txt -HostArgs '--coop-players=2'
 .EXAMPLE
 ./tools/coop/run-net.ps1 -Interactive -HostArgs '--coop-players=2'   # play the host, watch the client
 #>
 param([string]$HostScript = '', [string]$ClientScript = '', [string]$Client2Script = '', [string]$RestartScript = '', [string]$StandInScript = '', [string[]]$HostArgs = @(), [string[]]$ClientArgs = @(), [string[]]$Client2Args = @(),
-      [string]$Load = '', [string]$Exe = '', [int]$Port = 47100, [switch]$Visible, [switch]$Interactive, [switch]$Client32, [switch]$Lobby, [switch]$LaunchServer, [switch]$Server, [switch]$Fast, [int]$Clients = 1, [switch]$ClientSound, [switch]$StandingOrders,
+      [string]$Load = '', [string]$Exe = '', [int]$Port = 47100, [switch]$Visible, [switch]$Interactive, [switch]$Client32, [switch]$Lobby, [switch]$LaunchServer, [switch]$Server, [switch]$Fast, [int]$Clients = 1, [switch]$ClientSound, [switch]$StandingOrders, [switch]$FlyOn,
       [int]$TimeoutSeconds = 900, [string]$Language = 'russian', [int]$Width = 1024, [int]$Height = 768)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
@@ -126,9 +128,11 @@ if ($Server) {
 }
 if ($Lobby) {
     $hostExtra = $HostArgs; $clientExtra = $ClientArgs
-    if (-not $LaunchServer -and -not ($HostArgs -contains '--coop-server')) { $hostExtra = @('--coop-lobby-host') + $HostArgs }
+    if ($Port -ne 47100) { $hostExtra = @($hostExtra) + "--coop-lobby-port=$Port"; $clientExtra = @($clientExtra) + "--coop-lobby-port=$Port" }
+    if (-not $LaunchServer -and -not ($HostArgs -contains '--coop-server')) { $hostExtra = @('--coop-lobby-host') + $hostExtra }
 }
 if ($Load) { $hostExtra += "`"--load=$Load`"" }
+if (-not $FlyOn) { $clientExtra += '--coop-hold-takeoff'; if ($Server) { $standInArgs += '--coop-hold-takeoff' } }
 if (-not $StandingOrders) {
     $hostExtra += '--coop-hold-orders'; $clientExtra += '--coop-hold-orders'
     if ($Server) { $standInArgs += '--coop-hold-orders' }

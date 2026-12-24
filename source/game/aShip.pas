@@ -12085,7 +12085,7 @@ begin
             if CurrentStar.StarDistances[I].Distance > 40 then
               Break;
             Star := CurrentStar.StarDistances[I].Star;
-            if (Star.Dominion <> nil) and ((not IsHumanPlayer(Self)) or Star.IsConstellationVisible) then
+            if (Star.Dominion <> nil) and ((not IsHumanPlayer(Self)) or Star.Constellation.VisibleTo(Self)) then
               TRuins(Star.Dominion).TryAbductDepartingShip(Self);
           end;
         if RecordFilm then
@@ -12124,7 +12124,7 @@ begin
 
             if not (Self is TKling) and not AbductedByPirateClan then
               if GetJumpRange >= Round(PointDistance((OrderTarget as TStar).Position, CurrentStar.Position)) then
-                if ((OrderTarget as TStar).Constellation.Id <> 20) or (OrderTarget as TStar).IsConstellationVisible then
+                if ((OrderTarget as TStar).Constellation.Id <> 20) or (OrderTarget as TStar).Constellation.VisibleTo(FilmHuman) then
                   PrimaryFilm.SetObjectText(StartStepIndex, EffectFilm, (OrderTarget as TStar).Name);
             PrimaryFilm.AttachObject(StartStepIndex, EffectFilm);
             if Gate.Effect = nil then
@@ -12249,7 +12249,7 @@ begin
             if TransitOriginStar <> nil then
               if not AbductedByPirateClan and not (Self is TKling) then
                 if (GetJumpRange >= Round(PointDistance(TransitOriginStar.Position, CurrentStar.Position)))
-                    and ((TransitOriginStar.Constellation.Id <> 20) or TransitOriginStar.IsConstellationVisible) then
+                    and ((TransitOriginStar.Constellation.Id <> 20) or TransitOriginStar.Constellation.VisibleTo(FilmHuman)) then
                   PrimaryFilm.SetObjectText(StartStepIndex, EffectFilm, TransitOriginStar.Name);
             PrimaryFilm.AttachObject(StartStepIndex, EffectFilm);
             PrimaryFilm.PlayObjectSound(StartStepIndex + 1, EffectFilm, 'Sound.HyperJump');

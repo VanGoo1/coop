@@ -195,6 +195,9 @@ type
     FilmCameraShakeOffset: TPointF;
     FilmCameraSpeed: Single;
     FilmCameraMoving: Boolean;
+    CameraStepStar: Cardinal;
+    CameraStepCenter: TPoint;
+    LongestCameraStep: Double;
     ReservedEntries1: array of TStarMapReservedEntry;
     ReservedEntries2: array of TStarMapReservedEntry;
     ReservedFilmState1E4: Integer;
@@ -262,6 +265,8 @@ type
     procedure FinishPipelinedFilm;
     // p10-orders: orders during the film of a day.
     function TakesOrders: Boolean;
+    function OrdersAllowed: Boolean;
+    procedure LeaveMap;
     function FilmCanTakeOrders: Boolean;
     procedure OpenFilmOrders;
     procedure CloseFilmOrders;
@@ -406,6 +411,8 @@ var
       (0, 0.033, 0.112, 0.269, 0.456, 0.675, 0.882, 1.023, 1.09, 1.127, 1.129, 1.111, 1.064, 1.036, 1.011, 1);
 
   FilmCameraLookAheadSteps: Integer = 30;
+  // Tests (net:hyperstood): how often the map stood open, in order mode, for a ranger in hyperspace.
+  HyperspaceStood: Integer = 0;
 
 function GetTurnFilmFrameInterval(Activity: Cardinal): Integer;
 
@@ -1339,6 +1346,20 @@ begin
   inherited ProcessWindowMessage(Message, WParam, LParam);
 end;
 
+// A network guest whose session ended leaves the map with its galaxy freed: the map lets go of it first.
+// Else its scroll callback stayed in the scene, and the next game's loading ran it with no star
+// (an access violation each time the player joined again).
+procedure TfStarMap.LeaveMap;
+begin
+  if Galaxy = nil then
+    Exit;
+  if Mode = smmOrders then
+    StopOrderMode
+  else if Mode = smmTurnFilm then
+    StopTurnFilm(True);
+  SpaceProcess.CloseSpace;
+end;
+
 procedure TfStarMap.OnClose;
 var
   Stage: Integer;
@@ -1406,7 +1427,9 @@ begin
     end;
     Stage := 13;
     if Galaxy <> nil then
-      SpaceProcess.CloseSpace;
+      SpaceProcess.CloseSpace
+    else if SpaceProcess.IsSpaceOpen then
+      SpaceProcess.Space.ScrollChangedCallback := nil;
     Stage := 14;
     if CacheLoader.IsRunning then
       CacheLoader.WaitForIdle(INFINITE);
@@ -1679,9 +1702,17 @@ begin
     Result := nil;
 end;
 
+// p13-hyperspace: a ranger flying through hyperspace has nothing to order. In single play its days pass with
+// no stop; in co-op the map may stand open meanwhile (another player's pause), and a planet clicked there
+// took the jump's place.
+function TfStarMap.OrdersAllowed: Boolean;
+begin
+  Result := (Galaxy = nil) or (GetPlayer = nil) or not GetPlayer.InHyperspace;
+end;
+
 function TfStarMap.TakesOrders: Boolean;
 begin
-  Result := (Mode = smmOrders) or FilmOrdersOpen;
+  Result := ((Mode = smmOrders) or FilmOrdersOpen) and OrdersAllowed;
 end;
 
 // Co-op network client: the galaxy it holds is the one at the end of the film's day already, so what the
@@ -2170,7 +2201,7 @@ end;
 // Co-op network client, at the end of a day's film in space: why its turn does not end by itself
 // ('' when it does). A long flight goes on by the original's rules (ShouldContinuePlayerTravel);
 // with standing orders (p10-standing) a ship that stands still or has arrived keeps its orders too,
-// and only its player stops it: a screen it asked for, the take-off. What stopped a long flight in the original (a
+// and only its player stops it: a screen it asked for. What stopped a long flight in the original (a
 // hail, an attack, broken equipment) stops everybody's clock instead (p10-stops: CoopSession.NoteAlerts).
 function TfStarMap.NetworkTurnStop: string;
 var
@@ -2186,8 +2217,8 @@ begin
     Exit('');
   if not CoopStandingOrders then
     Exit('travel over');
-  // The first day in space after a take-off: the player has given no order in space yet.
-  if CoopLastOrdersDocked then
+  // The first day in space after a take-off: its film was there to give orders in (p13-takeoff).
+  if CoopTakeoffHold and CoopLastOrdersDocked then
     Exit('the take-off');
   if TipDue then
     Exit('a tip');
@@ -2195,24 +2226,44 @@ begin
 end;
 
 // Co-op network client, during the day's film (p10-pipeline): the turn that would end by itself after
-// the film ends CoopOrdersLeadMs before the film does, so the host computes the next day meanwhile.
+// the film ends CoopOrdersLead before the film does, so the host computes the next day meanwhile.
 // Orders given after that go again (FilmOrdersGiven, p10-orders).
 procedure TfStarMap.SendOrdersInFilm;
 var
   StopReason: string;
+  Hyperspace: Boolean;
 begin
-  if not CoopReplayingFilm or CoopDepartureReplay or (Mode <> smmTurnFilm) or not CoopClockRuns
-      or not CoopIsNetworkClient or (GetPlayer = nil) or (FilmCheckedTurn = Galaxy.CurrentTurn)
-      or ((200 - FilmStepIndex) * CoopClockFrameMs > CoopOrdersLeadMs) then
+  if not CoopReplayingFilm or (Mode <> smmTurnFilm) or not CoopClockRuns or not CoopIsNetworkClient
+      or (GetPlayer = nil) or (FilmCheckedTurn = Galaxy.CurrentTurn) then
+    Exit;
+  // p13-arrival: in hyperspace there is nothing to order: the turn ends as the film of the departure begins,
+  // so the days of the flight are computed meanwhile and the arrival follows that film.
+  Hyperspace := GetPlayer.InHyperspace and (GetPlayer.Order = soJump);
+  if CoopDepartureReplay and not Hyperspace then
+    Exit;
+  if not Hyperspace and ((200 - FilmStepIndex) * CoopClockFrameMs > CoopOrdersLead) then
     Exit;
   // The clock stops at this film's end (p10-stops), or has stopped and only the film runs on.
   if CoopAlertDue or CoopClockPaused or (Length(GetPlayer.CoopHails) > 0) then
+    Exit;
+  // The film has just begun: the day it came with may not be answered yet; a later step sends.
+  if Hyperspace and not CoopCanSendOrdersInFilm then
     Exit;
   FilmCheckedTurn := Galaxy.CurrentTurn;
   // Another screen follows the film, or a tip that stops the flight is due: the film's end sees to it.
   if (PlayerScreen(GetPlayer) <> screenStarMap) or CoopArcadeDue or CoopTerronBattleDue or CoopTerronTakeoffDue
       or ((GetPlayer.Order = soJumpHole) and not HasShownPlayerTip(18)) or not CoopCanSendOrdersInFilm then
     Exit;
+  if Hyperspace then
+  begin
+    if FilmAction <> sfaNone then
+      Exit;
+    StandingTurn := -1;
+    LogGameMessage(gllInfo, 'net', WideFormat('%s flies through hyperspace: the turn of day %d ends at step %d of the film',
+        [GetPlayer.Name, Galaxy.CurrentTurn, FilmStepIndex]));
+    CoopSendOrdersInFilm;
+    Exit;
+  end;
   StopReason := NetworkTurnStop;
   if StopReason <> '' then
     Exit;
@@ -2274,7 +2325,8 @@ begin
   begin
     LogGameMessage(gllInfo, 'net', WideFormat('%s stops for orders on day %d: %s',
         [GetPlayer.Name, Galaxy.CurrentTurn, StopReason]));
-    CoopNoteStandingStop;
+    if StopReason <> 'the take-off' then
+      CoopNoteStandingStop;
     if FilmAction <> sfaNone then
       FilmActionSoon;
   end;
@@ -3338,7 +3390,8 @@ var
   Hole: THole;
   Missile: TMissile;
 begin
-  if not TakesOrders then
+  // No star: a galaxy is being loaded or was freed.
+  if not TakesOrders or (Galaxy = nil) or (PlayerStar = nil) then
   begin
     Result := nil;
     Exit;
@@ -3988,6 +4041,8 @@ begin
   begin
     LogGameMessage(gllInfo, 'hotseat', WideFormat('%s cannot act on the star map (time debt %d), ends the turn by itself',
         [GetPlayer.Name, GetPlayer.TimeDebt]));
+    if GetPlayer.InHyperspace then
+      Inc(HyperspaceStood);
     DeferredEndTurnTimer := ScheduleCallbackTimer(200, 200, DeferredEndTurn);
   end;
   // Co-op network client (checklist p5-robots): back from its Terron battle, the host's galaxy
@@ -4234,6 +4289,8 @@ begin
       ClearTouchItem;
     Exit;
   end;
+  if not OrdersAllowed then
+    Exit;
   CursorObject := FindObjectAtCursor;
   if GamePointerInputIsTouch and not GamePointerInputIsTouchHover and TouchItemInspectionEnabled and (CursorObject is TItem) then
   begin
@@ -6828,7 +6885,17 @@ end;
 
 procedure TfStarMap.CenterShipClicked(Sender: TObjectGI);
 begin
+  // Continuous time (p13-camera): a map the player scrolled stays there over the days; this takes it back to
+  // the ship, where the film shows it, and has it follow the ship again.
+  if CoopClockRuns and CoopReplayingFilm and (Mode = smmTurnFilm) then
+  begin
+    SetMapCenterManually(TruncatePointF(SpaceProcess.RadarCenter));
+    FilmCameraFollow := True;
+    Exit;
+  end;
   CenterOnShip(GetPlayer);
+  if CoopClockRuns then
+    FilmCameraFollow := True;
 end;
 
 procedure TfStarMap.CenterShipMouseEnter(Sender: TObjectGI);
@@ -8227,7 +8294,7 @@ begin
           LoadPanel.RefreshBackgroundImages;
           LoadPanel.StartClosingShutters;
         end
-        else if (NetworkTarget = screenStarMap) and not NetworkDeparture and CoopOrdersSentInFilm then
+        else if (NetworkTarget = screenStarMap) and CoopOrdersSentInFilm and (not NetworkDeparture or CoopNextDayHeld) then
           FinishPipelinedFilm
         else if (NetworkTarget = screenStarMap) and not NetworkDeparture then
         begin
@@ -8641,6 +8708,9 @@ begin
 end;
 
 procedure TfStarMap.UpdateFilmCamera;
+const
+  // About how far behind the ship the camera is.
+  FollowMs = 250;
 var
   BestPriority, BestIndex: Integer;
   Center: TPoint;
@@ -8652,6 +8722,28 @@ var
 begin
   if FilmStepIndex > 200 then
     Exit;
+  // Continuous time (p13-camera): days follow each other with no stop, so the camera goes with the ship
+  // itself, evenly, at any speed of the clock. The original's camera starts and stops in each film (to the
+  // day's end, to shots) and swings a little: jerks once a day.
+  if CoopClockRuns and CoopReplayingFilm then
+  begin
+    Center := GetMapCenter;
+    // Tests (net:viewstep): the longest way the map went between two steps, also over a day's end.
+    if (CameraStepStar = PlayerStar.Id) and FilmCameraFollow then
+      LongestCameraStep := Max(LongestCameraStep, PointDistance(PointToPointF(CameraStepCenter), PointToPointF(Center)));
+    CameraStepStar := PlayerStar.Id;
+    CameraStepCenter := Center;
+    // In hyperspace, on the star it flies to: the map stands where the ship will come out.
+    if not FilmCameraFollow or (GetPlayer.InHyperspace and not CoopDepartureReplay) then
+      Exit;
+    if (Center.X <> Round(FilmCameraPosition.X)) or (Center.Y <> Round(FilmCameraPosition.Y)) then
+      FilmCameraPosition := PointToPointF(Center);
+    Speed := 1 - Exp(-FilmFrameIntervalMs / FollowMs);
+    FilmCameraPosition.X := FilmCameraPosition.X + (SpaceProcess.RadarCenter.X - FilmCameraPosition.X) * Speed;
+    FilmCameraPosition.Y := FilmCameraPosition.Y + (SpaceProcess.RadarCenter.Y - FilmCameraPosition.Y) * Speed;
+    SetMapCenter(Classes.Point(Round(FilmCameraPosition.X), Round(FilmCameraPosition.Y)));
+    Exit;
+  end;
   if (FilmStepIndex = 0) and not SecondaryFilm.ForceCameraMovement then
   begin
     HalfSize.X := Round((GameScreenWidth shr 2) / MapControls.ChildWorldScale);

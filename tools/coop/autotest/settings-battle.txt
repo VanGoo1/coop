@@ -1,0 +1,15 @@
+# The game's settings have the planetary battles' own side (the button at the top right): picture, camera
+# distance, shadows, sound and music. Reached from the main menu and from the game's menu. Look at the shots.
+# ./tools/coop/autotest.ps1 -Script tools/coop/autotest/settings-battle.txt
+waitfor screen=mainmenu timeout=120
+waitfor idle
+click Settings
+waitfor screen=settings
+waitfor idle
+click 760 73
+wait 700
+shot battle1
+click ButGroup2
+wait 700
+shot battle2
+end

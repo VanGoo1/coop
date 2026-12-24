@@ -207,7 +207,7 @@ var
   Text: string;
 begin
   Error := '';
-  Listener := CoopListen(CoopDefaultPort, Text);
+  Listener := CoopListen(CoopLobbyPort, Text);
   Result := Listener <> CoopNoSocket;
   if Result then
     CoopCloseSocket(Listener)

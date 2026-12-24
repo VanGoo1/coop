@@ -1,0 +1,17 @@
+# Guest B of net-ownmap-client.txt: flies too, its map stays whole.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+set m maps
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor net:filmopen == 1 timeout=30
+starclick planet far
+set d day
+waitfor day >= $d + 9 timeout=120
+assert maps == $m
+assert net:mismatched == 0
+end

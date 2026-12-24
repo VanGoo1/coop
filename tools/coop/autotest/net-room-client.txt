@@ -45,6 +45,12 @@ assert human == 1
 assert race 1 == 1
 assert face 1 == 2
 assert storedmask 1 == 2112
+# p13-start: the start mission is each ranger's own, the guests' of the room too.
+assert scriptcount:MS_Begin == 2
+assert scriptmine:MS_Begin == 1
+assert scriptcount:MS_SB1 == 2
+assert scriptmine:MS_SB1 == 1
+assert maps >= 2
 assert net:mismatched == 0
 # The creator stops the server: this guest is told and goes to its main menu.
 endturns screen=mainmenu timeout=900

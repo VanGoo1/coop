@@ -1610,3 +1610,48 @@ game feel broken: it came between any two days when somebody was not ready, and 
   a game would part it from the others; the old build stays playable.
 - **The whole zip, not the changed files.** 15 MB; one checksum, one swap, and what is installed is always
   a package that was built as one.
+
+## 2026-12-24: After the first game of three (p13)
+
+- **Only what changed goes to a guest.** Whole, a day was about 0.94 MB for each guest and took a second of
+  the server's upload; everybody waited for it. The new galaxy is laid along the last one sent to that guest
+  and XORed with it, bytes and not fields: the save's format may change and nothing here has to know.
+  A connection loses nothing and keeps the order, so the base is simply the last snapshot sent; a new
+  connection begins with a whole one. A checksum of the galaxy guards it, and a mismatch closes the
+  connection: the guest comes back by itself with a whole snapshot.
+- **The history of films is the guest's own.** It was the server's, of the server's ranger, 250 KB a day.
+- **Each human has its own galaxy map.** A map is bought by one ranger for its own money. What the world asks
+  ("is this sector open at all?": news, new stations, random black holes) is true if anybody knows it. A
+  campaign's script opens a sector for all, a script of one ranger for that ranger. Old saves: everybody
+  keeps the common map.
+- **Bubbles and the journal are the guest's to change.** What it does there is not an order and changes
+  nothing in the world, so it goes in a light message, can be done twice, and is done again on every day
+  loaded until the server surely had it.
+- **The start mission is every guest's.** A room's rangers join after the galaxy is made; the start scripts
+  now run for each of them, not only for the first.
+- **A take-off has its film and stops nobody.** The stop for orders was there because that day had no film
+  to give them in. Now it has. Tests written for the stop get `--coop-hold-takeoff`.
+- **The camera goes with the ship, evenly.** The original's camera starts, stops and swings within a day's
+  film, which in continuous time is a jerk a day. A map the player scrolled stays where it is; the button
+  "to the ship" on the small map takes it back and has it follow again.
+- **Nothing is ordered in hyperspace (p13-hyperspace).** A guest clicked a planet while its ranger flew through
+  hyperspace (another player had paused, so its map stood open); the landing took the jump's place, and
+  with it the count of days left: the ranger never came out. The map takes no orders then, the server keeps
+  the jump whatever comes, and a ranger already lost so comes out on the next day in the star it is in.
+- **A jump has no empty map (p13-arrival).** Between two stars a guest saw the new star's bare map stand still
+  until the others' days were over. Now its turn ends as the film of its departure begins. With nobody else in
+  space the server computes the flight meanwhile and the film of the arrival follows at once; else the days
+  last, and the guest watches the star it flies to, filmed for it, from where its ship will come out. The
+  server waits for its copy only on days that have such a film.
+- **A network game goes on without the focus (p13-focus).** In a full-screen window the original stops
+  everything on Alt+Tab. The others would wait for it. Single play still stops.
+- **The server saves itself every month (p13-autosave),** as auto-01 to auto-12: a year back at most, nothing to
+  delete, and the names do not grow. They stand in the lobby's list with the other saves.
+- **The galaxy stays the server's.** Films, the camera, the route, trade screens and minigames are on the
+  guest's computer already; the day itself is not. The same day computed on three computers has to come out
+  the same to the bit, and a difference is a desync. The server's day is 0.1 to 0.3 s and is hidden in the film.
+- **The next star loads while the ranger still flies to it (p13-arrival).** Its images are read from the disk by
+  the loader's thread as soon as a jump is ordered, once for each star. The server reads none of them: it
+  draws for nobody. How the Terron is destroyed (three seconds of loading) is read when it is shown.
+- **A line being written in the chat outlives the day (p13-chat).** A new day opens the star map again, and the
+  input line lost the focus with it: ENTER did nothing and ESC opened the game menu.

@@ -1,0 +1,32 @@
+# The server's side of net-ownmap-client.txt (p13-bubbles, p13-maps, p13-camera, p13-takeoff, p13-delta).
+waitfor screen=mainmenu timeout=120
+waitfor net:clients == 2 timeout=180
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300
+click Ok
+waitfor net:acked >= 2 timeout=600
+assert scriptcount:MS_Begin == 2           # p13-start is for room guests; here both are there from the start
+set a maps:1
+set b maps:2
+assert $a >= 2
+assert $b >= 2
+cheat uncharted 1                          # off guest A's map only
+assert maps:1 < $a
+assert maps:2 == $b
+waitfor day >= 303 timeout=300
+cheat bubble 1 p13
+assert bubble:p13@1 == 1
+waitfor bubble:p13@1 == 0 timeout=300        # A closed its bubbles
+assert net:notes >= 1
+waitfor net:clients == 0 timeout=600
+assert net:mismatched == 0
+assert net:deltabytes > 0
+assert net:deltabytes < 400000             # a day sent as a difference; whole it is 0.6 to 1 MB
+assert maps:1 < $a
+assert maps:2 == $b
+end

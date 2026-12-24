@@ -148,6 +148,9 @@ var
   // Co-op network session (CoopSession.pas): called on the UI thread on every turn of the
   // message pump, like GameAutotestTick.
   GameNetworkTick: procedure = nil;
+  // Co-op network game: the others play on, so a full-screen window that lost the focus (Alt+Tab) goes on
+  // too (single play stands still, as in the original).
+  GameRunsInBackground: Boolean = False;
 
   VSyncEnabled: Boolean;
 
@@ -5175,6 +5178,12 @@ begin
       Stage := 11;
       if (ContinueLoop = 0) or RuntimeActive then
         Break;
+      if GameRunsInBackground then
+      begin
+        // A minimized window's frames wait for no screen.
+        SysUtils.Sleep(4);
+        Break;
+      end;
       SysUtils.Sleep(1);
     end;
     Result := ContinueLoop;

@@ -306,7 +306,9 @@ begin
       TransitionTimer := nil;
     end;
     Loads := TList.Create;
-    QueueSpaceLoadingAssets(Loads, RootUiObject);
+    // A co-op server draws the star for nobody; its guests waited for these images (p13-arrival).
+    if not CoopUnattended then
+      QueueSpaceLoadingAssets(Loads, RootUiObject);
     if Loads.Count > 0 then
     begin
       CacheLoader.SetPendingLoads(Loads, True);
@@ -329,7 +331,8 @@ begin
       Progress := 1;
     LoadPanel.SetProgress(Progress);
     // Asset readiness, rather than the cosmetic progress ramp, gates fast loading.
-    if (NoPendingLoads or not CacheLoader.IsRunning) and (FasterLoading or (Progress >= 1)) then
+    // A co-op server shows it to nobody (p13-arrival).
+    if (NoPendingLoads or not CacheLoader.IsRunning) and (FasterLoading or CoopUnattended or (Progress >= 1)) then
     begin
       if TransitionTimer <> nil then
       begin

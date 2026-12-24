@@ -104,6 +104,9 @@ var
   LastActivity: QWord = 0;        // the last new line or use of the panel
   SwallowCharUntil: QWord = 0;    // the "/" key's character does not go into the input line
   SavedInput: UnicodeString = '';
+  // The screen whose input line the player writes in. A new day opens the star map again, which takes the
+  // focus from it: the rest of the line went to the map's keys, ENTER and ESC too (p13-chat).
+  WritingIn: TMessageLoopGI = nil;
   TabHeld: Boolean = False;
   TableSignature: UnicodeString = '';
 
@@ -355,6 +358,8 @@ begin
     ScrollBack := 0;
   if Panel <> nil then
   begin
+    if not Value then
+      WritingIn := nil;
     if not Value and Panel.InputFocused then
       Panel.MessageLoop.SetFocusedControl(nil);
     Panel.Input.SetActive(Value);
@@ -369,11 +374,13 @@ begin
   if not Expanded then
     SetExpanded(Panel, True);
   Panel.MessageLoop.SetFocusedControl(Panel.Input);
+  WritingIn := Panel.MessageLoop;
   Touch;
 end;
 
 procedure LeaveInput(Panel: TCoopChatPanel);
 begin
+  WritingIn := nil;
   if Panel.InputFocused then
     Panel.MessageLoop.SetFocusedControl(nil);
   Touch;
@@ -616,6 +623,10 @@ begin
     if LoopAlive(PanelLoop) then
       RemoveFrom(PanelLoop);
     PanelLoop := nil;
+    // The connection is gone: a focus taken back after it would hold the new session's days. (Not at a
+    // day's loading, which comes here too.)
+    if not CoopChatAvailable then
+      WritingIn := nil;
     TabHeld := False;
     Exit;
   end;
@@ -627,6 +638,12 @@ begin
   Panel := FindPanel(Loop);
   if Panel = nil then
     Panel := CreatePanel(Loop);
+  if WritingIn <> nil then
+    if (WritingIn <> Loop) or not Expanded or ((Loop.FocusedControl <> nil) and not Panel.InputFocused) then
+      WritingIn := nil
+    else if not Panel.InputFocused then
+      Loop.SetFocusedControl(Panel.Input);
+  SavedInput := Panel.Input.Text;
   UpdatePanel(Loop, Panel);
   UpdateTable(Loop);
 end;
@@ -776,6 +793,7 @@ begin
   ScrollBack := 0;
   SeenCount := 0;
   SavedInput := '';
+  WritingIn := nil;
   TabHeld := False;
   TableSignature := '';
 end;

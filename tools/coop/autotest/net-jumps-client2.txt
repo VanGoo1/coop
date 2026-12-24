@@ -1,0 +1,32 @@
+# p13-arrival, guest B: stays on its planet while guest A jumps, then jumps after it. Guest A flies now, so the
+# days in hyperspace last: B watches the star it flies to. A click there gives no order (p13-hyperspace).
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+set s0 star 2
+waitfor net:chats >= 1 timeout=600
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+terron
+set l net:loadscreens
+waitfor hyper 2 == 1 timeout=300
+waitfor net:hyperfilms >= 1 timeout=60     # after the departure: the days of the other star
+waitfor net:filmstep >= 40 timeout=20
+set o order 2
+shot ahead
+click 800 500
+assert order 2 == $o
+waitfor hyper 2 == 0 timeout=120
+wait 800
+shot arrival
+assert star 2 != $s0
+assert net:hyperstood == 0
+waitfor day >= 334 timeout=600
+assert net:filmgapmax <= 900
+assert net:loadscreens == $l               # no load screen in a jump
+assert net:mismatched == 0
+assert net:refused == 0
+end

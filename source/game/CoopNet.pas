@@ -33,7 +33,7 @@ uses
   CoopSocket;
 
 const
-  CoopProtocolVersion = 51;
+  CoopProtocolVersion = 52;
   CoopDefaultPort = 47100;
   PingIntervalMs = 2000;
   CoopFrameMagic = $50435253;   // "SRCP"
@@ -69,12 +69,16 @@ const
 
   cmClock = 45;         // both ways: the game's speed and pause (p10-clock)
   cmDayRequest = 46;    // client -> host: the day as it is now, please (p10-screens)
+  cmNotes = 47;         // client -> host: its bubbles closed or read, bookmarks, journal (p13-bubbles, CoopNotes)
 
   // Inbox events, never sent.
   cmConnected = $FF00;
   cmDisconnected = $FF01;
 
 var
+  // The port of a room made or joined from the lobby; tests take another one (--coop-lobby-port), so as not
+  // to meet a game that is being played on this PC.
+  CoopLobbyPort: Word = CoopDefaultPort;
   // Nothing heard from a peer for this long closes it (LinkLost); 0: never. --coop-link-timeout.
   CoopLinkTimeoutMs: Integer = 10000;
   // Autotest (netcut): 1, the network is "unplugged": frames are neither sent nor taken, no
@@ -114,10 +118,12 @@ type
     PlayerName: UnicodeString;
     NeedsSnapshot: Boolean;
     SentTurn: Integer;    // the day of the last snapshot sent, -1 none
+    HyperFilmTurn: Integer;   // the day its ranger, in hyperspace, was sent a film to watch, -1 none
     OrdersTurn: Integer;  // the day of Orders, -1 none
     OrdersFrom: Integer;  // the day of the client's copy they were given on (p10-screens)
     OrdersCrc: Cardinal;  // of those orders' bytes: the same sent again, or changed ones (p10-orders)
     Orders: TBufEC;       // the client's last orders (CoopOrders), owned
+    Notes: TList;         // the client's note changes not done yet (cmNotes), TBufEC, owned
     Commands: TList;      // the client's commands not applied yet (CoopSession), TBufEC, owned
     Parked: Byte;         // the client's ranger is in a minigame (CoopSession, cmPark), 0 none
     ParkPlanet: Cardinal; // the planet of its quest or battle (p5-lock), 0 none
@@ -127,6 +133,10 @@ type
     Admin: Boolean;       // a server's guest that may give it commands (CoopSession, p8-admin)
     PlayerId: UnicodeString;  // the guest's profile's player id (CoopSession, p9-continue)
     DropAt: QWord;        // told to leave (kicked, server stopped): closed at this tick, 0 never
+    // The galaxy last sent to this peer or received from it (p13-delta, CoopDelta), owned; nil none. The next
+    // one is sent as its difference from it: nothing gets lost or changes places on a connection.
+    BaseState: TBufEC;
+    BaseSequence: Cardinal;
     // The last link check's round trip in ms, -1 none yet (p9-chat); the reader sets it.
     RoundTripMs: LongInt;
     constructor Create(ASocket: TCoopSocket; const AAddress: string);
@@ -137,6 +147,13 @@ type
     procedure Close;
     function IsClosed: Boolean;
   end;
+
+// Called on the peer's reader thread for each message before it goes to the inbox; may put another payload in
+// its place. An exception closes the connection.
+type
+  TCoopArrival = procedure(Peer: TCoopPeer; Kind: Word; var Payload: TBufEC);
+var
+  CoopArrival: TCoopArrival = nil;
 
 // The next message of the inbox, nil if none. The caller frees it. UI thread.
 function CoopTakeMessage: TCoopMessage;
@@ -248,11 +265,13 @@ begin
   Id := InterLockedIncrement(NextPeerId);
   Slot := -1;
   SentTurn := -1;
+  HyperFilmTurn := -1;
   OrdersTurn := -1;
   OrdersFrom := -1;
   ResultTurn := -1;
   RoundTripMs := -1;
   Commands := TList.Create;
+  Notes := TList.Create;
   FLock := TCriticalSection.Create;
   FOutbox := TList.Create;
   FWake := TEvent.Create(nil, False, False, '');
@@ -283,9 +302,13 @@ begin
   FWake.Free;
   FLock.Free;
   Orders.Free;
+  BaseState.Free;
   for I := 0 to Commands.Count - 1 do
     TBufEC(Commands[I]).Free;
   Commands.Free;
+  for I := 0 to Notes.Count - 1 do
+    TBufEC(Notes[I]).Free;
+  Notes.Free;
   inherited Destroy;
 end;
 
@@ -424,6 +447,17 @@ begin
           Break;
         end;
         Payload.SetPosition(0);
+        if Assigned(CoopArrival) then
+          try
+            CoopArrival(Peer, Header.Kind, Payload);
+          except
+            on E: Exception do
+            begin
+              Payload.Free;
+              Reason := Format('message %d cannot be read: %s', [Header.Kind, E.Message]);
+              Break;
+            end;
+          end;
       end;
       if (CoopNetCut = 0) and (Header.Kind = cmPing) and (Payload <> nil) and (Header.Size = 4) then
         Peer.Send(cmPingEcho, Payload)

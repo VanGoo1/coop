@@ -11,20 +11,21 @@ soak) run only with -Long.
 
 Speed: every test runs with run-net.ps1 -Fast (the day's films run through) but those tagged
 [film] (they watch or break a film off), unless -NoFast. -Parallel N runs N tests at once, each on
-its own port (-BasePort 47200, 47210, ...: give a second suite at the same time another one); lobby tests (-Lobby: the lobby's fixed port 47100) and [solo]
+its own port (-BasePort 47200, 47210, ...: give a second suite at the same time another one; lobby tests get it as the lobby's port); [solo]
 ones run alone after them. Each copy of the game takes about 0.5-1 GB: mind the memory.
 
 -Only takes names (wildcards) to run, -From the name to start at (after a stop). -MaxSeconds caps
 each test's time (run-net.ps1 -TimeoutSeconds, where a test's own is longer); -StopAfter ends the
 suite after that many failures (no new test starts). Prints one line per finished test and a
 summary (in the list's order); exit code 0 when every test run passed.
+-Exe runs another build (a copy of the bin folder: the build goes on meanwhile).
 .EXAMPLE
 ./tools/coop/run-net-suite.ps1 -Server -Parallel 2
 .EXAMPLE
 ./tools/coop/run-net-suite.ps1 -Server -Only goods,equip,'script*'
 #>
 param([switch]$Server, [switch]$Long, [string[]]$Only = @(), [string]$From = '', [int]$MaxSeconds = 0,
-      [int]$StopAfter = 0, [int]$Parallel = 1, [int]$BasePort = 47200, [switch]$NoFast)
+      [int]$StopAfter = 0, [int]$Parallel = 1, [int]$BasePort = 47200, [switch]$NoFast, [string]$Exe = '')
 $ErrorActionPreference = 'Stop'
 $list = Join-Path $PSScriptRoot 'net-tests.txt'
 $runNet = Join-Path $PSScriptRoot 'run-net.ps1'
@@ -48,7 +49,7 @@ foreach ($line in Get-Content $list -Encoding UTF8) {
     }
     $mode = if ($Server -and -not ($tags -contains '[server]')) { ' -Server' } else { '' }
     if (-not $NoFast -and -not ($tags -contains '[film]')) { $mode += ' -Fast' }
-    $solo = ($tags -contains '[solo]') -or ($rest -match '(^|\s)-Lobby(\s|$)')
+    $solo = $tags -contains '[solo]'
     $tests.Add([pscustomobject]@{ Name = $name; Args = "$mode $rest"; Solo = $solo; Order = $tests.Count })
 }
 
@@ -71,6 +72,7 @@ function Complete-Test($job) {
 function Start-Test($test, [int]$port) {
     $tmp = [System.IO.Path]::GetTempFileName()
     $portArg = if ($port) { " -Port $port" } else { '' }
+    if ($Exe) { $portArg += " -Exe '$Exe'" }
     $command = "Set-ExecutionPolicy -Scope Process Bypass -Force; & '$runNet'$($test.Args)$portArg"
     $p = Start-Process powershell -ArgumentList @('-NoProfile', '-Command', $command) -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput "$tmp.out" -RedirectStandardError "$tmp.err"
@@ -99,7 +101,7 @@ while ($queue.Count -or $running.Count) {
 }
 foreach ($t in $tests) {
     if (-not $t -or -not $t.Solo -or (Test-Stop)) { continue }
-    $job = Start-Test $t 0
+    $job = Start-Test $t $BasePort
     $job.Proc.WaitForExit()
     Complete-Test $job
 }

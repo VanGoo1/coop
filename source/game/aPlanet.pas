@@ -3478,7 +3478,7 @@ begin
         NewsType := gnRevolutionDemocracy;
       end;
     // The native news-duplication test has an empty body.
-    if CurrentStar.IsConstellationVisible and (aGalaxy.Galaxy.CountPlanetNewsByType(NewsType) > 0) and (Attempts < 200) then
+    if CurrentStar.Constellation.Known and (aGalaxy.Galaxy.CountPlanetNewsByType(NewsType) > 0) and (Attempts < 200) then
       ;
   until Government <> NewGovernment;
   Government := NewGovernment;
@@ -3489,7 +3489,7 @@ begin
       ChangeRelationToRanger(Ranger, aConst.PlanetGovernmentMarket[Government].RevolutionRelationDelta[Ranger.GetDominantCareer]);
   end;
   // Native emits every revolution under the anarchy ID, regardless of NewGovernment.
-  if CurrentStar.IsConstellationVisible and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
+  if CurrentStar.Constellation.Known and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
     aGalaxy.Galaxy.AddPlanetNews(
         gnRevolutionAnarchy,
         FormatText2(
@@ -3536,7 +3536,7 @@ begin
     Exit;
   if NoRandomEvents then
     Exit;
-  if CurrentStar.IsConstellationVisible and (aGalaxy.Galaxy.PlanetNews.Count >= MaxPlanetNews) then
+  if CurrentStar.Constellation.Known and (aGalaxy.Galaxy.PlanetNews.Count >= MaxPlanetNews) then
     Exit;
   if CurrentStar.ShipTypeCounts[stKling] > 0 then
     Exit;
@@ -3548,12 +3548,12 @@ begin
       < aConst.PlanetRaceMarket[RaceId].RevolutionChance then
     TriggerGovernmentRevolution
   else if (SeededRandomIntRange(0, 100, aGalaxy.Galaxy.CurrentTurn * Integer(GenerationSeed) * 1117) < EconomicEventChance)
-      and (not CurrentStar.IsConstellationVisible or (aGalaxy.Galaxy.CountPlanetNewsByType(gnMineralDeposit) = 0))
+      and (not CurrentStar.Constellation.Known or (aGalaxy.Galaxy.CountPlanetNewsByType(gnMineralDeposit) = 0))
       and (Economy in [peMixed, peIndustrial]) then
   begin
     ForceGoodsScarcity(True, [2]);
     ForceGoodsSurplus(True, [4]);
-    if CurrentStar.IsConstellationVisible and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
+    if CurrentStar.Constellation.Known and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
       aGalaxy.Galaxy.AddPlanetNews(
           gnMineralDeposit,
           FormatText2(
@@ -3567,11 +3567,11 @@ begin
       );
   end
   else if (SeededRandomIntRange(0, 100, aGalaxy.Galaxy.CurrentTurn * Integer(GenerationSeed) * 1127) < EconomicEventChance)
-      and (not CurrentStar.IsConstellationVisible or (aGalaxy.Galaxy.CountPlanetNewsByType(gnMineralShortage) = 0))
+      and (not CurrentStar.Constellation.Known or (aGalaxy.Galaxy.CountPlanetNewsByType(gnMineralShortage) = 0))
       and (Economy in [peIndustrial]) then
   begin
     ForceGoodsScarcity(True, [4]);
-    if CurrentStar.IsConstellationVisible and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
+    if CurrentStar.Constellation.Known and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
       aGalaxy.Galaxy.AddPlanetNews(
           gnMineralShortage,
           FormatText2(
@@ -3585,13 +3585,13 @@ begin
       );
   end
   else if (SeededRandomIntRange(0, 100, aGalaxy.Galaxy.CurrentTurn * Integer(GenerationSeed) * 1217) < EconomicEventChance)
-      and (not CurrentStar.IsConstellationVisible or (aGalaxy.Galaxy.CountPlanetNewsByType(gnArmsSurplus) = 0))
+      and (not CurrentStar.Constellation.Known or (aGalaxy.Galaxy.CountPlanetNewsByType(gnArmsSurplus) = 0))
       and (Economy in [peMixed, peIndustrial])
       and (RaceToOwner(RaceId) in [oiMaloc, oiHuman, oiFeyan]) then
   begin
     ForceGoodsScarcity(True, [2]);
     ForceGoodsSurplus(True, [6]);
-    if CurrentStar.IsConstellationVisible and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
+    if CurrentStar.Constellation.Known and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
       aGalaxy.Galaxy.AddPlanetNews(
           gnArmsSurplus,
           FormatText2(
@@ -3605,12 +3605,12 @@ begin
       );
   end
   else if (SeededRandomIntRange(0, 100, aGalaxy.Galaxy.CurrentTurn * Integer(GenerationSeed) * 1227) < EconomicEventChance)
-      and (not CurrentStar.IsConstellationVisible or (aGalaxy.Galaxy.CountPlanetNewsByType(gnArmsShortage) = 0))
+      and (not CurrentStar.Constellation.Known or (aGalaxy.Galaxy.CountPlanetNewsByType(gnArmsShortage) = 0))
       and (Economy in [peMixed])
       and (RaceToOwner(RaceId) in [oiMaloc..oiHuman]) then
   begin
     ForceGoodsScarcity(True, [6]);
-    if CurrentStar.IsConstellationVisible and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
+    if CurrentStar.Constellation.Known and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
       aGalaxy.Galaxy.AddPlanetNews(
           gnArmsShortage,
           FormatText2(
@@ -3624,13 +3624,13 @@ begin
       );
   end
   else if (SeededRandomIntRange(0, 100, aGalaxy.Galaxy.CurrentTurn * Integer(GenerationSeed) * 1237) < EconomicEventChance)
-      and (not CurrentStar.IsConstellationVisible or (aGalaxy.Galaxy.CountPlanetNewsByType(gnArmsShortage) = 0))
+      and (not CurrentStar.Constellation.Known or (aGalaxy.Galaxy.CountPlanetNewsByType(gnArmsShortage) = 0))
       and (Economy in [peMixed])
       and (RaceToOwner(RaceId) in [oiMaloc..oiFeyan])
       and (Government in [pgDemocracy]) then
   begin
     ForceGoodsScarcity(True, [6]);
-    if CurrentStar.IsConstellationVisible and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
+    if CurrentStar.Constellation.Known and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
       aGalaxy.Galaxy.AddPlanetNews(
           gnArmsShortage,
           FormatText2(
@@ -3647,12 +3647,12 @@ begin
       );
   end
   else if (SeededRandomIntRange(0, 100, aGalaxy.Galaxy.CurrentTurn * Integer(GenerationSeed) * 1317) < EconomicEventChance)
-      and (not CurrentStar.IsConstellationVisible or (aGalaxy.Galaxy.CountPlanetNewsByType(gnTechnicsSurplus) = 0))
+      and (not CurrentStar.Constellation.Known or (aGalaxy.Galaxy.CountPlanetNewsByType(gnTechnicsSurplus) = 0))
       and (Economy in [peMixed, peIndustrial])
       and (RaceToOwner(RaceId) in [oiHuman..oiGaal]) then
   begin
     ForceGoodsSurplus(True, [2, 6]);
-    if CurrentStar.IsConstellationVisible and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
+    if CurrentStar.Constellation.Known and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
       aGalaxy.Galaxy.AddPlanetNews(
           gnTechnicsSurplus,
           FormatText2(
@@ -3666,11 +3666,11 @@ begin
       );
   end
   else if (SeededRandomIntRange(0, 100, aGalaxy.Galaxy.CurrentTurn * Integer(GenerationSeed) * 71417) < EconomicEventChance)
-      and (not CurrentStar.IsConstellationVisible or (aGalaxy.Galaxy.CountPlanetNewsByType(gnFoodSurplus) = 0))
+      and (not CurrentStar.Constellation.Known or (aGalaxy.Galaxy.CountPlanetNewsByType(gnFoodSurplus) = 0))
       and (Economy in [peAgricultural, peMixed]) then
   begin
     ForceGoodsSurplus(True, [0]);
-    if CurrentStar.IsConstellationVisible and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
+    if CurrentStar.Constellation.Known and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
       aGalaxy.Galaxy.AddPlanetNews(
           gnFoodSurplus,
           FormatText2(
@@ -3684,12 +3684,12 @@ begin
       );
   end
   else if (SeededRandomIntRange(0, 100, aGalaxy.Galaxy.CurrentTurn * Integer(GenerationSeed) * 31427) < EconomicEventChance)
-      and (not CurrentStar.IsConstellationVisible or (aGalaxy.Galaxy.CountPlanetNewsByType(gnFoodSurplus) = 0))
+      and (not CurrentStar.Constellation.Known or (aGalaxy.Galaxy.CountPlanetNewsByType(gnFoodSurplus) = 0))
       and (Economy in [peAgricultural]) then
   begin
     ForceGoodsSurplus(True, [0]);
     ForceGoodsScarcity(True, [2]);
-    if CurrentStar.IsConstellationVisible and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
+    if CurrentStar.Constellation.Known and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
       aGalaxy.Galaxy.AddPlanetNews(
           gnFoodSurplus,
           FormatText2(
@@ -3706,12 +3706,12 @@ begin
       );
   end
   else if (SeededRandomIntRange(0, 100, aGalaxy.Galaxy.CurrentTurn * Integer(GenerationSeed) * 21437) < EconomicEventChance)
-      and (not CurrentStar.IsConstellationVisible or (aGalaxy.Galaxy.CountPlanetNewsByType(gnFoodShortage) = 0))
+      and (not CurrentStar.Constellation.Known or (aGalaxy.Galaxy.CountPlanetNewsByType(gnFoodShortage) = 0))
       and (Economy in [peAgricultural, peMixed, peIndustrial])
       and (RaceToOwner(RaceId) in [oiMaloc..oiFeyan]) then
   begin
     ForceGoodsScarcity(True, [0, 1, 7]);
-    if CurrentStar.IsConstellationVisible and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
+    if CurrentStar.Constellation.Known and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
       aGalaxy.Galaxy.AddPlanetNews(
           gnFoodShortage,
           FormatText2(
@@ -3725,12 +3725,12 @@ begin
       );
   end
   else if (SeededRandomIntRange(0, 100, aGalaxy.Galaxy.CurrentTurn * Integer(GenerationSeed) * 1517) < EconomicEventChance)
-      and (not CurrentStar.IsConstellationVisible or (aGalaxy.Galaxy.CountPlanetNewsByType(gnMedicineSurplus) = 0))
+      and (not CurrentStar.Constellation.Known or (aGalaxy.Galaxy.CountPlanetNewsByType(gnMedicineSurplus) = 0))
       and (Economy in [peMixed])
       and (RaceToOwner(RaceId) in [oiHuman..oiGaal]) then
   begin
     ForceGoodsSurplus(True, [1]);
-    if CurrentStar.IsConstellationVisible and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
+    if CurrentStar.Constellation.Known and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
       aGalaxy.Galaxy.AddPlanetNews(
           gnMedicineSurplus,
           FormatText2(
@@ -3744,12 +3744,12 @@ begin
       );
   end
   else if (SeededRandomIntRange(0, 100, aGalaxy.Galaxy.CurrentTurn * Integer(GenerationSeed) * 1617) < EconomicEventChance)
-      and (not CurrentStar.IsConstellationVisible or (aGalaxy.Galaxy.CountPlanetNewsByType(gnLuxurySurplus) = 0))
+      and (not CurrentStar.Constellation.Known or (aGalaxy.Galaxy.CountPlanetNewsByType(gnLuxurySurplus) = 0))
       and (Economy in [peAgricultural, peMixed, peIndustrial])
       and (RaceToOwner(RaceId) in [oiPeleng..oiGaal]) then
   begin
     ForceGoodsSurplus(True, [3]);
-    if CurrentStar.IsConstellationVisible and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
+    if CurrentStar.Constellation.Known and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
       aGalaxy.Galaxy.AddPlanetNews(
           gnLuxurySurplus,
           FormatText2(
@@ -3763,12 +3763,12 @@ begin
       );
   end
   else if (SeededRandomIntRange(0, 100, aGalaxy.Galaxy.CurrentTurn * Integer(GenerationSeed) * 1717) < EconomicEventChance)
-      and (not CurrentStar.IsConstellationVisible or (aGalaxy.Galaxy.CountPlanetNewsByType(gnLuxuryShortage) = 0))
+      and (not CurrentStar.Constellation.Known or (aGalaxy.Galaxy.CountPlanetNewsByType(gnLuxuryShortage) = 0))
       and (Economy in [peAgricultural, peMixed])
       and (RaceToOwner(RaceId) in [oiHuman..oiGaal]) then
   begin
     ForceGoodsScarcity(True, [3]);
-    if CurrentStar.IsConstellationVisible and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
+    if CurrentStar.Constellation.Known and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
       aGalaxy.Galaxy.AddPlanetNews(
           gnLuxuryShortage,
           FormatText2(
@@ -3782,12 +3782,12 @@ begin
       );
   end
   else if (SeededRandomIntRange(0, 100, aGalaxy.Galaxy.CurrentTurn * Integer(GenerationSeed) * 1817) < EconomicEventChance)
-      and (not CurrentStar.IsConstellationVisible or (aGalaxy.Galaxy.CountPlanetNewsByType(gnAlcoholSurplus) = 0))
+      and (not CurrentStar.Constellation.Known or (aGalaxy.Galaxy.CountPlanetNewsByType(gnAlcoholSurplus) = 0))
       and (Economy in [peAgricultural, peMixed])
       and (RaceToOwner(RaceId) in [oiPeleng..oiHuman]) then
   begin
     ForceGoodsSurplus(True, [5]);
-    if CurrentStar.IsConstellationVisible and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
+    if CurrentStar.Constellation.Known and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
       aGalaxy.Galaxy.AddPlanetNews(
           gnAlcoholSurplus,
           FormatText2(
@@ -3801,12 +3801,12 @@ begin
       );
   end
   else if (SeededRandomIntRange(0, 100, aGalaxy.Galaxy.CurrentTurn * Integer(GenerationSeed) * 1917) < EconomicEventChance)
-      and (not CurrentStar.IsConstellationVisible or (aGalaxy.Galaxy.CountPlanetNewsByType(gnAlcoholShortage) = 0))
+      and (not CurrentStar.Constellation.Known or (aGalaxy.Galaxy.CountPlanetNewsByType(gnAlcoholShortage) = 0))
       and (Economy in [peMixed, peIndustrial])
       and (RaceToOwner(RaceId) in [oiHuman, oiGaal]) then
   begin
     ForceGoodsScarcity(True, [5]);
-    if CurrentStar.IsConstellationVisible and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
+    if CurrentStar.Constellation.Known and (aGalaxy.Galaxy.CoalitionDefeatedTurn = 0) then
       aGalaxy.Galaxy.AddPlanetNews(
           gnAlcoholShortage,
           FormatText2(

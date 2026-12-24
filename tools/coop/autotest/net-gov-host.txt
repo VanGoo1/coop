@@ -22,7 +22,8 @@ endturns planet 2 != 0 timeout=900
 cheat money 2 200000
 cheat relation 2 40
 cheat uncharted 2
-set g0 maps
+set g0 maps:2
+set h0 maps:1
 set c0 closed 2
 assert battles 2 == 0
 assert quests 2 == 0
@@ -30,7 +31,8 @@ endturns quests 2 >= 1 timeout=900          # bribe, map, battle, all battles, c
 assert net:refused == 0
 assert money 2 < 200000
 assert relation 2 > 40
-assert maps > $g0
+assert maps:2 > $g0
+assert maps:1 == $h0                      # p13-maps: a map is its buyer's
 assert battles 2 == 1
 assert nobattles 2 == 1
 assert closed 2 > $c0

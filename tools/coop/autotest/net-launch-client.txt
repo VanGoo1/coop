@@ -21,6 +21,12 @@ waitfor net:applied >= 1 timeout=600
 waitfor idle
 assert humans == 2
 assert human == 1
+# In space, so that the creator's /stop finds it on its star map: joining again from there crashed (p13-rejoin).
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
 endturns net:offline != 0 timeout=600
 endturns net:offline == 0 timeout=600
 # The creator stops the server: this guest is told and goes to its main menu.

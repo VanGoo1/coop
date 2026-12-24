@@ -1,0 +1,24 @@
+# The server's side of net-jumps-client.txt (p13-arrival, p13-hyperspace, p13-focus, p13-autosave).
+waitfor screen=mainmenu timeout=120
+waitfor net:clients == 2 timeout=180
+waitfor idle
+click New
+waitfor screen=newgame
+waitfor idle
+click Ok
+waitfor idle timeout=300
+waitfor control=Ok timeout=300
+click Ok
+waitfor net:acked >= 2 timeout=600
+waitfor hyper 2 == 1 timeout=900            # guest B's jump, while guest A flies
+set d day
+waitfor day > $d timeout=60
+wait 800                                   # the day's film for guest B has gone; the next day is 3 s away
+assert hyper 2 == 1                        # the click of guest B on the map ordered nothing
+cheat lostjump 2                           # what an older build's order in hyperspace left
+waitfor hyper 2 == 0 timeout=60            # it comes out all the same
+assert star 2 == star 1
+waitfor net:autosaves >= 1 timeout=600     # a new month
+waitfor net:clients == 0 timeout=600
+assert net:mismatched == 0
+end

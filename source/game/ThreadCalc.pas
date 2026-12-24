@@ -139,6 +139,8 @@ begin
     Viewer := nil;
     if not RecordFilm then
       Viewer := Galaxy.FilmedOtherHuman(PlayerStar);
+    if not RecordFilm and (Viewer = nil) then
+      RecordFilm := IsHumanWatchingAhead(GetPlayer);
     if Viewer <> nil then
       Galaxy.RecordStarDayFilm(PlayerStar, Viewer)
     else

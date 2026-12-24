@@ -93,6 +93,7 @@ uses
   aConst,
   aMyFunction,
   CoopTeamJournal,
+  CoopNotes,
   fStarMap,
   fGov,
   GlobalsV,
@@ -867,6 +868,7 @@ begin
     if Length(SysUtils.Trim(Text)) > 0 then
     begin
       GetPlayer.AddJournalRecord(Text);
+      NotesJournalAdded(Text);
       SoundManager.PlaySound('Sound.UserMsgAdd');
       SetText('');
       RebuildJournalEntries;

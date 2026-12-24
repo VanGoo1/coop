@@ -65,6 +65,12 @@ assert storedmask 1 == 2112
 assert race 2 == 2
 assert face 2 == 1
 assert storedmask 2 == 3
+# p13-start: the start mission is each ranger's own, the guests' of the room too.
+assert scriptcount:MS_Begin == 2
+assert scriptmine:MS_Begin == 1
+assert scriptcount:MS_SB1 == 2
+assert scriptmine:MS_SB1 == 1
+assert maps >= 2
 assert bskills 1 == 1001
 assert bskills 2 == 10100
 set d0 day

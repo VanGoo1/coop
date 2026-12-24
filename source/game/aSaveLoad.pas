@@ -69,6 +69,11 @@ procedure CaptureSaveParts(
 // writer takes a random one, the network a fixed one, so as not to touch the game's Random.
 function ComposeSaveImage(Header, Preview, SecondaryPreview, GameState, Films: TBufEC; Seed: Integer): TBufEC;
 
+// p13-delta: a save's bytes with the game state as it is, neither packed nor masked, and no films: the
+// history of films stays as it is at the loading. ComposeImageHead makes the part before the state.
+function ComposeImageHead(Header, Preview, SecondaryPreview: TBufEC): TBufEC;
+procedure AddRawState(Image, GameState: TBufEC);
+
 procedure LoadGameFromSaveBuffer(Buffer: TBufEC);
 
 function LoadGameFromFile(FileName: WideString): Boolean;
@@ -86,7 +91,7 @@ procedure StepSaveAhead(BudgetMs: Double);
 procedure DropSaveAhead;
 // Once for each day ahead, when its stars are there: the images of the star StarId that are not in memory
 // yet (a ship that has just come), for the cache's own thread. nil if there is nothing to load.
-function TakeAheadImages(StarId: Cardinal; Owner: TObjectGI): TList;
+function TakeAheadImages(StarId, ShipId: Cardinal; Owner: TObjectGI): TList;
 // Image is the one being prepared.
 function IsSaveAhead(Image: TBufEC): Boolean;
 
@@ -384,10 +389,13 @@ begin
   end;
 end;
 
-function ComposeSaveImage(Header, Preview, SecondaryPreview, GameState, Films: TBufEC; Seed: Integer): TBufEC;
+const
+  // The seed of a state that is not masked (its size is negative too).
+  RawSeed = Low(Integer);
+
+function ComposeImageHead(Header, Preview, SecondaryPreview: TBufEC): TBufEC;
 var
   Size: Integer;
-  Crc: Cardinal;
 begin
   Result := TBufEC.Create;
   try
@@ -405,6 +413,33 @@ begin
     Result.AddBytes(@Size, SizeOf(Size));
     if Size > 0 then
       Result.AddBytes(SecondaryPreview.Data, Size);
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+procedure AddRawState(Image, GameState: TBufEC);
+var
+  Size, Seed: Integer;
+  Crc: Cardinal;
+begin
+  Crc := 0;
+  Seed := RawSeed;
+  Size := -GameState.DataSize;
+  Image.AddBytes(@Crc, SizeOf(Crc));
+  Image.AddBytes(@Seed, SizeOf(Seed));
+  Image.AddBytes(@Size, SizeOf(Size));
+  Image.AddBytes(GameState.Data, GameState.DataSize);
+end;
+
+function ComposeSaveImage(Header, Preview, SecondaryPreview, GameState, Films: TBufEC; Seed: Integer): TBufEC;
+var
+  Size: Integer;
+  Crc: Cardinal;
+begin
+  Result := ComposeImageHead(Header, Preview, SecondaryPreview);
+  try
     GameState.CompressZlibPayloadInPlace(False);
     Crc := GameState.ComputeCrc32;
     Result.AddBytes(@Crc, SizeOf(Crc));
@@ -548,6 +583,9 @@ begin
   Image.ReadBytes(@Crc, SizeOf(Crc));
   Image.ReadBytes(@Seed, SizeOf(Seed));
   Image.ReadBytes(@Size, SizeOf(Size));
+  if (Size < 0) <> (Seed = RawSeed) then
+    raise EAbort.Create('Bad size of the galaxy in ' + SourceName);
+  Size := Abs(Size);
   if Size > 0 then
   begin
     PackedPart.SetSize(Size);
@@ -563,6 +601,8 @@ end;
 
 procedure UnpackGalaxy(Buffer: TBufEC; Seed: Integer; Crc: Cardinal);
 begin
+  if Seed = RawSeed then
+    Exit;
   Buffer.ApplyDatXorCipher(Seed);
   if Buffer.ComputeCrc32 <> Crc then
     raise EAbort.Create('Integrity check fail');
@@ -728,10 +768,10 @@ begin
   end;
 end;
 
-function TakeAheadImages(StarId: Cardinal; Owner: TObjectGI): TList;
+function TakeAheadImages(StarId, ShipId: Cardinal; Owner: TObjectGI): TList;
 var
   SavedGalaxy: TGalaxy;
-  I: Integer;
+  I, J: Integer;
 begin
   Result := nil;
   if AheadImagesTaken or (AheadGalaxy = nil) or (AheadGalaxy.StarsToLoad > 0) then
@@ -741,11 +781,18 @@ begin
   // Its black holes come later; they are the same every day.
   Galaxy := AheadGalaxy;
   try
+    // The star the ranger is in on that day: another one after a jump (p13-arrival).
+    for I := 0 to AheadGalaxy.Stars.Count - 1 do
+      for J := 0 to TStar(AheadGalaxy.Stars[I]).Ships.Count - 1 do
+        if TShip(TStar(AheadGalaxy.Stars[I]).Ships[J]).Id = ShipId then
+          StarId := TStar(AheadGalaxy.Stars[I]).Id;
     for I := 0 to AheadGalaxy.Stars.Count - 1 do
       if TStar(AheadGalaxy.Stars[I]).Id = StarId then
       begin
         Result := TList.Create;
         TStar(AheadGalaxy.Stars[I]).QueueSpaceImageLoads(Result, Owner);
+        // Half a second of a jump's arrival (p13-arrival).
+        GlobalCache.QueueNamedLoadIfMissing(Result, 'GAI', TStar(AheadGalaxy.Stars[I]).GetBackgroundImagePath(J));
         if Result.Count = 0 then
           FreeAndNil(Result);
         Exit;

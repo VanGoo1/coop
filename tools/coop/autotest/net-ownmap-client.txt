@@ -1,0 +1,44 @@
+# p13: guest A of a server, in continuous time. Its take-off is played; its map keeps still from one day to the
+# next; bubbles it closed do not come back with the next days; a sector off its map is on guest B's.
+waitfor net:connected == 1 timeout=180
+waitfor net:applied >= 1 timeout=400
+waitfor idle
+set m maps
+click PR_Hangar
+waitfor screen=hangar
+waitfor idle
+click ButTakeOff
+waitfor screen=starmap timeout=300
+waitfor net:filmopen == 1 timeout=30       # the ship goes up from the planet or the station
+waitfor net:filmstep >= 20 timeout=20
+shot takeoff
+click CoopSpeed3
+starclick planet far                       # in the film; nobody waits for more orders
+waitfor net:helddays >= 1 timeout=60
+assert net:follows == 0                    # the test moved the map
+set v net:viewskept
+waitfor net:viewskept >= $v + 1 timeout=60
+assert net:follows == 0                    # a scrolled map stays
+click CenterShip
+assert net:follows == 1
+wait 1500
+set k net:viewstep                         # forget what came before
+set v net:viewskept
+waitfor net:viewskept >= $v + 4 timeout=60
+assert net:follows == 1
+set k net:viewstep                         # the longest step of the map between two frames, over 4 days
+assert $k >= 1
+assert $k <= 40
+shot days
+waitfor bubble:p13 == 1 timeout=60         # the host's bubble
+closebubbles
+assert bubble:p13 == 0
+set d day
+waitfor day >= $d + 4 || screen=planet || screen=planetno timeout=90   # landed, the time stands still
+assert day >= $d + 2
+assert bubble:p13 == 0                     # it stays closed
+assert net:notes >= 1
+assert maps < $m
+assert net:mismatched == 0
+assert net:refused == 0
+end

@@ -142,6 +142,7 @@ uses
   aGalaxy,
   aScript,
   aPlayer,
+  CoopNotes,
   Globals,
   GlobalsV,
   GR_Main,
@@ -1253,6 +1254,7 @@ begin
       Exit;
     if MessageEntry.Kind in [pmQuestActive, pmStorage] then
       Exit;
+    NotesBubbleClosing(MessageEntry);
     Control := MessagePanel.FirstChild;
     while Control <> nil do
     begin

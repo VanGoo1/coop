@@ -98,6 +98,9 @@ type
     DestroyShip: Boolean;  // the script destroyed the ship after its talk: done once it is over
   end;
 
+  // Constellations' ids.
+  TCoopSectors = set of Byte;
+
   TPlayer = class(TRanger)
     InPrison: Boolean;
     TalkLocked: Boolean;
@@ -226,6 +229,9 @@ type
     // CoopSession) of whoever played this human last; a loaded save's room seats that player on it
     // again. Saved at the end of the co-op block; '' nobody yet.
     CoopPlayerId: UnicodeString;
+    // Co-op (checklist p13-maps): the sectors open on this human's galaxy map (TConstellation.VisibleTo);
+    // used when the galaxy has several humans.
+    CoopSectors: TCoopSectors;
     procedure ClearOldQuests;
     procedure SaveToBuffer(Buffer: TBufEC); override;
     procedure LoadFromBuffer(Buffer: TBufEC; Galaxy: TGalaxy); override;

@@ -73,6 +73,9 @@ unit CoopAutotest;
 //                                  copies of its hull, tanks and engine on, a copy of the engine,
 //                                  a stack of 10 protoplasm and 10 units each of goods 0 and 1 in its hold
 //   cheat uncharted <human>        the first constellation next to the human's one off the map
+//   cheat bubble <human> <key>     a galaxy news bubble in its box (a guest has it with the next day)
+//   cheat lostjump <human>         in hyperspace: its jump replaced by no order (p13-hyperspace)
+//   cheat focus <on|off>           a full-screen game's window has the focus, or not (Alt+Tab)
 //   cheat charted                  every constellation on the map (but the hidden one, id 20)
 //   cheat dominionshop <human>     a hull, an engine, fuel tanks and a cargo hook into the shop of
 //                                  the dominion in the human's star (parts for a pirate's ship)
@@ -199,6 +202,8 @@ unit CoopAutotest;
 //                                  by the human's number) until the condition holds (default
 //                                  600 s; checklist p5-parked); message boxes get ENTER, the
 //                                  co-op "start the quest again?" ESC
+//   closebubbles                   every message bubble of the active human closed, as clicks do
+//                                  (not a quest's or a storage's; p13-bubbles: net:notes)
 //   aim                            every weapon of the active human at the nearest ship (not a
 //                                  station) in its range, as selecting weapons and clicking a
 //                                  ship does
@@ -229,6 +234,7 @@ unit CoopAutotest;
 // <value> <op> <value> with op one of == != < > <= >=; "a && b" needs both, "a || b" either
 // (|| binds looser, no brackets); a value may have "+ <value>" or "- <value>" after it. A value is a number, $<var>, a global
 // (day, human, humans, screen) or a human's field: money, cargo (free space), items,
+// (maps:<n>: constellations on human n's map, p13-maps; bubble:<key>[@<n>]: bubbles with that key, p13-bubbles)
 // exp, rank, place, messages, events (galaxy events about it), quests, journal (records),
 // news, star, docked, debt, planet (where it is landed), target (of its order), inrange (ships,
 // not stations, in the range of one of its weapons), traders (ships near it that would trade
@@ -2497,7 +2503,7 @@ begin
     if (Constellation <> Human.CurrentStar.Constellation) and (Constellation.Id <> 20)
         and Constellation.SharesOutlineSegment(Human.CurrentStar.Constellation) then
     begin
-      Constellation.Visible := False;
+      Constellation.ShowTo(Human, False);
       TestLog(Format('  constellation %d off the map', [Constellation.Id]));
       Exit;
     end;
@@ -2505,14 +2511,71 @@ begin
   raise Exception.Create('no neighbour constellation');
 end;
 
-// Constellations on the galaxy map (bought maps make more visible).
-function VisibleConstellations: Integer;
+// bubble:<key>[@<n>]: bubbles with that key in the box of human n, else of the active player.
+function BubblesWithKey(const Text: string): Integer;
+var
+  Entry: TMessagePlayer;
+  Human: TObject;
+  Split: Integer;
+  Key: WideString;
+begin
+  Result := 0;
+  Human := GetPlayer;
+  Key := WideString(Text);
+  Split := Pos('@', Text);
+  if Split > 0 then
+  begin
+    Human := HumanAt(Copy(Text, Split + 1, MaxInt));
+    Key := WideString(Copy(Text, 1, Split - 1));
+  end;
+  PersistentPlayerMessageLock.Enter;
+  try
+    Entry := PlayerMessageBox(Human).First;
+    while Entry <> nil do
+    begin
+      if Entry.Key = Key then
+        Inc(Result);
+      Entry := Entry.Next;
+    end;
+  finally
+    PersistentPlayerMessageLock.Leave;
+  end;
+end;
+
+// A click with the right button on every bubble that can be closed.
+procedure CloseBubbles;
+var
+  Entry, Following: TMessagePlayer;
+  Count: Integer;
+begin
+  Count := 0;
+  PersistentPlayerMessageLock.Enter;
+  try
+    Entry := PlayerMessages.First;
+    while Entry <> nil do
+    begin
+      Following := Entry.Next;
+      if not (Entry.Kind in [pmQuestActive, pmStorage]) then
+      begin
+        RemovePersistentPlayerMessage(Entry, True);
+        Inc(Count);
+      end;
+      Entry := Following;
+    end;
+  finally
+    PersistentPlayerMessageLock.Leave;
+  end;
+  TestLog(Format('  %d bubbles closed', [Count]));
+end;
+
+// Constellations on Human's galaxy map (bought maps make more visible).
+function VisibleConstellations(Human: TPlayer): Integer;
 var
   I: Integer;
 begin
   Result := 0;
   for I := 0 to Galaxy.Constellations.Count - 1 do
-    if TConstellation(Galaxy.Constellations[I]).Visible then
+    if TConstellation(Galaxy.Constellations[I]).VisibleTo(Human) then
       Inc(Result);
 end;
 
@@ -2670,7 +2733,11 @@ begin
   if Word = 'humans' then
     Exit(Galaxy.HumanPlayers.Count);
   if Word = 'maps' then
-    Exit(VisibleConstellations);
+    Exit(VisibleConstellations(GetPlayer));
+  if Copy(Word, 1, 7) = 'bubble:' then
+    Exit(BubblesWithKey(Copy(Word, 8, MaxInt)));
+  if Copy(Word, 1, 5) = 'maps:' then
+    Exit(VisibleConstellations(HumanAt(Copy(Word, 6, MaxInt))));
   if Word = 'screen' then
     Exit(Ord(CurrentScreenId));
   if Word = 'videos' then
@@ -3917,6 +3984,17 @@ begin
       end
       else if LowerCase(Words[1]) = 'uncharted' then
         HideNeighbourConstellation(HumanAt(Words[2]))
+      else if LowerCase(Words[1]) = 'bubble' then
+        AddOrUpdatePlayerBubbleFor(HumanAt(Words[2]), pmGalaxyNews, Galaxy.CurrentTurn, WideString('Test ' + Words[3]), WideString(Words[3]))
+      else if LowerCase(Words[1]) = 'lostjump' then
+      begin
+        // As the orders of builds before p13-hyperspace left it.
+        if not HumanAt(Words[2]).InHyperspace then
+          raise Exception.Create('the human is not in hyperspace');
+        HumanAt(Words[2]).OrderNone(False);
+      end
+      else if LowerCase(Words[1]) = 'focus' then
+        RuntimeActive := Words[2] = 'on'
       else if LowerCase(Words[1]) = 'dominionshop' then
         StockDominionShop(HumanAt(Words[2]))
       else if LowerCase(Words[1]) = 'charted' then
@@ -3924,7 +4002,7 @@ begin
         // Every constellation on the map (a dominion's portal offers only stars there).
         for I := 0 to Galaxy.Constellations.Count - 1 do
           if TConstellation(Galaxy.Constellations[I]).Id <> 20 then
-            TConstellation(Galaxy.Constellations[I]).Visible := True;
+            TConstellation(Galaxy.Constellations[I]).ShowToAll(True);
       end
       else if LowerCase(Words[1]) = 'relation' then
       begin
@@ -4311,6 +4389,8 @@ begin
       StarMapScreen.FilmOrdersGiven;
       TestLogW(WideFormat('  docking at %d %s', [StarStation(Text).Id, StarStation(Text).Name]));
     end
+    else if Command = 'closebubbles' then
+      CloseBubbles
     else if Command = 'aim' then
     begin
       Aimed := 0;

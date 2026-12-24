@@ -10457,8 +10457,12 @@ begin
   if Sector <> nil then
   begin
     av[0].AsInteger := Ord(Sector.Visible);
+    // Co-op (p13-maps): a human's own script opens it on that human's map, the team's story on all.
     if High(av) > 1 then
-      Sector.Visible := av[2].AsInteger <> 0;
+      if (CurrentScript <> nil) and CoopPerHumanScript(CurrentScript.ScriptFileName) then
+        Sector.Visible := av[2].AsInteger <> 0
+      else
+        Sector.ShowToAll(av[2].AsInteger <> 0);
   end;
   if (High(av) > 1) and (av[2].AsInteger = 1) and (MainPiratePlanet <> nil) and (MainPiratePlanet.CurrentStar.Constellation = Sector) then
     for I := 0 to Galaxy.Constellations.Count - 1 do

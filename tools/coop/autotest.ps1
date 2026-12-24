@@ -17,10 +17,10 @@ Documents\SpaceRangersHD is not used.
 #>
 param([Parameter(Mandatory = $true)][string]$Script, [string]$Load = '', [string[]]$GameArgs = @(),
       [switch]$Visible, [int]$TimeoutSeconds = 900, [string]$Language = 'russian',
-      [string]$VideoMode = '1024,768')
+      [string]$VideoMode = '1024,768', [string]$Exe = '')
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\common.ps1"
-$exe = Join-Path $Coop '.local\win64-x86_64\debug\bin\Rangers.exe'
+$exe = if ($Exe) { (Resolve-Path $Exe).Path } else { Join-Path $Coop '.local\win64-x86_64\debug\bin\Rangers.exe' }
 if (-not (Test-Path $exe)) { throw "Not built: $exe" }
 if (-not (Test-Path $Script)) { throw "No script: $Script" }
 $run = New-RunDirectory ('autotest-' + [IO.Path]::GetFileNameWithoutExtension($Script))

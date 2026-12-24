@@ -256,6 +256,14 @@ begin
     Exit;
   end;
 
+  // p13-hyperspace: a ship in hyperspace has no other order than its jump, which counts the days left: the
+  // first landing or flight written over it left the ranger there for good (the first game of three).
+  if Human.InHyperspace and not Docked then
+  begin
+    Text := WideFormat('in hyperspace, it flies on (%s asked for)', [OrderNames[Order]]);
+    Result := True;
+    Exit;
+  end;
   if (Flags and FlagTakeOff) <> 0 then
   begin
     if (Human.CurrentPlanet <> nil) or (Human.DockedTo <> nil) then

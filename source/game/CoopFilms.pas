@@ -20,6 +20,7 @@ unit CoopFilms;
 interface
 
 uses
+  EC_Struct,
   aEFilm,
   aGalaxy,
   aPlayer;
@@ -33,6 +34,9 @@ function FindHumanDayFilm(Human: TPlayer; out Departure: Boolean): TEFilm;
 // or for Keller's black hole (type 4, from a star to the same star, so no TShip.TransferToStar
 // on the way in) its own star.
 function DepartureStar(Human: TPlayer): TStar;
+
+// Where a ranger flying through hyperspace comes out of it in the star it flies to (TShip's arrival).
+function ArrivalPoint(Human: TPlayer): TPointF;
 
 // Client: gives every object of Film a scene object, from Star's own where one matches.
 // Returns how many were matched; Unmatched lists the kinds of the game objects (id <> 0) that
@@ -48,6 +52,7 @@ uses
   GlobalsV,
   SE_Process,
   SE_Space,
+  aMyFunction,
   aAsteroid,
   aItem,
   aMissile,
@@ -69,13 +74,22 @@ begin
     Result := Human.CurrentStar;
 end;
 
-function FindHumanDayFilm(Human: TPlayer; out Departure: Boolean): TEFilm;
+function ArrivalPoint(Human: TPlayer): TPointF;
+var
+  Angle, Distance: Double;
+begin
+  Angle := HeadingDegreesToRadians(WrapHeadingDegrees(Human.MovementDirection
+      + Abs(Integer(Human.CurrentStar.GenerationSeed + Human.Seed)) mod 10 - 5));
+  Distance := -(Human.CurrentStar.ComputeMapDiameter / 2);
+  Result := MakePointF(Sin(Angle) * Distance, -Cos(Angle) * Distance);
+end;
+
+function FindFilmIn(Human: TPlayer; Departure: Boolean): TEFilm;
 var
   Star: TStar;
   Film: TEFilm;
 begin
   Result := nil;
-  Departure := Human.InHyperspace;
   if Departure then
     Star := DepartureStar(Human)
   else
@@ -97,6 +111,18 @@ begin
   // star map took the film (p10-screens: another guest in space needs it to end its turn).
   if not Departure and FilmOfStar(PrimaryFilm, Star) then
     Exit(PrimaryFilm);
+end;
+
+function FindHumanDayFilm(Human: TPlayer; out Departure: Boolean): TEFilm;
+begin
+  Departure := Human.InHyperspace;
+  Result := FindFilmIn(Human, Departure);
+  // p13-arrival: a later day in hyperspace: the star it flies to, if its day was filmed.
+  if (Result = nil) and Departure and (Human.Order = soJump) and CoopServerMode and CoopStandingOrders then
+  begin
+    Departure := False;
+    Result := FindFilmIn(Human, False);
+  end;
 end;
 
 type

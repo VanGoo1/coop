@@ -4752,6 +4752,46 @@ with error 183, the save is missing from the list and cannot be opened. `ParamSt
 - Script bindings to a ship are cleared for every human's ranger (`ClearShipBindings`); only the active one's
   were, and the server crashed on the other's.
 
+Faults of that game, found in the players' reports (build be46dd1):
+
+- "Connection error" was a crash: EAccessViolation in the loader thread at Rangers.exe+$64D029 =
+  `TfStarMap.FindObjectAtCursor`, PlayerStar nil. A guest whose session ended on its star map
+  (`LeaveEndedSession`) freed the galaxy first, so `TfStarMap.OnClose` skipped `StopOrderMode` and the scene kept
+  `ScrollChangedCallback`; the next game's loading moved the map and ran it. Each time until the program
+  is started again. `llvm-symbolizer --relative-address -e Rangers.exe <offset>` (from windows-tools) names
+  such an address: the released exe has its debug lines.
+- A ranger with `InHyperspace` and an order other than soJump, soJumpHole, soTeleport never comes out: the days left
+  are in `OrderStateData` of the jump (`TShip` film preparation).
+- `RuntimeActive` False (WM_ACTIVATEAPP in a full-screen window) keeps `GR_WinMessage` in its loop: messages and the
+  network tick go on, frames and films do not.
+- After a departure's film the client opened the new star's map through the load screen and stood there; a
+  departure's snapshot was often replaced by a newer one before it was applied, and its film lost.
+- Measured on the test Terron's star (debug build, other tests beside it), from the departure's film to the
+  arrival's: 10.2 s before; 3.2 s with the turn ended at the departure film's start; 0.8 s without the Terron's
+  destruction (`Bm.Star.Terron_Transform_a`, `TerronAfter_a`, 3 s, on the server too); 0.17 s with the
+  background (`Bm.BGO.bg*`, 0.47 s) read ahead. More than `InPlaceImageLimit` images missing bring the load
+  screen: this was the cockpit the players saw in a jump. `[cache]` lines name an image that took 150 ms or more.
+
+A day in a live game of three (2026-12-24, protocol 51, 2 guests over a virtual network, `p13-delta`):
+
+- 299 gaps between films: 205 up to 60 ms, 87 over 200 ms. The server computed a day in 94 ms (median) after
+  the last orders. A snapshot was 938 KB (median); it was loaded 0.17 s after the sending on the server's PC
+  and 0.96-0.99 s after it at the others: the transfer was the pause.
+- `CoopDelta.PackSnapshot`: 91-95 KB for a day instead of about 0.94 MB, of it the state table about 16 KB;
+  packed and unpacked in under 65 ms together with the capture. Films packed by zlib: 87 KB to 49 KB.
+- `CoopArrival` puts a snapshot together on the peer's reader thread, so the film does not stop for it.
+- The save image's galaxy may be neither packed nor masked (`AddRawState`: a negative size and the seed
+  `RawSeed`); no films after it leaves `FilmHistory` as it is.
+- `TConstellation.Known` is the save's old field (somebody knows the sector); `Visible` asks for the map of
+  the human `GetPlayer` means. Each human's sectors are at the end of the co-op block of the save.
+- A bubble is closed by an animation, and the box loses it only at its end: a day that came in between
+  brought it back even on the same copy (`NotesBubbleClosing`).
+- The lobby's port is fixed, 47100. A lobby test would have joined a game played on the same PC:
+  `--coop-lobby-port`, given by `run-net.ps1 -Port`. Lobby tests now run in parallel too.
+- Windows Defender (signatures of 2026-12-24) finds nothing in the package's programs. None is signed.
+- The settings of planetary battles are the right side of the game's settings window
+  (`settings-battle.txt`). The battle itself has none, as in the original.
+
 ## 6. Open questions
 
 - Whether a 32-bit host's snapshot loads in a 64-bit client (the other way works,

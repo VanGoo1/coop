@@ -379,6 +379,13 @@ type
     procedure SaveEditableState;
     procedure ApplyEditableState;
     procedure RunConfigOnStartHandlers;
+    // Co-op: the start code for the humans who joined the galaxy after it ran (a room's guests, who
+    // come after the warm-up days); the first human's start scripts, begun alone, become its own.
+    procedure RunStartHandlersForGuests;
+    procedure RunStartHandlersAs(Human: TObject);
+    // A new game's human knows the sectors around its home.
+    procedure OpenHomeSectors(Human: TObject);
+    procedure CopyKnownSectors(Human: TObject);
     procedure RunConfigOnLoadHandlers;
     procedure RunConfigOnSaveHandlers;
     procedure ReapplyInterfaceOverrides;
@@ -609,7 +616,8 @@ type
   TConstellation = class(TObjectEx)
     Id: Cardinal;
     HomeDistanceTier: Byte;
-    Visible: Boolean;
+    // On somebody's map. Co-op: every human has its own map (TPlayer.CoopSectors).
+    Known: Boolean;
     MapCenter: TPointF;
     OutlineGrowthStepsRemaining: Integer;
     Stars: TList;
@@ -625,6 +633,14 @@ type
     HiddenOutlinePolygonsBackup: TPolygon2D;
     SerializedValue88: Word;
     procedure RestoreHiddenForm;
+    // On Human's map; with one human (or none) as in the original.
+    function VisibleTo(Human: TObject): Boolean;
+    procedure ShowTo(Human: TObject; Value: Boolean);
+    procedure ShowToAll(Value: Boolean);
+    function GetVisible: Boolean;
+    procedure SetVisible(Value: Boolean);
+    // On the map of the human GetPlayer means here. The world's own life asks for Known.
+    property Visible: Boolean read GetVisible write SetVisible;
     constructor Create;
     destructor Destroy; override;
     procedure SaveToBuffer(Buffer: TBufEC);
@@ -894,6 +910,9 @@ var
   // by itself after each day's film, unless something stops it (TfStarMap.NetworkTurnStop).
   // False (--coop-hold-orders): the old way, the client gives its orders after every film.
   CoopStandingOrders: Boolean = True;
+  // Tests (--coop-hold-takeoff): a ranger that has just taken off stops for its orders, and everybody with
+  // it, as before its take-off had a film to give them in (p13-takeoff).
+  CoopTakeoffHold: Boolean = False;
   // Co-op host (p10-stops): the clock pauses by itself for an attack, a hail, an arrival and so on
   // (CoopSession). False (--coop-no-auto-pause): never, for tests of the clock itself.
   CoopAutoPause: Boolean = True;
@@ -992,6 +1011,9 @@ function FilmStar: TStar;
 // Co-op (checklist p2-film): Human's star is filmed today, by the original's rule for the
 // player: in normal space, taking off, or arriving from hyperspace today.
 function IsHumanFilmed(Human: TObject): Boolean;
+// Co-op server (p13-arrival): Human flies through hyperspace for longer than this day while others fly in
+// the stars, so the day lasts for it too: it watches the star it flies to, whose day is filmed for it.
+function IsHumanWatchingAhead(Human: TObject): Boolean;
 // Co-op server: nobody sits at this copy's screens, they only follow its active guest. What a screen
 // makes its player settle before the day ends (a hostile or captured planet, a talk that waits, a
 // station's jump) is that guest's, on its own copy, and must not hold the others' days (p10-screens).
@@ -3021,7 +3043,6 @@ var
   Block, Handler: TBlockParEC;
   I, Count, H: Integer;
   Text: WideString;
-  Saved: TObject;
 begin
   Block := MainDataConfig.GetBlock('BV').FindBlockByPath('OnStart');
   if Block <> nil then
@@ -3037,23 +3058,49 @@ begin
     // starts only the scripts every human has for themself (MS_Begin, MS_SB1), anchored at that
     // human's star and planet as Player() means it.
     for H := 1 to HumanPlayers.Count - 1 do
+      RunStartHandlersAs(HumanPlayers[H]);
+  end;
+end;
+
+procedure TGalaxy.RunStartHandlersAs(Human: TObject);
+var
+  Block: TBlockParEC;
+  I: Integer;
+  Saved: TObject;
+begin
+  Block := MainDataConfig.GetBlock('BV').FindBlockByPath('OnStart');
+  if Block = nil then
+    Exit;
+  LogGameMessage(gllInfo, 'script', 'The start code runs again for ' + TPlayer(Human).Name);
+  Saved := EnterScriptPlayer(Human);
+  ScriptStartPerHumanPass := True;
+  try
+    for I := 0 to Block.GetBlockCount - 1 do
+      ExecuteScriptText(Block.GetBlockByIndex(I).ConcatenateValues, nil);
+  finally
+    ScriptStartPerHumanPass := False;
+    LeaveScriptOwner(Saved);
+  end;
+end;
+
+procedure TGalaxy.RunStartHandlersForGuests;
+var
+  I: Integer;
+  Script: TScript;
+begin
+  if HumanPlayers.Count < 2 then
+    Exit;
+  for I := 0 to Scripts.Count - 1 do
+  begin
+    Script := TScript(Scripts[I]);
+    if (Script.CoopOwner = nil) and CoopPerHumanScript(Script.ScriptFileName) then
     begin
-      LogGameMessage(gllInfo, 'script', 'The start code runs again for ' + TPlayer(HumanPlayers[H]).Name);
-      Saved := EnterScriptPlayer(HumanPlayers[H]);
-      ScriptStartPerHumanPass := True;
-      try
-        for I := 0 to Count - 1 do
-        begin
-          Handler := Block.GetBlockByIndex(I);
-          Text := Handler.ConcatenateValues;
-          ExecuteScriptText(Text, nil);
-        end;
-      finally
-        ScriptStartPerHumanPass := False;
-        LeaveScriptOwner(Saved);
-      end;
+      Script.CoopOwner := TPlayer(HumanPlayers[0]);
+      LogGameMessage(gllInfo, 'script', Script.ScriptFileName + ' is now of ' + TPlayer(HumanPlayers[0]).Name);
     end;
   end;
+  for I := 1 to HumanPlayers.Count - 1 do
+    RunStartHandlersAs(HumanPlayers[I]);
 end;
 
 procedure TGalaxy.RunConfigOnLoadHandlers;
@@ -3422,7 +3469,7 @@ begin
       Hole.Star1 := TStar(Self.Stars[NextRandomIntRange(0, Self.Stars.Count - 1, Self.RandomState)]);
       if (Hole.Star1.Constellation.Id <> 20)
           and not IsHumanInStar(Hole.Star1)
-          and Hole.Star1.IsConstellationVisible
+          and Hole.Star1.Constellation.Known
           and (Hole.Star1.DaysSincePlayerVisit >= 30)
           and (Hole.Star1.ControlFaction <> sfDominators)
           and (Hole.Star1.Status.CustomFaction = '') then
@@ -3442,7 +3489,7 @@ begin
         if (Hole.Star1 <> Hole.Star2)
             and (Hole.Star2.Constellation.Id <> 20)
             and not IsHumanInStar(Hole.Star2)
-            and Hole.Star2.IsConstellationVisible
+            and Hole.Star2.Constellation.Known
             and (Hole.Star2.DaysSincePlayerVisit >= 30) then
           Break;
       end;
@@ -3769,7 +3816,22 @@ end;
 procedure TGalaxy.AddHuman(Ship: TObject);
 begin
   if (Ship <> nil) and not IsHuman(Ship) then
+  begin
     HumanPlayers.Add(Ship);
+    // The first human's map was the galaxy's until now.
+    if (HumanPlayers.Count = 2) and (Constellations <> nil) then
+      CopyKnownSectors(HumanPlayers[0]);
+  end;
+end;
+
+procedure TGalaxy.CopyKnownSectors(Human: TObject);
+var
+  I: Integer;
+begin
+  TPlayer(Human).CoopSectors := [];
+  for I := 0 to Constellations.Count - 1 do
+    if TConstellation(Constellations[I]).Known then
+      Include(TPlayer(Human).CoopSectors, Byte(TConstellation(Constellations[I]).Id));
 end;
 
 procedure TGalaxy.RemoveHuman(Ship: TObject);
@@ -3934,6 +3996,9 @@ begin
   // Checklist p9-continue: who played each human last.
   for I := 0 to HumanPlayers.Count - 1 do
     Buffer.AddWideStringZ(TPlayer(HumanPlayers[I]).CoopPlayerId);
+  // Checklist p13-maps: each human's own map, the sectors (constellations' ids) open on it.
+  for I := 0 to HumanPlayers.Count - 1 do
+    Buffer.AddBytes(@TPlayer(HumanPlayers[I]).CoopSectors, SizeOf(TCoopSectors));
 end;
 
 // Checklist p6-owner: each script's owner in Scripts order (the human's ship id, 0 for a script
@@ -4210,10 +4275,10 @@ begin
             Viewer := Human;
             Break;
           end;
-          if Viewer = nil then
+          if (Viewer = nil) or (IsHumanWatchingAhead(Human) and not IsHumanWatchingAhead(Viewer)) then
             Viewer := Human;
         end;
-        if (Viewer <> nil) and IsHumanFilmed(Viewer) then
+        if (Viewer <> nil) and (IsHumanFilmed(Viewer) or IsHumanWatchingAhead(Viewer)) then
           RecordStarDayFilm(Star, Viewer)
         else
         begin
@@ -4262,6 +4327,12 @@ begin
   begin
     Human := TPlayer(HumanPlayers[I]);
     if (Human <> GetPlayer) and (Human.CurrentStar = Star) and IsHumanFilmed(Human) then
+      Exit(Human);
+  end;
+  for I := 0 to HumanPlayers.Count - 1 do
+  begin
+    Human := TPlayer(HumanPlayers[I]);
+    if (Human <> GetPlayer) and (Human.CurrentStar = Star) and IsHumanWatchingAhead(Human) then
       Exit(Human);
   end;
 end;
@@ -4356,6 +4427,24 @@ begin
   Result := CoopNetworkHost and (HumanPlayers.IndexOf(Human) >= Ord(not CoopServerMode));
 end;
 
+// p13-hyperspace: a ranger of an older co-op save whose jump was written over by another order never came
+// out of hyperspace: it arrives in the star it is in with this day.
+procedure LeaveLostHyperspace(Human: TPlayer);
+begin
+  if not Human.InHyperspace or (Human.CurrentPlanet <> nil) or (Human.DockedTo <> nil) or (Human.CurrentStar = nil)
+      or (Human.Order in [soJump, soJumpHole, soTeleport]) then
+    Exit;
+  LogGameMessage(gllWarning, 'game', WideFormat('%s was in hyperspace with the order %d and no jump: it arrives in %s',
+      [Human.Name, Ord(Human.Order), Human.CurrentStar.Name]));
+  Human.ClearMovementPath;
+  Human.FollowTarget := nil;
+  Human.Order := soJump;
+  Human.OrderTarget := Human.CurrentStar;
+  Human.OrderStateData := 1;
+  Human.OrderDestination := MakePointF(0, 0);
+  Human.OrderAbsolute := False;
+end;
+
 // Checklist p2-jump: ProcessPlayerStarTurn calls this before the day of the humans' stars
 // (DayStart) and after it. A human whose ship went into hyperspace meanwhile owes the
 // arrival scripts; one that was not the active human is also owed its departure turn.
@@ -4364,6 +4453,9 @@ var
   I: Integer;
   Human: TPlayer;
 begin
+  if DayStart then
+    for I := 0 to HumanPlayers.Count - 1 do
+      LeaveLostHyperspace(TPlayer(HumanPlayers[I]));
   if HumanPlayers.Count < 2 then
     Exit;
   for I := 0 to HumanPlayers.Count - 1 do
@@ -4789,6 +4881,12 @@ begin
   if not Buffer.IsAtEnd then
     for I := 0 to HumanPlayers.Count - 1 do
       TPlayer(HumanPlayers[I]).CoopPlayerId := Buffer.ReadWideString;
+  // Saves made before p13-maps: the map was one for all.
+  for I := 0 to HumanPlayers.Count - 1 do
+    CopyKnownSectors(HumanPlayers[I]);
+  if not Buffer.IsAtEnd then
+    for I := 0 to HumanPlayers.Count - 1 do
+      Buffer.ReadBytes(@TPlayer(HumanPlayers[I]).CoopSectors, SizeOf(TCoopSectors));
   // Stage 48 refreshed only the active player's star (the global Galaxy is not set during
   // the load, so TStar.RefreshMovementStepParameters cannot see the other humans).
   for I := 0 to HumanPlayers.Count - 1 do
@@ -5218,6 +5316,24 @@ begin
       Player.InNormalSpace
           or ((Player.Order = soTakeoff) and ((Player.CurrentPlanet <> nil) or (Player.DockedTo <> nil)))
           or (Player.InHyperspace and (Cardinal(Player.OrderStateData and $FFFF) <= 1) and not IsHumanHeldInHole(Player));
+end;
+
+function IsHumanWatchingAhead(Human: TObject): Boolean;
+var
+  I: Integer;
+  Other: TPlayer;
+begin
+  Result := False;
+  if not CoopServerMode or not CoopStandingOrders or (Human = nil) or not TPlayer(Human).InHyperspace
+      or (TPlayer(Human).Order <> soJump) or IsHumanFilmed(Human) then
+    Exit;
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+  begin
+    Other := TPlayer(Galaxy.HumanPlayers[I]);
+    if (Other <> Human) and (Other.InNormalSpace or ((Other.Order = soTakeoff) and not Other.InHyperspace))
+        and (Other.TimeDebt = 0) and not Other.CoopEnded and not IsHumanInMinigame(Other) then
+      Exit(True);
+  end;
 end;
 
 procedure FreeJumpGate(Entry: PJumpGateEntry);
@@ -7772,7 +7888,9 @@ var
   Asteroid: TAsteroid;
 begin
   Graphic.QueueImageLoad(PendingLoads, Owner);
-  if (TerronShip <> nil) and (TerronShip.CurrentStar = Self) and AnimStar then
+  // How the Terron is destroyed: seconds of loading. In a network game, where each entry into its star would
+  // stop everybody for that (p13-arrival), it is loaded when it is shown.
+  if (TerronShip <> nil) and (TerronShip.CurrentStar = Self) and AnimStar and not CoopNetworkHost and not CoopNetworkClient then
   begin
     with TgaiGI.Create(Owner) do
     begin
@@ -9474,6 +9592,77 @@ begin
   BestY.Free;
 end;
 
+function SeveralHumans: Boolean;
+begin
+  Result := (Galaxy <> nil) and (Galaxy.HumanPlayers <> nil) and (Galaxy.HumanPlayers.Count > 1);
+end;
+
+function TConstellation.VisibleTo(Human: TObject): Boolean;
+begin
+  if SeveralHumans and (Human is TPlayer) and (Galaxy.HumanPlayers.IndexOf(Human) >= 0) then
+    Result := Byte(Id) in TPlayer(Human).CoopSectors
+  else
+    Result := Known;
+end;
+
+procedure TConstellation.ShowTo(Human: TObject; Value: Boolean);
+var
+  I: Integer;
+begin
+  if not SeveralHumans or not (Human is TPlayer) then
+  begin
+    Known := Value;
+    Exit;
+  end;
+  if Value then
+  begin
+    Include(TPlayer(Human).CoopSectors, Byte(Id));
+    Known := True;
+    Exit;
+  end;
+  Exclude(TPlayer(Human).CoopSectors, Byte(Id));
+  Known := False;
+  for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+    Known := Known or (Byte(Id) in TPlayer(Galaxy.HumanPlayers[I]).CoopSectors);
+end;
+
+procedure TConstellation.ShowToAll(Value: Boolean);
+var
+  I: Integer;
+begin
+  if SeveralHumans then
+    for I := 0 to Galaxy.HumanPlayers.Count - 1 do
+      ShowTo(Galaxy.HumanPlayers[I], Value);
+  Known := Value;
+end;
+
+function TConstellation.GetVisible: Boolean;
+begin
+  Result := VisibleTo(GetPlayer);
+end;
+
+procedure TConstellation.SetVisible(Value: Boolean);
+begin
+  ShowTo(GetPlayer, Value);
+end;
+
+procedure TGalaxy.OpenHomeSectors(Human: TObject);
+var
+  I: Integer;
+  Constellation, Home: TConstellation;
+begin
+  Home := TPlayer(Human).HomePlanet.CurrentStar.Constellation;
+  // A guest whose race has no free home starts beside the first human.
+  if Human <> Pointer(GetPlayer) then
+    Home := TPlayer(Human).CurrentStar.Constellation;
+  for I := 0 to Constellations.Count - 1 do
+  begin
+    Constellation := TConstellation(Constellations[I]);
+    if Constellation.SharesOutlineSegment(Home) and ((Human = Pointer(GetPlayer)) or (Constellation.Id <> 20)) then
+      Constellation.ShowTo(Human, True);
+  end;
+end;
+
 procedure TConstellation.RestoreHiddenForm;
 begin
   if HiddenOutlinePolygonsBackup <> nil then
@@ -9556,7 +9745,7 @@ var
   Point: PPointF;
 begin
   Buffer.AddDWord(Self.Id);
-  Buffer.AddBoolean(Self.Visible);
+  Buffer.AddBoolean(Self.Known);
   Buffer.AddWideChar(WideChar(Self.SerializedValue88));
   Buffer.AddSingle(Self.MapCenter.X);
   Buffer.AddSingle(Self.MapCenter.Y);
@@ -9655,7 +9844,7 @@ begin
   Self.Id := Buffer.GetUInt32;
   if Galaxy.NextConstellationId <= Self.Id then
     Galaxy.NextConstellationId := Self.Id + 1;
-  Self.Visible := Buffer.GetBoolean;
+  Self.Known := Buffer.GetBoolean;
   Self.SerializedValue88 := Buffer.GetWord;
   Self.MapCenter.X := Buffer.GetSingle;
   Self.MapCenter.Y := Buffer.GetSingle;
@@ -11676,7 +11865,7 @@ begin
     for I := 0 to Galaxy.Constellations.Count - 1 do
     begin
       Constellation := Galaxy.Constellations[I];
-      if Constellation.Visible and (Constellation.ShipTypeCounts[Kind] > 0) then
+      if Constellation.Known and (Constellation.ShipTypeCounts[Kind] > 0) then
         Inc(Count);
     end;
     if (Count = 0) and (NextRandomUnitFloat(RandomState) < 0.3) then
@@ -12325,7 +12514,7 @@ begin
   for I := 0 to Galaxy.Stars.Count - 1 do
   begin
     Star := Galaxy.Stars[I];
-    if Star.IsConstellationVisible
+    if Star.Constellation.Known
         and (Star.Constellation.Id <> 20)
         and (Star.Constellation.ShipTypeCounts[rstMilitaryBase] <= 0)
         and (Star.ControlFaction = sfDominators)
@@ -13380,7 +13569,7 @@ begin
       and (ControlFaction = sfCoalition)
       and (Status.CustomFaction = '')
       and (Galaxy.CurrentTurn - 1 <= LastDominatorPresenceTurn)
-      and IsConstellationVisible
+      and Constellation.Known
       and (Galaxy.CountPlanetNewsByType(gnDominatorAttackRepelled) < 2)
       and (Galaxy.CoalitionDefeatedTurn = 0) then
     Galaxy.AddPlanetNews(
@@ -13398,7 +13587,7 @@ begin
       and (ControlFaction = sfCoalition)
       and (Status.CustomFaction = '')
       and (Galaxy.CurrentTurn - 1 <= LastPiratePresenceTurn)
-      and IsConstellationVisible
+      and Constellation.Known
       and (Galaxy.CountPlanetNewsByType(gnPirateAttackRepelled) < 2)
       and (Galaxy.CoalitionDefeatedTurn = 0) then
     Galaxy.AddPlanetNews(
@@ -13416,7 +13605,7 @@ begin
     LastPiratePresenceTurn := Galaxy.CurrentTurn;
   if DominatorsPresent and CoalitionPresent then
   begin
-    if IsConstellationVisible
+    if Constellation.Known
         and (Galaxy.CountPlanetNewsByType(gnDominatorAttack) < 2)
         and (Battle = 0)
         and (ControlFaction = sfCoalition)
@@ -13436,7 +13625,7 @@ begin
   end;
   if PiratesPresent and CoalitionPresent then
   begin
-    if IsConstellationVisible
+    if Constellation.Known
         and (Galaxy.CountPlanetNewsByType(gnPirateAttack) < 2)
         and (Battle = 0)
         and (ControlFaction = sfCoalition)
@@ -14438,7 +14627,7 @@ var
   Chance: Integer;
   Names: WideString;
 begin
-  if IsConstellationVisible
+  if Constellation.Known
       and (Galaxy.PlanetNews.Count < MaxPlanetNews)
       and (ControlFaction <> sfDominators)
       and (Battle = 0)

@@ -26,6 +26,7 @@ assert net:filmdots < $n
 assert net:route >= 3
 shot route-late
 waitfor net:filmstep <= 30 timeout=20
+waitfor net:filmstep >= 70 timeout=20      # a liner flies over the planet before
 starclick planet gov                       # moving: the click is where it is drawn
 wait 200
 set p target 1

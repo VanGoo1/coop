@@ -67,6 +67,7 @@ assert debt 1 == 0
 waitfor control=QuestInfo_Run timeout=30
 click QuestInfo_Run
 wait 3000
+set s debt 1                               # some quests take a day as they begin
 questplay screen=quest timeout=60
 set e debt 1 + 3
 cheat questdays 3                          # attempt 1: three days
@@ -79,7 +80,7 @@ waitfor nodialog timeout=30
 waitfor idle
 assert screen=quest
 assert questretries == 1
-assert debt 1 == 0                         # the attempt's days taken back
+assert debt 1 == $s                        # the attempt's days taken back
 assert money 1 == $m
 assert humans == 2
 questplay screen=quest timeout=60
@@ -92,7 +93,7 @@ waitfor nodialog timeout=30
 waitfor idle
 assert screen=quest
 assert questretries == 2
-assert debt 1 == 0
+assert debt 1 == $s
 assert quests 1 == 1
 questplay screen=quest timeout=60
 set e debt 1 + 2
