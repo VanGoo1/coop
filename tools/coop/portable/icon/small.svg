@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+<!-- PlayCoop.ico below 48 px: the same picture with plain wedges, the ships cannot be read there. make-icon.ps1 builds the icon. -->
+<defs>
+<linearGradient id="z35t" x1="0" y1="0" x2="0" y2="1">
+<stop offset="0" stop-color="#12304C"/>
+<stop offset="1" stop-color="#050A14"/>
+</linearGradient>
+<linearGradient id="z35f" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0" stop-color="#6FC0EE"/>
+<stop offset=".5" stop-color="#2B78AE"/>
+<stop offset="1" stop-color="#1B527B"/>
+</linearGradient>
+<clipPath id="z35c">
+<path d="M50 6H250V206L206 250H6V50Z"/>
+</clipPath>
+</defs>
+<path d="M50 6H250V206L206 250H6V50Z" fill="url(#z35t)"/>
+<g clip-path="url(#z35c)">
+<g transform="translate(112.0 98.0) rotate(45.0) scale(2.35)">
+<path d="M0 -30L22 24L0 12L-22 24Z" fill="#4FD3FF"/>
+</g>
+<g transform="translate(178.0 172.0) rotate(45.0) scale(1.75)">
+<path d="M0 -30L22 24L0 12L-22 24Z" fill="#FFB057"/>
+</g>
+</g>
+<path d="M50 6H250V206L206 250H6V50Z" fill="none" stroke="url(#z35f)" stroke-width="12"/>
+</svg>

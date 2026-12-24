@@ -4693,6 +4693,9 @@ path, GOG's registry key or Steam's libraries, tells another version than 2.1.25
 "Session ended; exit code=0" after the game is gone, or the server's has none and its process is
 gone; on request from its settings (a hung game). `--report` makes one without a window;
 `--shot=<png> --state=ready|nogame|settings|running|crash` draws the window to a file.
+Its icon is `portable/icon/PlayCoop.ico`, our own drawing: two rangers' ships after the shape of the
+human hull from 48 px up (`large.svg`), plain wedges below (`small.svg`), where the ships cannot be
+read. After a change of a drawing run `portable/icon/make-icon.ps1` (Edge draws it).
 
 A new profile is taken for a first run, which sets `MultiThread=False`: the game then keeps to
 processor 0, and a player's game and its server would share it. `PlayCoop.exe` writes the first

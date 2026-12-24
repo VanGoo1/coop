@@ -75,7 +75,7 @@ $references = @('System.Core.dll', 'System.IO.Compression.dll', 'System.Xaml.dll
     ForEach-Object { "/reference:$(Join-Path $net $_)" }
 $sources = 'Launcher.cs', 'Shapes.cs', 'LogCollector.cs' | ForEach-Object { Join-Path $portable $_ }
 & (Join-Path $net 'csc.exe') /nologo /codepage:65001 /optimize+ /platform:x64 /target:winexe "/out:$(Join-Path $stage 'PlayCoop.exe')" `
-    "/resource:$(Join-Path $portable 'Launcher.xaml'),Launcher.xaml" $references $sources | Out-Host
+    "/win32icon:$(Join-Path $portable 'icon\PlayCoop.ico')" "/resource:$(Join-Path $portable 'Launcher.xaml'),Launcher.xaml" $references $sources | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "The launcher did not build ($LASTEXITCODE)" }
 
 $artifacts = Join-Path $Root 'artifacts'
